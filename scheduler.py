@@ -1,0 +1,675 @@
+"""
+Online booking scheduler for the clinic's website (embedded in GoHighLevel).
+
+The patient picks an appointment type, a day and a time, fills in their details, reviews and confirms.
+This file is the server side:
+
+    GET  /scheduler/config        appointment types + clinic details (the widget reads these)
+    GET  /scheduler/availability  free times per day for one appointment type
+    POST /scheduler/book          books it
+    GET  /scheduler/widget.js     the widget itself (scheduler_widget.js, next to this file)
+    GET  /scheduler               a ready-made page with the widget on it
+
+A booking is created as a normal appointment on the GHL calendar. From there the existing sync does
+the rest: it appears in Open Dental, the opportunity card moves to Appointment Booked, the chair is
+protected from double booking. Free times are worked out from the same two places the sync watches:
+the Open Dental schedule and the GHL calendar, so a time that is taken in either one is not offered.
+
+All settings are optional and live in config.py (defaults are used when missing):
+
+    SCHEDULER_TYPES            [{"id","name","minutes","icon"}, ...]   (see DEFAULT_TYPES)
+    SCHEDULER_HOURS            {0: [("08:30","17:00")], ... 4: [...]}  0 = Monday; missing day = closed
+    SCHEDULER_STEP_MINUTES     30      start times are offered every 30 minutes
+    SCHEDULER_MIN_NOTICE_HOURS 4       nobody can book a time that is closer than this
+    SCHEDULER_WINDOW_DAYS      60      how far ahead people can book
+    SCHEDULER_CLOSED_DATES     ["2026-12-25"]
+    SCHEDULER_CLINIC           {"name","phone","email","logo"}
+    SCHEDULER_COLORS           {"main": "#1f3a68"}
+    SCHEDULER_THANK_YOU_URL    ""      send the patient here after booking (e.g. your /thank-you page)
+    SCHEDULER_PROVIDER_NAME    ""      shown on the review card as "with <name>" (leave empty to hide)
+    SCHEDULER_NOTIFY           True    let GHL send its confirmation message
+    SCHEDULER_ALLOWED_ORIGINS  ["*"]   websites allowed to use the scheduler
+    SCHEDULER_CACHE_SECONDS    20
+    SCHEDULER_WATCH_SECONDS    5       how often the server checks Open Dental while a form is open
+"""
+
+import os
+import re
+import threading
+import time
+from datetime import date, datetime, timedelta
+
+import requests
+from flask import Blueprint, Response, jsonify, request
+
+import config
+import calendar_sync as cs
+import handlers
+
+bp = Blueprint("scheduler", __name__)
+log = handlers.log
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+DEFAULT_TYPES = [
+    {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth"},
+    {"id": "emergency", "name": "Dental Emergency", "minutes": 30, "icon": "alert"},
+    {"id": "aligners", "name": "Invisalign Consultation", "minutes": 40, "icon": "clipboard"},
+    {"id": "np-adult", "name": "New Patient Exam and Cleaning (Adult)", "minutes": 90, "icon": "user-plus"},
+    {"id": "np-child", "name": "New Patient Exam and Cleaning (Child)", "minutes": 60, "icon": "user-plus"},
+    {"id": "np-exam", "name": "New Patient Exam Only", "minutes": 60, "icon": "user-plus"},
+]
+DEFAULT_HOURS = {d: [("08:30", "17:00")] for d in range(5)}   # Monday-Friday
+
+_lock = threading.Lock()
+_clients_cache = {}
+_busy_cache = {}
+_version = [0]   # bumped whenever Open Dental or the GHL calendar changes: open forms watch it and refresh instantly
+
+
+def invalidate():
+    """Something changed in Open Dental or in the GHL calendar: forget what we know about the schedule and tell
+    every open form (they poll /scheduler/version) to refresh its times."""
+    _busy_cache.clear()
+    _version[0] += 1
+_hits = {}
+_enqueue = None
+_last_seen = [0.0]       # when an open form last asked about changes
+_watch_started = [False]
+_watch_fp = [None]
+
+
+def _fingerprint(busy):
+    return {cid: sorted((s.isoformat(), e.isoformat()) for s, e in spans) for cid, spans in busy.items()}
+
+
+def _watch_loop():
+    """Open Dental doesn't always announce a change quickly, so while someone has the form open we look at the
+    schedule ourselves every few seconds and bump the version number the moment it differs."""
+    every = max(2.0, float(_cfg("SCHEDULER_WATCH_SECONDS", 5)))
+    while True:
+        time.sleep(every)
+        try:
+            if time.time() - _last_seen[0] > 60 or not config.CALENDAR_MAP:
+                _watch_fp[0] = None   # nobody is looking: stay quiet and start fresh next time
+                continue
+            today = _now().date()
+            last = today + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)))
+            fp = _fingerprint(_busy(today, last, fresh=True))
+            if _watch_fp[0] is not None and fp != _watch_fp[0]:
+                _version[0] += 1
+                log("Scheduler: the schedule changed - open forms will refresh.")
+            _watch_fp[0] = fp
+        except Exception as e:
+            log(f"Scheduler: schedule check failed: {e}")
+
+
+def _cfg(name, default):
+    return getattr(config, name, default)
+
+
+def _types():
+    return _cfg("SCHEDULER_TYPES", DEFAULT_TYPES)
+
+
+def _type(type_id):
+    for t in _types():
+        if t["id"] == type_id:
+            return t
+    return None
+
+
+def _now():
+    """Clinic-local 'now' as a naive datetime (the same clock the sync uses)."""
+    return datetime.now(cs._tz()).replace(tzinfo=None)
+
+
+def _clients():
+    from ghl_client import GHLClient
+    from opendental_client import OpenDentalClient
+    with _lock:
+        if "od" not in _clients_cache:
+            _clients_cache["od"] = OpenDentalClient()
+            _clients_cache["ghl"] = GHLClient()
+    return _clients_cache["od"], _clients_cache["ghl"]
+
+
+def init(app, enqueue=None):
+    """Called once by webhook_server: adds the scheduler's pages to the app."""
+    global _enqueue
+    _enqueue = enqueue
+    app.register_blueprint(bp)
+    if not _watch_started[0]:
+        _watch_started[0] = True
+        threading.Thread(target=_watch_loop, name="scheduler-watch", daemon=True).start()
+    try:   # an out-of-date ghl_client.py is the usual reason a booking fails: say so at startup
+        import inspect
+        from ghl_client import GHLClient
+        missing = [m for m in ("create_calendar_appointment", "add_contact_note", "_cal")
+                   if not hasattr(GHLClient, m)]
+        if "extra" not in inspect.signature(GHLClient.upsert_contact).parameters:
+            missing.append("upsert_contact(extra=...)")
+        if missing:
+            print("WARNING: ghl_client.py is out of date (missing: " + ", ".join(missing) + "). "
+                  "Replace it with the latest version or online booking will fail.")
+    except Exception:
+        pass
+
+
+# ── Opening hours and candidate start times ─────────────────────────
+
+def _hm(text):
+    h, m = text.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _candidates(day, minutes, earliest):
+    """Every start time the clinic offers on `day` for an appointment of `minutes` (naive datetimes)."""
+    if day.isoformat() in _cfg("SCHEDULER_CLOSED_DATES", []):
+        return []
+    step = max(5, int(_cfg("SCHEDULER_STEP_MINUTES", 30)))
+    out = []
+    for open_, close in _cfg("SCHEDULER_HOURS", DEFAULT_HOURS).get(day.weekday(), []):
+        t = _hm(open_)
+        while t + minutes <= _hm(close):
+            s = datetime.combine(day, datetime.min.time()) + timedelta(minutes=t)
+            if s >= earliest:
+                out.append(s)
+            t += step
+    return out
+
+
+# ── What is already taken (Open Dental + GHL calendar) ──────────────
+
+def _ms(dt):
+    return int(datetime.fromisoformat(cs._iso(dt)).timestamp() * 1000)
+
+
+def _busy(first, last, fresh=False):
+    """{calendar_id: [(start, end), ...]} between two dates, from Open Dental and from the GHL calendar."""
+    key = (first, last)
+    ttl = int(_cfg("SCHEDULER_CACHE_SECONDS", 20))
+    hit = _busy_cache.get(key)
+    if not fresh and hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    od, ghl = _clients()
+    start = datetime.combine(first, datetime.min.time())
+    end = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    od_apts = cs._all_appointments(od, first.isoformat(), last.isoformat())
+    busy = {}
+    for cal in config.CALENDAR_MAP:
+        cid = cal["ghl_calendar_id"]
+        spans = []
+        for a in od_apts:
+            if str(a.get("Op")) != str(cal.get("op")) or a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+                continue
+            try:
+                spans.append(cs._od_span(a))
+            except (KeyError, ValueError):
+                pass
+        try:
+            cur = start
+            while cur < end:
+                nxt = min(cur + timedelta(days=31), end)
+                for ev in ghl.get_calendar_events(cid, _ms(cur), _ms(nxt)):
+                    if cs._event_status(ev) in ("cancelled", "canceled", "invalid", "noshow", "no_show"):
+                        continue
+                    try:
+                        spans.append((cs._local(ev["startTime"]), cs._local(ev["endTime"])))
+                    except (KeyError, ValueError):
+                        pass
+                cur = nxt
+        except Exception as e:   # still offer times from Open Dental; the sync double-checks every booking
+            log(f"Scheduler: couldn't read the GHL calendar {cid}: {e}")
+        busy[cid] = spans
+    _busy_cache[key] = (time.time(), busy)
+    return busy
+
+
+def _parse_holds(text):
+    """"2026-10-27 10:30|90;2026-10-27 10:30|60" -> [(start, end), ...]: the times already chosen for the other
+    patients of the same visit (at most 6)."""
+    out = []
+    for part in str(text or "").split(";")[:MAX_PATIENTS]:
+        try:
+            when, mins = part.split("|")
+            st = datetime.strptime(when.strip(), "%Y-%m-%d %H:%M")
+            out.append((st, st + timedelta(minutes=max(5, min(600, int(mins))))))
+        except ValueError:
+            continue
+    return out
+
+
+def _with_holds(busy, holds):
+    """A copy of `busy` where each held time already uses up the first free chair, exactly like booking will."""
+    busy = {k: list(v) for k, v in busy.items()}
+    for st, en in holds:
+        cal = _free_calendar(busy, st, en)
+        if cal:
+            busy[cal["ghl_calendar_id"]].append((st, en))
+    return busy
+
+
+def _free_calendar(busy, start, end):
+    """The first calendar whose chair is free from start to end, or None."""
+    for cal in config.CALENDAR_MAP:
+        if not any(start < e and end > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
+            return cal
+    return None
+
+
+# ── Small protections for a public form ─────────────────────────────
+
+def _client_ip():
+    return request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
+        or request.remote_addr or "?"
+
+
+def _too_many(kind, limit, per_seconds):
+    now = time.time()
+    k = (kind, _client_ip())
+    recent = [t for t in _hits.get(k, []) if now - t < per_seconds]
+    recent.append(now)
+    _hits[k] = recent
+    if len(_hits) > 5000:   # keep memory small
+        for old in [x for x, v in _hits.items() if not v or now - v[-1] > 3600]:
+            _hits.pop(old, None)
+    return len(recent) > limit
+
+
+def _origin_header():
+    allowed = _cfg("SCHEDULER_ALLOWED_ORIGINS", ["*"])
+    origin = request.headers.get("Origin", "")
+    if "*" in allowed:
+        return "*"
+    return origin if origin in allowed else ""
+
+
+@bp.before_request
+def _preflight():
+    if request.method == "OPTIONS":
+        return Response(status=204)
+
+
+@bp.after_request
+def _cors(resp):
+    o = _origin_header()
+    if o:
+        resp.headers["Access-Control-Allow-Origin"] = o
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Vary"] = "Origin"
+    return resp
+
+
+# ── Pages ───────────────────────────────────────────────────────────
+
+@bp.get("/scheduler/config")
+def scheduler_config():
+    clinic = dict(_cfg("SCHEDULER_CLINIC", {}))
+    return jsonify(
+        types=[{"id": t["id"], "name": t["name"], "minutes": t["minutes"], "icon": t.get("icon", "tooth")}
+               for t in _types()],
+        clinic=clinic,
+        colors=_cfg("SCHEDULER_COLORS", {}),
+        window_days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)),
+        thank_you_url=_cfg("SCHEDULER_THANK_YOU_URL", ""),
+        timezone=_cfg("GHL_TIMEZONE", ""),
+        provider=_cfg("SCHEDULER_PROVIDER_NAME", ""),
+    )
+
+
+@bp.get("/scheduler/widget.js")
+def scheduler_widget_js():
+    with open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8") as f:
+        resp = Response(f.read(), mimetype="application/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@bp.get("/scheduler")
+def scheduler_page():
+    html = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Book an appointment</title></head><body style="margin:0;background:#fff">'
+            '<div id="od-scheduler"></div><script src="/scheduler/widget.js"></script></body></html>')
+    return Response(html, mimetype="text/html")
+
+
+@bp.get("/scheduler/availability")
+def scheduler_availability():
+    if _too_many("avail", 120, 60):
+        return jsonify(error="Too many requests, please wait a moment."), 429
+    t = _type(request.args.get("type", ""))
+    if not t:
+        return jsonify(error="Unknown appointment type."), 400
+    if not config.CALENDAR_MAP:
+        return jsonify(error="Online booking isn't set up yet."), 503
+    now = _now()
+    earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
+    first = now.date()
+    last = first + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)))
+    _last_seen[0] = time.time()
+    version = _version[0]   # read BEFORE looking at the schedule: a change meanwhile just causes one more refresh
+    busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")))
+    days = {}
+    d = first
+    while d <= last:
+        free = []
+        for s in _candidates(d, t["minutes"], earliest):
+            if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"])):
+                free.append(s.strftime("%H:%M"))
+        days[d.isoformat()] = free
+        d += timedelta(days=1)
+    return jsonify(days=days, minutes=t["minutes"], version=version)
+
+
+@bp.get("/scheduler/version")
+def scheduler_version():
+    """Cheap (no Open Dental call): changes whenever the schedule changes. The form polls it."""
+    if _too_many("ver", 90, 60):
+        return jsonify(error="slow down"), 429
+    _last_seen[0] = time.time()
+    resp = jsonify(v=_version[0])
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# ── Booking ─────────────────────────────────────────────────────────
+
+MAX_PATIENTS = 6
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+
+
+def _clean(value, limit):
+    return re.sub(r"[\x00-\x1f\x7f]", " ", str(value or "")).strip()[:limit]
+
+
+def _norm_phone(raw):
+    """The only rule is the number of digits: 10 (a leading 1 / +1 is ignored; spaces, dashes and brackets
+    are ignored). Returns "+1XXXXXXXXXX", or None if it doesn't have 10 digits."""
+    d = re.sub(r"\D", "", str(raw or ""))
+    if len(d) == 11 and d[0] == "1":
+        d = d[1:]
+    return "+1" + d if len(d) == 10 else None
+
+
+def _validate(data):
+    """-> (fields, error). Never trusts what the browser sent."""
+    f = {
+        "first": _clean(data.get("first_name"), 60),
+        "last": _clean(data.get("last_name"), 60),
+        "email": _clean(data.get("email"), 120).lower(),
+        "phone": _norm_phone(_clean(data.get("phone"), 25)),
+        "gender": {"male": "Male", "female": "Female"}.get(str(data.get("gender", "")).strip().lower()),
+        "notes": _clean(data.get("notes"), 800),
+    }
+    if not f["first"] or not f["last"]:
+        return None, "Please enter your first and last name."
+    if not EMAIL_RE.match(f["email"]):
+        return None, "Please enter a valid email address."
+    if not f["phone"]:
+        return None, "Please enter a 10-digit cell phone number, e.g. (416) 555-0123."
+    if not f["gender"]:
+        return None, "Please select your gender."
+    try:
+        dob = date.fromisoformat(str(data.get("birth_date", "")))
+    except ValueError:
+        return None, "Please enter your birth date."
+    today = date.today()
+    if dob >= today:
+        return None, "Your birth date can't be today or in the future."
+    if dob.year < today.year - 120:
+        return None, "Please check your birth date: it is more than 120 years ago."
+    f["dob"] = dob.isoformat()
+    return f, None
+
+
+@bp.post("/scheduler/book")
+def scheduler_book():
+    data = request.get_json(silent=True) or {}
+    if data.get("website"):   # hidden field only robots fill in: pretend it worked
+        return jsonify(ok=True)
+    if _too_many("book", 8, 3600):
+        return jsonify(error="Too many attempts. Please call the clinic to book."), 429
+    t = _type(str(data.get("type", "")))
+    if not t:
+        return jsonify(error="Please choose an appointment type."), 400
+    f, err = _validate(data)
+    if err:
+        return jsonify(error=err), 400
+    try:
+        start = datetime.strptime(f"{data.get('date')} {data.get('time')}", "%Y-%m-%d %H:%M")
+    except ValueError:
+        return jsonify(error="Please choose a date and time."), 400
+    minutes = t["minutes"]
+    end = start + timedelta(minutes=minutes)
+    now = _now()
+    earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
+    if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))) \
+            or start not in _candidates(start.date(), minutes, earliest):
+        return jsonify(error="That time isn't available any more. Please pick another one.", taken=True), 409
+
+    od, ghl = _clients()
+    taken = jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True), 409
+    with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
+        cal = _free_calendar(_busy(start.date(), start.date(), fresh=True), start, end)
+        if not cal:
+            return taken
+        contact_id = _contact(ghl, f)
+        try:   # remembered for when the sync creates the patient in Open Dental
+            contacts = handlers.load_contacts()
+            contacts.setdefault(contact_id, {})["gender"] = f["gender"]
+            handlers.save_contacts(contacts)
+        except Exception as e:
+            log(f"Scheduler: couldn't remember the gender: {e}")
+        event_id = ghl.create_calendar_appointment(
+            cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), t["name"],
+            user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
+        invalidate()
+    log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
+    try:
+        note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
+                f"Gender: {f['gender']}.")
+        if f["notes"]:
+            note += f"\nPatient's note: {f['notes']}"
+        ghl.add_contact_note(contact_id, note)
+    except Exception as e:
+        log(f"Scheduler: couldn't save the patient's note: {e}")
+    if event_id and _enqueue:
+        _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
+    return jsonify(ok=True, when=_when(start), type=t["name"])
+
+
+@bp.post("/scheduler/book_many")
+def scheduler_book_many():
+    """Books one or more patients (a family, say) in one go. Either every time can be given a chair or nothing
+    is booked. Body: {"appointments": [{type, date, time, first_name, last_name, birth_date, phone, email,
+    gender, notes}, ...]}. Answers {"ok", "appointments": [{name, type, when, ok, error}]}."""
+    data = request.get_json(silent=True) or {}
+    if data.get("website"):   # hidden field only robots fill in: pretend it worked
+        return jsonify(ok=True)
+    if _too_many("book", 8, 3600):
+        return jsonify(error="Too many attempts. Please call the clinic to book."), 429
+    items = data.get("appointments")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_PATIENTS:
+        return jsonify(error=f"Please choose between 1 and {MAX_PATIENTS} appointments."), 400
+    now = _now()
+    earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
+    parsed = []
+    for i, it in enumerate(items):
+        it = it if isinstance(it, dict) else {}
+        t = _type(str(it.get("type", "")))
+        if not t:
+            return jsonify(error="Please choose an appointment type.", index=i), 400
+        f, err = _validate(it)
+        if err:
+            return jsonify(error=err, index=i), 400
+        try:
+            start = datetime.strptime(f"{it.get('date')} {it.get('time')}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            return jsonify(error="Please choose a date and time.", index=i), 400
+        end = start + timedelta(minutes=t["minutes"])
+        if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))) \
+                or start not in _candidates(start.date(), t["minutes"], earliest):
+            return jsonify(error="That time isn't available any more. Please pick another one.", taken=True, index=i), 409
+        parsed.append((t, f, start, end))
+
+    od, ghl = _clients()
+    results = []
+    with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
+        busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
+                                              fresh=True).items()}
+        cals = []
+        for i, (t, f, start, end) in enumerate(parsed):   # every patient needs a free chair, or nothing is booked
+            cal = _free_calendar(busy, start, end)
+            if not cal:
+                return jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True, index=i), 409
+            busy[cal["ghl_calendar_id"]].append((start, end))
+            cals.append(cal)
+        for i, ((t, f, start, end), cal) in enumerate(zip(parsed, cals)):
+            row = {"name": f"{f['first']} {f['last']}".strip(), "type": t["name"], "when": _when(start), "ok": False}
+            try:
+                earlier = [p[1] for p in parsed[:i]]
+                # a family member who gives the same phone / email as someone booked just before gets a contact
+                # of their own (without those details) instead of overwriting the other person's contact
+                shares = next((e for e in earlier if (e["phone"] == f["phone"] or e["email"] == f["email"])
+                               and (e["first"].lower(), e["last"].lower()) != (f["first"].lower(), f["last"].lower())), None)
+                info = {}
+                contact_id = _contact(ghl, f, shares=shares, info=info)
+                try:   # remembered for when the sync creates the patient in Open Dental
+                    contacts = handlers.load_contacts()
+                    contacts.setdefault(contact_id, {})["gender"] = f["gender"]
+                    handlers.save_contacts(contacts)
+                except Exception as e:
+                    log(f"Scheduler: couldn't remember the gender: {e}")
+                event_id = ghl.create_calendar_appointment(
+                    cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), t["name"],
+                    user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
+                row["ok"] = True
+                log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
+                try:
+                    note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
+                            f"Gender: {f['gender']}.")
+                    if shares:
+                        note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
+                                 f"details: {f['phone']} {f['email']}")
+                    if info.get("dup_name"):
+                        note += (f"\nThe phone / email given already belong to the contact {info['dup_name']}, so this "
+                                 f"patient has a contact of their own: {f['phone']} {f['email']}")
+                    if f["notes"]:
+                        note += f"\nPatient's note: {f['notes']}"
+                    ghl.add_contact_note(contact_id, note)
+                except Exception as e:
+                    log(f"Scheduler: couldn't save the patient's note: {e}")
+                if event_id and _enqueue:
+                    _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
+            except Exception as e:
+                log(f"Scheduler: couldn't book {row['name']}: {e}")
+                row["error"] = "We couldn't book this one. Please call us."
+            results.append(row)
+        invalidate()
+    if not any(r["ok"] for r in results):
+        return jsonify(error="We couldn't complete your booking. Please try again, or call us.", appointments=results), 502
+    return jsonify(ok=True, appointments=results)
+
+
+def _when(dt):
+    return f"{dt:%A, %B} {dt.day}, {dt.year} at {dt.hour % 12 or 12}:{dt:%M} {dt:%p}"
+
+
+class _Duplicate(Exception):
+    """GHL refused to create the contact because one with the same phone / email already exists."""
+    def __init__(self, meta):
+        super().__init__("duplicate contact")
+        self.meta = meta
+
+
+def _duplicate_meta(err):
+    """The 'meta' of GHL's "This location does not allow duplicated contacts." answer, or None."""
+    try:
+        body = err.response.json()
+    except Exception:
+        return None
+    if isinstance(body, dict) and "duplicate" in str(body.get("message", "")).lower():
+        return body.get("meta") or {}
+    return None
+
+
+def _lookup_contact(ghl, phone=None, email=None):
+    """The GHL contact (a dict with id / firstName / lastName) that has this email or phone, or None."""
+    fn = getattr(ghl, "find_contact_by_phone_or_email", None)
+    if not fn:
+        return None
+    try:
+        res = fn(phone=phone, email=email) or {}
+    except Exception:
+        return None
+    return res.get("contact") or None
+
+
+def _upsert(ghl, f, phone, email, tags):
+    for extra in ({"dateOfBirth": f["dob"]}, None):   # some accounts refuse the birth date: save without it
+        try:
+            kw = {"extra": extra} if extra else {}
+            return ghl.upsert_contact(f["first"], f["last"], phone, email, tags=tags, **kw)
+        except TypeError:   # an old ghl_client.py without 'extra'
+            if extra is None:
+                raise
+        except requests.HTTPError as e:
+            meta = _duplicate_meta(e)
+            if meta is not None:
+                raise _Duplicate(meta)
+            if extra is None:
+                raise
+    raise RuntimeError("couldn't save the contact")
+
+
+def _contact(ghl, f, shares=None, info=None):
+    """The GHL contact id for this patient. A phone / email that already belongs to ANOTHER person (a family
+    member) never overwrites that person's contact: the patient gets a contact of their own, without them."""
+    tags = ["Online Booking"]
+    phone, email = f["phone"], f["email"]
+    if shares:   # same phone / email as another patient of this visit
+        phone, email = "", ""
+        tags = tags + ["Shared contact details"]
+    else:
+        # Who already owns this email / phone? The same person (same first and last name) is the same contact.
+        # Someone ELSE (a family member) must never be renamed or reused: that is how one patient's booking
+        # ended up on another's chart.
+        want = (f["first"].strip().lower(), f["last"].strip().lower())
+        same_id, other = None, None
+        for kind, val in (("email", email), ("phone", phone)):
+            hit = _lookup_contact(ghl, **{kind: val}) if val else None
+            if not hit:
+                continue
+            nm = (str(hit.get("firstName", "")).strip().lower(), str(hit.get("lastName", "")).strip().lower())
+            if nm == want:
+                same_id = same_id or hit.get("id")
+            else:
+                other = other or (hit, kind)
+        if other and not same_id:
+            hit, kind = other
+            if info is not None:
+                info["dup_name"] = f"{hit.get('firstName', '')} {hit.get('lastName', '')}".strip() or "another contact"
+            phone, email = ("" if kind == "phone" else phone), ("" if kind == "email" else email)
+            tags = tags + ["Shared contact details"]
+    try:
+        res = _upsert(ghl, f, phone, email, tags)
+    except _Duplicate as d:
+        name = str(d.meta.get("contactName", "")).strip().lower()
+        if name == f"{f['first']} {f['last']}".strip().lower() and d.meta.get("contactId"):
+            return d.meta["contactId"]   # the same person is already a contact: use it
+        if info is not None:
+            info["dup_name"] = d.meta.get("contactName") or "another contact"
+        field = str(d.meta.get("matchingField", "")).lower()   # drop what clashed first, then both
+        res = None
+        for ph, em in (("" if field == "phone" else phone, "" if field in ("email",) else email), ("", "")):
+            try:
+                res = _upsert(ghl, f, ph, em, tags + ["Shared contact details"])
+                break
+            except _Duplicate:
+                continue
+        if res is None:
+            raise RuntimeError("couldn't save the contact")
+    contact = res.get("contact") or res
+    return contact.get("id")

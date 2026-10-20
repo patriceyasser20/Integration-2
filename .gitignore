@@ -1,0 +1,18 @@
+# Secrets and local settings
+config.py
+.env
+
+# Runtime state (links patients and appointments)
+apt_map.json
+apt_map.json.tmp
+sync_state.json
+reverse_sync_state.json
+links.json
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+*.log
