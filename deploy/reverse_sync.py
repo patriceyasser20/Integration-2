@@ -154,6 +154,21 @@ def mark_apt_as_synced(apt_num):
         json.dump(data, f)
 
 
+def unmark_apt_as_synced(apt_num):
+    """The appointment was deleted in Open Dental: forget it, so if the same number comes back later it is
+    treated as a new appointment (linked to a card) instead of an old one that must not be touched."""
+    if not os.path.exists(config.STATE_FILE):
+        return
+    with open(config.STATE_FILE) as f:
+        data = json.load(f)
+    nums = [n for n in data.get("synced_apt_nums", []) if str(n) != str(apt_num)]
+    if len(nums) == len(data.get("synced_apt_nums", [])):
+        return
+    data["synced_apt_nums"] = nums
+    with open(config.STATE_FILE, "w") as f:
+        json.dump(data, f)
+
+
 def run_reverse_sync_once():
     ghl = GHLClient()
     od = OpenDentalClient()

@@ -952,6 +952,10 @@ def od_appointment_deleted(apt_num, ghl):
     with LOCK:
         m = load_map()
         _cancel_in_ghl(str(apt_num), m, ghl, "deleted in Open Dental", delete=True)
+        try:
+            rs.unmark_apt_as_synced(apt_num)
+        except Exception as ex:
+            log(f"WARNING: couldn't forget deleted appointment {apt_num}: {ex}")
 
 
 def _refresh_after_removal(ghl, m, opp_id, reason_key, removed_counted=0.0):
