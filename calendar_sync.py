@@ -286,13 +286,30 @@ def report_overlaps(appts):
 
 # ── Open Dental -> GHL: block busy times ────────────────────────────
 
+def _events_for(ghl, cal, lo_ms, hi_ms):
+    """All GHL events that belong to this calendar entry: asked by calendar and, when the entry has a team member
+    (ghl_user_id), by that member too, because blocked slots made for a member are listed under the member."""
+    seen, out = set(), []
+    queries = [None]
+    if cal.get("ghl_user_id"):
+        queries.append(cal["ghl_user_id"])
+    for uid in queries:
+        evs = (ghl.get_calendar_events(cal["ghl_calendar_id"], lo_ms, hi_ms) if uid is None
+               else ghl.get_calendar_events(cal["ghl_calendar_id"], lo_ms, hi_ms, user_id=uid))
+        for ev in evs:
+            if ev.get("id") and ev["id"] not in seen:
+                seen.add(ev["id"])
+                out.append(ev)
+    return out
+
+
 def _find_blocks(ghl, cal, start, end, title, owned):
     """Ids of "Busy (Open Dental)" slots already on this GHL calendar with exactly this start and end that no other
     appointment of ours owns. Ones with the same title come first."""
     lo = (start - timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
     hi = (end + timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
     exact, other = [], []
-    for ev in ghl.get_calendar_events(cal["ghl_calendar_id"], lo, hi):
+    for ev in _events_for(ghl, cal, lo, hi):
         t = str(ev.get("title", ""))
         if not ev.get("id") or ev["id"] in owned or ev.get("contactId") or not t.startswith(BLOCK_TITLE):
             continue
@@ -794,7 +811,7 @@ def catch_up_ghl(od, ghl, days=60):
     end_ms = (now + timedelta(days=days)).timestamp() * 1000
     for cal in config.CALENDAR_MAP:
         try:
-            events = ghl.get_calendar_events(cal["ghl_calendar_id"], start_ms, end_ms)
+            events = _events_for(ghl, cal, start_ms, end_ms)
         except Exception as e:
             log(f"Calendar catch-up (GHL bookings) failed for calendar {cal['ghl_calendar_id']}: {e}")
             continue

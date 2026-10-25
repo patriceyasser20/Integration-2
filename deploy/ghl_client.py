@@ -392,11 +392,16 @@ class GHLClient:
         data = self._cal("GET", f"/calendars/events/appointments/{event_id}")
         return data.get("appointment") or data.get("event") or data
 
-    def get_calendar_events(self, calendar_id, start_ms, end_ms):
-        """Every event (bookings AND blocked slots) on one calendar in a time range."""
-        data = self._cal("GET", "/calendars/events", params={
-            "locationId": config.GHL_LOCATION_ID, "calendarId": calendar_id,
-            "startTime": int(start_ms), "endTime": int(end_ms)})
+    def get_calendar_events(self, calendar_id, start_ms, end_ms, user_id=None):
+        """Every event (bookings AND blocked slots) on one calendar in a time range.
+        With user_id: the events of that team member instead (a blocked slot made for a team member is listed
+        under the member, not under the calendar)."""
+        params = {"locationId": config.GHL_LOCATION_ID, "startTime": int(start_ms), "endTime": int(end_ms)}
+        if user_id:
+            params["userId"] = user_id
+        else:
+            params["calendarId"] = calendar_id
+        data = self._cal("GET", "/calendars/events", params=params)
         return data.get("events") or []
 
     def update_calendar_appointment_time(self, event_id, calendar_id, start_iso, end_iso, user_id=None):
