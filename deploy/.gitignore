@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.json
+!package.json
+.env
+*.log
+# saved data (contact map, appointment map, ...) never goes to GitHub

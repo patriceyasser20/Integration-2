@@ -24,6 +24,8 @@ SECURITY
 ENV VARS
   WEBHOOK_SECRET   required for /ghl (make one up: a long random string)
   PORT             default 8080
+  DATA_DIR         folder for the saved files (a persistent disk on the host); default: the program's folder
+  CFG_<NAME>       sets config.<NAME> (see envconfig.py)
   DEBUG_PAYLOADS   set to 1 to also log raw payloads while you're checking
                    the format. They contain patient info, so leave this
                    off in production.
@@ -41,6 +43,8 @@ import threading
 from flask import Flask, jsonify, request
 
 import config
+import envconfig
+envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
 import calendar_sync
 import handlers
 import scheduler
@@ -60,6 +64,7 @@ BACKGROUND_KINDS = ("catchup", "payments")
 pending = set()
 pending_lock = threading.Lock()
 log = handlers.log
+ORYX = str(getattr(config, "PMS", "opendental")).lower() == "oryx"   # Oryx is read-only: see oryx_sync.py
 
 
 # ── Work queue: one worker, so changes are applied one at a time ────
@@ -74,7 +79,7 @@ def enqueue(kind, key, attempt=1):
 
 
 def worker(q):
-    od = OpenDentalClient()
+    od = None if ORYX else OpenDentalClient()
     ghl = GHLClient()
     while True:
         kind, key, attempt = q.get()
@@ -276,6 +281,13 @@ def ghl_webhook(extra=""):
     if DEBUG_PAYLOADS:
         log(f"  raw payload: {str(data)[:2000]}")
 
+    if ORYX:
+        # Oryx can't be written to, so there is nothing to book or move there: just refresh the booking form.
+        if appt_id:
+            scheduler.invalidate()
+        log("GHL event received (Oryx mode: calendar changes only refresh the booking form).")
+        return "", 200
+
     if appt_id:
         scheduler.invalidate()   # a booking or block changed on the GHL calendar
         log(f"GHL event -> calendar appointment {appt_id}")
@@ -291,6 +303,21 @@ def ghl_webhook(extra=""):
     else:
         log(f"GHL event had no appointment_id, opportunity_id or contact_id. Fields received: {list(data)[:25]}")
         return jsonify(error="send appointment_id, opportunity_id or contact_id"), 400
+    return "", 200
+
+
+@app.post("/oryx", strict_slashes=False)
+@app.post("/oryx/<path:extra>", strict_slashes=False)
+def oryx_webhook(extra=""):
+    """If Oryx can push an event when something changes, point it here: the change is copied into GHL at once."""
+    if not ORYX:
+        return jsonify(error="not in Oryx mode"), 404
+    if not WEBHOOK_SECRET or request.args.get("secret") != WEBHOOK_SECRET:
+        return jsonify(error="unauthorized"), 401
+    import oryx_sync
+    scheduler.invalidate()
+    oryx_sync.nudge()
+    log("Oryx event -> checking Oryx now.")
     return "", 200
 
 
@@ -312,13 +339,22 @@ def payment_timer():
 # ── Start ───────────────────────────────────────────────────────────
 
 def main():
+    data_dir = os.environ.get("DATA_DIR", "")
+    if data_dir:   # keep the saved files (contact map, appointment map, ...) on the host's persistent disk
+        os.makedirs(data_dir, exist_ok=True)
+        os.chdir(data_dir)
+        log(f"Saved files live in {data_dir}.")
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
-    enqueue("catchup", "startup")  # one-time, for changes made while offline
-    t = threading.Timer(getattr(config, "PAYMENT_CHECK_MINUTES", 15) * 60, payment_timer)
-    t.daemon = True
-    t.start()
+    if ORYX:
+        import oryx_sync
+        oryx_sync.start(GHLClient())   # reads Oryx every few seconds and mirrors it into GHL
+    else:
+        enqueue("catchup", "startup")  # one-time, for changes made while offline
+        t = threading.Timer(getattr(config, "PAYMENT_CHECK_MINUTES", 15) * 60, payment_timer)
+        t.daemon = True
+        t.start()
 
     port = int(os.environ.get("PORT", "8080"))
     if not WEBHOOK_SECRET:

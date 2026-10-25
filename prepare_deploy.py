@@ -1,0 +1,101 @@
+"""
+Builds a SAFE copy of the project for GitHub / Render, in a new folder called  deploy/
+
+    python prepare_deploy.py
+
+What it does
+  * copies the program files (not the tests, not your saved data, not scratch scripts),
+  * copies config.py but REMOVES every secret it contains (the Open Dental keys, the GHL token, the webhook
+    secret): they must be entered on the host as environment variables instead,
+  * writes requirements.txt and .gitignore,
+  * prints the list of environment variables to enter on the host, with the real values of the secrets
+    left for you to paste yourself (this script never prints a secret).
+Your own config.py and files are not touched.
+"""
+import os
+import re
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "deploy")
+
+PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
+                 "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "config.py"]
+# copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
+OPTIONAL_FILES = ["clinic_notify.py", "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
+                  "list_clinic_setup.py", "show_appointment.py", "inspect_appointments.py"]
+SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_TOKEN", "WEBHOOK_SECRET",
+           "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME"]
+
+REQUIREMENTS = "flask>=3.0\nrequests>=2.31\nwaitress>=3.0\ntzdata\n"
+GITIGNORE = ("__pycache__/\n*.pyc\n*.json\n!package.json\n.env\n*.log\n"
+             "# saved data (contact map, appointment map, ...) never goes to GitHub\n")
+
+
+def strip_secrets(text):
+    """Every statement that sets a secret becomes  NAME = os.environ.get("NAME", "")."""
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        m = re.match(r"^(%s)\s*=" % "|".join(SECRETS), lines[i])
+        if not m:
+            out.append(lines[i]); i += 1; continue
+        stmt = lines[i]
+        while stmt.count("(") > stmt.count(")") and i + 1 < len(lines):   # a statement over several lines
+            i += 1; stmt += "\n" + lines[i]
+        name = m.group(1)
+        out.append(f'{name} = os.environ.get("{name}", "")   # set on the host, never in the code')
+        i += 1
+    return "\n".join(out)
+
+
+def leaked(text):
+    """Any secret-looking assignment that still holds a literal value."""
+    bad = []
+    for name in SECRETS:
+        for m in re.finditer(r'^%s\s*=\s*(.+)$' % name, text, re.M):
+            rhs = m.group(1)
+            if re.search(r'os\.environ\.get\("%s", ""\)' % name, rhs):
+                continue
+            bad.append(name)
+    return bad
+
+
+def main():
+    if os.path.exists(OUT):
+        shutil.rmtree(OUT)
+    os.makedirs(OUT)
+    missing = []
+    for name in PROGRAM_FILES + OPTIONAL_FILES:
+        src = os.path.join(HERE, name)
+        if not os.path.exists(src):
+            if name in PROGRAM_FILES:
+                missing.append(name)
+            continue
+        if name == "config.py":
+            with open(src, encoding="utf-8") as f:
+                safe = strip_secrets(f.read())
+            if leaked(safe):
+                print("STOPPED: config.py still holds a secret for:", ", ".join(leaked(safe)))
+                sys.exit(1)
+            with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
+                f.write(safe)
+        else:
+            shutil.copy(src, os.path.join(OUT, name))
+    with open(os.path.join(OUT, "requirements.txt"), "w") as f:
+        f.write(REQUIREMENTS)
+    with open(os.path.join(OUT, ".gitignore"), "w") as f:
+        f.write(GITIGNORE)
+    if missing:
+        print("WARNING: these files were not found and are not in deploy/:", ", ".join(missing))
+    print(f"\nDone: {OUT}\nPut the CONTENTS of that folder in a PRIVATE GitHub repository.\n")
+    print("Environment variables to enter on Render (paste the real values yourself):")
+    for name in SECRETS[:4]:
+        print(f"  {name} = <your value>")
+    print("  PYTHON_VERSION = 3.12.7\n  GHL_TIMEZONE = America/Toronto\n"
+          "  DATA_DIR = /var/data         (only if you add a disk; the free plan has none)\n"
+          "  any other setting:  CFG_<NAME> = <value>   e.g.  CFG_SCHEDULER_MIN_NOTICE_HOURS = 0")
+
+
+if __name__ == "__main__":
+    main()

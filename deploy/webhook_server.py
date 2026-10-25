@@ -1,0 +1,371 @@
+"""
+Instant two-way sync server: Open Dental <-> GoHighLevel.
+
+Runs one small web server with two webhook endpoints. Nothing polls;
+work happens only when one of the systems tells us something changed.
+
+  POST /opendental   Open Dental API Event (appointment added/updated,
+                     and the separate AppointmentDeleted event)
+  POST /ghl          GHL workflow "Webhook" action (appointment_id for a calendar
+                     booking, or opportunity_id / contact_id)
+  GET  /health       liveness check
+
+Every incoming request is logged ("Incoming POST /ghl ..."), so you can
+see at a glance whether Open Dental / GHL are reaching this server.
+
+SECURITY
+  /opendental  Open Dental puts the clinic's Customer Key in the
+               Authorization header; we check it matches ours.
+  /ghl         requires WEBHOOK_SECRET (env var or config.py) sent either
+               as an "X-Webhook-Secret" header or a "?secret=" query string.
+  Set both before exposing the server to the internet, and always
+  serve it over HTTPS (a tunnel or reverse proxy does this for you).
+
+ENV VARS
+  WEBHOOK_SECRET   required for /ghl (make one up: a long random string)
+  PORT             default 8080
+  DATA_DIR         folder for the saved files (a persistent disk on the host); default: the program's folder
+  CFG_<NAME>       sets config.<NAME> (see envconfig.py)
+  DEBUG_PAYLOADS   set to 1 to also log raw payloads while you're checking
+                   the format. They contain patient info, so leave this
+                   off in production.
+
+RUN
+  pip install -r requirements.txt
+  python webhook_server.py
+"""
+
+import hmac
+import os
+import queue
+import threading
+
+from flask import Flask, jsonify, request
+
+import config
+import envconfig
+envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
+import calendar_sync
+import handlers
+import scheduler
+from ghl_client import GHLClient
+from opendental_client import OpenDentalClient
+
+# Environment variable wins; otherwise fall back to config.WEBHOOK_SECRET.
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET") or getattr(config, "WEBHOOK_SECRET", "")
+DEBUG_PAYLOADS = os.environ.get("DEBUG_PAYLOADS") == "1"
+MAX_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 30
+
+app = Flask(__name__)
+work = queue.Queue()        # live changes (Open Dental / GHL events)
+slow_work = queue.Queue()   # background jobs: startup catch-up, timer checks
+BACKGROUND_KINDS = ("catchup", "payments")
+pending = set()
+pending_lock = threading.Lock()
+log = handlers.log
+ORYX = str(getattr(config, "PMS", "opendental")).lower() == "oryx"   # Oryx is read-only: see oryx_sync.py
+
+
+# ── Work queue: one worker, so changes are applied one at a time ────
+
+def enqueue(kind, key, attempt=1):
+    item = (kind, key)
+    with pending_lock:
+        if attempt == 1 and item in pending:
+            return  # same change already waiting -> don't do it twice
+        pending.add(item)
+    (slow_work if kind in BACKGROUND_KINDS else work).put((kind, key, attempt))
+
+
+def worker(q):
+    od = None if ORYX else OpenDentalClient()
+    ghl = GHLClient()
+    while True:
+        kind, key, attempt = q.get()
+        with pending_lock:
+            pending.discard((kind, key))
+        try:
+            if kind == "od_apt":
+                # First: is the slot already taken? Then this appointment yields (never two in one slot).
+                if calendar_sync.od_overlap_guard(int(key), od, ghl):
+                    continue
+                # The calendar slot next: that is the part people watch for in GHL.
+                err = None
+                try:
+                    calendar_sync.od_block_event(int(key), od, ghl)
+                except Exception as e1:
+                    err = e1
+                res = handlers.od_appointment_event(int(key), od, ghl)
+                if res == "unknown" and attempt == 1:
+                    # Broken, but Open Dental hasn't written "Missed"/"Cancelled" yet: ask once more.
+                    threading.Timer(20, enqueue, args=("od_missed", key, 2)).start()
+                if err:
+                    raise err
+            elif kind == "od_missed":
+                handlers.no_show_from_break(int(key), od, ghl, final=True)
+            elif kind == "od_deleted":
+                handlers.od_appointment_deleted(int(key), ghl)
+                calendar_sync.od_block_deleted(int(key), ghl)
+            elif kind == "ghl_appt":
+                calendar_sync.ghl_appointment_event(key, ghl, od)
+            elif kind == "ghl_opp":
+                handlers.ghl_opportunity_event(key, ghl, od)
+            elif kind == "ghl_contact":
+                handlers.ghl_contact_event(key, ghl, od)
+            elif kind == "catchup":
+                handlers.catch_up(od, ghl)
+                calendar_sync.catch_up(od, ghl)
+            elif kind == "payments":
+                handlers.check_leads(od, ghl)
+                handlers.check_all_payments(od, ghl)
+                calendar_sync.catch_up_ghl(od, ghl)  # GHL bookings still missing in Open Dental
+                try:
+                    calendar_sync.overlap_sweep(od, ghl)  # two appointments in one slot: the later one yields
+                except Exception as e2:
+                    log(f"Overlap sweep failed: {e2}")
+        except Exception as e:
+            if attempt < MAX_ATTEMPTS:
+                log(f"FAILED {kind} {key}: {e} -- retrying in {RETRY_DELAY_SECONDS}s "
+                    f"(attempt {attempt}/{MAX_ATTEMPTS})")
+                threading.Timer(
+                    RETRY_DELAY_SECONDS, enqueue, args=(kind, key, attempt + 1)
+                ).start()
+            else:
+                log(f"GAVE UP on {kind} {key}: {e}")
+        finally:
+            q.task_done()
+
+
+# Online booking scheduler for the website (pages under /scheduler)
+scheduler.init(app, enqueue)
+
+
+# ── Helpers ─────────────────────────────────────────────────────────
+
+def find_apt_nums(payload):
+    """Pull every AptNum out of an Open Dental event payload, whatever
+    its exact shape (list of objects, nested, or bare numbers)."""
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if str(k).lower() == "aptnum":
+                    try:
+                        found.append(int(v))
+                    except (TypeError, ValueError):
+                        pass
+                else:
+                    walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    if not found and isinstance(payload, list):
+        found = [int(x) for x in payload if isinstance(x, int) or str(x).isdigit()]
+    return list(dict.fromkeys(found))
+
+
+def od_auth_ok():
+    header = request.headers.get("Authorization", "")
+    candidate = header.replace("ODFHIR", "").strip().split("/")[-1].strip()
+    return bool(candidate) and hmac.compare_digest(
+        candidate, str(config.OPENDENTAL_CUSTOMER_KEY)
+    )
+
+
+def ghl_auth_ok():
+    if not WEBHOOK_SECRET:
+        return False
+    sent = request.headers.get("X-Webhook-Secret") or request.args.get("secret") or ""
+    return hmac.compare_digest(sent, WEBHOOK_SECRET)
+
+
+def first_of(*values):
+    for v in values:
+        if v:
+            return v
+    return None
+
+
+# ── Request logging ─────────────────────────────────────────────────
+
+@app.before_request
+def log_incoming():
+    if request.path not in ("/health", "/calendar-version", "/scheduler/availability",
+                            "/scheduler/config", "/scheduler/widget.js", "/scheduler/version"):  # polled often: keep the log readable
+        log(f"Incoming {request.method} {request.path}")
+
+
+@app.errorhandler(404)
+def not_found(e):
+    log(f"404 - nothing is listening at {request.method} {request.path}. "
+        f"Check the URL set in Open Dental / GHL.")
+    return jsonify(error="not found"), 404
+
+
+# ── Endpoints ───────────────────────────────────────────────────────
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok", queued=work.qsize() + slow_work.qsize())
+
+
+@app.get("/calendar-version")
+def calendar_version():
+    """Changes whenever a blocked slot or a calendar booking is added, moved or removed. The browser
+    script (ghl_calendar_autorefresh.user.js) polls this to know when to refresh the GHL calendar."""
+    if not ghl_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    try:
+        stt = os.stat(calendar_sync.BLOCKS_FILE)
+        v = f"{stt.st_mtime_ns}-{stt.st_size}"
+    except OSError:
+        v = "0"
+    resp = jsonify(v=v)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+
+@app.post("/opendental", strict_slashes=False)
+@app.post("/opendental/<path:extra>", strict_slashes=False)
+def opendental_webhook(extra=""):
+    if not od_auth_ok():
+        log("  Rejected: Open Dental's Authorization header didn't match our Customer Key.")
+        return jsonify(error="unauthorized"), 401
+
+    event_type = request.headers.get("Event-Type", "")
+    payload = request.get_json(silent=True)
+    apt_nums = find_apt_nums(payload)
+    deleted = "deleted" in event_type.lower() or "deleted" in extra.lower()
+
+    scheduler.invalidate()   # open booking forms refresh their times right away
+    log(f"Open Dental event '{event_type}' -> appointments {apt_nums or '(none found)'}")
+    if DEBUG_PAYLOADS:
+        log(f"  raw payload: {str(payload)[:2000]}")
+
+    if apt_nums:
+        for n in apt_nums:
+            enqueue("od_deleted" if deleted else "od_apt", n)
+    else:
+        # Payload shape wasn't what we expected: fall back to a one-off
+        # catch-up so the change isn't lost. Turn on DEBUG_PAYLOADS to see why.
+        log("  No AptNum in payload -- running a catch-up instead.")
+        enqueue("catchup", "od")
+    return "", 200
+
+
+@app.post("/ghl", strict_slashes=False)
+@app.post("/ghl/<path:extra>", strict_slashes=False)
+def ghl_webhook(extra=""):
+    if not WEBHOOK_SECRET:
+        log("  Rejected: WEBHOOK_SECRET is not set on the server.")
+        return jsonify(error="WEBHOOK_SECRET is not set on the server"), 503
+    if not ghl_auth_ok():
+        log("  Rejected: the secret in the GHL webhook URL (?secret=...) doesn't match "
+            "WEBHOOK_SECRET on this server.")
+        return jsonify(error="unauthorized"), 401
+
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    opp = data.get("opportunity") if isinstance(data.get("opportunity"), dict) else {}
+    contact = data.get("contact") if isinstance(data.get("contact"), dict) else {}
+
+    opp_id = first_of(data.get("opportunity_id"), data.get("opportunityId"), opp.get("id"))
+    contact_id = first_of(data.get("contact_id"), data.get("contactId"), contact.get("id"))
+    cal = data.get("calendar") if isinstance(data.get("calendar"), dict) else {}
+    appt_id = first_of(
+        data.get("appointment_id"), data.get("appointmentId"), cal.get("appointmentId"),
+    )
+    if DEBUG_PAYLOADS:
+        log(f"  raw payload: {str(data)[:2000]}")
+
+    if ORYX:
+        # Oryx can't be written to, so there is nothing to book or move there: just refresh the booking form.
+        if appt_id:
+            scheduler.invalidate()
+        log("GHL event received (Oryx mode: calendar changes only refresh the booking form).")
+        return "", 200
+
+    if appt_id:
+        scheduler.invalidate()   # a booking or block changed on the GHL calendar
+        log(f"GHL event -> calendar appointment {appt_id}")
+        enqueue("ghl_appt", appt_id)
+    elif opp_id:
+        log(f"GHL event -> opportunity {opp_id}")
+        enqueue("ghl_opp", opp_id)
+    elif contact_id:
+        # No opportunity id in the payload: check all of this contact's opportunities.
+        log(f"GHL event -> contact {contact_id} (no opportunity_id sent; "
+            f"checking the contact's opportunities)")
+        enqueue("ghl_contact", contact_id)
+    else:
+        log(f"GHL event had no appointment_id, opportunity_id or contact_id. Fields received: {list(data)[:25]}")
+        return jsonify(error="send appointment_id, opportunity_id or contact_id"), 400
+    return "", 200
+
+
+@app.post("/oryx", strict_slashes=False)
+@app.post("/oryx/<path:extra>", strict_slashes=False)
+def oryx_webhook(extra=""):
+    """If Oryx can push an event when something changes, point it here: the change is copied into GHL at once."""
+    if not ORYX:
+        return jsonify(error="not in Oryx mode"), 404
+    if not WEBHOOK_SECRET or request.args.get("secret") != WEBHOOK_SECRET:
+        return jsonify(error="unauthorized"), 401
+    import oryx_sync
+    scheduler.invalidate()
+    oryx_sync.nudge()
+    log("Oryx event -> checking Oryx now.")
+    return "", 200
+
+
+# ── Light timer: payments and open leads only ───────────────────────
+
+def payment_timer():
+    """Open Dental can't announce payments, so every PAYMENT_CHECK_MINUTES the
+    worker re-checks new patients' payments and open leads. Everything else
+    stays event-driven."""
+    minutes = getattr(config, "PAYMENT_CHECK_MINUTES", 15)
+    if minutes <= 0:
+        return
+    enqueue("payments", "timer")
+    t = threading.Timer(minutes * 60, payment_timer)
+    t.daemon = True
+    t.start()
+
+
+# ── Start ───────────────────────────────────────────────────────────
+
+def main():
+    data_dir = os.environ.get("DATA_DIR", "")
+    if data_dir:   # keep the saved files (contact map, appointment map, ...) on the host's persistent disk
+        os.makedirs(data_dir, exist_ok=True)
+        os.chdir(data_dir)
+        log(f"Saved files live in {data_dir}.")
+# Two workers: a slow background job (catch-up, timer) never holds up a live change.
+    threading.Thread(target=worker, args=(work,), daemon=True).start()
+    threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
+    if ORYX:
+        import oryx_sync
+        oryx_sync.start(GHLClient())   # reads Oryx every few seconds and mirrors it into GHL
+    else:
+        enqueue("catchup", "startup")  # one-time, for changes made while offline
+        t = threading.Timer(getattr(config, "PAYMENT_CHECK_MINUTES", 15) * 60, payment_timer)
+        t.daemon = True
+        t.start()
+
+    port = int(os.environ.get("PORT", "8080"))
+    if not WEBHOOK_SECRET:
+        log("WARNING: WEBHOOK_SECRET is not set -- /ghl will refuse all requests.")
+    log(f"Listening on port {port}. Waiting for changes...")
+    try:
+        from waitress import serve
+        serve(app, host="0.0.0.0", port=port)
+    except ImportError:
+        app.run(host="0.0.0.0", port=port)
+
+
+if __name__ == "__main__":
+    main()

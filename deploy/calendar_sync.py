@@ -1,0 +1,845 @@
+"""
+Calendar sync: GHL calendar <-> Open Dental schedule.
+
+  Open Dental -> GHL   every appointment that comes from Open Dental is mirrored as a BLOCKED
+                       slot on the matching GHL calendar, so GHL's booking
+                       page / AI can only offer times that are free in Open
+                       Dental. Moves and cancels update or remove the block.
+  GHL -> Open Dental   every appointment booked in a GHL calendar becomes an
+                       Open Dental appointment (same operatory, same length).
+                       A contact already in Open Dental is linked to their
+                       record; one who isn't is CREATED as a patient first
+                       (the only place a patient is ever created). If the time
+                       is no longer free in Open Dental (two people booking at
+                       once), the GHL appointment is cancelled instead of
+                       double-booking the chair. The card moves to Appointment
+                       Booked (new patients) -- it never gets a Value from
+                       fees; Value comes from payments only.
+
+State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end}},
+                        "ghl": {event_id: {apt_num, calendar_id, start, end}}}
+"""
+
+import math
+import re
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+import config
+import handlers
+import reverse_sync as rs
+from handlers import log, _load, _save, _is_404
+
+BLOCKS_FILE = "block_map.json"
+BLOCK_TITLE = "Busy (Open Dental)"
+
+
+def _state():
+    s = _load(BLOCKS_FILE)
+    s.setdefault("od", {})
+    s.setdefault("ghl", {})
+    return s
+
+
+def _tz():
+    name = getattr(config, "GHL_TIMEZONE", "")
+    if name:  # e.g. "America/Toronto": follows daylight saving automatically
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    off = getattr(config, "GHL_TIMEZONE_OFFSET", "+00:00")
+    sign = -1 if off.startswith("-") else 1
+    h, _, m = off.lstrip("+-").partition(":")
+    return timezone(sign * timedelta(hours=int(h), minutes=int(m or 0)))
+
+
+def _local(raw):
+    """GHL time string -> naive clinic-local datetime."""
+    dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(_tz()).replace(tzinfo=None)
+    return dt
+
+
+def _iso(dt):
+    return dt.replace(tzinfo=_tz()).isoformat()  # offset is looked up for that date
+
+
+def calendar_for_op(op):
+    for c in config.CALENDAR_MAP:
+        if str(c.get("op")) == str(op):
+            return c
+    return None
+
+
+def calendar_by_id(cal_id):
+    for c in config.CALENDAR_MAP:
+        if c.get("ghl_calendar_id") == cal_id:
+            return c
+    return None
+
+
+def _od_span(appt):
+    start = datetime.strptime(appt["AptDateTime"], "%Y-%m-%d %H:%M:%S")
+    minutes = max(5, 5 * len(appt.get("Pattern") or "")) if appt.get("Pattern") else 60
+    return start, start + timedelta(minutes=minutes)
+
+
+def _from_ghl(apt_num):
+    """True if the sync booked this Open Dental appointment from GHL (a GHL
+    opportunity). GHL already knows about those, so they get no blocked slot."""
+    return (handlers.load_map().get(str(apt_num)) or {}).get("origin") == "ghl"
+
+
+def _block_title(apt_num, appt, od):
+    """The label shown on the blocked slot in GHL, built from Open Dental:
+    who and what.
+    Always starts with BLOCK_TITLE (that's how our own slots are recognised).
+    config.BLOCK_DETAIL = "minimal" shows only "Busy (Open Dental)"."""
+    if getattr(config, "BLOCK_DETAIL", "full") == "minimal":
+        return BLOCK_TITLE
+    parts = [BLOCK_TITLE]
+    try:
+        p = od.get_patient(appt.get("PatNum"))
+        name = f"{p.get('FName', '')} {p.get('LName', '')}".strip()
+        if name:
+            parts.append(name)
+    except Exception as e:
+        log(f"Calendar: couldn't read the patient for appointment {apt_num}: {e}")
+    try:
+        procs = od.get_procedures_for_appointment(apt_num)
+        labels = []
+        for pr in procs:
+            code = pr.get("ProcCode") or pr.get("procCode") or ""
+            desc = pr.get("descript") or pr.get("Descript") or ""
+            labels.append(f"{code} {desc}".strip())
+        if labels:
+            parts.append(", ".join(dict.fromkeys(labels)))
+    except Exception as e:
+        log(f"Calendar: couldn't read the procedures for appointment {apt_num}: {e}")
+    return " | ".join(parts)[:200]
+
+
+def _fmt(dt):
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _active_overlaps(od, start, end, ignore_apt=None):
+    """Every active Open Dental appointment (any chair) that overlaps start-end."""
+    out = []
+    for a in od.get_appointments(date_start=start.strftime("%Y-%m-%d"), date_end=end.strftime("%Y-%m-%d")):
+        if ignore_apt is not None and str(a.get("AptNum")) == str(ignore_apt):
+            continue
+        if a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+            continue
+        try:
+            s, e = _od_span(a)
+        except (KeyError, ValueError):
+            continue
+        if start < e and end > s:
+            out.append(a)
+    return out
+
+
+def is_free(od, op, start, end, ignore_apt=None):
+    """True if nothing else occupies operatory `op` between start and end."""
+    return not [a for a in _active_overlaps(od, start, end, ignore_apt) if str(a.get("Op")) == str(op)]
+
+
+def _known_patient(od, contact_id, contact):
+    """PatNum of the contact's Open Dental record if there is one (looks only, never creates)."""
+    known = handlers.load_contacts().get(contact_id) or {}
+    if known.get("pat_num"):
+        return known["pat_num"]
+    found = od.find_patient_by_phone_or_email(
+        phone=contact.get("phone", ""), email=contact.get("email", ""),
+        first_name=contact.get("firstName", ""), last_name=contact.get("lastName", ""))
+    return (found or {}).get("PatNum")
+
+
+# ── Never two appointments in one slot ──────────────────────────────
+
+def od_overlap_guard(apt_num, od, ghl):
+    """An appointment was added or moved in Open Dental. If it lands on a slot that is already taken
+    (same chair, or the SAME PATIENT in any chair) it is sent to the Unscheduled List so the slot
+    stays single-booked, and the GHL side is tidied. Returns True if it did that.
+    Switch off with PREVENT_DOUBLE_BOOKING = False in config.py."""
+    if not getattr(config, "PREVENT_DOUBLE_BOOKING", True):
+        return False
+    with handlers.LOCK:
+        try:
+            appt = od.get_appointment(apt_num)
+        except requests.HTTPError as e:
+            if _is_404(e):
+                return False
+            raise
+        if isinstance(appt, list):
+            appt = appt[0] if appt else None
+        if not appt or appt.get("AptStatus") != "Scheduled":
+            return False
+        try:
+            start, end = _od_span(appt)
+        except (KeyError, ValueError):
+            return False
+        if end <= datetime.now() or handlers._trigger_reached(appt):
+            return False  # already over, or the patient is here: leave history alone
+        rivals = [a for a in _active_overlaps(od, start, end, ignore_apt=apt_num)
+                  if str(a.get("Op")) == str(appt.get("Op")) or str(a.get("PatNum")) == str(appt.get("PatNum"))]
+        if not rivals:
+            return False
+        r = rivals[0]
+        why = ("the same patient already has appointment %s then" % r.get("AptNum")
+               if str(r.get("PatNum")) == str(appt.get("PatNum"))
+               else "chair %s is already booked by appointment %s" % (appt.get("Op"), r.get("AptNum")))
+        log(f"Calendar: appointment {apt_num} ({_fmt(start)}) overlaps a booked slot ({why}) "
+            f"-> sent to the Unscheduled List; the slot stays single-booked.")
+        m = handlers.load_map()
+        if str(apt_num) in m:
+            m[str(apt_num)]["overlap_broken"] = True  # saved first: the break below is not a "no show"
+            handlers.save_map(m)
+        od.break_appointment(int(apt_num), send_to_unscheduled_list=True)
+        st = _state()
+        _remove_block(str(apt_num), st, ghl)
+        for ev_id, v in list(st["ghl"].items()):
+            if str(v.get("apt_num")) == str(apt_num):
+                try:
+                    ghl.set_calendar_appointment_status(ev_id, "cancelled")
+                except requests.HTTPError as e:
+                    if not _is_404(e):
+                        raise
+                st["ghl"].pop(ev_id)
+                _save(BLOCKS_FILE, st)
+                log(f"Calendar: GHL booking {ev_id} cancelled (its slot was already taken).")
+        return True
+
+
+def _all_appointments(od, start, end):
+    """Every appointment between two dates (Open Dental answers 100 at a time)."""
+    out = []
+    for offset in range(0, 1000, 100):
+        page = od.get_appointments(date_start=start, date_end=end, offset=offset)
+        if not isinstance(page, list):
+            break
+        out.extend(page)
+        if len(page) < 100:
+            break
+    return out
+
+
+def overlap_sweep(od, ghl, days=60):
+    """Safety net for anything the instant events missed (server was off, an event got lost, a double
+    booking that was already there): look at every coming appointment and, where two share a slot (same
+    chair, or the same patient in any chair), send the LATER-made one (higher number) to the Unscheduled
+    List, exactly like a double booking made live. Runs at startup and on the light timer. Appointments
+    that are over, or whose patient has arrived, are never touched."""
+    if not getattr(config, "PREVENT_DOUBLE_BOOKING", True):
+        return 0
+    today = datetime.now().strftime("%Y-%m-%d")
+    end = (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+    act = []
+    for a in _all_appointments(od, today, end):
+        if a.get("AptStatus") != "Scheduled":
+            continue
+        try:
+            s, e = _od_span(a)
+        except (KeyError, ValueError):
+            continue
+        if e > datetime.now():
+            act.append((int(a.get("AptNum")), a, s, e))
+    act.sort(key=lambda t: t[0])
+    fixed = set()
+    for i, (n1, a, s1, e1) in enumerate(act):
+        if n1 in fixed:
+            continue
+        for n2, b, s2, e2 in act[i + 1:]:
+            if n2 in fixed or not (s1 < e2 and e1 > s2):
+                continue
+            if str(a.get("Op")) == str(b.get("Op")) or str(a.get("PatNum")) == str(b.get("PatNum")):
+                try:
+                    if od_overlap_guard(n2, od, ghl):
+                        fixed.add(n2)
+                except Exception as ex:
+                    log(f"Calendar sweep: couldn't resolve overlapping appointment {n2}: {ex}")
+    if fixed:
+        log(f"Calendar sweep: {len(fixed)} double booking(s) resolved ({sorted(fixed)}).")
+    return len(fixed)
+
+
+def report_overlaps(appts):
+    """Log pairs of existing appointments that share a slot (same chair or same patient), so staff
+    can delete the extra one. Nothing is changed."""
+    act = []
+    for a in appts:
+        if a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+            continue
+        try:
+            act.append((a, *_od_span(a)))
+        except (KeyError, ValueError):
+            continue
+    for i, (a, s1, e1) in enumerate(act):
+        for b, s2, e2 in act[i + 1:]:
+            if s1 < e2 and e1 > s2 and (str(a.get("Op")) == str(b.get("Op")) or str(a.get("PatNum")) == str(b.get("PatNum"))):
+                log(f"WARNING: appointments {a.get('AptNum')} and {b.get('AptNum')} overlap at {_fmt(s1)} "
+                    f"({'same patient' if str(a.get('PatNum')) == str(b.get('PatNum')) else 'same chair'}). "
+                    f"Delete or move one of them in Open Dental.")
+
+
+# ── Open Dental -> GHL: block busy times ────────────────────────────
+
+def od_block_event(apt_num, od, ghl):
+    """An Open Dental appointment was added/changed: keep its blocked slot in step."""
+    with handlers.LOCK:
+        st = _state()
+        key = str(apt_num)
+        if any(str(v.get("apt_num")) == key for v in st["ghl"].values()):
+            # Booked from the GHL calendar: it already holds the time (no block), but if
+            # Open Dental moved or resized it, the GHL booking follows.
+            return _follow_od_change(key, st, od, ghl)
+        if _from_ghl(apt_num):
+            return _remove_block(key, st, ghl)  # booked from a GHL opportunity: no block needed
+        try:
+            appt = od.get_appointment(apt_num)
+        except requests.HTTPError as e:
+            if _is_404(e):
+                return _remove_block(key, st, ghl)
+            raise
+        if isinstance(appt, list):
+            appt = appt[0] if appt else None
+        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+            return _remove_block(key, st, ghl)
+        cal = calendar_for_op(appt.get("Op"))
+        if not cal:
+            log(f"Calendar: appointment {apt_num} is in operatory {appt.get('Op')}, which has no GHL calendar; not blocking.")
+            return
+        start, end = _od_span(appt)
+        span = (_fmt(start), _fmt(end))
+        title = _block_title(apt_num, appt, od)
+        have = st["od"].get(key)
+        if (have and (have["start"], have["end"]) == span
+                and have["calendar_id"] == cal["ghl_calendar_id"] and have.get("title") == title):
+            return  # nothing changed
+        if have and have["calendar_id"] != cal["ghl_calendar_id"]:
+            _remove_block(key, st, ghl)
+            have = None
+        if have:
+            ghl.update_block_slot(have["block_id"], cal["ghl_calendar_id"], _iso(start), _iso(end), title,
+                                  user_id=cal.get("ghl_user_id"))
+            have.update(start=span[0], end=span[1], title=title)
+            log(f"Calendar: appointment {apt_num} changed -> blocked slot updated ({span[0]} - {span[1][11:]}).")
+        else:
+            res = ghl.create_block_slot(cal["ghl_calendar_id"], _iso(start), _iso(end), title,
+                                        user_id=cal.get("ghl_user_id"))
+            block_id = (res.get("event") or res).get("id")
+            if not block_id:
+                raise RuntimeError(f"GHL didn't return a block slot id: {res}")
+            st["od"][key] = {"block_id": block_id, "calendar_id": cal["ghl_calendar_id"],
+                             "start": span[0], "end": span[1], "title": title}
+            log(f"Calendar: appointment {apt_num} blocked on GHL calendar ({span[0]} - {span[1][11:]}).")
+        _save(BLOCKS_FILE, st)
+
+
+def _follow_od_change(key, st, od, ghl):
+    """A GHL-booked appointment was moved or resized in Open Dental: make the GHL
+    booking show the same time and length."""
+    for ev_id, v in st["ghl"].items():
+        if str(v.get("apt_num")) != key:
+            continue
+        try:
+            appt = od.get_appointment(int(key))
+        except requests.HTTPError as e:
+            if _is_404(e):
+                # deleted in Open Dental (e.g. while the server was off): free the booking
+                log(f"Calendar: appointment {key} no longer exists in Open Dental -> deleting GHL booking {ev_id}.")
+                handlers.od_appointment_deleted(int(key), ghl)
+                od_block_deleted(key, ghl)
+                return
+            raise
+        if isinstance(appt, list):
+            appt = appt[0] if appt else None
+        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+            return
+        if v.get("noshow"):
+            # it was shown as No Show; the appointment is back on the book -> confirmed again
+            ghl.set_calendar_appointment_status(ev_id, "confirmed")
+            v.pop("noshow", None)
+            _save(BLOCKS_FILE, st)
+            log(f"Calendar: appointment {key} is scheduled again -> GHL booking {ev_id} back to confirmed.")
+        start, end = _od_span(appt)
+        span = (_fmt(start), _fmt(end))
+        if (v["start"], v["end"]) == span:
+            return
+        cal = calendar_by_id(v.get("calendar_id")) or calendar_for_op(appt.get("Op")) or {}
+        ghl.update_calendar_appointment_time(
+            ev_id, v.get("calendar_id") or cal.get("ghl_calendar_id"), _iso(start), _iso(end),
+            user_id=cal.get("ghl_user_id"))
+        v.update(start=span[0], end=span[1])
+        _save(BLOCKS_FILE, st)  # saved first: GHL's echo then sees nothing new
+        log(f"Calendar: appointment {key} changed in Open Dental -> GHL booking {ev_id} now {span[0]} - {span[1][11:]}.")
+        return
+
+
+def _remove_block(key, st, ghl):
+    have = st["od"].get(key)
+    if not have:
+        return
+    try:
+        ghl.delete_calendar_event(have["block_id"])
+    except requests.HTTPError as e:
+        if not _is_404(e):
+            raise
+    st["od"].pop(key, None)
+    _save(BLOCKS_FILE, st)
+    log(f"Calendar: appointment {key} gone -> its blocked slot removed, the time is bookable again.")
+
+
+def od_block_deleted(apt_num, ghl):
+    with handlers.LOCK:
+        st = _state()
+        _remove_block(str(apt_num), st, ghl)
+        # A GHL-booked appointment deleted in Open Dental is DELETED from the GHL calendar too (not left behind
+        # as a struck-through "cancelled" booking).
+        for ev_id, v in list(st["ghl"].items()):
+            if str(v.get("apt_num")) == str(apt_num):
+                st["ghl"].pop(ev_id)
+                _save(BLOCKS_FILE, st)   # saved first: GHL's echo of the deletion then finds nothing to do
+                try:
+                    ghl.delete_calendar_event(ev_id)
+                    log(f"Calendar: appointment {apt_num} deleted in Open Dental -> GHL booking {ev_id} deleted.")
+                except requests.HTTPError as e:
+                    if _is_404(e):
+                        continue
+                    log(f"Calendar: couldn't delete GHL booking {ev_id} ({e}); cancelling it instead.")
+                    try:
+                        ghl.set_calendar_appointment_status(ev_id, "cancelled")
+                    except requests.HTTPError as e2:
+                        if not _is_404(e2):
+                            raise
+
+
+def booking_missed(apt_num, ghl):
+    """Open Dental marked the appointment Missed (Break Appointment > Missed): the matching booking on
+    the GHL calendar is set to "No Show", so both calendars say the same."""
+    with handlers.LOCK:
+        st = _state()
+        for ev_id, v in st["ghl"].items():
+            if str(v.get("apt_num")) == str(apt_num) and not v.get("noshow"):
+                v["noshow"] = True
+                _save(BLOCKS_FILE, st)  # saved first: GHL's echo then sees nothing new
+                ghl.set_calendar_appointment_status(ev_id, "noshow")
+                log(f"Calendar: appointment {apt_num} marked Missed in Open Dental -> GHL booking {ev_id} set to No Show.")
+                return True
+    return False
+
+
+def booking_cancelled(apt_num, ghl):
+    """Open Dental marked the appointment Cancelled (Break Appointment > Cancelled): the matching booking on
+    the GHL calendar is cancelled too, which frees the slot there."""
+    with handlers.LOCK:
+        st = _state()
+        for ev_id, v in list(st["ghl"].items()):
+            if str(v.get("apt_num")) == str(apt_num):
+                st["ghl"].pop(ev_id)
+                _save(BLOCKS_FILE, st)  # saved first: GHL's echo then finds nothing to cancel in Open Dental
+                try:
+                    ghl.set_calendar_appointment_status(ev_id, "cancelled")
+                except requests.HTTPError as e:
+                    if not _is_404(e):
+                        raise
+                log(f"Calendar: appointment {apt_num} cancelled in Open Dental -> GHL booking {ev_id} cancelled.")
+                return True
+    return False
+
+
+handlers.ON_MISSED.append(booking_missed)
+handlers.ON_CANCELLED.append(booking_cancelled)
+
+
+# ── GHL -> Open Dental: book the appointment ────────────────────────
+
+def _procedure_labels(opp, contact, ids):
+    """Procedures picked on the booking form (a contact custom field) or already
+    on the opportunity, as the full dropdown labels, e.g. "T1356 Exam - $55.00"."""
+    field = rs.find_custom_field(config.GHL_CUSTOM_FIELD_PROCEDURES, opp or {}, contact, ids)
+    if not field:
+        return []
+    for name in ("fieldValueArray", "fieldValue", "value", "fieldValueString"):
+        val = field.get(name)
+        if val in (None, "", []):
+            continue
+        labels = val if isinstance(val, list) else [val]
+        return list(dict.fromkeys(str(x) for x in labels if str(x).strip()))
+    return []
+
+
+def _label_fee(label):
+    m = re.search(r"\$\s*([\d,]+(?:\.\d+)?)", label)
+    return float(m.group(1).replace(",", "")) if m else 0.0
+
+
+def _card_after_booking(ghl, contact_id, status, labels, start):
+    """The contact booked: their card (made when the lead came in) moves to
+    Appointment Booked and shows the procedures and date. In the default
+    VALUE_MODE "fees" the fees of the chosen procedures are added to the card's
+    Value (VALUE_MODE "payments": no fee value). Existing patients stay in their own column (the
+    Open Dental echo fills in their card)."""
+    if status != "new":
+        return
+    stage_id = config.GHL_STAGE_ID_NEW_APPOINTMENT
+    m = handlers.load_map()
+    opp = handlers._opportunity_for_contact(ghl, m, contact_id)
+    ids = handlers.get_field_ids(ghl).get("opportunity", {})
+    fields = []
+    proc_id = ids.get(handlers._field_key("GHL_CUSTOM_FIELD_PROCEDURES", "procedures"))
+    appt_id = ids.get(handlers._field_key("GHL_CUSTOM_FIELD_APPT_DATETIME", "appointment_date_time"))
+    if labels and proc_id:
+        unavailable = ghl.ensure_dropdown_options(proc_id, labels) or []
+        fields.append({"id": proc_id, "field_value": [l for l in labels if l not in unavailable]})
+    if appt_id:
+        fields.append({"id": appt_id, "field_value": _fmt(start)[:16]})
+    total = 0.0  # booked is worth $0: fees are added when the patient arrives
+    if not opp:
+        ghl.create_opportunity(
+            contact_id=contact_id, name=f"Appointment - {_fmt(start)[:16]}",
+            monetary_value=total, source="GHL calendar", custom_fields=fields or None,
+        )
+        log(f"Calendar: no card existed -> created one in Appointment Booked (value ${total:.2f}).")
+        return
+    # (value stays $0; the fees are added once the patient arrives in Open Dental)
+    moved = handlers.move_forward(ghl, opp, stage_id, custom_fields=fields or None)
+    log(f"Calendar: card {opp['id']} " + ("moved to Appointment Booked." if moved else "updated."))
+
+
+def _event_status(ev):
+    return str(ev.get("appointmentStatus") or ev.get("status") or "").lower()
+
+
+def ghl_appointment_event(event_id, ghl, od):
+    """A GHL calendar appointment was booked, moved or cancelled."""
+    if not event_id:
+        return
+    with handlers.LOCK:
+        st = _state()
+        if any(v.get("block_id") == event_id for v in st["od"].values()):
+            return  # our own blocked slot echoing back
+        try:
+            ev = ghl.get_calendar_appointment(event_id)
+        except requests.HTTPError as e:
+            if _is_404(e):
+                return _ghl_cancelled(event_id, st, od, "deleted in GHL")
+            raise
+        contact_id = ev.get("contactId")
+        if not contact_id or str(ev.get("title", "")).startswith(BLOCK_TITLE):
+            return  # a blocked slot, not a patient booking
+        status = _event_status(ev)
+        if status in ("cancelled", "canceled", "invalid"):
+            return _ghl_cancelled(event_id, st, od, f"status {status}", ghl)
+        linked = st["ghl"].get(event_id)
+        if status in ("noshow", "no_show", "no-show"):
+            if linked:
+                _ghl_no_show(event_id, linked, st, od, ghl)  # staff marked it "No Show" in GHL
+            return
+        if status in ("showed", "show"):
+            if linked:
+                _ghl_showed(event_id, linked, st, od, ghl)   # staff marked it "Showed" in GHL
+            return
+        if linked and status in ("confirmed", "new"):
+            _ghl_back_to_open(event_id, linked, status, st, od)
+        cal = calendar_by_id(ev.get("calendarId"))
+        if not cal:
+            log(f"Calendar: GHL calendar {ev.get('calendarId')} isn't in CALENDAR_MAP; ignoring booking {event_id}.")
+            return
+        start, end = _local(ev["startTime"]), _local(ev["endTime"])
+        span = (_fmt(start), _fmt(end))
+        have = st["ghl"].get(event_id)
+
+        if have:  # already booked in Open Dental: maybe it was moved in GHL
+            if (have["start"], have["end"]) == span:
+                return
+            if not is_free(od, cal["op"], start, end, ignore_apt=have["apt_num"]):
+                ghl.set_calendar_appointment_status(event_id, "cancelled")
+                log(f"Calendar: GHL booking {event_id} moved to a time that's taken in Open Dental -> cancelled.")
+                return _ghl_cancelled(event_id, st, od, "new time not free")
+            old_len = (datetime.strptime(have["end"], "%Y-%m-%d %H:%M:%S")
+                       - datetime.strptime(have["start"], "%Y-%m-%d %H:%M:%S"))
+            pattern = None
+            if end - start != old_len:  # resized in GHL: Open Dental gets the new length too
+                pattern = "X" * (max(5, math.ceil((end - start).total_seconds() / 300) * 5) // 5)
+            od.update_appointment(int(have["apt_num"]), _fmt(start), pattern=pattern) if pattern \
+                else od.update_appointment(int(have["apt_num"]), _fmt(start))
+            have.update(start=span[0], end=span[1])
+            _save(BLOCKS_FILE, st)
+            log(f"Calendar: GHL booking {event_id} moved -> appointment {have['apt_num']} moved to {span[0]}.")
+            return
+
+        contact = ghl.get_contact(contact_id)
+        first, last = contact.get("firstName", ""), contact.get("lastName", "")
+        ids_all = handlers.get_field_ids(ghl)
+        overlaps = _active_overlaps(od, start, end)
+        pat_known = _known_patient(od, contact_id, contact)
+        linked = {str(v.get("apt_num")) for v in st["ghl"].values()}
+        twin = next((a for a in overlaps
+                     if pat_known and str(a.get("PatNum")) == str(pat_known)
+                     and str(a.get("Op")) == str(cal["op"]) and _od_span(a)[0] == start
+                     and str(a.get("AptNum")) not in linked), None)
+        labels = _procedure_labels({}, contact, ids_all)
+        if not labels:  # staff may have picked the procedures on the card instead
+            try:
+                labels = _procedure_labels(
+                    handlers._opportunity_for_contact(ghl, handlers.load_map(), contact_id) or {},
+                    {}, ids_all)
+            except Exception as e:
+                log(f"WARNING: couldn't read procedures from the card: {e}")
+        if twin:
+            # The patient already has exactly this appointment in Open Dental (made by staff, or a
+            # retry of this very booking): this GHL booking IS that appointment. No second one.
+            apt_num = twin.get("AptNum")
+            _remove_block(str(apt_num), st, ghl)
+            st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
+                                   "start": span[0], "end": span[1], "status": status}
+            _save(BLOCKS_FILE, st)
+            pat_num, pstatus, _c = handlers._resolve_patient(
+                od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
+                birthdate=contact.get("dateOfBirth"))
+            try:
+                _card_after_booking(ghl, contact_id, pstatus, labels, start)
+            except Exception as e:
+                log(f"WARNING: couldn't move the card for {first} {last}: {e}")
+            log(f"Calendar: {first} {last} booked {span[0]} in GHL -> that is already appointment {apt_num} "
+                f"in Open Dental: linked, no second appointment made.")
+            return
+        if overlaps and (any(str(a.get("Op")) == str(cal["op"]) for a in overlaps)
+                         or (pat_known and any(str(a.get("PatNum")) == str(pat_known) for a in overlaps))):
+            ghl.set_calendar_appointment_status(event_id, "cancelled")
+            log(f"Calendar: {first} {last} booked {span[0]} but the slot is taken in Open Dental "
+                f"(same chair or the patient already has an appointment then) -> GHL booking cancelled.")
+            return
+
+        # Link to the patient's record, or create it (only GHL bookings do this).
+        pat_num, pstatus, created = handlers._resolve_patient(
+            od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
+            birthdate=contact.get("dateOfBirth"),
+        )
+        log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
+            else f"linked to their existing Open Dental record ({pstatus})."))
+        minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
+        appt = od.create_appointment(
+            pat_num=pat_num, apt_datetime=_fmt(start), prov_num=cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM),
+            op=cal["op"], is_new_patient=(pstatus == "new"), pattern="X" * (minutes // 5),
+        )
+        apt_num = appt.get("AptNum")
+        st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
+                               "start": span[0], "end": span[1], "status": status}
+        _save(BLOCKS_FILE, st)  # saved BEFORE procedures, so the Open Dental echo is recognised
+        codes = [l.split()[0] for l in labels] or [config.OPENDENTAL_DEFAULT_PROC_CODE]
+        for code in dict.fromkeys(codes):
+            try:
+                od.attach_procedure(pat_num, apt_num, code, proc_date=span[0][:10])
+            except Exception as e:
+                log(f"WARNING: appointment {apt_num} booked but procedure {code} failed: {e}")
+        try:
+            _card_after_booking(ghl, contact_id, pstatus, labels, start)
+        except Exception as e:
+            log(f"WARNING: couldn't move the card for {first} {last}: {e}")
+        log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in Open Dental.")
+
+
+_OD_CONFIRMATION = {"confirmed": "Confirmed", "new": "Unconfirmed"}
+
+
+def _ghl_no_show(event_id, v, st, od, ghl):
+    """GHL says No Show: the Open Dental appointment is broken as Missed and stays on the schedule
+    (drawn with a cross through it), and a new patient's card moves to No Show / Missed Appt."""
+    if v.get("noshow"):
+        return  # already done (or it came from Open Dental in the first place)
+    apt = int(v["apt_num"])
+    handlers.no_show_marked_in_ghl(apt, ghl)  # the card
+    m = handlers.load_map()
+    if str(apt) in m:
+        m[str(apt)]["sync_break"] = "missed"  # saved first: Open Dental's echo is not treated as a new break
+        handlers.save_map(m)
+    try:
+        cur = od.get_appointment(apt)
+        cur = cur[0] if isinstance(cur, list) and cur else cur
+        if (cur or {}).get("AptStatus") not in ("Broken", "UnschedList"):
+            od.break_appointment(apt, send_to_unscheduled_list=False, break_type="Missed")
+            log(f"Calendar: GHL booking {event_id} marked No Show -> appointment {apt} crossed out (Missed) in Open Dental.")
+    except requests.HTTPError as e:
+        if not _is_404(e):
+            if e.response is not None and e.response.status_code == 400:
+                log(f"WARNING: Open Dental wouldn't break appointment {apt} as Missed: {e}")
+            else:
+                raise
+    v["noshow"] = True
+    v["status"] = "noshow"
+    _save(BLOCKS_FILE, st)
+
+
+def _ghl_showed(event_id, v, st, od, ghl):
+    """GHL says Showed: Open Dental gets Arrived and the card moves to Treatment Started."""
+    if v.get("showed"):
+        return
+    handlers.showed_marked_in_ghl(int(v["apt_num"]), od, ghl)
+    v["showed"] = True
+    v["status"] = "showed"
+    _save(BLOCKS_FILE, st)
+
+
+def _ghl_back_to_open(event_id, v, status, st, od):
+    """The booking is Confirmed / Unconfirmed again in GHL: Open Dental's confirmation status follows
+    (best effort). A visit that was set to Showed / No Show is only noted: Open Dental keeps what it has."""
+    if v.get("noshow") or v.get("showed"):
+        log(f"Calendar: GHL booking {event_id} is {status} again; Open Dental keeps the appointment as it is "
+            f"(change it there if that was a mistake).")
+        v.pop("noshow", None)
+        v.pop("showed", None)
+        v["status"] = status
+        _save(BLOCKS_FILE, st)
+        return
+    if v.get("status") in (None, status):
+        v["status"] = status
+        return
+    e = handlers.load_map().get(str(v["apt_num"])) or {}
+    if e.get("arrived"):
+        return  # never turn "Arrived" back
+    try:
+        od.set_confirmed(int(v["apt_num"]), _OD_CONFIRMATION[status])
+        log(f"Calendar: GHL booking {event_id} is now {status} -> appointment {v['apt_num']} set to {_OD_CONFIRMATION[status]}.")
+    except Exception as ex:
+        log(f"WARNING: couldn't set {_OD_CONFIRMATION[status]} on appointment {v['apt_num']}: {ex}")
+    v["status"] = status
+    _save(BLOCKS_FILE, st)
+
+
+def _ghl_cancelled(event_id, st, od, reason, ghl=None):
+    have = st["ghl"].pop(event_id, None)
+    if not have:
+        return
+    if ghl is not None and reason.startswith("status"):
+        try:  # staff cancelled it in GHL: a new patient's card goes to No Show / Missed Appt, like a miss
+            handlers._mark_no_show(int(have["apt_num"]), ghl, "cancelled in GHL")
+        except Exception as e:
+            log(f"WARNING: couldn't move the card after the GHL cancellation: {e}")
+    _save(BLOCKS_FILE, st)
+    try:
+        od.break_appointment(int(have["apt_num"]), break_type="Cancelled")
+    except requests.HTTPError as e:
+        if not _is_404(e):
+            raise
+    log(f"Calendar: GHL booking {event_id} ({reason}) -> appointment {have['apt_num']} cancelled in Open Dental.")
+
+
+# ── Catch-up: GHL bookings that never reached Open Dental ──────────
+
+def catch_up_ghl(od, ghl, days=60):
+    """Find GHL calendar bookings that have no Open Dental appointment yet (the
+    server was off, the workflow didn't fire, or Open Dental timed out on every
+    retry) and book them. Runs at startup and on the light timer."""
+    if not config.CALENDAR_MAP:
+        return
+    now = datetime.now(timezone.utc)
+    start_ms = (now - timedelta(hours=12)).timestamp() * 1000
+    end_ms = (now + timedelta(days=days)).timestamp() * 1000
+    for cal in config.CALENDAR_MAP:
+        try:
+            events = ghl.get_calendar_events(cal["ghl_calendar_id"], start_ms, end_ms)
+        except Exception as e:
+            log(f"Calendar catch-up (GHL bookings) failed for calendar {cal['ghl_calendar_id']}: {e}")
+            continue
+        if getattr(config, "CLEAN_STRAY_BLOCKS", True):
+            with handlers.LOCK:  # no block can be half-created while we compare
+                ours_now = {v.get("block_id") for v in _state()["od"].values()}
+                for ev in events:
+                    if (ev.get("id") and ev["id"] not in ours_now
+                            and str(ev.get("title", "")).startswith(BLOCK_TITLE)):
+                        try:
+                            ghl.delete_calendar_event(ev["id"])
+                            log(f"Calendar: removed a stray duplicate blocked slot ({ev.get('title')}).")
+                        except requests.HTTPError as e:
+                            if not _is_404(e):
+                                log(f"Calendar: couldn't remove stray block {ev['id']}: {e}")
+        st = _state()
+        ours = {v.get("block_id") for v in st["od"].values()}
+        for ev in events:
+            eid = ev.get("id")
+            title = str(ev.get("title", ""))
+            if (not eid or eid in st["ghl"] or eid in ours or not ev.get("contactId")
+                    or title.startswith(BLOCK_TITLE)):
+                continue
+            if _event_status(ev) in ("cancelled", "canceled", "invalid", "noshow"):
+                continue
+            try:
+                log(f"Calendar catch-up: GHL booking {eid} ({title}) has no Open Dental appointment yet -> booking it.")
+                ghl_appointment_event(eid, ghl, od)
+            except Exception as e:
+                log(f"Calendar catch-up: GHL booking {eid} failed: {e}")
+
+    # Bookings already linked whose time or length drifted apart: make them match.
+    with handlers.LOCK:
+        st = _state()
+        today = datetime.now().strftime("%Y-%m-%d")
+        for eid, v in list(st["ghl"].items()):
+            e_ = handlers.load_map().get(str(v.get("apt_num")))
+            if e_ and e_.get("noshow") and not v.get("noshow"):
+                try:  # missed before this version: the booking still needs its No Show status
+                    booking_missed(v["apt_num"], ghl)
+                except Exception as ex:
+                    log(f"Calendar catch-up: couldn't set No Show on booking {eid}: {ex}")
+            if v.get("start", "")[:10] < today:
+                continue
+            try:
+                ghl_appointment_event(eid, ghl, od)           # moved/resized in GHL -> Open Dental
+                _follow_od_change(str(v["apt_num"]), _state(), od, ghl)  # moved/resized in Open Dental -> GHL
+            except requests.HTTPError as e:
+                gone = False
+                if _is_404(e):
+                    try:                       # which side said "not found"? ask Open Dental
+                        od.get_appointment(v["apt_num"])
+                    except requests.HTTPError as e2:
+                        gone = _is_404(e2)
+                if gone:
+                    # The Open Dental appointment was deleted while we weren't
+                    # listening: free the GHL booking and update the card.
+                    log(f"Calendar catch-up: appointment {v['apt_num']} no longer exists in "
+                        f"Open Dental -> deleting GHL booking {eid}.")
+                    try:
+                        handlers.od_appointment_deleted(int(v["apt_num"]), ghl)
+                        od_block_deleted(v["apt_num"], ghl)
+                    except Exception as e3:
+                        log(f"Calendar catch-up: cleanup of booking {eid} failed: {e3}")
+                else:
+                    log(f"Calendar catch-up: couldn't compare booking {eid}: {e}")
+            except Exception as e:
+                log(f"Calendar catch-up: couldn't compare booking {eid}: {e}")
+
+
+# ── Startup catch-up ────────────────────────────────────────────────
+
+def catch_up(od, ghl, days=60):
+    """Block every upcoming Open Dental appointment that has no blocked slot yet."""
+    if not config.CALENDAR_MAP:
+        log("Calendar catch-up skipped: CALENDAR_MAP in config.py is empty.")
+        return
+    start = datetime.now().strftime("%Y-%m-%d")
+    end = (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+    appts = od.get_appointments(date_start=start, date_end=end)
+    try:
+        report_overlaps(appts)
+    except Exception as e:
+        log(f"Calendar catch-up: overlap report failed: {e}")
+    for a in appts:
+        try:
+            st = _state()
+            k = str(a.get("AptNum"))
+            known = (k in st["od"] or k in handlers.load_map()
+                     or any(str(v.get("apt_num")) == k for v in st["ghl"].values()))
+            if not known and od_overlap_guard(a.get("AptNum"), od, ghl):
+                continue  # a newcomer on an already-taken slot
+            od_block_event(a.get("AptNum"), od, ghl)
+        except Exception as e:
+            log(f"Calendar catch-up: appointment {a.get('AptNum')} failed: {e}")
+    catch_up_ghl(od, ghl, days=days)
+    try:
+        overlap_sweep(od, ghl, days=days)
+    except Exception as e:
+        log(f"Calendar catch-up: overlap sweep failed: {e}")
+    log("Calendar catch-up done.")
