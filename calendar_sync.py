@@ -294,8 +294,11 @@ def _events_for(ghl, cal, lo_ms, hi_ms):
     if cal.get("ghl_user_id"):
         queries.append(cal["ghl_user_id"])
     for uid in queries:
-        evs = (ghl.get_calendar_events(cal["ghl_calendar_id"], lo_ms, hi_ms) if uid is None
-               else ghl.get_calendar_events(cal["ghl_calendar_id"], lo_ms, hi_ms, user_id=uid))
+        kw = {} if uid is None else {"user_id": uid}
+        evs = list(ghl.get_calendar_events(cal["ghl_calendar_id"], lo_ms, hi_ms, **kw))
+        if hasattr(ghl, "get_blocked_slots"):
+            # GHL keeps blocked slots apart from bookings: they only appear in this second list.
+            evs += list(ghl.get_blocked_slots(cal["ghl_calendar_id"], lo_ms, hi_ms, **kw))
         for ev in evs:
             if ev.get("id") and ev["id"] not in seen:
                 seen.add(ev["id"])

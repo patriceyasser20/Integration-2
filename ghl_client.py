@@ -404,6 +404,18 @@ class GHLClient:
         data = self._cal("GET", "/calendars/events", params=params)
         return data.get("events") or []
 
+    def get_blocked_slots(self, calendar_id, start_ms, end_ms, user_id=None):
+        """The blocked slots in a time range. GHL lists these separately from bookings
+        (GET /calendars/blocked-slots): get_calendar_events never returns them.
+        With user_id: the team member's blocked slots instead of the calendar's."""
+        params = {"locationId": config.GHL_LOCATION_ID, "startTime": int(start_ms), "endTime": int(end_ms)}
+        if user_id:
+            params["userId"] = user_id
+        else:
+            params["calendarId"] = calendar_id
+        data = self._cal("GET", "/calendars/blocked-slots", params=params)
+        return data.get("events") or []
+
     def update_calendar_appointment_time(self, event_id, calendar_id, start_iso, end_iso, user_id=None):
         """Move / resize a booking on the GHL calendar (the time was changed in Open Dental)."""
         body = {"calendarId": calendar_id, "startTime": start_iso, "endTime": end_iso,
