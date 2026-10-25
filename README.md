@@ -1,4 +1,3 @@
-# Profound Connector
 
 A two-way sync between **Open Dental** (practice software) and **GoHighLevel (GHL)** (agency CRM), plus an
 online booking form for the clinic's website. It runs as one small web server and reacts to changes as they
