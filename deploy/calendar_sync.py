@@ -286,6 +286,25 @@ def report_overlaps(appts):
 
 # ── Open Dental -> GHL: block busy times ────────────────────────────
 
+def _find_blocks(ghl, cal, start, end, title, owned):
+    """Ids of "Busy (Open Dental)" slots already on this GHL calendar with exactly this start and end that no other
+    appointment of ours owns. Ones with the same title come first."""
+    lo = (start - timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
+    hi = (end + timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
+    exact, other = [], []
+    for ev in ghl.get_calendar_events(cal["ghl_calendar_id"], lo, hi):
+        t = str(ev.get("title", ""))
+        if not ev.get("id") or ev["id"] in owned or ev.get("contactId") or not t.startswith(BLOCK_TITLE):
+            continue
+        try:
+            s, e = _local(ev["startTime"]), _local(ev["endTime"])
+        except (KeyError, ValueError):
+            continue
+        if s == start and e == end:
+            (exact if t == title else other).append(ev["id"])
+    return exact + other
+
+
 def od_block_event(apt_num, od, ghl):
     """An Open Dental appointment was added/changed: keep its blocked slot in step."""
     with handlers.LOCK:
@@ -322,19 +341,53 @@ def od_block_event(apt_num, od, ghl):
             _remove_block(key, st, ghl)
             have = None
         if have:
-            ghl.update_block_slot(have["block_id"], cal["ghl_calendar_id"], _iso(start), _iso(end), title,
-                                  user_id=cal.get("ghl_user_id"))
-            have.update(start=span[0], end=span[1], title=title)
-            log(f"Calendar: appointment {apt_num} changed -> blocked slot updated ({span[0]} - {span[1][11:]}).")
-        else:
-            res = ghl.create_block_slot(cal["ghl_calendar_id"], _iso(start), _iso(end), title,
-                                        user_id=cal.get("ghl_user_id"))
-            block_id = (res.get("event") or res).get("id")
-            if not block_id:
-                raise RuntimeError(f"GHL didn't return a block slot id: {res}")
-            st["od"][key] = {"block_id": block_id, "calendar_id": cal["ghl_calendar_id"],
-                             "start": span[0], "end": span[1], "title": title}
-            log(f"Calendar: appointment {apt_num} blocked on GHL calendar ({span[0]} - {span[1][11:]}).")
+            try:
+                ghl.update_block_slot(have["block_id"], cal["ghl_calendar_id"], _iso(start), _iso(end), title,
+                                      user_id=cal.get("ghl_user_id"))
+                have.update(start=span[0], end=span[1], title=title)
+                log(f"Calendar: appointment {apt_num} changed -> blocked slot updated ({span[0]} - {span[1][11:]}).")
+            except requests.HTTPError as e:
+                if not _is_404(e):
+                    raise
+                st["od"].pop(key, None)      # the slot was removed in GHL (e.g. by a duplicate clean-up): make it again
+                have = None
+        if not have:
+            # GHL is the truth, not our saved list: a restart can wipe the list, and two servers can run at once for a
+            # moment. So look for a slot that already has exactly this time before making one: never a duplicate.
+            owned = {v.get("block_id") for k, v in st["od"].items() if k != key}
+            try:
+                found = _find_blocks(ghl, cal, start, end, title, owned)
+            except Exception as e:
+                log(f"Calendar: couldn't check GHL for an existing slot ({e}); making one.")
+                found = []
+            if found:
+                block_id = found[0]
+                for extra in found[1:]:
+                    try:
+                        ghl.delete_calendar_event(extra)
+                        log("Calendar: removed a duplicate blocked slot.")
+                    except requests.HTTPError as e:
+                        if not _is_404(e):
+                            log(f"Calendar: couldn't remove duplicate slot {extra}: {e}")
+                try:
+                    ghl.update_block_slot(block_id, cal["ghl_calendar_id"], _iso(start), _iso(end), title,
+                                          user_id=cal.get("ghl_user_id"))
+                except requests.HTTPError as e:
+                    if not _is_404(e):
+                        log(f"Calendar: couldn't refresh slot {block_id}: {e}")
+                st["od"][key] = {"block_id": block_id, "calendar_id": cal["ghl_calendar_id"],
+                                 "start": span[0], "end": span[1], "title": title}
+                log(f"Calendar: appointment {apt_num} already blocked on GHL calendar ({span[0]} - {span[1][11:]}); "
+                    f"reusing that slot, no duplicate.")
+            else:
+                res = ghl.create_block_slot(cal["ghl_calendar_id"], _iso(start), _iso(end), title,
+                                            user_id=cal.get("ghl_user_id"))
+                block_id = (res.get("event") or res).get("id")
+                if not block_id:
+                    raise RuntimeError(f"GHL didn't return a block slot id: {res}")
+                st["od"][key] = {"block_id": block_id, "calendar_id": cal["ghl_calendar_id"],
+                                 "start": span[0], "end": span[1], "title": title}
+                log(f"Calendar: appointment {apt_num} blocked on GHL calendar ({span[0]} - {span[1][11:]}).")
         _save(BLOCKS_FILE, st)
 
 
