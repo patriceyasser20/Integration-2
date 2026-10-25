@@ -325,6 +325,57 @@ def _find_blocks(ghl, cal, start, end, title, owned):
     return exact + other
 
 
+def _contact_name(ghl, contact_id, cache=None):
+    """"first last" (lower case) of a GHL contact, or "" when it can't be read."""
+    if cache is not None and contact_id in cache:
+        return cache[contact_id]
+    try:
+        c = ghl.get_contact(contact_id)
+        c = c.get("contact", c) if isinstance(c, dict) else {}
+        name = f"{c.get('firstName', '')} {c.get('lastName', '')}".strip().lower()
+    except Exception:
+        name = ""
+    if cache is not None:
+        cache[contact_id] = name
+    return name
+
+
+def _live_bookings(ghl, cal, start, end):
+    """Real bookings (not blocked slots, not cancelled) on this calendar entry with exactly this start and end."""
+    lo = (start - timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
+    hi = (end + timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
+    out = []
+    for ev in _events_for(ghl, cal, lo, hi):
+        if (not ev.get("id") or not ev.get("contactId") or str(ev.get("title", "")).startswith(BLOCK_TITLE)
+                or _event_status(ev) in ("cancelled", "canceled", "invalid", "noshow", "no_show")):
+            continue
+        try:
+            if _local(ev["startTime"]) == start and _local(ev["endTime"]) == end:
+                out.append(ev)
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def _booking_of_patient(ghl, od, cal, appt, start, end, st):
+    """The GHL booking that already IS this Open Dental appointment: same calendar, same start and end, same patient
+    name. (The saved list that says "this appointment came from GHL" is lost whenever the free plan restarts.)
+    Such an appointment must not get a second, grey blocked slot next to its booking."""
+    try:
+        p = od.get_patient(appt.get("PatNum")) or {}
+    except Exception:
+        return None
+    name = f"{p.get('FName', '')} {p.get('LName', '')}".strip().lower()
+    if not name:
+        return None
+    for ev in _live_bookings(ghl, cal, start, end):
+        if ev["id"] in st["ghl"]:
+            continue                                  # already linked to another Open Dental appointment
+        if _contact_name(ghl, ev["contactId"]) == name:
+            return ev
+    return None
+
+
 def od_block_event(apt_num, od, ghl):
     """An Open Dental appointment was added/changed: keep its blocked slot in step."""
     with handlers.LOCK:
@@ -357,6 +408,19 @@ def od_block_event(apt_num, od, ghl):
         if (have and (have["start"], have["end"]) == span
                 and have["calendar_id"] == cal["ghl_calendar_id"] and have.get("title") == title):
             return  # nothing changed
+        try:
+            booking = _booking_of_patient(ghl, od, cal, appt, start, end, st)
+        except Exception as e:
+            log(f"Calendar: couldn't check GHL for a booking at the same time ({e}).")
+            booking = None
+        if booking:
+            _remove_block(key, st, ghl)               # a grey slot next to its own booking would be a duplicate
+            st["ghl"][booking["id"]] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
+                                        "start": span[0], "end": span[1], "status": _event_status(booking) or "confirmed"}
+            _save(BLOCKS_FILE, st)
+            log(f"Calendar: appointment {apt_num} is the GHL booking {booking['id']} ({span[0]} - {span[1][11:]}); "
+                f"no blocked slot added.")
+            return
         if have and have["calendar_id"] != cal["ghl_calendar_id"]:
             _remove_block(key, st, ghl)
             have = None
