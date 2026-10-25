@@ -194,7 +194,7 @@ def first_of(*values):
 
 @app.before_request
 def log_incoming():
-    if request.path not in ("/health", "/calendar-version", "/scheduler/availability",
+    if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
                             "/scheduler/config", "/scheduler/widget.js", "/scheduler/version"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
@@ -207,6 +207,12 @@ def not_found(e):
 
 
 # ── Endpoints ───────────────────────────────────────────────────────
+
+@app.get("/")
+def home():
+    """The plain address: an uptime monitor (or anyone opening the link) gets "ok", not a 404 line in the log."""
+    return jsonify(status="ok")
+
 
 @app.get("/health")
 def health():
