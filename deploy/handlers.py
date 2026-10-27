@@ -159,20 +159,23 @@ def fees_mode():
 
 
 def _value_after_arrivals(m, opp_id, current):
-    """The card's new Value once patients have arrived: whatever the card holds now PLUS the
-    fee of every arrived appointment that hasn't been added yet (a fee changed after
-    arriving adjusts by the difference). Example: $100 visit, then a $50 visit arrives ->
-    $150. Returns None when nothing changes, so the Value is never reset to 0.
-    Marks those fees as counted (the caller saves the map after GHL accepted the update)."""
-    delta = 0.0
+    """The card's Value once patients have arrived: the TOTAL of the fees of the card's arrived
+    appointments (a $100 visit, then a $50 visit arrives -> $150). It is a total worked out
+    from the appointments, never "what the card holds + this fee": adding to the card's current
+    Value counted the same visit again every time the server restarted and forgot it had counted it
+    (one $192 visit showed $960 after five restarts). Returns None when nothing arrived yet or the Value
+    is already right, so it is never reset to 0."""
+    total, any_arrived = 0.0, False
     for _, e in _active(m, opp_id):
         if e.get("arrived") and e.get("count_value", True):
             fee = float(e.get("fee") or 0)
-            d = fee - float(e.get("counted_fee") or 0)
-            if d:
-                delta += d
-                e["counted_fee"] = fee
-    return round(float(current or 0) + delta, 2) if delta else None
+            total += fee
+            e["counted_fee"] = fee
+            any_arrived = True
+    if not any_arrived:
+        return None
+    total = round(total, 2)
+    return None if total == round(float(current or 0), 2) else total
 
 
 def _no_show_stage():

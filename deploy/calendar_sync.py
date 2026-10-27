@@ -667,6 +667,20 @@ def _event_status(ev):
     return str(ev.get("appointmentStatus") or ev.get("status") or "").lower()
 
 
+def _same_person(od, appt, first, last):
+    """True if the patient of this Open Dental appointment has this first and last name (case ignored)."""
+    if not (first or "").strip() or not (last or "").strip():
+        return False
+    try:
+        p = od.get_patient(appt.get("PatNum")) or {}
+    except Exception:
+        return False
+    if isinstance(p, list):
+        p = p[0] if p else {}
+    return (str(p.get("FName", "")).strip().lower() == first.strip().lower()
+            and str(p.get("LName", "")).strip().lower() == last.strip().lower())
+
+
 def ghl_appointment_event(event_id, ghl, od):
     """A GHL calendar appointment was booked, moved or cancelled."""
     if not event_id:
@@ -735,6 +749,14 @@ def ghl_appointment_event(event_id, ghl, od):
                      if pat_known and str(a.get("PatNum")) == str(pat_known)
                      and str(a.get("Op")) == str(cal["op"]) and _od_span(a)[0] == start
                      and str(a.get("AptNum")) not in linked), None)
+        if not twin:
+            # The server may have forgotten who this contact is (a restart wipes its notes). The same chair, the
+            # same start and a patient with the SAME NAME is still this booking's own appointment.
+            for a in overlaps:
+                if (str(a.get("Op")) == str(cal["op"]) and _od_span(a)[0] == start
+                        and str(a.get("AptNum")) not in linked and _same_person(od, a, first, last)):
+                    twin = a
+                    break
         labels = _procedure_labels({}, contact, ids_all)
         if not labels:  # staff may have picked the procedures on the card instead
             try:
