@@ -27,7 +27,8 @@ All settings are optional and live in config.py (defaults are used when missing)
     SCHEDULER_COLORS           {"main": "#1f3a68"}
     SCHEDULER_THANK_YOU_URL    ""      send the patient here after booking (e.g. your /thank-you page)
     SCHEDULER_PROVIDER_NAME    ""      shown on the review card as "with <name>" (leave empty to hide)
-    SCHEDULER_NOTIFY           True    let GHL send its confirmation message
+    SCHEDULER_NOTIFY           True    let GHL send its confirmation message to the patient
+    SCHEDULER_ALERT_EMAILS / SCHEDULER_ALERT_WEBHOOK_URL / SMTP_*   tell the clinic about each booking (see clinic_notify.py)
     SCHEDULER_ALLOWED_ORIGINS  ["*"]   websites allowed to use the scheduler
     SCHEDULER_CACHE_SECONDS    20
     SCHEDULER_WATCH_SECONDS    5       how often the server checks Open Dental while a form is open
@@ -123,12 +124,21 @@ def _now():
     return datetime.now(cs._tz()).replace(tzinfo=None)
 
 
+def _oryx():
+    """True when this practice runs on Oryx (read-only): free times come from Oryx, bookings stay in GHL."""
+    return str(getattr(config, "PMS", "opendental")).lower() == "oryx"
+
+
 def _clients():
     from ghl_client import GHLClient
-    from opendental_client import OpenDentalClient
     with _lock:
         if "od" not in _clients_cache:
-            _clients_cache["od"] = OpenDentalClient()
+            if _oryx():
+                from oryx_client import get_client
+                _clients_cache["od"] = get_client()
+            else:
+                from opendental_client import OpenDentalClient
+                _clients_cache["od"] = OpenDentalClient()
             _clients_cache["ghl"] = GHLClient()
     return _clients_cache["od"], _clients_cache["ghl"]
 
@@ -187,7 +197,7 @@ def _ms(dt):
 def _busy(first, last, fresh=False):
     """{calendar_id: [(start, end), ...]} between two dates, from Open Dental and from the GHL calendar."""
     key = (first, last)
-    ttl = int(_cfg("SCHEDULER_CACHE_SECONDS", 20))
+    ttl = int(_cfg("SCHEDULER_CACHE_SECONDS", 3 if _oryx() else 20))
     hit = _busy_cache.get(key)
     if not fresh and hit and time.time() - hit[0] < ttl:
         return hit[1]
@@ -250,8 +260,11 @@ def _with_holds(busy, holds):
 
 
 def _free_calendar(busy, start, end):
-    """The first calendar whose chair is free from start to end, or None."""
+    """The first calendar whose chair is free from start to end, or None. A calendar entry with "online": False
+    (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time."""
     for cal in config.CALENDAR_MAP:
+        if cal.get("online") is False:
+            continue
         if not any(start < e and end > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
             return cal
     return None
@@ -349,6 +362,12 @@ def scheduler_availability():
     first = now.date()
     last = first + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)))
     _last_seen[0] = time.time()
+    if _oryx():   # someone is looking at the times: copy any fresh Oryx change into GHL right now
+        try:
+            import oryx_sync
+            oryx_sync.nudge()
+        except Exception:
+            pass
     version = _version[0]   # read BEFORE looking at the schedule: a change meanwhile just causes one more refresh
     busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")))
     days = {}
@@ -385,12 +404,10 @@ def _clean(value, limit):
 
 
 def _norm_phone(raw):
-    """The only rule is the number of digits: 10 (a leading 1 / +1 is ignored; spaces, dashes and brackets
-    are ignored). Returns "+1XXXXXXXXXX", or None if it doesn't have 10 digits."""
+    """The only rule is the number of digits: exactly 11 (spaces, dashes, brackets and a leading + are ignored).
+    Returns "+" and the 11 digits, or None if there are more or fewer."""
     d = re.sub(r"\D", "", str(raw or ""))
-    if len(d) == 11 and d[0] == "1":
-        d = d[1:]
-    return "+1" + d if len(d) == 10 else None
+    return "+" + d if len(d) == 11 else None
 
 
 def _validate(data):
@@ -475,8 +492,18 @@ def scheduler_book():
         ghl.add_contact_note(contact_id, note)
     except Exception as e:
         log(f"Scheduler: couldn't save the patient's note: {e}")
-    if event_id and _enqueue:
+    if event_id and _enqueue and not _oryx():
         _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
+    try:
+        import clinic_notify
+        clinic_notify.send_in_background([{"name": f"{f['first']} {f['last']}".strip(), "type": t["name"],
+                                           "minutes": minutes, "when": _when(start), "phone": f["phone"],
+                                           "email": f["email"], "dob": f["dob"], "gender": f["gender"],
+                                           "notes": f["notes"], "shares": ""}])
+    except ImportError:
+        pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
+    except Exception as e:
+        log(f"Scheduler: couldn't send the clinic alert: {e}")
     return jsonify(ok=True, when=_when(start), type=t["name"])
 
 
@@ -515,7 +542,7 @@ def scheduler_book_many():
         parsed.append((t, f, start, end))
 
     od, ghl = _clients()
-    results = []
+    results, booked = [], []
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
                                               fresh=True).items()}
@@ -546,6 +573,10 @@ def scheduler_book_many():
                     cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), t["name"],
                     user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
                 row["ok"] = True
+                booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
+                               "phone": f["phone"], "email": f["email"], "dob": f["dob"], "gender": f["gender"],
+                               "notes": f["notes"],
+                               "shares": f"{shares['first']} {shares['last']}" if shares else ""})
                 log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
                 try:
                     note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
@@ -561,13 +592,21 @@ def scheduler_book_many():
                     ghl.add_contact_note(contact_id, note)
                 except Exception as e:
                     log(f"Scheduler: couldn't save the patient's note: {e}")
-                if event_id and _enqueue:
+                if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
             except Exception as e:
                 log(f"Scheduler: couldn't book {row['name']}: {e}")
                 row["error"] = "We couldn't book this one. Please call us."
             results.append(row)
         invalidate()
+    if booked:   # the clinic hears about it at once (email / webhook); never holds up or breaks the booking
+        try:
+            import clinic_notify
+            clinic_notify.send_in_background(booked)
+        except ImportError:
+            pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
+        except Exception as e:
+            log(f"Scheduler: couldn't send the clinic alert: {e}")
     if not any(r["ok"] for r in results):
         return jsonify(error="We couldn't complete your booking. Please try again, or call us.", appointments=results), 502
     return jsonify(ok=True, appointments=results)

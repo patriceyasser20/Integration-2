@@ -83,9 +83,12 @@ GHL_EXISTING_PATIENT_LABEL = "Existing Patient"
 # (needed when GHL says "The calendar is not an event calendar"). Run
 # list_ids.py to see the id, then remove the # in front of the line below.
 CALENDAR_MAP = [
-    {"ghl_calendar_id": "rYRvUpM8KrgkblcUbbdT", "op": 1, "prov": 1,
-      "ghl_user_id": "6mYnA3v0JZTl9lCYd6o7",
-    },
+    {"ghl_calendar_id": "rYRvUpM8KrgkblcUbbdT", "op": 1, "prov": 1},                      # operatory 1
+    {"ghl_calendar_id": "u7cuSh7ynZzQM9cLQF4O", "op": 2, "prov": 1},                      # operatory 2
+    {"ghl_calendar_id": "XdF8FG6q3K2hzXGO2EoL", "op": 3, "prov": 1},                      # operatory 3
+    {"ghl_calendar_id": "d5qp41iB53xtz6A3ns4d", "op": 4, "prov": 1},                      # operatory 4
+    {"ghl_calendar_id": "axhZxoaKWN60o0pDjWFO", "op": 5, "prov": 2, "online": False},     # hygiene op 1
+    {"ghl_calendar_id": "PPgz8L4iFk4SEAe3BQPp", "op": 6, "prov": 2, "online": False},     # hygiene op 2
 ]
 GHL_TIMEZONE = "America/Toronto"
 GHL_TIMEZONE_OFFSET = os.environ.get("GHL_TIMEZONE_OFFSET", "+00:00")
