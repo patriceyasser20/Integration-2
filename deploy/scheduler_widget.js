@@ -7,7 +7,13 @@
 (function () {
   "use strict";
   var script = document.currentScript;
-  var API = (script && script.src ? new URL(script.src).origin : "") + "/scheduler";
+  // The address the widget was loaded from, minus "/widget.js": "https://server/scheduler" for one clinic,
+  // "https://server/c/<clinic>/scheduler" on a server shared by several clinics.
+  var API = "/scheduler";
+  if (script && script.src) {
+    var u = new URL(script.src);
+    API = u.origin + u.pathname.replace(/\/widget\.js$/, "");
+  }
   var host = document.getElementById("od-scheduler");
   if (!host) return;
   var root = host.attachShadow({ mode: "open" });
@@ -177,7 +183,7 @@
       field("first_name", "First name", "text", { attrs: ' autocomplete="given-name"' }) +
       field("last_name", "Last name", "text", { attrs: ' autocomplete="family-name"' }) +
       field("birth_date", "Birth Date", "date", { attrs: ' autocomplete="bday" min="' + iso(new Date(new Date().getFullYear() - 120, new Date().getMonth(), new Date().getDate())) + '" max="' + iso(addDays(new Date(), -1)) + '"' }) +
-      field("phone", "Cell", "tel", { attrs: ' autocomplete="tel" inputmode="tel" maxlength="20" placeholder="(416) 555-0123"' }) +
+      field("phone", "Cell", "tel", { attrs: ' autocomplete="tel" inputmode="tel" maxlength="20" placeholder="1 (416) 555-0123"' }) +
       field("email", "Email", "email", { full: true, attrs: ' autocomplete="email"' }) +
       '<div class="fld full"><div class="lb rr" id="gnl">Gender: <span class="rq">*</span>' +
       '<span class="rad" role="radiogroup" aria-labelledby="gnl"><label><input type="radio" name="gender" value="Male"' + (f.gender === "Male" ? " checked" : "") + '> Male</label>' +
@@ -239,16 +245,22 @@
     });
     var form = $("[data-form]");
     if (form) {
-      form.addEventListener("input", function (e) { if (e.target.name in S.f) S.f[e.target.name] = e.target.value; });
+      form.addEventListener("input", function (e) {
+        if (e.target.name === "phone") {   // never more than 11 digits
+          var dg = e.target.value.replace(/\D/g, "");
+          if (dg.length > 11) { var keep = 0, out = ""; for (var i = 0; i < e.target.value.length && keep < 11; i++) { var ch = e.target.value.charAt(i); out += ch; if (/\d/.test(ch)) keep++; } e.target.value = out; }
+        }
+        if (e.target.name in S.f) S.f[e.target.name] = e.target.value;
+      });
       form.addEventListener("change", function (e) { if (e.target.name === "gender") S.f[e.target.name] = e.target.value; });
       form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; render(); };
     }
   }
 
   /* The only rule: 10 digits (spaces, dashes, brackets and a leading +1 are ignored). */
-  function phoneDigits(v) { var d = String(v || "").replace(/\D/g, ""); return d.length === 11 && d.charAt(0) === "1" ? d.slice(1) : d; }
-  function phoneProblem(v) { return phoneDigits(v).length === 10 ? "" : "Please enter a 10-digit cell phone number, e.g. (416) 555-0123."; }
-  function fmtPhone(v) { var d = phoneDigits(v); return "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6); }
+  function phoneDigits(v) { return String(v || "").replace(/\D/g, ""); }
+  function phoneProblem(v) { return phoneDigits(v).length === 11 ? "" : "Please enter exactly 11 digits for the cell phone number, e.g. 1 (416) 555-0123."; }
+  function fmtPhone(v) { var d = phoneDigits(v); return d.charAt(0) + " (" + d.slice(1, 4) + ") " + d.slice(4, 7) + "-" + d.slice(7); }
 
   function check() {
     var f = S.f;
@@ -332,7 +344,7 @@
     S.busy = true; S.error = ""; render();
     var all = people();
     var body = { website: S.hp || "", appointments: all.map(function (p) {
-      return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+1" + phoneDigits(p.f.phone) });
+      return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone) });
     }) };
     fetch(API + "/book_many", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })

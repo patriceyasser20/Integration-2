@@ -108,6 +108,6 @@ PAYMENT_CHECK_MINUTES = 1
 VALUE_MODE = "fees"        # "payments" = Value is the cash collected in Open Dental
 GHL_STAGE_ID_NO_SHOW = "654e0391-56da-49a2-9d1b-d00f5a59dfaf"
 
-OPENDENTAL_CONFIRMED_DEFNUMS = {'Arrived': 22}
+OPENDENTAL_CONFIRMED_DEFNUMS = {}
 
 # SCHEDULER_MIN_NOTICE_HOURS = 0

@@ -1,0 +1,73 @@
+"""Offline check of OpenDentalClient.set_confirmed with a fake Open Dental (no network)."""
+import os, sys
+os.environ["OPENTENTAL"] = "x"
+sys.path.insert(0, ".")
+import config
+config.OPENDENTAL_DEVELOPER_KEY = "d"; config.OPENDENTAL_CUSTOMER_KEY = "c"
+import opendental_client as oc
+
+class R:
+    def __init__(self, data, code=200): self._d, self.status_code, self.text, self.content, self.headers = data, code, "", b"x", {}
+    def json(self): return self._d
+    def raise_for_status(self): pass
+
+apts = {1: {"AptNum": 1, "Confirmed": 22, "confirmed": "Arrived", "AptDateTime": "2026-10-16 08:00:00"},
+        2: {"AptNum": 2, "Confirmed": 7, "confirmed": "Unconfirmed", "AptDateTime": "2026-10-16 17:30:00"}}
+puts = []
+def fake_get(url, headers=None, params=None, timeout=None):
+    if url.endswith("/appointments"): return R(list(apts.values()))
+    return R(apts[int(url.rsplit("/", 1)[1])])
+def make_put(honours):
+    def fake_put(url, headers=None, json=None, timeout=None):
+        puts.append(json)
+        if honours(json):
+            n = int(url.rsplit("/", 1)[1]); v = json.get("Confirmed", json.get("confirmed"))
+            name = {22: "Arrived", 7: "Unconfirmed"}[v]
+            apts[n].update(Confirmed=v, confirmed=name)
+        return R({})
+    return fake_put
+oc.requests.get = fake_get
+
+c = oc.OpenDentalClient()
+assert c.confirmation_defnum("Arrived") == 22 and c.confirmation_defnum("unconfirmed") == 7 and c.confirmation_defnum("Nope") is None
+
+oc.requests.put = make_put(lambda j: "Confirmed" in j)      # Open Dental listens to "Confirmed"
+c.set_confirmed(2, "Arrived"); assert apts[2]["confirmed"] == "Arrived", apts[2]
+oc.requests.put = make_put(lambda j: False)                 # Open Dental ignores it: must NOT claim success
+apts[2].update(Confirmed=7, confirmed="Unconfirmed")
+try:
+    c.set_confirmed(2, "Arrived"); raise SystemExit("should have raised")
+except RuntimeError as e:
+    assert "still shows" in str(e), e
+try:
+    c.set_confirmed(2, "Nope"); raise SystemExit("should have raised")
+except RuntimeError as e:
+    assert "don't know" in str(e)
+
+# Open Dental's list of confirmation statuses gives the number even when no appointment has that status yet
+def dget(url, headers=None, params=None, timeout=None):
+    if url.endswith("/definitions"):
+        assert params == {"Category": 2}
+        return R([{"DefNum": 19, "Category": 2, "ItemName": "Unconfirmed"}, {"DefNum": 23, "Category": 2, "ItemName": "Arrived"},
+                  {"DefNum": 31, "Category": 2, "ItemName": "Ready to go Back"}])
+    return R([])   # no appointments at all
+oc.requests.get = dget
+c2 = oc.OpenDentalClient()
+assert c2.confirmation_defnum("Arrived") == 23 and c2.confirmation_defnum("ready to go back") == 31, c2.__dict__
+config.OPENDENTAL_CONFIRMED_DEFNUMS = {"Arrived": 99}
+assert oc.OpenDentalClient().confirmation_defnum("Arrived") == 99, "the setting still wins when it is given"
+config.OPENDENTAL_CONFIRMED_DEFNUMS = {}
+
+# the "existing patient" rule: same first AND last name, plus the same email OR the same phone
+pats = [{"PatNum": 1, "FName": "Allan", "LName": "Lewis", "Email": "fam@x.com", "WirelessPhone": "2266412000"}]
+def pget(url, headers=None, params=None, timeout=None):
+    params = params or {}
+    return R([p for p in pats if ("Email" in params and p["Email"] == params["Email"]) or ("Phone" in params and params["Phone"] in p["WirelessPhone"])])
+oc.requests.get = pget
+cl = oc.OpenDentalClient()
+find = lambda **k: cl.find_patient_by_phone_or_email(**k)
+assert find(phone="+12266412000", email="other@x.com", first_name="allan", last_name="LEWIS")["PatNum"] == 1, "same name + same phone, different email"
+assert find(phone="+14165550000", email="fam@x.com", first_name="Allan", last_name="Lewis")["PatNum"] == 1, "same name + same email, different phone"
+assert find(phone="+12266412000", email="fam@x.com", first_name="Janat", last_name="Lewis") is None, "a family member sharing both is NOT the patient"
+assert find(phone="+12266412000", email="fam@x.com", first_name="Allan", last_name="") is None and find(phone="+12266412000") is None, "no full name, no match"
+print("CLIENT TESTS PASSED")

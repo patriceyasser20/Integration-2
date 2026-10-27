@@ -41,6 +41,8 @@ def apply(environ=None):
         if not key.startswith(PREFIX) or len(key) == len(PREFIX):
             continue
         name = key[len(PREFIX):]
+        if not str(raw).strip():
+            continue   # left empty = not set: config.py's value stays
         try:
             value = _fix(json.loads(raw))
         except ValueError:

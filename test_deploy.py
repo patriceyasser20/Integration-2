@@ -31,7 +31,7 @@ for name in os.listdir(dep):
         for s in secrets:
             assert str(s) not in body, f"a secret is in deploy/{name}"
 assert "tests" not in os.listdir(dep) and not any(n.startswith("test_") or n.endswith(".json") for n in os.listdir(dep)), os.listdir(dep)
-for must in ("requirements.txt", ".gitignore", "webhook_server.py", "config.py", "scheduler_widget.js", "envconfig.py"):
+for must in ("requirements.txt", ".gitignore", "webhook_server.py", "config.py", "scheduler_widget.js", "envconfig.py", "launcher.py"):
     assert must in os.listdir(dep), must
 assert "tzdata" in open(os.path.join(dep, "requirements.txt")).read()
 for s in secrets:
@@ -58,4 +58,21 @@ src = 'import os\nGHL_PRIVATE_TOKEN = os.environ.get(\n    "GHL_PRIVATE_TOKEN",\
 safe = prepare_deploy.strip_secrets(src)
 assert "pit-123456789" not in safe and safe.endswith("X = 1\n") and not prepare_deploy.leaked(safe), safe
 assert prepare_deploy.leaked('WEBHOOK_SECRET = "abc12345"')
+print("--- 5. the keep-alive timer opens the server's own /health address, and can be switched off")
+import http.server, threading as _th, time as _t, os as _os
+import webhook_server, config as _cfg
+_hits = []
+class _H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self): _hits.append(self.path); self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+_srv = http.server.HTTPServer(("127.0.0.1", 0), _H); _th.Thread(target=_srv.serve_forever, daemon=True).start()
+_cfg.KEEPALIVE_URL = f"http://127.0.0.1:{_srv.server_port}/"
+_cfg.KEEPALIVE_MINUTES = 0.01          # 0.6 s for the test
+assert webhook_server.start_keepalive() is not None
+_t.sleep(1.8); assert _hits and set(_hits) == {"/health"}, _hits
+_cfg.KEEPALIVE_MINUTES = 0; assert webhook_server.start_keepalive() is None, "0 = off"
+_cfg.KEEPALIVE_MINUTES = 10; _cfg.KEEPALIVE_URL = ""; _os.environ.pop("RENDER_EXTERNAL_URL", None)
+assert webhook_server.start_keepalive() is None, "no address known (running on your own computer) = off"
+_os.environ["RENDER_EXTERNAL_URL"] = "https://x.onrender.com"; assert webhook_server.start_keepalive() is not None, "Render sets this itself"
+
 print("\nDEPLOY TESTS PASSED")

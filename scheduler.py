@@ -344,7 +344,7 @@ def scheduler_page():
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>Book an appointment</title></head><body style="margin:0;background:#fff">'
-            '<div id="od-scheduler"></div><script src="/scheduler/widget.js"></script></body></html>')
+            '<div id="od-scheduler"></div><script src="scheduler/widget.js"></script></body></html>')
     return Response(html, mimetype="text/html")
 
 

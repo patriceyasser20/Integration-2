@@ -11,6 +11,7 @@ cs.BLOCKS_FILE = os.path.join(tmp, "block_map.json")
 handlers.CONTACTS_FILE = os.path.join(tmp, "contacts.json")
 handlers.MAP_FILE = os.path.join(tmp, "apt_map.json")
 config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"
+config.GHL_STAGE_ID_NO_SHOW = "S_NOSHOW"
 config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1, "prov": 1},
                        {"ghl_calendar_id": "CAL2", "op": 2, "prov": 2}]
 config.GHL_TIMEZONE = ""
@@ -31,12 +32,14 @@ class OD:
     def get_appointment(self, n):
         if n not in self.appts: raise http404()
         return self.appts[n]
-    def get_patient(self, n): return {"FName": "Ann", "LName": "Existing"}
+    chart = {}
+    def get_patient_procedures(self, pat): return list(self.chart.get(pat, []))
+    def get_patient(self, n): return next((p for p in self.patients if p.get("PatNum") == n), {"FName": "Ann", "LName": "Existing"})
     def get_procedures_for_appointment(self, n): return [{"ProcCode": "T1356", "descript": "Exam"}]
     def find_patient_by_phone_or_email(self, phone=None, email=None, first_name=None, last_name=None):
         for p in self.patients:
             if p["Email"] == email and (p["FName"], p["LName"]) == (first_name, last_name): return p
-    def create_patient(self, first, last, phone, email):
+    def create_patient(self, first, last, phone, email, birthdate=None, gender=None):
         self.n += 1
         p = {"PatNum": 500 + self.n, "FName": first, "LName": last, "Email": email, "WirelessPhone": phone}
         self.patients.append(p); self.calls.append(("patient", p["PatNum"])); return p
@@ -50,8 +53,11 @@ class OD:
         self.calls.append(("move", n, dt) if not pattern else ("resize", n, dt, pattern))
         self.appts[n]["AptDateTime"] = dt
         if pattern: self.appts[n]["Pattern"] = pattern
-    def break_appointment(self, n, send_to_unscheduled_list=None):
+    def break_appointment(self, n, send_to_unscheduled_list=None, break_type=None):
         self.calls.append(("break", n)); self.appts[n]["AptStatus"] = "Broken"
+        self.__dict__.setdefault("breaks", []).append((n, send_to_unscheduled_list, break_type))
+    def set_confirmed(self, n, name):
+        self.__dict__.setdefault("confirmed_set", []).append((n, name))
 
 
 class GHL:
@@ -63,11 +69,18 @@ class GHL:
     def create_block_slot(self, cal, s, e, title="x", user_id=None):
         self.k += 1; self.blocks[f"B{self.k}"] = (cal, s, e); self.titles[f"B{self.k}"] = title; self.calls.append(("block", cal, s, e)); return {"id": f"B{self.k}"}
     def update_block_slot(self, bid, cal, s, e, title="x", user_id=None): self.blocks[bid] = (cal, s, e); self.calls.append(("reblock", bid, s, e))
-    def delete_calendar_event(self, bid): self.blocks.pop(bid, None); self.calls.append(("unblock", bid))
+    def delete_calendar_event(self, bid):
+        if bid in self.events: self.events.pop(bid); self.calls.append(("delete_event", bid))
+        self.blocks.pop(bid, None); self.calls.append(("unblock", bid))
     def update_calendar_appointment_time(self, eid, cal, s, e, user_id=None):
-        self.events[eid]["startTime"], self.events[eid]["endTime"] = s, e; self.calls.append(("gtime", eid, s, e))
-    def get_calendar_events(self, cal, s, e):
+        self.events[eid]["startTime"], self.events[eid]["endTime"] = s, e; self.events[eid]["calendarId"] = cal
+        self.calls.append(("gtime", eid, s, e))
+    def get_calendar_events(self, cal, s, e, user_id=None):
         return [{"id": k, **v} for k, v in self.events.items() if v.get("calendarId") == cal]
+    def get_blocked_slots(self, cal, s, e, user_id=None):
+        # like GHL: blocked slots are listed here and NOT by get_calendar_events
+        return [{"id": k, "calendarId": c, "title": self.titles.get(k, "x"), "startTime": st, "endTime": en}
+                for k, (c, st, en) in self.blocks.items() if c == cal]
     def get_calendar_appointment(self, eid):
         if eid not in self.events: raise http404()
         return self.events[eid]
@@ -108,7 +121,7 @@ n = len(ghl.calls); cs.od_block_event(1, od, ghl); assert len(ghl.calls) == n, "
 
 assert any(c[0] == "block" for c in ghl.calls)
 title = list(ghl.titles.values())[-1]
-assert title == "Busy (Open Dental) | Ann Existing | T1356 Exam", title
+assert title == "Busy (Open Dental) - Operatory 1 | Ann Existing | T1356 Exam", title
 
 print("--- 2. moved in Open Dental -> block moves; cancelled -> block removed")
 od.appts[1]["AptDateTime"] = "2027-01-10 11:00:00"
@@ -134,10 +147,18 @@ n = len([x for x in od.calls if x[0] == "create"])
 cs.ghl_appointment_event("E2", ghl, od)
 assert ghl.calls[-1] == ("status", "E2", "cancelled") and len([x for x in od.calls if x[0] == "create"]) == n
 
-print("--- 5. other chair at the same time is fine")
-ghl.events["E3"] = ev("CX", "CAL1", "2027-02-01T10:00:00+03:00", "2027-02-01T10:30:00+03:00")
+print("--- 5. other chair at the same time is fine for ANOTHER patient")
+od.patients.append({"PatNum": 11, "FName": "Bob", "LName": "Other", "Email": "b@x.com", "WirelessPhone": "9"})
+ghl.contacts["CB"] = {"firstName": "Bob", "lastName": "Other", "email": "b@x.com", "phone": "9"}
+ghl.events["E3"] = ev("CB", "CAL1", "2027-02-01T10:00:00+03:00", "2027-02-01T10:30:00+03:00")
 cs.ghl_appointment_event("E3", ghl, od)
 assert [x for x in od.calls if x[0] == "create"][-1][3] == 1
+
+print("--- 5b. the SAME patient in another chair at the same time -> refused (cancelled), nothing booked")
+ghl.events["E3b"] = ev("CX", "CAL1", "2027-02-01T10:00:00+03:00", "2027-02-01T10:30:00+03:00")
+n = len([x for x in od.calls if x[0] == "create"])
+cs.ghl_appointment_event("E3b", ghl, od)
+assert ghl.calls[-1] == ("status", "E3b", "cancelled") and len([x for x in od.calls if x[0] == "create"]) == n
 
 print("--- 6. not in Open Dental -> patient CREATED, then the appointment; card made at Appointment Booked with $0")
 ghl.events["E4"] = ev("CY", "CAL1", "2027-03-01T09:00:00+03:00", "2027-03-01T10:00:00+03:00")
@@ -213,7 +234,7 @@ assert handlers.load_contacts()["CZ"]["status"] == "new"
 upd = [c for c in ghl.calls if c[0] == "upd" and c[1] == "LEAD3"][-1]
 assert {f["id"]: f["field_value"] for f in upd[4]}["PID"] == ["T1356 Exam - $55.00", "T3541 Prophy, Adult - $72.00"]
 
-print("--- 13. fees mode: procedures chosen at booking -> total goes to the card Value")
+print("--- 13. fees mode: procedures chosen at booking -> card moves to Appointment Booked, Value stays $0")
 config.VALUE_MODE = "fees"
 ghl.contacts["CW"] = {"firstName": "Wes", "lastName": "Fees", "email": "w@x.com", "phone": "4", "customFields": []}
 ghl.opps["LEAD4"] = {"id": "LEAD4", "contactId": "CW", "pipelineStageId": "S_LEAD1", "monetaryValue": 0,
@@ -222,7 +243,7 @@ handlers.save_contacts({**handlers.load_contacts(), "CW": {"status": "lead", "pa
 ghl.events["E13"] = ev("CW", "CAL1", "2027-07-01T09:00:00+03:00", "2027-07-01T09:30:00+03:00")
 cs.ghl_appointment_event("E13", ghl, od)   # procedures read from the card (not the contact)
 assert [c[2] for c in od.calls if c[0] == "proc"][-2:] == ["T1356", "T3541"]
-assert ghl.opps["LEAD4"]["monetaryValue"] == 127.0 and ghl.opps["LEAD4"]["pipelineStageId"] == "S_BOOKED"
+assert ghl.opps["LEAD4"]["monetaryValue"] == 0 and ghl.opps["LEAD4"]["pipelineStageId"] == "S_BOOKED"
 
 print("--- 14. a GHL booking the server never saw (it was off) is booked by the catch-up, once")
 ghl.contacts["CQ"] = {"firstName": "Quinn", "lastName": "Missed", "email": "q@x.com", "phone": "5", "customFields": []}
@@ -247,5 +268,354 @@ g = ghl.calls[-1]
 assert g == ("gtime", "E14", "2027-09-01T11:00:00+03:00", "2027-09-01T11:45:00+03:00"), g
 n = len(od.calls); cs.ghl_appointment_event("E14", ghl, od); assert len(od.calls) == n, "echo must not touch Open Dental"
 n = len(ghl.calls); cs.od_block_event(apt14, od, ghl); assert len(ghl.calls) == n
+
+print("--- 17. appointment deleted in Open Dental while the server was off -> catch-up DELETES the GHL booking")
+del od.appts[apt14]
+cs.catch_up_ghl(od, ghl)
+assert "E14" not in cs._state()["ghl"], "booking must be unlinked"
+assert ("delete_event", "E14") in ghl.calls and "E14" not in ghl.events, "removed from the GHL calendar, not left struck-through"
+assert ("status", "E14", "cancelled") not in ghl.calls
+
+print("--- 18. staff mark a GHL booking No Show -> the Open Dental appointment is crossed out (Missed, stays on the schedule)")
+ghl.events["E13"]["appointmentStatus"] = "noshow"
+n = len([c for c in od.calls if c[0] == "break"])
+apt13 = cs._state()["ghl"]["E13"]["apt_num"]
+cs.ghl_appointment_event("E13", ghl, od)
+assert od.breaks[-1] == (apt13, False, "Missed"), od.breaks[-1]
+cs.ghl_appointment_event("E13", ghl, od)
+assert len([c for c in od.calls if c[0] == "break"]) == n + 1, "only once"
+cs.od_block_event(apt13, od, ghl)   # Open Dental's echo of the break changes nothing
+assert len([c for c in od.calls if c[0] == "break"]) == n + 1 and ("status", "E13", "cancelled") not in ghl.calls
+
+print("--- 18b. the break Open Dental echoes is not mistaken for a new Missed/Cancelled")
+handlers.save_map({**handlers.load_map(), str(apt13): {**handlers.load_map().get(str(apt13), {"opp_id": "OPPX", "contact_id": "CX", "pat_num": 10}), "sync_break": "missed", "cancelled": True}})
+assert handlers.no_show_from_break(apt13, od, ghl, final=True) == "cancelled"
+assert ("status", "E13", "cancelled") not in ghl.calls
+
+print("--- 18c. staff mark a booking Showed in GHL -> Open Dental Arrived, card to Treatment Started")
+ghl.events["E18c"] = ev("CX", "CAL2", "2028-03-01T09:00:00+03:00", "2028-03-01T09:30:00+03:00")
+cs.ghl_appointment_event("E18c", ghl, od)
+a18 = cs._state()["ghl"]["E18c"]["apt_num"]
+ghl.events["E18c"]["appointmentStatus"] = "showed"
+cs.ghl_appointment_event("E18c", ghl, od)
+assert (a18, "Arrived") in od.confirmed_set
+k = len(od.confirmed_set); cs.ghl_appointment_event("E18c", ghl, od); assert len(od.confirmed_set) == k, "only once"
+
+print("--- 18d. Confirmed / Unconfirmed in GHL follow to Open Dental; a Cancelled booking is broken as Cancelled")
+ghl.events["E18d"] = ev("CX", "CAL2", "2028-03-02T09:00:00+03:00", "2028-03-02T09:30:00+03:00")
+cs.ghl_appointment_event("E18d", ghl, od)
+a18d = cs._state()["ghl"]["E18d"]["apt_num"]
+ghl.events["E18d"]["appointmentStatus"] = "new"          # GHL's "Unconfirmed"
+cs.ghl_appointment_event("E18d", ghl, od)
+assert (a18d, "Unconfirmed") in od.confirmed_set
+ghl.events["E18d"]["appointmentStatus"] = "cancelled"
+cs.ghl_appointment_event("E18d", ghl, od)
+assert od.breaks[-1] == (a18d, None, "Cancelled"), od.breaks[-1]
+
+print("--- 19. never two appointments in one slot: a newcomer on a taken chair yields (Unscheduled List)")
+od.appts[701] = {"AptNum": 701, "PatNum": 10, "AptDateTime": "2028-06-01 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
+assert cs.od_overlap_guard(701, od, ghl) is False
+cs.od_block_event(701, od, ghl)
+od.appts[702] = {"AptNum": 702, "PatNum": 11, "AptDateTime": "2028-06-01 09:30:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+assert cs.od_overlap_guard(702, od, ghl) is True
+assert ("break", 702) in od.calls and od.appts[701]["AptStatus"] == "Scheduled"
+assert cs.od_overlap_guard(702, od, ghl) is False, "already handled"
+od.appts[704] = {"AptNum": 704, "PatNum": 11, "AptDateTime": "2028-06-01 10:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+assert cs.od_overlap_guard(704, od, ghl) is False, "back-to-back is fine"
+
+print("--- 19b. the SAME patient in another chair at the same time yields too")
+od.appts[703] = {"AptNum": 703, "PatNum": 10, "AptDateTime": "2028-06-01 09:15:00", "Op": 2, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+assert cs.od_overlap_guard(703, od, ghl) is True and ("break", 703) in od.calls
+
+print("--- 19c. the guard can be switched off")
+config.PREVENT_DOUBLE_BOOKING = False
+od.appts[705] = {"AptNum": 705, "PatNum": 11, "AptDateTime": "2028-06-01 09:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+assert cs.od_overlap_guard(705, od, ghl) is False
+config.PREVENT_DOUBLE_BOOKING = True
+
+print("--- 20. the appointment already exists in Open Dental (staff made it / a retry): the GHL booking LINKS to it, no twin")
+od.appts[710] = {"AptNum": 710, "PatNum": 11, "AptDateTime": "2027-07-01 09:00:00", "Op": 2, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+cs.od_block_event(710, od, ghl)
+assert "710" in cs._state()["od"]
+ghl.events["E20"] = ev("CB", "CAL2", "2027-07-01T09:00:00+03:00", "2027-07-01T09:30:00+03:00")
+n = len([x for x in od.calls if x[0] == "create"]); k = len(ghl.calls)
+cs.ghl_appointment_event("E20", ghl, od)
+assert len([x for x in od.calls if x[0] == "create"]) == n, "no second appointment"
+assert cs._state()["ghl"]["E20"]["apt_num"] == 710 and "710" not in cs._state()["od"]
+assert not [c for c in ghl.calls[k:] if c[0] == "status"], "the booking is NOT cancelled"
+k = len(ghl.calls); cs.ghl_appointment_event("E20", ghl, od); assert len(ghl.calls) == k and len([x for x in od.calls if x[0] == "create"]) == n
+
+print("--- 20b. the same patient already has an overlapping (not identical) appointment -> booking refused")
+ghl.events["E20b"] = ev("CB", "CAL1", "2027-07-01T09:10:00+03:00", "2027-07-01T09:40:00+03:00")
+cs.ghl_appointment_event("E20b", ghl, od)
+assert ghl.calls[-1] == ("status", "E20b", "cancelled") and len([x for x in od.calls if x[0] == "create"]) == n
+
+print("--- 21. identical copies are removed, a unique unknown slot is NOT (until a complete catch-up), past slots never")
+from datetime import datetime as _d21, timedelta as _td21
+_fut = _d21.now() + _td21(days=5); _fut = _fut.replace(hour=9, minute=0, second=0, microsecond=0)
+_iso21 = lambda d: cs._iso(d)
+real = cs._state()["od"]["701"]["block_id"]
+ghl.events[real] = {"calendarId": "CAL1", "title": "Busy (Open Dental) | real", "startTime": _iso21(_fut), "endTime": _iso21(_fut + _td21(hours=1))}
+for _id in ("COPY1", "COPY2"):     # two copies of one slot nobody owns: one stays
+    ghl.events[_id] = {"calendarId": "CAL1", "title": "Busy (Open Dental) | twin", "startTime": _iso21(_fut + _td21(hours=2)), "endTime": _iso21(_fut + _td21(hours=3))}
+ghl.events["COPYREAL"] = {"calendarId": "CAL1", "title": "Busy (Open Dental) | real", "startTime": _iso21(_fut), "endTime": _iso21(_fut + _td21(hours=1))}   # a copy of the owned one
+ghl.events["LONE"] = {"calendarId": "CAL1", "title": "Busy (Open Dental) | lone", "startTime": _iso21(_fut + _td21(hours=4)), "endTime": _iso21(_fut + _td21(hours=5))}
+_past = _d21.now() - _td21(days=2)
+ghl.events["PAST1"] = {"calendarId": "CAL1", "title": "Busy (Open Dental) | old", "startTime": _iso21(_past), "endTime": _iso21(_past + _td21(hours=1))}
+ghl.events["PAST2"] = {"calendarId": "CAL1", "title": "Busy (Open Dental) | old", "startTime": _iso21(_past), "endTime": _iso21(_past + _td21(hours=1))}
+cs.catch_up_ghl(od, ghl)
+_gone = {c[1] for c in ghl.calls if c[0] == "unblock"}
+assert "COPYREAL" in _gone and real not in _gone, "the copy of an owned slot goes, the owned one stays"
+assert ("COPY1" in _gone) != ("COPY2" in _gone), "of two unowned twins exactly one stays"
+assert "LONE" not in _gone, "a slot with no copy is left alone by the ordinary check"
+assert "PAST1" not in _gone and "PAST2" not in _gone, "slots that are over are never touched"
+cs.remove_orphan_blocks(ghl)
+assert ("unblock", "LONE") in ghl.calls, "after a complete catch-up the leftover is removed"
+assert ("unblock", "PAST1") not in ghl.calls
+
+print("--- 22. the browser refresh endpoint changes when the calendar changes")
+import webhook_server as ws
+ws.WEBHOOK_SECRET = "s3"
+ws.calendar_sync.BLOCKS_FILE = cs.BLOCKS_FILE
+c = ws.app.test_client()
+assert c.get("/calendar-version?secret=nope").status_code == 401
+v1 = c.get("/calendar-version?secret=s3").get_json()["v"]
+od.appts[720] = {"AptNum": 720, "PatNum": 10, "AptDateTime": "2027-08-01 09:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+cs.od_block_event(720, od, ghl)
+v2 = c.get("/calendar-version?secret=s3").get_json()["v"]
+assert v1 != v2
+
+print("--- 23. marked Missed in Open Dental -> the GHL calendar booking shows No Show (and only once)")
+import datetime as _d
+handlers.save_contacts({**handlers.load_contacts(), "CB": {"status": "existing", "pat_num": 11}})
+m_ = handlers.load_map(); m_["710"] = {"opp_id": "OPPX", "contact_id": "CB", "pat_num": 11, "cancelled": True,
+                                       "origin": "od", "datetime": "2027-07-01 09:00:00"}; handlers.save_map(m_)
+od.appts[710]["AptStatus"] = "Broken"
+od.chart[11] = [{"ProcNum": 5001, "ProcCode": "D9986", "ProcDate": _d.datetime.now().strftime("%Y-%m-%d")}]
+handlers.no_show_from_break(710, od, ghl)
+assert ("status", "E20", "noshow") in ghl.calls and cs._state()["ghl"]["E20"].get("noshow")
+k = len(ghl.calls); handlers.no_show_from_break(710, od, ghl); assert len(ghl.calls) == k
+cs.od_block_event(710, od, ghl)           # the broken appointment's own event changes nothing more
+assert len(ghl.calls) == k
+
+print("--- 23b. a Cancelled break cancels the GHL booking (and does not show No Show)")
+ghl.events["E23"] = ev("CB", "CAL2", "2027-07-02T09:00:00+03:00", "2027-07-02T09:30:00+03:00")
+cs.ghl_appointment_event("E23", ghl, od)
+a23 = cs._state()["ghl"]["E23"]["apt_num"]
+m_ = handlers.load_map(); m_[str(a23)] = {"opp_id": "OPPX", "contact_id": "CB", "pat_num": 11, "cancelled": True,
+                                           "origin": "od", "datetime": "2027-07-02 09:00:00"}; handlers.save_map(m_)
+od.appts[a23]["AptStatus"] = "Broken"
+od.chart[11].append({"ProcNum": 5002, "ProcCode": "D9987", "ProcDate": _d.datetime.now().strftime("%Y-%m-%d")})
+handlers.no_show_from_break(a23, od, ghl)
+assert ("status", "E23", "noshow") not in ghl.calls
+assert ("status", "E23", "cancelled") in ghl.calls and "E23" not in cs._state()["ghl"]
+k = len(od.calls); cs.ghl_appointment_event("E23", ghl, od)
+assert len(od.calls) == k, "the cancel echoing back must not touch Open Dental again"
+
+print("--- 23c. the missed appointment is put back on the book -> booking is confirmed again")
+od.appts[710]["AptStatus"] = "Scheduled"
+cs.od_block_event(710, od, ghl)
+assert ("status", "E20", "confirmed") in ghl.calls and not cs._state()["ghl"]["E20"].get("noshow")
+
+print("--- 24. a booking already missed before this version gets its No Show status at the next catch-up")
+ghl.events["E24"] = ev("CB", "CAL2", "2027-07-03T09:00:00+03:00", "2027-07-03T09:30:00+03:00")
+cs.ghl_appointment_event("E24", ghl, od)
+a24 = cs._state()["ghl"]["E24"]["apt_num"]
+m_ = handlers.load_map(); m_[str(a24)] = {"opp_id": "OPPX", "contact_id": "CB", "pat_num": 11, "noshow": True, "datetime": "2027-07-03 09:00:00"}; handlers.save_map(m_)
+od.appts[a24]["AptStatus"] = "Broken"
+cs.catch_up_ghl(od, ghl)
+assert ("status", "E24", "noshow") in ghl.calls
+k = len(ghl.calls); cs.catch_up_ghl(od, ghl); assert not [x for x in ghl.calls[k:] if x == ("status", "E24", "noshow")]
+
+print("--- 25. broken with no label BEFORE its start time -> counted as a cancellation, GHL booking cancelled")
+ghl.events["E25"] = ev("CB", "CAL2", "2028-02-04T09:00:00+03:00", "2028-02-04T09:30:00+03:00")
+cs.ghl_appointment_event("E25", ghl, od)
+a25 = cs._state()["ghl"]["E25"]["apt_num"]
+m_ = handlers.load_map(); m_[str(a25)] = {"opp_id": "OPPX", "contact_id": "CB", "pat_num": 11, "cancelled": True,
+                                           "origin": "od", "datetime": "2028-02-04 09:00:00"}; handlers.save_map(m_)
+od.appts[a25]["AptStatus"] = "Broken"
+handlers.no_show_from_break(a25, od, ghl)                 # first look: label may still be coming
+assert ("status", "E25", "cancelled") not in ghl.calls
+handlers.no_show_from_break(a25, od, ghl, final=True)     # the one-off re-check
+assert ("status", "E25", "cancelled") in ghl.calls and "E25" not in cs._state()["ghl"]
+
+print("--- 26. cancelled in the GHL calendar -> the new patient's card goes to No Show / Missed Appt")
+ghl.contacts["CN2"] = {"firstName": "Nia", "lastName": "Newbie", "email": "n2@x.com", "phone": "77", "customFields": []}
+ghl.events["E26"] = ev("CN2", "CAL2", "2028-04-01T09:00:00+03:00", "2028-04-01T09:30:00+03:00")
+cs.ghl_appointment_event("E26", ghl, od)
+a26 = cs._state()["ghl"]["E26"]["apt_num"]
+opp26 = [o for o in ghl.opps.values() if o["contactId"] == "CN2"][0]
+assert opp26["pipelineStageId"] == "S_BOOKED"
+m_ = handlers.load_map(); m_[str(a26)] = {"opp_id": opp26["id"], "contact_id": "CN2", "pat_num": handlers.load_contacts()["CN2"]["pat_num"],
+                                          "origin": "od", "datetime": "2028-04-01 09:00:00"}; handlers.save_map(m_)
+ghl.events["E26"]["appointmentStatus"] = "cancelled"
+cs.ghl_appointment_event("E26", ghl, od)
+assert opp26["pipelineStageId"] == "S_NOSHOW", opp26["pipelineStageId"]
+assert od.breaks[-1] == (a26, None, "Cancelled")
+
+print("--- 26b. a booking the SYNC cancels (slot taken) does not touch any card")
+before = {k: o["pipelineStageId"] for k, o in ghl.opps.items()}
+ghl.events["E26b"] = ev("CN2", "CAL2", "2027-07-01T09:10:00+03:00", "2027-07-01T09:20:00+03:00")  # chair already taken (appointment 710)
+cs.ghl_appointment_event("E26b", ghl, od)
+assert {k: o["pipelineStageId"] for k, o in ghl.opps.items()} == before
+
+print("--- 27. a double booking that was already there is resolved by the sweep: the later one yields")
+od.appts[801] = {"AptNum": 801, "PatNum": 10, "AptDateTime": "2028-09-01 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
+od.appts[802] = {"AptNum": 802, "PatNum": 11, "AptDateTime": "2028-09-01 09:30:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+od.appts[803] = {"AptNum": 803, "PatNum": 10, "AptDateTime": "2028-09-01 09:10:00", "Op": 2, "Pattern": "X" * 6, "AptStatus": "Scheduled"}   # same patient as 801, other chair
+od.appts[804] = {"AptNum": 804, "PatNum": 11, "AptDateTime": "2028-09-01 11:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}   # fine
+od.appts[805] = {"AptNum": 805, "PatNum": 10, "AptDateTime": "2020-01-01 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}   # long past
+od.appts[806] = {"AptNum": 806, "PatNum": 11, "AptDateTime": "2020-01-01 09:30:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}    # long past, overlaps 805
+for n in (801, 802, 803, 804): cs.od_block_event(n, od, ghl)
+_r = cs.overlap_sweep(od, ghl, days=3000); assert _r >= 2  # (an overlap left by an earlier test, 705, is also resolved)
+assert od.appts[801]["AptStatus"] == "Scheduled" and od.appts[804]["AptStatus"] == "Scheduled"
+assert od.appts[802]["AptStatus"] == "Broken" and od.appts[803]["AptStatus"] == "Broken"
+assert od.appts[805]["AptStatus"] == "Scheduled" and od.appts[806]["AptStatus"] == "Scheduled", "history is left alone"
+assert "802" not in cs._state()["od"] and "803" not in cs._state()["od"] and "801" in cs._state()["od"]
+k = len(od.calls); assert cs.overlap_sweep(od, ghl, days=3000) == 0 and len(od.calls) == k, "second run changes nothing"
+
+print("--- 28. a wiped list / two servers at once never leave a duplicate blocked slot")
+from datetime import datetime as _dt
+od.appts[810] = {"AptNum": 810, "PatNum": 10, "AptDateTime": "2028-10-02 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
+_start, _end = cs._od_span(od.appts[810])
+_title = cs._block_title(810, od.appts[810], od)
+for _id in ("D1", "D2"):   # two slots another server (or an earlier run) already made for this very appointment
+    ghl.events[_id] = {"calendarId": "CAL1", "title": _title, "startTime": cs._iso(_start), "endTime": cs._iso(_end)}
+_before = [c for c in ghl.calls if c[0] == "block"]
+cs.od_block_event(810, od, ghl)
+assert [c for c in ghl.calls if c[0] == "block"] == _before, "no new slot was made"
+assert cs._state()["od"]["810"]["block_id"] == "D1" and "D2" not in ghl.events and "D1" in ghl.events, "one kept, the copy removed"
+cs.od_block_event(810, od, ghl)
+assert [c for c in ghl.calls if c[0] == "block"] == _before, "a second look changes nothing"
+# a slot owned by ANOTHER appointment (two appointments at the same time) is never taken over
+od.appts[811] = dict(od.appts[810], AptNum=811, PatNum=10)
+cs.od_block_event(811, od, ghl)
+assert cs._state()["od"]["811"]["block_id"] != "D1", "811 got its own slot"
+# the slot was deleted in GHL (clean-up) -> the next change makes it again instead of failing
+_gone = cs._state()["od"]["810"]["block_id"]
+_orig = ghl.update_block_slot
+def _missing(bid, *a, **k):
+    if bid == _gone: raise http404()
+    return _orig(bid, *a, **k)
+ghl.update_block_slot = _missing
+ghl.events.pop(_gone, None)
+od.appts[810]["AptDateTime"] = "2028-10-02 10:00:00"
+cs.od_block_event(810, od, ghl)
+assert cs._state()["od"]["810"]["block_id"] != _gone, "made a fresh slot after the 404"
+ghl.update_block_slot = _orig
+
+print("--- 29. blocked slots (listed only by get_blocked_slots) survive a wiped list without a duplicate")
+od.appts[820] = {"AptNum": 820, "PatNum": 10, "AptDateTime": "2028-11-02 13:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+cs.od_block_event(820, od, ghl)
+_id820 = cs._state()["od"]["820"]["block_id"]
+_n = len(ghl.blocks)
+_saved = cs._state(); _saved["od"].pop("820")      # the free plan restarted: the list forgot appointment 820
+cs._save(cs.BLOCKS_FILE, _saved)
+cs.od_block_event(820, od, ghl)
+assert len(ghl.blocks) == _n, "no second slot"
+assert cs._state()["od"]["820"]["block_id"] == _id820, "the existing slot was taken back"
+# and a copy made by another server in the meantime is cleaned up by the dedupe script's finder too
+ghl.blocks["ZZ"] = ghl.blocks[_id820]; ghl.titles["ZZ"] = ghl.titles[_id820]
+import dedupe_blocks as _dd
+_d = _dd.find_extras(ghl, days_back=3000, days_ahead=3000)
+assert any(x[0] == "ZZ" and x[4] == "duplicate" for x in _d), _d
+ghl.delete_calendar_event("ZZ")
+
+print("--- 30. an Open Dental appointment that IS a GHL booking never gets a grey slot next to it (lost list)")
+od.appts[830] = {"AptNum": 830, "PatNum": 10, "AptDateTime": "2028-12-02 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
+_s, _e = cs._od_span(od.appts[830])
+ghl.events["EV830"] = {"calendarId": "CAL1", "contactId": "CX", "title": "Exam", "startTime": cs._iso(_s), "endTime": cs._iso(_e),
+                       "appointmentStatus": "confirmed"}
+_nb = len(ghl.blocks)
+cs.od_block_event(830, od, ghl)
+assert len(ghl.blocks) == _nb, "no grey slot next to the booking"
+assert cs._state()["ghl"]["EV830"]["apt_num"] == 830, "the booking is linked to the appointment again"
+# a booking of ANOTHER patient at the same time does not count as this appointment
+od.appts[831] = {"AptNum": 831, "PatNum": 10, "AptDateTime": "2028-12-02 11:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
+_s2, _e2 = cs._od_span(od.appts[831])
+ghl.events["EV831"] = {"calendarId": "CAL1", "contactId": "CY", "title": "Exam", "startTime": cs._iso(_s2), "endTime": cs._iso(_e2),
+                       "appointmentStatus": "confirmed"}
+cs.od_block_event(831, od, ghl)
+assert len(ghl.blocks) == _nb + 1 and "831" in cs._state()["od"] and "EV831" not in cs._state()["ghl"]
+# the clean-up script finds a grey slot lying on a booking of the same patient, and leaves the other alone
+ghl.blocks["SH"] = ("CAL1", cs._iso(_s), cs._iso(_e)); ghl.titles["SH"] = "Busy (Open Dental) | Ann Existing | T1356 Exam"
+_x = _dd.find_extras(ghl, days_back=3000, days_ahead=3000)
+assert any(r[0] == "SH" and "booking" in r[4] for r in _x), _x
+assert not any(r[0] == cs._state()["od"]["831"]["block_id"] for r in _x), "a slot of a different patient stays"
+ghl.delete_calendar_event("SH")
+
+print("--- 31. a GHL-booked appointment MOVED in Open Dental after the list was lost: the booking follows, no grey slot")
+od.appts[900] = {"AptNum": 900, "PatNum": 10, "AptDateTime": "2029-01-02 15:00:00", "Op": 1, "Pattern": "X" * 4, "AptStatus": "Scheduled"}
+_s3, _e3 = _dt(2029, 1, 2, 15, 10), _dt(2029, 1, 2, 15, 30)         # the booking still shows the OLD time (20 min)
+ghl.events["EV900"] = {"calendarId": "CAL1", "contactId": "CX", "title": "Cosmetic Consultation", "startTime": cs._iso(_s3),
+                       "endTime": cs._iso(_e3), "appointmentStatus": "confirmed"}
+_nb = len(ghl.blocks)
+cs.od_block_event(900, od, ghl)
+assert len(ghl.blocks) == _nb, "no grey slot next to its own booking"
+assert cs._state()["ghl"]["EV900"]["apt_num"] == 900
+assert any(c[0] == "gtime" and c[1] == "EV900" for c in ghl.calls), "the booking was moved to the new time"
+assert cs._local(ghl.events["EV900"]["startTime"]) == _dt(2029, 1, 2, 15, 0)
+# two equally good candidates (or another length) -> not guessed: a normal grey slot
+od.appts[901] = {"AptNum": 901, "PatNum": 10, "AptDateTime": "2029-01-03 15:00:00", "Op": 1, "Pattern": "X" * 4, "AptStatus": "Scheduled"}
+for _id, _h in (("EV901a", 9), ("EV901b", 11)):
+    ghl.events[_id] = {"calendarId": "CAL1", "contactId": "CX", "title": "Exam", "startTime": cs._iso(_dt(2029, 1, 3, _h, 0)),
+                       "endTime": cs._iso(_dt(2029, 1, 3, _h, 20)), "appointmentStatus": "confirmed"}
+cs.od_block_event(901, od, ghl)
+assert "901" in cs._state()["od"] and not any(v.get("apt_num") == 901 for v in cs._state()["ghl"].values())
+od.appts[902] = {"AptNum": 902, "PatNum": 10, "AptDateTime": "2029-01-04 15:00:00", "Op": 1, "Pattern": "X" * 4, "AptStatus": "Scheduled"}
+ghl.events["EV902"] = {"calendarId": "CAL1", "contactId": "CX", "title": "Exam", "startTime": cs._iso(_dt(2029, 1, 4, 9, 0)),
+                       "endTime": cs._iso(_dt(2029, 1, 4, 10, 0)), "appointmentStatus": "confirmed"}   # 60 min, not 20
+cs.od_block_event(902, od, ghl)
+assert "902" in cs._state()["od"], "a different length is not the same booking"
+
+print("--- 32. a GHL-booked appointment moved to ANOTHER chair in Open Dental -> the booking moves to that calendar")
+od.appts[950] = {"AptNum": 950, "PatNum": 10, "AptDateTime": "2029-02-02 10:00:00", "Op": 1, "Pattern": "X" * 4, "AptStatus": "Scheduled"}
+ghl.events["EV950"] = {"calendarId": "CAL1", "contactId": "CX", "title": "Exam", "startTime": cs._iso(_dt(2029, 2, 2, 10, 0)),
+                       "endTime": cs._iso(_dt(2029, 2, 2, 10, 20)), "appointmentStatus": "confirmed"}
+_st950 = cs._state()
+_st950["ghl"]["EV950"] = {"apt_num": 950, "calendar_id": "CAL1", "start": cs._fmt(_dt(2029, 2, 2, 10, 0)),
+                               "end": cs._fmt(_dt(2029, 2, 2, 10, 20)), "status": "confirmed"}
+cs._save(cs.BLOCKS_FILE, _st950)
+od.appts[950]["Op"] = 2
+cs.od_block_event(950, od, ghl)
+assert ghl.events["EV950"]["calendarId"] == "CAL2", ghl.events["EV950"]
+assert cs._state()["ghl"]["EV950"]["calendar_id"] == "CAL2"
+n = len(ghl.calls); cs.od_block_event(950, od, ghl); assert len(ghl.calls) == n, "no second move"
+n = len(od.calls); cs.ghl_appointment_event("EV950", ghl, od); assert len(od.calls) == n, "echo must not touch Open Dental"
+
+print("--- 33. restart forgot the link and the contact: the booking's OWN appointment (same chair, start, name) is linked, not cancelled")
+ghl.contacts["CZ"] = {"firstName": "Zed", "lastName": "Newname", "email": "zed@x.com", "phone": "9"}
+od.patients.append({"PatNum": 77, "FName": "Zed", "LName": "Newname", "Email": "", "WirelessPhone": "5"})
+od.appts[960] = {"AptNum": 960, "PatNum": 77, "AptDateTime": "2029-03-03 09:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+ghl.events["E33"] = ev("CZ", "CAL1", "2029-03-03T09:00:00+03:00", "2029-03-03T09:30:00+03:00")
+n = len([x for x in od.calls if x[0] == "create"]); k = len(ghl.calls)
+cs.ghl_appointment_event("E33", ghl, od)
+assert cs._state()["ghl"]["E33"]["apt_num"] == 960, cs._state()["ghl"].get("E33")
+assert len([x for x in od.calls if x[0] == "create"]) == n and not [c for c in ghl.calls[k:] if c[0] == "status"]
+od.appts[961] = {"AptNum": 961, "PatNum": 77, "AptDateTime": "2029-03-04 09:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+ghl.contacts["CW"] = {"firstName": "Other", "lastName": "Person", "email": "o@x.com", "phone": "8"}
+ghl.events["E33b"] = ev("CW", "CAL1", "2029-03-04T09:00:00+03:00", "2029-03-04T09:30:00+03:00")
+cs.ghl_appointment_event("E33b", ghl, od)
+assert ghl.calls[-1] == ("status", "E33b", "cancelled"), "a different person on a taken chair is still refused"
+
+print("--- 34. the blocked slot names the chair: CALENDAR_MAP name, else Open Dental's name, else the number; can be switched off")
+cs._op_names.clear()
+class _ODops(OD):
+    def get_operatories(self): return [{"OperatoryNum": 1, "OpName": "Operatory 1"}, {"OperatoryNum": 2, "OpName": "Hygiene Op 1"}]
+_o = _ODops(); _o.appts = od.appts; _o.patients = od.patients
+assert cs._block_title(1, {"Op": 2, "PatNum": 10}, _o).startswith("Busy (Open Dental) - Hygiene Op 1 | "), cs._block_title(1, {"Op": 2, "PatNum": 10}, _o)
+config.CALENDAR_MAP[0]["name"] = "Chair A"
+assert cs._block_title(1, {"Op": 1, "PatNum": 10}, _o).startswith("Busy (Open Dental) - Chair A | ")
+config.CALENDAR_MAP[0].pop("name")
+_t = cs._block_title(1, {"Op": 1, "PatNum": 10}, _o)
+assert _t.split("|")[1].strip() == "Ann Existing" and _t.startswith(cs.BLOCK_TITLE), "patient stays in the 2nd part (dedupe reads it)"
+config.BLOCK_DETAIL = "minimal"; assert cs._block_title(1, {"Op": 2}, _o) == "Busy (Open Dental) - Hygiene Op 1"
+config.BLOCK_SHOW_OPERATORY = False; assert cs._block_title(1, {"Op": 2}, _o) == "Busy (Open Dental)"
+config.BLOCK_DETAIL = "full"; config.BLOCK_SHOW_OPERATORY = True
+# an existing slot with the old title is renamed in place (no second slot)
+od.appts[970] = {"AptNum": 970, "PatNum": 10, "AptDateTime": "2029-04-04 09:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+config.BLOCK_SHOW_OPERATORY = False; cs.od_block_event(970, od, ghl); config.BLOCK_SHOW_OPERATORY = True
+_nb = len(ghl.blocks); cs.od_block_event(970, od, ghl)
+assert len(ghl.blocks) == _nb and ghl.calls[-1][0] == "reblock", ghl.calls[-1]
 
 print("\nALL CALENDAR TESTS PASSED")

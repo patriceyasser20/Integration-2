@@ -1,0 +1,434 @@
+"""
+ONE server for MANY clinics.
+
+Start it exactly like before (python webhook_server.py). When the environment variable CLINICS is set,
+webhook_server.py hands over to this file instead of running a single clinic.
+
+    CLINICS=demo,smile            the clinic ids (letters, digits, - and _)
+
+HOW IT WORKS
+  * Every clinic gets its OWN copy of the sync (the very same code) running as a separate process, with its
+    own settings, its own saved files (DATA_DIR/<id>/) and its own keys. Nothing is shared between clinics,
+    so one clinic can never see, change or slow down another one, and a crash in one is restarted on its own.
+  * This file is the front door. It listens on the host's public port and passes each request to the right
+    clinic, by the clinic id in the address:
+
+        https://YOUR-SERVER/c/<id>/opendental        Open Dental  ->  server   (API Event subscription)
+        https://YOUR-SERVER/c/<id>/ghl?secret=...    GHL workflow webhook  ->  server
+        https://YOUR-SERVER/c/<id>/scheduler/widget.js    the booking widget for that clinic
+        https://YOUR-SERVER/health                   everything is up?
+
+    An address WITHOUT /c/<id> goes to the default clinic (DEFAULT_CLINIC, otherwise the first one), so a
+    clinic that was set up before this existed keeps working.
+  * One deploy updates every clinic: they all run the same code.
+
+SETTINGS PER CLINIC
+  A variable that starts with the clinic's id and two underscores belongs to that clinic only:
+
+      DEMO__OPENDENTAL_CUSTOMER_KEY = ...          (clinic "demo")
+      DEMO__CFG_CALENDAR_MAP = [...]               (any config.py setting: CFG_<NAME>)
+      SMILE__OPENDENTAL_CUSTOMER_KEY = ...         (clinic "smile")
+
+  A variable WITHOUT a prefix is shared by all clinics (good for the Open Dental developer key, PYTHON_VERSION,
+  GHL_TIMEZONE when every clinic is in the same zone, ...).
+  The id is upper-cased and anything that is not a letter or digit becomes "_" in the prefix:  "my-clinic" -> MY_CLINIC__
+
+  The things that tie a clinic to ITS accounts must be given per clinic (with the prefix), never shared, so one
+  clinic can't end up writing into another clinic's GoHighLevel or Open Dental:
+      GHL_PRIVATE_TOKEN, GHL_LOCATION_ID, GHL_PIPELINE_ID, GHL_STAGE_ID_NEW_APPOINTMENT, WEBHOOK_SECRET,
+      OPENDENTAL_CUSTOMER_KEY (not for Oryx clinics)
+  A clinic that is missing one of them is NOT started (the log says which one), the others carry on.
+
+OTHER VARIABLES
+  PORT             the host's public port (set by the host)
+  DATA_DIR         persistent disk folder; each clinic uses DATA_DIR/<id>/   (default: ./clinic_data/<id>/)
+  DEFAULT_CLINIC   which clinic answers addresses without /c/<id>  (default: the first in CLINICS)
+  KEEPALIVE_URL / KEEPALIVE_MINUTES   same as before; the front door does the keep-alive once for everyone
+"""
+
+import atexit
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+
+import requests
+from flask import Flask, Response, jsonify, request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHILD_CMD = [sys.executable, os.path.join(HERE, "webhook_server.py")]   # what runs one clinic (tests replace it)
+INTERNAL_BASE_PORT = 9101
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
+# Must be set for each clinic itself (never inherited from the shared settings).
+PER_CLINIC_REQUIRED = ["GHL_PRIVATE_TOKEN", "GHL_LOCATION_ID", "GHL_PIPELINE_ID", "GHL_STAGE_ID_NEW_APPOINTMENT",
+                       "WEBHOOK_SECRET"]
+HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
+              "transfer-encoding", "upgrade"}
+
+
+def log(msg):
+    print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
+
+
+# ── Reading the clinic list and each clinic's settings ──────────────
+
+def clinic_ids(environ):
+    """The clinic ids from CLINICS ("demo, smile" or "demo smile"), lower-cased, in order, without repeats."""
+    raw = str(environ.get("CLINICS", "") or "")
+    ids, bad = [], []
+    for part in re.split(r"[,\s;]+", raw.strip()):
+        if not part:
+            continue
+        if not ID_RE.match(part):
+            bad.append(part)
+            continue
+        cid = part.lower()
+        if cid not in ids:
+            ids.append(cid)
+    if bad:
+        raise ValueError("these clinic ids are not allowed (use letters, digits, - and _): " + ", ".join(bad))
+    prefixes = {}
+    for cid in ids:
+        p = env_prefix(cid)
+        if p in prefixes:
+            raise ValueError(f"clinics '{prefixes[p]}' and '{cid}' would share the settings prefix {p}; rename one")
+        prefixes[p] = cid
+    return ids
+
+
+def env_prefix(cid):
+    return re.sub(r"[^A-Z0-9]", "_", cid.upper()) + "__"
+
+
+def settings_file(cid, environ):
+    """Where this clinic's settings file is, or None. Name: clinic_<id>.json. Looked for in CLINIC_SETTINGS_DIR
+    if that is set, otherwise in /etc/secrets (Render's "Secret Files") and next to the program."""
+    name = f"clinic_{cid}.json"
+    folders = ([environ["CLINIC_SETTINGS_DIR"]] if environ.get("CLINIC_SETTINGS_DIR")
+               else ["/etc/secrets", HERE])
+    for folder in folders:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def file_settings(cid, environ):
+    """(settings, problem) from the clinic's settings file: {"NAME": value, ...}, the same names as the
+    <ID>__NAME variables without the prefix. A value that isn't text (a list, a number, true/false) is passed on
+    as JSON, which is how CFG_ settings are read."""
+    path = settings_file(cid, environ)
+    if not path:
+        return {}, ""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return {}, f"{os.path.basename(path)} can't be read as JSON ({e})"
+    if not isinstance(data, dict):
+        return {}, f"{os.path.basename(path)} must be one {{...}} object of settings"
+    out = {}
+    for k, v in data.items():
+        k = str(k).strip()
+        if not k:
+            continue
+        out[k] = v if isinstance(v, str) else json.dumps(v)
+    return out, ""
+
+
+def split_environment(cid, ids, environ):
+    """(shared, own): the variables nobody owns, and this clinic's own (prefix removed).
+    A variable belongs to the clinic whose prefix is the longest one it starts with.
+    The clinic's settings file (clinic_<id>.json) is read first; an <ID>__NAME variable wins over the file."""
+    prefixes = sorted(((env_prefix(i), i) for i in ids), key=lambda pi: -len(pi[0]))
+    shared = {}
+    own, _problem = file_settings(cid, environ)
+    for k, v in environ.items():
+        owner = next((i for p, i in prefixes if k.startswith(p) and len(k) > len(p)), None)
+        if owner is None:
+            shared[k] = v
+        elif owner == cid:
+            own[k[len(env_prefix(cid)):]] = v
+    return shared, own
+
+
+def missing_settings(own):
+    """Names of the per-clinic settings this clinic hasn't set itself."""
+    def has(name):
+        return bool(str(own.get(name) or own.get("CFG_" + name) or "").strip())
+    miss = [n for n in PER_CLINIC_REQUIRED if not has(n)]
+    pms = str(own.get("CFG_PMS") or own.get("PMS") or "opendental").strip().strip('"').lower()
+    if pms != "oryx" and not has("OPENDENTAL_CUSTOMER_KEY"):
+        miss.append("OPENDENTAL_CUSTOMER_KEY")
+    return miss
+
+
+# Better set per clinic too: otherwise the clinic uses the value in config.py (the first clinic's calendars, the
+# clinic name shown on the booking form, ...). Only a warning: some clinics really want the default.
+PER_CLINIC_RECOMMENDED = ["CALENDAR_MAP", "SCHEDULER_CLINIC", "GHL_STAGE_ID_TREATMENT_STARTED", "GHL_STAGE_ID_NO_SHOW"]
+
+
+def unset_recommended(own):
+    return [n for n in PER_CLINIC_RECOMMENDED if not str(own.get(n) or own.get("CFG_" + n) or "").strip()]
+
+
+def child_environment(cid, ids, environ, port, data_root):
+    shared, own = split_environment(cid, ids, environ)
+    env = dict(shared)
+    for drop in ("CLINICS", "DEFAULT_CLINIC", "PORT", "DATA_DIR"):
+        env.pop(drop, None)
+    env.update(own)
+    # A key left empty (e.g. imported from a template and not filled in yet) means "not set": the default is
+    # used, never an empty calendar list or an empty time zone.
+    env = {k: v for k, v in env.items() if str(v).strip()}
+    env.update({
+        "PORT": str(port),
+        "DATA_DIR": os.path.join(data_root, cid),
+        "CLINIC_CHILD": "1",
+        "CLINIC_ID": cid,
+        "CFG_KEEPALIVE_MINUTES": "0",       # the front door keeps the host awake, once for everyone
+        "PYTHONUNBUFFERED": "1",
+    })
+    return env
+
+
+# ── One process per clinic ──────────────────────────────────────────
+
+class Clinic:
+    def __init__(self, cid, port, env, problem=""):
+        self.id, self.port, self.env, self.problem = cid, port, env, problem
+        self.proc = None
+        self.stopping = False
+        self.restarts = 0
+
+    def start(self):
+        if self.problem:
+            log(f"[{self.id}] NOT STARTED: {self.problem}")
+            return
+        threading.Thread(target=self._supervise, name=f"clinic-{self.id}", daemon=True).start()
+
+    def _spawn(self):
+        if port_in_use(self.port):
+            # something already holds this clinic's port (e.g. a copy left over from a run that was killed):
+            # never send this clinic's requests to it, take a free port instead
+            old, self.port = self.port, free_port()
+            self.env["PORT"] = str(self.port)
+            log(f"[{self.id}] port {old} is already taken by another program; using port {self.port} instead.")
+        self.env["CLINIC_PARENT_PID"] = str(os.getpid())
+        self.proc = subprocess.Popen(CHILD_CMD, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, bufsize=1, errors="replace")
+        threading.Thread(target=self._pump, args=(self.proc,), name=f"log-{self.id}", daemon=True).start()
+
+    def _pump(self, proc):
+        try:
+            for line in proc.stdout:
+                print(f"[{self.id}] {line.rstrip()}", flush=True)
+        except Exception:
+            pass
+
+    def _supervise(self):
+        fails = 0
+        while not self.stopping:
+            began = time.time()
+            try:
+                self._spawn()
+                code = self.proc.wait()
+            except Exception as e:
+                code = f"could not start ({e})"
+            if self.stopping:
+                return
+            ran = time.time() - began
+            fails = 0 if ran > 60 else fails + 1
+            wait = min(60, 2 ** fails)
+            self.restarts += 1
+            log(f"[{self.id}] stopped (exit {code}); restarting in {wait}s. Only this clinic is affected.")
+            time.sleep(wait)
+
+    def running(self):
+        return not self.problem and self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        self.stopping = True
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except Exception:
+                pass
+
+
+def port_in_use(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def build_clinics(environ, data_root=None, base_port=INTERNAL_BASE_PORT):
+    ids = clinic_ids(environ)
+    data_root = data_root or environ.get("DATA_DIR") or os.path.abspath("clinic_data")
+    clinics = {}
+    for n, cid in enumerate(ids):
+        _shared, own = split_environment(cid, ids, environ)
+        from_file, file_problem = file_settings(cid, environ)
+        miss = missing_settings(own)
+        problem = file_problem or (("these settings must be given for this clinic itself (name them "
+                                    f"{env_prefix(cid)}<NAME>, or put them in clinic_{cid}.json): "
+                                    + ", ".join(miss)) if miss else "")
+        if from_file and not file_problem:
+            n_env = len(own) - len(from_file) + len([k for k in from_file if environ.get(env_prefix(cid) + k) is not None])
+            log(f"[{cid}] {len(from_file)} setting(s) from {settings_file(cid, environ)}, "
+                f"{n_env} from {env_prefix(cid)}... variables (a variable wins over the file).")
+        if not miss and unset_recommended(own):
+            log(f"[{cid}] note: not set for this clinic (variable or clinic_{cid}.json), so config.py's value is used: "
+                + ", ".join(f"{env_prefix(cid)}{'CFG_' if n in ('CALENDAR_MAP', 'SCHEDULER_CLINIC') else ''}{n}"
+                            for n in unset_recommended(own)))
+        clinics[cid] = Clinic(cid, base_port + n, child_environment(cid, ids, environ, base_port + n, data_root), problem)
+    return clinics
+
+
+# ── The front door ──────────────────────────────────────────────────
+
+app = Flask(__name__)
+CLINICS = {}
+DEFAULT = [""]
+ALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
+
+
+@app.get("/")
+def home():
+    return jsonify(status="ok")
+
+
+@app.get("/health")
+def health():
+    state = {cid: ("running" if c.running() else ("not started" if c.problem else "restarting"))
+             for cid, c in CLINICS.items()}
+    return jsonify(status="ok", clinics=state)
+
+
+def forward(cid, path):
+    clinic = CLINICS.get(cid)
+    if clinic is None:
+        return jsonify(error=f"no clinic called '{cid}'"), 404
+    if clinic.problem:
+        return jsonify(error=f"clinic '{cid}' is not set up: {clinic.problem}"), 503
+    url = f"http://127.0.0.1:{clinic.port}{path}"
+    qs = request.query_string.decode("latin-1")
+    if qs:
+        url += "?" + qs
+    headers = {k: v for k, v in request.headers if k.lower() not in HOP_BY_HOP | {"host", "content-length"}}
+    try:
+        r = requests.request(request.method, url, headers=headers, data=request.get_data(), timeout=120,
+                             allow_redirects=False)
+    except requests.RequestException:
+        return jsonify(error=f"clinic '{cid}' is starting or restarting; try again in a moment"), 503
+    resp = Response(r.content, status=r.status_code)
+    for k, v in r.headers.items():
+        if k.lower() not in HOP_BY_HOP | {"content-encoding", "content-length"}:
+            resp.headers[k] = v
+    return resp
+
+
+@app.route("/c/<clinic>", defaults={"rest": ""}, methods=ALL_METHODS, strict_slashes=False)
+@app.route("/c/<clinic>/<path:rest>", methods=ALL_METHODS)
+def clinic_route(clinic, rest):
+    return forward(clinic.lower(), "/" + rest)
+
+
+@app.route("/<path:rest>", methods=ALL_METHODS)
+def default_route(rest):
+    """No clinic id in the address: the default clinic answers (how a clinic set up earlier keeps working)."""
+    return forward(DEFAULT[0], "/" + rest)
+
+
+# ── Keep-alive (once, for everybody) ────────────────────────────────
+
+def _keepalive_loop(url, minutes):
+    failed = False
+    while True:
+        time.sleep(minutes * 60)
+        try:
+            requests.get(url, timeout=30)
+            if failed:
+                log("Keep-alive: the address answers again.")
+                failed = False
+        except Exception as e:
+            if not failed:
+                log(f"Keep-alive: couldn't open {url} ({e}); will keep trying.")
+                failed = True
+
+
+def start_keepalive(environ):
+    raw = environ.get("CFG_KEEPALIVE_MINUTES", environ.get("KEEPALIVE_MINUTES", "10"))
+    try:
+        minutes = float(json.loads(str(raw)))
+    except (ValueError, TypeError):
+        minutes = 10.0
+    base = str(environ.get("KEEPALIVE_URL") or environ.get("CFG_KEEPALIVE_URL")
+               or environ.get("RENDER_EXTERNAL_URL") or "").strip().strip('"').rstrip("/")
+    if minutes <= 0 or not base:
+        return None
+    minutes = min(minutes, 14)
+    t = threading.Thread(target=_keepalive_loop, args=(base + "/health", minutes), name="keepalive", daemon=True)
+    t.start()
+    log(f"Keep-alive: opening {base}/health every {minutes:g} min so the host doesn't put the server to sleep.")
+    return t
+
+
+# ── Start ───────────────────────────────────────────────────────────
+
+def stop_all():
+    for c in CLINICS.values():
+        c.stop()
+
+
+def main(environ=None):
+    environ = dict(os.environ if environ is None else environ)
+    try:
+        clinics = build_clinics(environ)
+    except ValueError as e:
+        log(f"STOPPED: {e}")
+        sys.exit(1)
+    if not clinics:
+        log("STOPPED: CLINICS is empty. Example:  CLINICS=demo,smile")
+        sys.exit(1)
+    CLINICS.update(clinics)
+    ids = list(clinics)
+    default = (environ.get("DEFAULT_CLINIC") or ids[0]).strip().lower()
+    if default not in clinics:
+        log(f"WARNING: DEFAULT_CLINIC '{default}' is not in CLINICS; using '{ids[0]}'.")
+        default = ids[0]
+    DEFAULT[0] = default
+    base = str(environ.get("RENDER_EXTERNAL_URL") or "https://YOUR-SERVER").rstrip("/")
+    log(f"Multi-clinic mode: {len(ids)} clinic(s): {', '.join(ids)}. Addresses without /c/<id> go to '{default}'.")
+    for cid in ids:
+        log(f"  {cid}: Open Dental -> {base}/c/{cid}/opendental     GHL -> {base}/c/{cid}/ghl?secret=<its WEBHOOK_SECRET>")
+        clinics[cid].start()
+    atexit.register(stop_all)
+    try:
+        signal.signal(signal.SIGTERM, lambda *a: (stop_all(), sys.exit(0)))
+    except ValueError:
+        pass   # not the main thread (tests)
+    start_keepalive(environ)
+    port = int(environ.get("PORT", "8080"))
+    log(f"Listening on port {port}. Waiting for changes...")
+    try:
+        from waitress import serve
+        serve(app, host="0.0.0.0", port=port, threads=32)
+    except ImportError:
+        app.run(host="0.0.0.0", port=port, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

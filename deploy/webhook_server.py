@@ -39,6 +39,14 @@ import hmac
 import os
 import queue
 import threading
+import time
+
+if __name__ == "__main__" and os.environ.get("CLINICS", "").strip() and not os.environ.get("CLINIC_CHILD"):
+    # Several clinics on this one server: launcher.py runs one copy of this program per clinic and passes each
+    # request to the right one (see launcher.py). Nothing below is loaded in the front door itself.
+    import launcher
+    launcher.main()
+    raise SystemExit(0)
 
 from flask import Flask, jsonify, request
 
@@ -344,7 +352,80 @@ def payment_timer():
 
 # ── Start ───────────────────────────────────────────────────────────
 
+# ── Keep-alive: the free plan of the host puts a server to sleep after ~15 minutes without a visit ─────────────
+def _keepalive_loop(url, minutes):
+    """A timer inside the program: every few minutes it opens the server's own public /health address, which the
+    host counts as a visit, so the server is never put to sleep."""
+    import requests
+    failed = False
+    while True:
+        time.sleep(minutes * 60)
+        try:
+            requests.get(url, timeout=30)
+            if failed:
+                log("Keep-alive: the address answers again.")
+                failed = False
+        except Exception as e:
+            if not failed:
+                log(f"Keep-alive: couldn't open {url} ({e}); will keep trying.")
+                failed = True
+
+
+def start_keepalive():
+    """On Render the public address is known automatically (RENDER_EXTERNAL_URL). Elsewhere set KEEPALIVE_URL.
+    KEEPALIVE_MINUTES (default 10, at most 14) = 0 switches it off. Returns the thread, or None."""
+    try:
+        minutes = float(getattr(config, "KEEPALIVE_MINUTES", 10) or 0)
+    except (TypeError, ValueError):
+        minutes = 10
+    base = str(getattr(config, "KEEPALIVE_URL", "") or os.environ.get("RENDER_EXTERNAL_URL", "")).strip().rstrip("/")
+    if minutes <= 0 or not base:
+        return None
+    minutes = min(minutes, 14)
+    t = threading.Thread(target=_keepalive_loop, args=(base + "/health", minutes), name="keepalive", daemon=True)
+    t.start()
+    log(f"Keep-alive: opening {base}/health every {minutes:g} min so the host doesn't put the server to sleep.")
+    return t
+
+
+def _parent_alive(pid):
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+        k32.CloseHandle(h)
+        return bool(ok) and code.value == 259     # STILL_ACTIVE
+    return os.getppid() == pid
+
+
+def watch_parent():
+    """Multi-clinic mode: this copy stops by itself when the front door (launcher.py) is gone, so a copy can
+    never be left behind holding a port and answering for the clinic."""
+    try:
+        pid = int(os.environ.get("CLINIC_PARENT_PID", "0"))
+    except ValueError:
+        return
+    if not pid:
+        return
+
+    def loop():
+        while True:
+            time.sleep(2)
+            try:
+                alive = _parent_alive(pid)
+            except Exception:
+                alive = True
+            if not alive:
+                os._exit(0)
+    threading.Thread(target=loop, name="watch-parent", daemon=True).start()
+
+
 def main():
+    watch_parent()
     data_dir = os.environ.get("DATA_DIR", "")
     if data_dir:   # keep the saved files (contact map, appointment map, ...) on the host's persistent disk
         os.makedirs(data_dir, exist_ok=True)
@@ -362,6 +443,7 @@ def main():
         t.daemon = True
         t.start()
 
+    start_keepalive()
     port = int(os.environ.get("PORT", "8080"))
     if not WEBHOOK_SECRET:
         log("WARNING: WEBHOOK_SECRET is not set -- /ghl will refuse all requests.")

@@ -21,9 +21,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "deploy")
 
 PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
-                 "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "config.py"]
+                 "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "launcher.py", "config.py"]
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
-OPTIONAL_FILES = ["clinic_notify.py", "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
+OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
                   "list_clinic_setup.py", "show_appointment.py", "inspect_appointments.py"]
 SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_TOKEN", "WEBHOOK_SECRET",
            "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME"]

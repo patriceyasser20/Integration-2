@@ -23,6 +23,7 @@ config.VALUE_MODE = "payments"
 config.GHL_STAGE_ID_NEW_APPOINTMENT = "S_BOOKED"
 config.GHL_STAGE_ID_EXISTING_PATIENT = "S_EXIST"
 config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"
+config.GHL_STAGE_ID_NO_SHOW = "S_NOSHOW"
 
 FEES = {"T1356": ("Exam", 55.0), "T3541": ("Prophy, Adult", 72.0)}
 LABEL = {c: f"{c} {d} - ${f:.2f}" for c, (d, f) in FEES.items()}
@@ -49,6 +50,7 @@ class FakeOD:
         self.next_pat = 200
         self.next_proc = 900
         self.payments = {}
+        self.chart = {}
 
     def find_patient_by_phone_or_email(self, phone=None, email=None, first_name=None, last_name=None):
         for p in self.patients.values():
@@ -57,13 +59,19 @@ class FakeOD:
                     return p
         return None
 
-    def create_patient(self, first, last, phone, email):
+    def create_patient(self, first, last, phone, email, birthdate=None, gender=None):
         self.next_pat += 1
         p = {"PatNum": self.next_pat, "FName": first, "LName": last,
              "WirelessPhone": phone, "Email": email}
+        if birthdate: p["Birthdate"] = birthdate
         self.patients[self.next_pat] = p
         self.calls.append(("create_patient", self.next_pat))
         return p
+
+    def set_birthdate_if_missing(self, n, b):
+        p = self.patients[n]
+        if p.get("Birthdate") and not p["Birthdate"].startswith("0001"): return False
+        p["Birthdate"] = b; return True
 
     def get_patient(self, n):
         return self.patients[n]
@@ -94,6 +102,19 @@ class FakeOD:
             "ProcNum": self.next_proc, "ProcCode": code, "descript": desc,
             "ProcFee": str(fee), "ProcStatus": status, "AptNum": apt})
 
+    def get_patient_procedures(self, pat_num):
+        return list(self.chart.get(pat_num, []))
+
+    def break_appt(self, apt, code=None, pat_num=None):
+        """Staff use Break Appointment in Open Dental: status Broken; the 'Missed'/'Cancelled'
+        choice is recorded as a D9986 / D9987 procedure on the patient."""
+        self.appts[apt]["AptStatus"] = "Broken"
+        if code:
+            self.next_proc += 1
+            from datetime import datetime as _dt
+            self.chart.setdefault(pat_num, []).append({"ProcNum": self.next_proc, "ProcCode": code,
+                "ProcDate": _dt.now().strftime("%Y-%m-%d"), "ProcStatus": "C", "AptNum": 0})
+
     def attach_procedure(self, pat_num, apt_num, code, proc_date=None):
         self.add_proc(apt_num, code)
         self.calls.append(("proc", apt_num, code))
@@ -109,7 +130,11 @@ class FakeOD:
         self.calls.append(("update", n, dt))
         self.appts[n]["AptDateTime"] = dt
 
-    def break_appointment(self, n, send_to_unscheduled_list=None):
+    def set_confirmed(self, n, name):
+        self.calls.append(("confirmed", n, name))
+        self.appts[n].update(Confirmed=22, confirmed=name)
+
+    def break_appointment(self, n, send_to_unscheduled_list=None, break_type=None):
         self.calls.append(("break", n))
         self.appts[n]["AptStatus"] = "Broken"
 
@@ -340,26 +365,30 @@ assert od.appts[apt_d]["AptStatus"] == "Broken"
 print("\n=== VALUE_MODE = fees (procedure fees stack on the card) ===")
 config.VALUE_MODE = "fees"
 add_contact(ghl, "CF", "Fay", "Fees", "f@x.com", "5550060", tagged=True)
-print("--- 13. new patient booked from GHL with a procedure -> Value = its fee")
+print("--- 13. new patient booked from GHL with a procedure -> Appointment Booked, Value still $0")
 ghl.new_card("GF", "CF", "2025-06-01 10:00", ["T1356"], stage="S_LEAD1")
 handlers.ghl_opportunity_event("GF", ghl, od)
 apt_f1 = creates()[-1][1]
 handlers.od_appointment_event(apt_f1, od, ghl)
-assert ghl.opps["GF"]["monetaryValue"] == 55.0, ghl.opps["GF"]["monetaryValue"]
-print("--- 14. second appointment -> fees stack")
+assert ghl.opps["GF"]["monetaryValue"] == 0, ghl.opps["GF"]["monetaryValue"]
+assert ghl.opps["GF"]["pipelineStageId"] == "S_BOOKED"
+print("--- 14. second appointment -> still $0 (nothing has arrived yet)")
 ghl.set_card("GF", date="2027-07-01 10:00", codes=["T3541"])
 handlers.ghl_opportunity_event("GF", ghl, od)
 apt_f2 = creates()[-1][1]
 handlers.od_appointment_event(apt_f2, od, ghl)
-assert ghl.opps["GF"]["monetaryValue"] == 127.0, ghl.opps["GF"]["monetaryValue"]
-print("--- 14b. Confirmed changed to Arrived in Open Dental -> Treatment Started, value stays the fees")
+assert ghl.opps["GF"]["monetaryValue"] == 0, ghl.opps["GF"]["monetaryValue"]
+print("--- 14b. Confirmed changed to Arrived in Open Dental -> Treatment Started, Value = that appointment's fee")
 assert ghl.opps["GF"]["pipelineStageId"] != "S_TREAT"
 od.appts[apt_f1].update(Confirmed=21, confirmed="Unconfirmed")
 handlers.od_appointment_event(apt_f1, od, ghl)
 assert ghl.opps["GF"]["pipelineStageId"] != "S_TREAT", "not arrived yet"
 od.appts[apt_f1].update(Confirmed=22, confirmed="Arrived")  # real API sends number AND name
 handlers.od_appointment_event(apt_f1, od, ghl)
-assert ghl.opps["GF"]["pipelineStageId"] == "S_TREAT" and ghl.opps["GF"]["monetaryValue"] == 127.0
+assert ghl.opps["GF"]["pipelineStageId"] == "S_TREAT" and ghl.opps["GF"]["monetaryValue"] == 55.0, ghl.opps["GF"]["monetaryValue"]
+od.appts[apt_f2].update(Confirmed=22, confirmed="Arrived")  # the second visit arrives: its fee is added
+handlers.od_appointment_event(apt_f2, od, ghl)
+assert ghl.opps["GF"]["monetaryValue"] == 127.0, ghl.opps["GF"]["monetaryValue"]
 print("--- 14c. an existing patient who arrives moves nothing")
 od.appts[350] = {"AptNum": 350, "PatNum": 10, "AptDateTime": "2027-08-05 09:00:00", "AptStatus": "Scheduled", "Confirmed": "Arrived", "IsNewPatient": "False"}
 od.add_proc(350, "T1356")
@@ -378,5 +407,200 @@ od.appts[340] = {"AptNum": 340, "PatNum": 10, "AptDateTime": "2027-08-01 09:00:0
 od.add_proc(340, "T3541")
 handlers.od_appointment_event(340, od, ghl)
 assert ghl.opps["GA"]["monetaryValue"] == 0
+
+print("\n=== No show / missed appointment ===")
+config.GHL_STAGE_ID_NO_SHOW = "S_NOSHOW"
+print("--- 18. Break Appointment > Missed in Open Dental -> No Show / Missed Appt")
+add_contact(ghl, "CN", "Nora", "Noshow", "n@x.com", "5550070", tagged=True)
+ghl.new_card("GN", "CN", "2025-06-10 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GN", ghl, od)
+apt_n = creates()[-1][1]
+pat_n = contacts_of()["CN"]["pat_num"]
+handlers.od_appointment_event(apt_n, od, ghl)
+assert ghl.opps["GN"]["pipelineStageId"] == "S_BOOKED" and ghl.opps["GN"]["monetaryValue"] == 0
+od.break_appt(apt_n, "D9986", pat_n)
+assert handlers.od_appointment_event(apt_n, od, ghl) in (None, "moved")
+assert ghl.opps["GN"]["pipelineStageId"] == "S_NOSHOW", ghl.opps["GN"]["pipelineStageId"]
+assert ghl.opps["GN"]["monetaryValue"] == 0 and ghl.opps["GN"]["status"] == "open"
+print("--- 18b. the same event again changes nothing")
+handlers.od_appointment_event(apt_n, od, ghl)
+assert ghl.opps["GN"]["pipelineStageId"] == "S_NOSHOW"
+print("--- 18c. the appointment is put back on the book at a new time -> card back to Appointment Booked")
+od.appts[apt_n]["AptStatus"] = "Scheduled"; od.appts[apt_n]["AptDateTime"] = "2027-09-10 10:00:00"
+handlers.od_appointment_event(apt_n, od, ghl)
+assert ghl.opps["GN"]["pipelineStageId"] == "S_BOOKED", ghl.opps["GN"]["pipelineStageId"]
+print("--- 18d. 'Cancelled' (D9987) goes to the No Show stage too; a break Open Dental hasn't labelled yet waits")
+add_contact(ghl, "CO", "Omar", "Cancels", "o@x.com", "5550071", tagged=True)
+ghl.new_card("GO", "CO", "2027-10-10 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GO", ghl, od)
+apt_o = creates()[-1][1]; pat_o = contacts_of()["CO"]["pat_num"]
+handlers.od_appointment_event(apt_o, od, ghl)
+od.break_appt(apt_o)                                   # broken, no label yet
+assert handlers.od_appointment_event(apt_o, od, ghl) == "unknown"
+assert ghl.opps["GO"]["pipelineStageId"] == "S_BOOKED"
+od.chart.setdefault(pat_o, []).append({"ProcNum": 7001, "ProcCode": "D9987", "ProcDate": __import__("datetime").datetime.now().strftime("%Y-%m-%d")})
+assert handlers.no_show_from_break(apt_o, od, ghl) == "cancelled"
+assert ghl.opps["GO"]["pipelineStageId"] == "S_NOSHOW", "a Cancelled break also goes to the No Show stage"
+print("--- 18e. the label shows up a moment later -> the one-off re-check moves the card")
+add_contact(ghl, "CP", "Pia", "Late", "p@x.com", "5550072", tagged=True)
+ghl.new_card("GP", "CP", "2027-10-11 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GP", ghl, od)
+apt_p = creates()[-1][1]; pat_p = contacts_of()["CP"]["pat_num"]
+handlers.od_appointment_event(apt_p, od, ghl)
+od.break_appt(apt_p)
+assert handlers.od_appointment_event(apt_p, od, ghl) == "unknown"
+od.break_appt(apt_p, "D9986", pat_p)
+assert handlers.no_show_from_break(apt_p, od, ghl) == "moved"
+assert ghl.opps["GP"]["pipelineStageId"] == "S_NOSHOW"
+print("--- 18f. staff mark the booking No Show in the GHL calendar -> No Show stage")
+add_contact(ghl, "CQ2", "Quin", "Gone", "q2@x.com", "5550073", tagged=True)
+ghl.new_card("GQ", "CQ2", "2027-10-12 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GQ", ghl, od)
+apt_q = creates()[-1][1]
+handlers.od_appointment_event(apt_q, od, ghl)
+assert handlers.no_show_marked_in_ghl(apt_q, ghl) is True
+assert ghl.opps["GQ"]["pipelineStageId"] == "S_NOSHOW"
+print("--- 18g. they turn up late -> Treatment Started")
+od.appts[apt_n].update(Confirmed=22, confirmed="Arrived")
+ghl.opps["GN"]["pipelineStageId"] = "S_NOSHOW"
+handlers.od_appointment_event(apt_n, od, ghl)
+assert ghl.opps["GN"]["pipelineStageId"] == "S_TREAT" and ghl.opps["GN"]["monetaryValue"] == 55.0
+print("--- 18h. an existing patient is never a no-show; a patient who already arrived isn't either")
+od.appts[360] = {"AptNum": 360, "PatNum": 10, "AptDateTime": "2025-06-20 09:00:00", "AptStatus": "Scheduled", "IsNewPatient": "False"}
+od.add_proc(360, "T1356")
+handlers.od_appointment_event(360, od, ghl)
+od.break_appt(360, "D9986", 10)
+handlers.od_appointment_event(360, od, ghl)
+assert ghl.opps["GA"]["pipelineStageId"] == "S_EXIST"
+assert handlers.no_show_marked_in_ghl(apt_f1, ghl) is False and ghl.opps["GF"]["pipelineStageId"] == "S_TREAT"
+
+print("--- 19. $100 visit then a $50 visit: the second arrival ADDS on top; Treatment Started never shows 0")
+FEES["T9100"] = ("Crown", 100.0); FEES["T9050"] = ("Filling", 50.0)
+LABEL.update({c: f"{c} {d} - ${f:.2f}" for c, (d, f) in FEES.items()})
+add_contact(ghl, "CS", "Sam", "Stack", "s@x.com", "5550080", tagged=True)
+ghl.new_card("GS", "CS", "2025-10-01 10:00", ["T9100"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GS", ghl, od)
+a1 = creates()[-1][1]
+handlers.od_appointment_event(a1, od, ghl)
+assert ghl.opps["GS"]["monetaryValue"] == 0 and ghl.opps["GS"]["pipelineStageId"] == "S_BOOKED"
+od.appts[a1].update(Confirmed=22, confirmed="Arrived")
+handlers.od_appointment_event(a1, od, ghl)
+assert ghl.opps["GS"]["monetaryValue"] == 100.0 and ghl.opps["GS"]["pipelineStageId"] == "S_TREAT"
+handlers.od_appointment_event(a1, od, ghl)   # same event again: nothing is added twice
+assert ghl.opps["GS"]["monetaryValue"] == 100.0
+ghl.set_card("GS", date="2027-11-01 10:00", codes=["T9050"])
+handlers.ghl_opportunity_event("GS", ghl, od)
+a2 = creates()[-1][1]
+handlers.od_appointment_event(a2, od, ghl)   # booked, not arrived: value untouched, never reset to 0
+assert ghl.opps["GS"]["monetaryValue"] == 100.0 and ghl.opps["GS"]["pipelineStageId"] == "S_TREAT"
+od.appts[a2].update(Confirmed=22, confirmed="Arrived")
+handlers.od_appointment_event(a2, od, ghl)
+assert ghl.opps["GS"]["monetaryValue"] == 150.0, ghl.opps["GS"]["monetaryValue"]
+handlers.od_appointment_event(a2, od, ghl)
+assert ghl.opps["GS"]["monetaryValue"] == 150.0
+
+print("--- 19b. a card holding a wrong/inflated value (a restart forgot what was counted) is corrected to the TOTAL of the arrived visits, never added to")
+ghl.new_card("GT", "CS", None, [], stage="S_TREAT") if False else None
+ghl.opps["GS"]["monetaryValue"] = 400.0     # staff / an older version had put 400 on the card
+m_ = handlers.load_map(); m_[str(a2)].pop("counted_fee", None); m_[str(a2)]["arrived"] = False; handlers.save_map(m_)
+handlers.od_appointment_event(a2, od, ghl)   # arrives (again, from the server's point of view)
+assert ghl.opps["GS"]["monetaryValue"] == 150.0, ghl.opps["GS"]["monetaryValue"]
+m_ = handlers.load_map(); m_[str(a2)].pop("counted_fee", None); m_[str(a2)]["arrived"] = False; handlers.save_map(m_)
+handlers.od_appointment_event(a2, od, ghl)   # forgotten and counted again: still 150, not 200
+assert ghl.opps["GS"]["monetaryValue"] == 150.0
+
+print("--- 19c. an appointment with NO fee arrives -> card moves to Treatment Started, value stays what it was before")
+FEES["T0000"] = ("No charge visit", 0.0); LABEL["T0000"] = "T0000 No charge visit - $0.00"
+m_ = handlers.load_map(); m_[str(a2)]["datetime"] = m_[str(a2)]["ghl_dt"] = "2026-01-01 10:00:00"; handlers.save_map(m_)  # that visit is in the past
+ghl.set_card("GS", date="2027-12-01 10:00", codes=["T0000"])
+handlers.ghl_opportunity_event("GS", ghl, od)
+a3 = creates()[-1][1]
+handlers.od_appointment_event(a3, od, ghl)
+od.appts[a3].update(Confirmed=22, confirmed="Arrived")
+handlers.od_appointment_event(a3, od, ghl)
+assert ghl.opps["GS"]["monetaryValue"] == 150.0 and ghl.opps["GS"]["pipelineStageId"] == "S_TREAT", ghl.opps["GS"]["monetaryValue"]
+
+print("\n=== One appointment per slot / No Show without a label ===")
+print("--- 20. the card's date arrives after a GHL calendar booking already made the appointment -> LINK, no twin")
+def known_new_patient(cid, first, last, email, phone):
+    p = od.create_patient(first, last, phone, email); od.calls.pop()
+    c = handlers.load_contacts(); c[cid] = {"status": "new", "pat_num": p["PatNum"]}; handlers.save_contacts(c)
+    return p["PatNum"]
+add_contact(ghl, "CR", "Rae", "Twin", "r@x.com", "5550090", tagged=True)
+pr = known_new_patient("CR", "Rae", "Twin", "r@x.com", "5550090")
+od.appts[900] = {"AptNum": 900, "PatNum": pr, "AptDateTime": "2027-11-05 10:00:00", "AptStatus": "Scheduled", "IsNewPatient": "True"}
+n = len(creates())
+ghl.new_card("GR", "CR", "2027-11-05 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GR", ghl, od)
+assert len(creates()) == n, "must not book a second appointment"
+assert handlers.load_map()["900"]["opp_id"] == "GR" and ghl.opps["GR"]["pipelineStageId"] == "S_BOOKED"
+handlers.ghl_opportunity_event("GR", ghl, od)
+assert len(creates()) == n
+
+print("--- 20b. an overlapping appointment at another start time -> not booked a second time")
+add_contact(ghl, "CT", "Tia", "Twice", "t@x.com", "5550091", tagged=True)
+pt = known_new_patient("CT", "Tia", "Twice", "t@x.com", "5550091")
+od.appts[901] = {"AptNum": 901, "PatNum": pt, "AptDateTime": "2027-11-06 10:00:00", "AptStatus": "Scheduled", "IsNewPatient": "True"}
+ghl.new_card("GT2", "CT", "2027-11-06 10:30", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GT2", ghl, od)
+assert len(creates()) == n and "901" not in handlers.load_map()
+
+print("--- 21. broken with NO Missed/Cancelled label: after its start time -> No Show (decided once, no timer)")
+add_contact(ghl, "CU", "Una", "Unlabeled", "u@x.com", "5550092", tagged=True)
+ghl.new_card("GU", "CU", "2025-06-12 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GU", ghl, od)
+apt_u = creates()[-1][1]; handlers.od_appointment_event(apt_u, od, ghl)
+od.break_appt(apt_u)
+assert handlers.od_appointment_event(apt_u, od, ghl) == "unknown"
+assert handlers.no_show_from_break(apt_u, od, ghl) == "unknown" and ghl.opps["GU"]["pipelineStageId"] == "S_BOOKED"
+assert handlers.no_show_from_break(apt_u, od, ghl, final=True) == "moved" and ghl.opps["GU"]["pipelineStageId"] == "S_NOSHOW"
+
+print("--- 21b. broken with no label BEFORE its start time = a cancellation -> No Show stage as well")
+add_contact(ghl, "CV", "Vic", "Early", "v@x.com", "5550093", tagged=True)
+ghl.new_card("GV", "CV", "2027-12-12 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GV", ghl, od)
+apt_v = creates()[-1][1]; handlers.od_appointment_event(apt_v, od, ghl)
+od.break_appt(apt_v); handlers.od_appointment_event(apt_v, od, ghl)
+assert handlers.no_show_from_break(apt_v, od, ghl) == "unknown" and ghl.opps["GV"]["pipelineStageId"] == "S_BOOKED"
+assert handlers.no_show_from_break(apt_v, od, ghl, final=True) == "moved" and ghl.opps["GV"]["pipelineStageId"] == "S_NOSHOW"
+
+print("--- 21c. an appointment the sync itself broke (double booking) is never a no-show")
+add_contact(ghl, "CW", "Wes", "Dup", "w@x.com", "5550094", tagged=True)
+ghl.new_card("GW", "CW", "2025-06-13 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GW", ghl, od)
+apt_w = creates()[-1][1]; handlers.od_appointment_event(apt_w, od, ghl)
+m_ = handlers.load_map(); m_[str(apt_w)]["overlap_broken"] = True; handlers.save_map(m_)
+od.break_appt(apt_w); handlers.od_appointment_event(apt_w, od, ghl)
+assert handlers.no_show_from_break(apt_w, od, ghl, final=True) == "cancelled" and ghl.opps["GW"]["pipelineStageId"] == "S_BOOKED"
+
+print("--- 22. 'Showed' in the GHL calendar -> Open Dental Arrived, card to Treatment Started with the fee")
+add_contact(ghl, "CY2", "Yan", "Showed", "y@x.com", "5550095", tagged=True)
+ghl.new_card("GY", "CY2", "2025-07-01 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GY", ghl, od)
+apt_y = creates()[-1][1]; handlers.od_appointment_event(apt_y, od, ghl)
+assert ghl.opps["GY"]["pipelineStageId"] == "S_BOOKED" and ghl.opps["GY"]["monetaryValue"] == 0
+handlers.showed_marked_in_ghl(apt_y, od, ghl)
+assert ("confirmed", apt_y, "Arrived") in od.calls
+assert ghl.opps["GY"]["pipelineStageId"] == "S_TREAT" and ghl.opps["GY"]["monetaryValue"] == 55.0
+handlers.showed_marked_in_ghl(apt_y, od, ghl); handlers.od_appointment_event(apt_y, od, ghl)   # Open Dental's echo
+assert ghl.opps["GY"]["monetaryValue"] == 55.0, "never added twice"
+
+print("\n--- birth date goes to Open Dental")
+assert handlers._birthdate("2000-08-24T00:00:00.000Z") == "2000-08-24" and handlers._birthdate("08/24/2000") == "2000-08-24"
+assert handlers._birthdate("") is None and handlers._birthdate(None) is None
+n, st, cr = handlers._resolve_patient(od, "BD1", "Dob", "Test", "+14165550111", "dob@x.com", birthdate="2000-08-24T00:00:00.000Z")
+assert cr and od.patients[n]["Birthdate"] == "2000-08-24"
+od.patients[n]["Birthdate"] = "0001-01-01"           # created earlier without one: filled in on the next look
+handlers._resolve_patient(od, "BD1", "Dob", "Test", "+14165550111", "dob@x.com", birthdate="2000-08-24")
+assert od.patients[n]["Birthdate"] == "2000-08-24"
+handlers._resolve_patient(od, "BD1", "Dob", "Test", "+14165550111", "dob@x.com", birthdate="1999-01-01")
+assert od.patients[n]["Birthdate"] == "2000-08-24", "a date already there is never overwritten"
+
+print("\n--- a contact taken over by another family member is not linked to the first one's chart")
+a_num, st, cr = handlers._resolve_patient(od, "FAM1", "Allan", "Lewis", "+12266412000", "fam@x.com")
+assert cr
+b_num, st, cr = handlers._resolve_patient(od, "FAM1", "Janat", "Lewis", "+12266412000", "fam@x.com")   # same contact, renamed
+assert cr and b_num != a_num and od.patients[b_num]["FName"] == "Janat", "a new patient, not Allan's chart"
+assert handlers.load_contacts()["FAM1"]["pat_num"] == b_num
 
 print("\nALL TESTS PASSED")

@@ -55,6 +55,13 @@ class OpenDentalClient:
         self._raise_for_status(resp)
         return resp.json()
 
+    def get_operatories(self):
+        """The clinic's operatories (chairs): OpNum, OpName, Abbrev, ..."""
+        resp = requests.get(f"{self.base_url}/operatories", headers=self.headers, timeout=30)
+        self._raise_for_status(resp)
+        data = resp.json()
+        return data if isinstance(data, list) else []
+
     def get_patient(self, pat_num):
         """Fetch a single patient's details by their Open Dental PatNum."""
         resp = requests.get(
@@ -374,6 +381,20 @@ class OpenDentalClient:
         if str(known.get(want, "")).strip():
             return int(known[want])
         cache = self.__dict__.setdefault("_conf_defnums", {})
+        if want not in cache and not self.__dict__.get("_defs_asked"):
+            # Open Dental's own list of confirmation statuses (Setup -> Definitions -> Appt Confirmed, category 2):
+            # gives every number even when no appointment has that status yet
+            self._defs_asked = True
+            try:
+                resp = requests.get(f"{self.base_url}/definitions", headers=self.headers,
+                                    params={"Category": 2}, timeout=30)
+                self._raise_for_status(resp)
+                for d in resp.json() or []:
+                    name, num = d.get("ItemName"), d.get("DefNum")
+                    if name and str(num).strip().isdigit() and str(d.get("Category", 2)) == "2":
+                        cache.setdefault(str(name).strip().lower(), int(num))
+            except Exception:
+                pass   # older Open Dental without this list: learned from the appointments below
         for back, ahead in ((60, 120), (400, 400)):
             if want in cache:
                 break

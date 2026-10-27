@@ -22,6 +22,7 @@ State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end}},
 
 import math
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -91,14 +92,45 @@ def _from_ghl(apt_num):
     return (handlers.load_map().get(str(apt_num)) or {}).get("origin") == "ghl"
 
 
+_op_names = {}
+
+
+def _operatory_name(op, od):
+    """The chair's name for the blocked slot: "name" in CALENDAR_MAP if given, else Open Dental's own name
+    for it (Operatory 3, Hygiene Op 1, ...), else "Operatory <number>". Open Dental is asked once."""
+    if op in (None, ""):
+        return ""
+    cal = calendar_for_op(op) or {}
+    if str(cal.get("name") or "").strip():
+        return str(cal["name"]).strip()
+    failed_at = float(_op_names.get("_failed", 0))
+    if failed_at and time.time() - failed_at > 600:
+        _op_names.clear()   # asked again 10 minutes after a failure
+    if not _op_names and od is not None and hasattr(od, "get_operatories"):
+        try:
+            for o in od.get_operatories():
+                num = o.get("OperatoryNum", o.get("OpNum"))
+                name = str(o.get("OpName") or o.get("Abbrev") or "").strip()
+                if num not in (None, "") and name:
+                    _op_names[str(num)] = name
+        except Exception as e:
+            log(f"Calendar: couldn't read the operatory names from Open Dental ({e}); using numbers.")
+            _op_names["_failed"] = str(time.time())
+    return _op_names.get(str(op)) or f"Operatory {op}"
+
+
 def _block_title(apt_num, appt, od):
     """The label shown on the blocked slot in GHL, built from Open Dental:
     who and what.
     Always starts with BLOCK_TITLE (that's how our own slots are recognised).
     config.BLOCK_DETAIL = "minimal" shows only "Busy (Open Dental)"."""
+    head = BLOCK_TITLE
+    op_name = _operatory_name(appt.get("Op"), od) if getattr(config, "BLOCK_SHOW_OPERATORY", True) else ""
+    if op_name:
+        head = f"{BLOCK_TITLE} - {op_name}"   # stays in the first part: "| patient | procedures" keep their places
     if getattr(config, "BLOCK_DETAIL", "full") == "minimal":
-        return BLOCK_TITLE
-    parts = [BLOCK_TITLE]
+        return head
+    parts = [head]
     try:
         p = od.get_patient(appt.get("PatNum"))
         name = f"{p.get('FName', '')} {p.get('LName', '')}".strip()

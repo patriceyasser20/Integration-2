@@ -1,0 +1,217 @@
+# Running many clinics on one server
+
+One Render service runs the sync for every clinic. Each clinic still has its own settings, its own keys and its own saved files, and one clinic can never read, change or slow down another. A single deploy updates all of them.
+
+## How it works
+
+- With the environment variable `CLINICS` set, `python webhook_server.py` starts the **front door** (`launcher.py`) instead of a single clinic.
+- The front door runs one copy of the sync per clinic, as a separate process. If one crashes, only that one is restarted.
+- The front door listens on Render's port and passes each request to the right clinic, using the clinic id in the address.
+- Without `CLINICS`, nothing changes: the server runs one clinic exactly as before.
+
+| What | Address |
+|---|---|
+| Open Dental API Event subscription | `https://YOUR-SERVER/c/<id>/opendental` |
+| GHL workflow webhook | `https://YOUR-SERVER/c/<id>/ghl?secret=<that clinic's WEBHOOK_SECRET>` |
+| Booking widget embed | `<div id="od-scheduler"></div><script src="https://YOUR-SERVER/c/<id>/scheduler/widget.js"></script>` |
+| Ready-made booking page | `https://YOUR-SERVER/c/<id>/scheduler` |
+| Calendar auto-refresh script | `https://YOUR-SERVER/c/<id>/calendar-version?secret=...` |
+| Is everything up? | `https://YOUR-SERVER/health` (lists every clinic: running / restarting / not started) |
+
+An address **without** `/c/<id>` goes to the default clinic (`DEFAULT_CLINIC`, otherwise the first one in `CLINICS`). Demo Dental's current addresses therefore keep working.
+
+## Naming the settings
+
+Every setting a clinic needs is a Render environment variable:
+
+- **`<ID>__<NAME>`** belongs to one clinic only. The prefix is the id in capitals plus two underscores. Anything that isn't a letter or digit becomes `_`, so `north-york` becomes `NORTH_YORK__`.
+- **`<NAME>`** with no prefix is shared by all clinics. Use this for the Open Dental developer key, `PYTHON_VERSION`, or `GHL_TIMEZONE` if every clinic is in the same zone.
+- Any setting from config.py works as `<ID>__CFG_<NAME>`. The value is read as JSON when it is valid JSON, otherwise as plain text. If you're not sure whether a setting needs `CFG_`, use the `CFG_` form: it always works.
+
+Example:
+
+```
+CLINICS                          = demo,smile
+OPENDENTAL_DEVELOPER_KEY         = <shared>
+PYTHON_VERSION                   = 3.12.7
+DATA_DIR                         = /var/data
+
+DEMO__OPENDENTAL_CUSTOMER_KEY    = <demo's key>
+DEMO__GHL_PRIVATE_TOKEN          = <demo's token>
+DEMO__GHL_LOCATION_ID            = HbEcv6yEQtfVJEqIf7rJ
+DEMO__GHL_PIPELINE_ID            = jP4RghpAO5NLpTaNLOZ3
+DEMO__GHL_STAGE_ID_NEW_APPOINTMENT = ...
+DEMO__WEBHOOK_SECRET             = <long random text>
+DEMO__CFG_CALENDAR_MAP           = [{"ghl_calendar_id":"rYRvUpM8KrgkblcUbbdT","op":1,"prov":1,"ghl_user_id":"6mYnA3v0JZTl9lCYd6o7"}, ...]
+
+SMILE__OPENDENTAL_CUSTOMER_KEY   = ...
+SMILE__GHL_PRIVATE_TOKEN         = ...
+...
+```
+
+### Settings every clinic MUST give itself
+
+A shared value doesn't count for these. A clinic missing one is **not started**: the log says `[id] NOT STARTED: ...` and names what's missing, and the other clinics carry on. This is what stops one clinic from writing into another clinic's GHL or Open Dental.
+
+| Setting | Where to find it |
+|---|---|
+| `<ID>__GHL_PRIVATE_TOKEN` | GHL sub-account → Settings → Private Integrations |
+| `<ID>__GHL_LOCATION_ID` | GHL sub-account → Settings → Business Profile (Location ID) |
+| `<ID>__GHL_PIPELINE_ID`, `<ID>__GHL_STAGE_ID_NEW_APPOINTMENT` | `python list_ids.py` |
+| `<ID>__WEBHOOK_SECRET` | Make one up: long and random, different for each clinic |
+| `<ID>__OPENDENTAL_CUSTOMER_KEY` | Open Dental developer portal. Not needed for an Oryx clinic. |
+
+### Settings each clinic SHOULD give itself
+
+If one of these isn't set, the clinic uses the value in config.py, which is Demo Dental's. The log shows a `note:` line at startup.
+
+- `<ID>__CFG_CALENDAR_MAP`: its own GHL calendars and Open Dental chairs.
+- `<ID>__CFG_SCHEDULER_CLINIC`: the name, phone and email shown on its booking form.
+- `<ID>__GHL_STAGE_ID_TREATMENT_STARTED` and `<ID>__GHL_STAGE_ID_NO_SHOW`: its own pipeline stages.
+
+## Adding a new clinic
+
+1. In Open Dental at the clinic, enter the Customer Key (Setup → Advanced Setup → API).
+2. Run `list_clinic_setup.py` and `list_ids.py` against that clinic to get its operatory, provider, calendar, pipeline and stage ids.
+3. On Render, add the clinic's id to `CLINICS` (for example `demo,smile`). Then add its required settings and the ones it should set (see above), plus anything from the guide below that it wants different.
+4. Save. Render restarts the service. In the log, check for `[smile] Listening on port ...` and no `NOT STARTED` line.
+5. Point the clinic's systems at its own address:
+   - Open Dental subscription → `https://YOUR-SERVER/c/smile/opendental`
+   - GHL workflow webhook → `https://YOUR-SERVER/c/smile/ghl?secret=<SMILE__WEBHOOK_SECRET>`
+   - Website embed → `https://YOUR-SERVER/c/smile/scheduler/widget.js`
+6. Test it: book once on the clinic's website and make one appointment in its Open Dental.
+
+## Moving Demo Dental to this setup
+
+1. Add `CLINICS = demo`.
+2. Rename the current per-clinic variables by putting `DEMO__` in front: `OPENDENTAL_CUSTOMER_KEY`, `GHL_PRIVATE_TOKEN`, `GHL_LOCATION_ID`, `GHL_PIPELINE_ID`, `GHL_STAGE_ID_NEW_APPOINTMENT`, `WEBHOOK_SECRET`, the `GHL_STAGE_ID_*` variables, and every `CFG_...` variable that is Demo-specific. `OPENDENTAL_DEVELOPER_KEY` stays shared.
+3. Nothing else is needed. The old addresses without `/c/demo` still reach Demo because it's the default clinic. Change them to `/c/demo/...` when convenient.
+4. With a disk, Demo's saved files now live in `/var/data/demo/`. The first start after the move re-links everything from Open Dental and GHL, which the code is built to do without duplicates.
+
+## Too many variables? One secret file per clinic
+
+Render caps a service at about 150 environment variables, which is roughly 10 clinics' worth. To go past that, or just to keep things tidy, put a clinic's settings in one **Secret File** instead (Render → Environment → Secret Files → Add). Render secret files can total up to 1 MB.
+
+- **File name:** `clinic_<id>.json`, for example `clinic_smile.json`.
+- **Contents:** the same names as the `SMILE__...` variables, without the prefix. Lists, numbers and true/false are written as plain JSON.
+
+```json
+{
+  "OPENDENTAL_CUSTOMER_KEY": "...",
+  "GHL_PRIVATE_TOKEN": "...",
+  "GHL_LOCATION_ID": "...",
+  "GHL_PIPELINE_ID": "...",
+  "GHL_STAGE_ID_NEW_APPOINTMENT": "...",
+  "GHL_STAGE_ID_TREATMENT_STARTED": "...",
+  "GHL_STAGE_ID_NO_SHOW": "...",
+  "WEBHOOK_SECRET": "...",
+  "CFG_CALENDAR_MAP": [{"ghl_calendar_id": "...", "op": 1, "prov": 1, "ghl_user_id": "..."}],
+  "CFG_SCHEDULER_CLINIC": {"name": "Smile Dental", "phone": "...", "email": "..."},
+  "CFG_SCHEDULER_MIN_NOTICE_HOURS": 24,
+  "CFG_BLOCK_SHOW_OPERATORY": true
+}
+```
+
+- The clinic still has to be listed in `CLINICS`. That stays a normal variable.
+- A `SMILE__NAME` variable wins over the same name in the file. This is handy for a quick change without editing the file.
+- A clinic one of whose files isn't valid JSON is **not started**. The log says `clinic_smile.json can't be read as JSON (...)`, and the other clinics carry on. On startup the log shows how many settings came from the file, never the values.
+- One clinic's file is never read by another clinic.
+- **Never put these files in your project folder or in GitHub.** They hold keys. Create them only in Render's Secret Files.
+
+## Plan size
+
+Each clinic uses about 40 MB idle and roughly 60 to 80 MB when busy.
+
+| Clinics | Render plan |
+|---|---|
+| 1 to 5 | Starter, 512 MB |
+| up to about 25 | Standard, 2 GB |
+
+With the disk mounted at `/var/data`, each clinic keeps its files in its own folder.
+
+---
+
+# What each clinic can choose
+
+Write each setting as `<ID>__<NAME>` for one clinic, or `<NAME>` to set it for all. The examples use the prefix `SMILE__`. JSON values are written exactly as shown.
+
+## Calendars and chairs
+
+| The clinic wants... | Setting |
+|---|---|
+| Its GHL calendars linked to its Open Dental chairs | `SMILE__CFG_CALENDAR_MAP = [{"ghl_calendar_id":"...","op":1,"prov":1,"ghl_user_id":"..."}, ...]`. Use one entry per chair. `ghl_user_id` is needed when GHL says *"The calendar is not an event calendar"*. |
+| A chair NOT bookable online (still synced and blocked) | Add `"online": false` to that chair's entry |
+| A custom chair name on the grey blocks | Add `"name": "Chair A"` to the entry. Without it, Open Dental's own chair name is used (Operatory 3, Hygiene Op 1). |
+| No chair name on the grey blocks | `SMILE__CFG_BLOCK_SHOW_OPERATORY = false` |
+| No patient names on the grey blocks (privacy) | `SMILE__BLOCK_DETAIL = minimal` (shows just "Busy (Open Dental) - Operatory 3") |
+| Double bookings allowed in Open Dental | `SMILE__CFG_PREVENT_DOUBLE_BOOKING = false` (the default `true` sends the later one to the Unscheduled List) |
+| Leftover grey blocks never removed | `SMILE__CFG_CLEAN_STRAY_BLOCKS = false` |
+| Clinic time zone | `SMILE__GHL_TIMEZONE = America/Vancouver` |
+
+## Pipeline and card value
+
+| The clinic wants... | Setting |
+|---|---|
+| Its pipeline and stages | `SMILE__GHL_PIPELINE_ID`, `SMILE__GHL_STAGE_ID_NEW_APPOINTMENT`, `SMILE__GHL_STAGE_ID_TREATMENT_STARTED`, `SMILE__GHL_STAGE_ID_NO_SHOW`, `SMILE__GHL_STAGE_ID_EXISTING_PATIENT`. Leave one empty to skip that move. |
+| Card Value = fees of the visits the patient came to (default) | `SMILE__VALUE_MODE = fees` |
+| Card Value = money actually paid in Open Dental | `SMILE__VALUE_MODE = payments` |
+| How often payments and leads are re-checked | `SMILE__PAYMENT_CHECK_MINUTES = 15` (0 = never) |
+| A different "arrived" word in Open Dental | `SMILE__TREATMENT_CONFIRMED_VALUE = Here` (whatever that clinic's Confirmed list says) |
+| A broken appointment NOT marked No Show | `SMILE__CFG_NOSHOW_IF_BROKEN_AFTER_START = false` |
+| The card kept when its appointment is deleted | `SMILE__CFG_DELETE_OPPORTUNITY_WHEN_APPOINTMENT_DELETED = false` |
+| A different "Existing Patient" checkbox label | `SMILE__CFG_GHL_EXISTING_PATIENT_LABEL = "Returning Patient"` |
+
+## Open Dental defaults
+
+| The clinic wants... | Setting |
+|---|---|
+| Default provider and chair for bookings with no calendar | `SMILE__OPENDENTAL_DEFAULT_PROV_NUM = 2`, `SMILE__OPENDENTAL_DEFAULT_OPERATORY = 3` |
+| Default procedure attached to a booking | `SMILE__OPENDENTAL_DEFAULT_PROC_CODE = D0150` |
+| Broken appointments NOT sent to the Unscheduled List | `SMILE__CFG_OPENDENTAL_BREAK_SEND_TO_UNSCHEDULED = false` |
+
+## Online booking form
+
+| The clinic wants... | Setting |
+|---|---|
+| Its name, phone, email and logo on the form | `SMILE__CFG_SCHEDULER_CLINIC = {"name":"Smile Dental","phone":"416-555-0100","email":"hi@smile.ca","logo":"https://..."}` |
+| Its own appointment types | `SMILE__CFG_SCHEDULER_TYPES = [{"id":"cleaning","name":"Cleaning","minutes":60,"icon":"tooth"}, ...]`. Icons: tooth, alert, clipboard, user-plus. |
+| Its opening hours (0 = Monday, a missing day = closed) | `SMILE__CFG_SCHEDULER_HOURS = {"0":[["09:00","17:00"]],"5":[["09:00","13:00"]]}` |
+| Closed days | `SMILE__CFG_SCHEDULER_CLOSED_DATES = ["2026-12-25","2027-01-01"]` |
+| Minimum notice before a booking | `SMILE__CFG_SCHEDULER_MIN_NOTICE_HOURS = 24` |
+| How far ahead people can book | `SMILE__CFG_SCHEDULER_WINDOW_DAYS = 90` |
+| Start times every 15 minutes instead of 30 | `SMILE__CFG_SCHEDULER_STEP_MINUTES = 15` |
+| Its brand colour | `SMILE__CFG_SCHEDULER_COLORS = {"main":"#0a7d5a"}` |
+| A thank-you page after booking | `SMILE__CFG_SCHEDULER_THANK_YOU_URL = https://smile.ca/thank-you` |
+| "with Dr. Lee" on the review card | `SMILE__CFG_SCHEDULER_PROVIDER_NAME = Dr. Lee` |
+| No GHL confirmation message to the patient | `SMILE__CFG_SCHEDULER_NOTIFY = false` |
+| The form only working on its own website | `SMILE__CFG_SCHEDULER_ALLOWED_ORIGINS = ["https://smile.ca"]` |
+
+## Telling the front desk about online bookings
+
+| The clinic wants... | Setting |
+|---|---|
+| An email for each booking | `SMILE__CFG_SCHEDULER_ALERT_EMAILS = ["frontdesk@smile.ca"]`, plus the mailbox it is sent from: `SMILE__CFG_SMTP_HOST`, `SMILE__CFG_SMTP_PORT` (587), `SMILE__CFG_SMTP_USER`, `SMILE__CFG_SMTP_PASSWORD`, `SMILE__CFG_SMTP_FROM` |
+| A message to Slack, Zapier or a GHL workflow | `SMILE__CFG_SCHEDULER_ALERT_WEBHOOK_URL = https://...` |
+| Birth date and gender included in the alert | `SMILE__CFG_SCHEDULER_ALERT_DETAILS = full` |
+
+## A clinic on Oryx instead of Open Dental
+
+Oryx is read-only. Times taken in Oryx are blocked in GHL, and online bookings stay in GHL and alert the front desk.
+
+```
+SMILE__CFG_PMS = oryx
+SMILE__CFG_ORYX_USERNAME = ...    SMILE__CFG_ORYX_PASSWORD = ...    SMILE__CFG_ORYX_OFFICE = ...
+```
+
+No `OPENDENTAL_CUSTOMER_KEY` is needed for that clinic. The other required settings still are.
+
+## Whole-server settings (no prefix)
+
+| Setting | What it does |
+|---|---|
+| `CLINICS` | The clinic ids, e.g. `demo,smile`. Remove it to go back to single-clinic mode. |
+| `DEFAULT_CLINIC` | Which clinic answers addresses without `/c/<id>` |
+| `DATA_DIR` | The disk folder. Each clinic gets `DATA_DIR/<id>/`. |
+| `KEEPALIVE_MINUTES` | 10 by default, 0 = off. Done once for all clinics. |
+| `OPENDENTAL_DEVELOPER_KEY` | Profound's developer key, shared |
+| `PYTHON_VERSION` | 3.12.7 |
