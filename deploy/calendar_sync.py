@@ -514,15 +514,21 @@ def _follow_od_change(key, st, od, ghl):
             log(f"Calendar: appointment {key} is scheduled again -> GHL booking {ev_id} back to confirmed.")
         start, end = _od_span(appt)
         span = (_fmt(start), _fmt(end))
-        if (v["start"], v["end"]) == span:
+        # The chair may have changed too (moved to another operatory): the booking follows to that calendar.
+        new_cal = calendar_for_op(appt.get("Op"))
+        chair_moved = bool(new_cal) and new_cal["ghl_calendar_id"] != v.get("calendar_id")
+        if (v["start"], v["end"]) == span and not chair_moved:
             return
-        cal = calendar_by_id(v.get("calendar_id")) or calendar_for_op(appt.get("Op")) or {}
+        cal = (new_cal if chair_moved else calendar_by_id(v.get("calendar_id"))) or new_cal or {}
         ghl.update_calendar_appointment_time(
-            ev_id, v.get("calendar_id") or cal.get("ghl_calendar_id"), _iso(start), _iso(end),
+            ev_id, cal.get("ghl_calendar_id") or v.get("calendar_id"), _iso(start), _iso(end),
             user_id=cal.get("ghl_user_id"))
         v.update(start=span[0], end=span[1])
+        if chair_moved:
+            v["calendar_id"] = new_cal["ghl_calendar_id"]
         _save(BLOCKS_FILE, st)  # saved first: GHL's echo then sees nothing new
-        log(f"Calendar: appointment {key} changed in Open Dental -> GHL booking {ev_id} now {span[0]} - {span[1][11:]}.")
+        log(f"Calendar: appointment {key} changed in Open Dental -> GHL booking {ev_id} now {span[0]} - {span[1][11:]}"
+            + (f" on calendar op {appt.get('Op')}." if chair_moved else "."))
         return
 
 
@@ -878,6 +884,64 @@ def _ghl_cancelled(event_id, st, od, reason, ghl=None):
 
 # ── Catch-up: GHL bookings that never reached Open Dental ──────────
 
+def _now_local():
+    return datetime.now(_tz()).replace(tzinfo=None)
+
+
+def _our_blocks(events):
+    """[(event, start, end, title)] of the "Busy (Open Dental)" blocked slots among GHL events."""
+    out = []
+    for ev in events:
+        t = str(ev.get("title", ""))
+        if not ev.get("id") or ev.get("contactId") or not t.startswith(BLOCK_TITLE):
+            continue
+        try:
+            out.append((ev, _local(ev["startTime"]), _local(ev["endTime"]), t))
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def _clean_blocks(ghl, events, orphans):
+    """Remove surplus blocked slots of ours. A slot that is already over is never touched.
+      * identical copies (same calendar entry, start, end, title): one stays, preferably the one in our list;
+      * orphans=True also removes a slot that nobody owns and nobody has a copy of. Only safe right after a
+        COMPLETE pass over every Open Dental appointment (catch_up), because only then is "nobody owns it" true."""
+    now = _now_local()
+    with handlers.LOCK:      # no block can be half-created while we compare
+        owned = {v.get("block_id") for v in _state()["od"].values()}
+        groups = {}
+        for ev, s, e, t in _our_blocks(events):
+            if e > now:
+                groups.setdefault((s, e, t), []).append(ev)
+        for evs in groups.values():
+            keep = next((x for x in evs if x["id"] in owned), None)
+            if keep is None and not orphans:
+                keep = evs[0]            # none owned yet: keep one, its appointment will claim it
+            for ev in evs:
+                if ev is keep or ev["id"] in owned:
+                    continue
+                try:
+                    ghl.delete_calendar_event(ev["id"])
+                    log(f"Calendar: removed a stray duplicate blocked slot ({ev.get('title')}).")
+                except requests.HTTPError as e:
+                    if not _is_404(e):
+                        log(f"Calendar: couldn't remove stray block {ev['id']}: {e}")
+
+
+def remove_orphan_blocks(ghl, days=60):
+    """After a complete catch-up pass: remove coming blocked slots that belong to no Open Dental appointment."""
+    if not getattr(config, "CLEAN_STRAY_BLOCKS", True):
+        return
+    now = datetime.now(timezone.utc)
+    start_ms, end_ms = now.timestamp() * 1000, (now + timedelta(days=days)).timestamp() * 1000
+    for cal in config.CALENDAR_MAP:
+        try:
+            _clean_blocks(ghl, _events_for(ghl, cal, start_ms, end_ms), orphans=True)
+        except Exception as e:
+            log(f"Calendar: couldn't check calendar {cal['ghl_calendar_id']} for leftover slots: {e}")
+
+
 def catch_up_ghl(od, ghl, days=60):
     """Find GHL calendar bookings that have no Open Dental appointment yet (the
     server was off, the workflow didn't fire, or Open Dental timed out on every
@@ -894,17 +958,7 @@ def catch_up_ghl(od, ghl, days=60):
             log(f"Calendar catch-up (GHL bookings) failed for calendar {cal['ghl_calendar_id']}: {e}")
             continue
         if getattr(config, "CLEAN_STRAY_BLOCKS", True):
-            with handlers.LOCK:  # no block can be half-created while we compare
-                ours_now = {v.get("block_id") for v in _state()["od"].values()}
-                for ev in events:
-                    if (ev.get("id") and ev["id"] not in ours_now
-                            and str(ev.get("title", "")).startswith(BLOCK_TITLE)):
-                        try:
-                            ghl.delete_calendar_event(ev["id"])
-                            log(f"Calendar: removed a stray duplicate blocked slot ({ev.get('title')}).")
-                        except requests.HTTPError as e:
-                            if not _is_404(e):
-                                log(f"Calendar: couldn't remove stray block {ev['id']}: {e}")
+            _clean_blocks(ghl, events, orphans=False)   # only identical copies; never a slot nobody has copies of
         st = _state()
         ours = {v.get("block_id") for v in st["od"].values()}
         for ev in events:
@@ -967,9 +1021,10 @@ def catch_up(od, ghl, days=60):
     if not config.CALENDAR_MAP:
         log("Calendar catch-up skipped: CALENDAR_MAP in config.py is empty.")
         return
-    start = datetime.now().strftime("%Y-%m-%d")
-    end = (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
-    appts = od.get_appointments(date_start=start, date_end=end)
+    start = _now_local().strftime("%Y-%m-%d")                      # the CLINIC's today (the host runs in UTC)
+    end = (_now_local() + timedelta(days=days)).strftime("%Y-%m-%d")
+    appts = od.get_appointments(date_start=start, date_end=end)    # an error stops here: nothing is cleaned
+    failures = 0
     try:
         report_overlaps(appts)
     except Exception as e:
@@ -984,8 +1039,13 @@ def catch_up(od, ghl, days=60):
                 continue  # a newcomer on an already-taken slot
             od_block_event(a.get("AptNum"), od, ghl)
         except Exception as e:
+            failures += 1
             log(f"Calendar catch-up: appointment {a.get('AptNum')} failed: {e}")
     catch_up_ghl(od, ghl, days=days)
+    if failures == 0:
+        remove_orphan_blocks(ghl, days=days)   # every appointment was just checked, so leftovers belong to none
+    else:
+        log("Calendar catch-up: some appointments failed, so leftover blocked slots are not removed this time.")
     try:
         overlap_sweep(od, ghl, days=days)
     except Exception as e:
