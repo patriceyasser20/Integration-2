@@ -62,7 +62,7 @@ class GHLClient:
         phone/email. Tags (e.g. "Open Dental Patient", "New Patient")
         let you trigger GHL workflows off of this sync.
         """
-        existing = self.find_contact_by_phone_or_email(phone=phone, email=email)
+        existing = self._same_person_contact(first_name, last_name, phone, email)
 
         payload = {
             "locationId": config.GHL_LOCATION_ID,
@@ -103,11 +103,52 @@ class GHLClient:
                 json=payload,
                 timeout=30,
             )
+            if resp.status_code == 400 and "duplicat" in resp.text.lower() and (phone or email):
+                # The email or phone belongs to SOMEONE ELSE's contact (a family member sharing it): this person
+                # still gets their own contact, without the field that is taken.
+                for drop in (("phone",), ("email",), ("phone", "email")):
+                    trimmed = {k: v for k, v in payload.items() if k not in drop}
+                    if trimmed == payload:
+                        continue
+                    resp = requests.post(f"{self.base_url}/contacts/", headers=self.headers, json=trimmed, timeout=30)
+                    if resp.status_code < 400:
+                        print(f"  NOTE - {first_name} {last_name}: their {' and '.join(drop)} already belongs to "
+                              f"another GHL contact with a different name; created their own contact without it.",
+                              flush=True)
+                        break
 
         if resp.status_code >= 400:
             print(f"  DEBUG - GHL response body: {resp.text}")
         resp.raise_for_status()
         return resp.json()
+
+    @staticmethod
+    def _names_match(contact, first_name, last_name):
+        """Same person = same first AND last name (case and spaces ignored). A contact with no name at all yet
+        (a bare email or phone lead) is accepted and gets the name."""
+        cf = str(contact.get("firstName") or "").strip().lower()
+        cl = str(contact.get("lastName") or "").strip().lower()
+        if not cf and not cl:
+            name = str(contact.get("contactName") or contact.get("name") or "").strip().lower()
+            if not name:
+                return True
+            return name == f"{first_name} {last_name}".strip().lower()
+        return (cf, cl) == (str(first_name or "").strip().lower(), str(last_name or "").strip().lower())
+
+    def _same_person_contact(self, first_name, last_name, phone, email):
+        """The existing contact for THIS person: found by email, then by phone, and only if the name matches.
+        A family member who shares the email or phone is never picked (and so never renamed)."""
+        for kw in ({"email": email} if email else None, {"phone": phone} if phone else None):
+            if not kw:
+                continue
+            try:
+                found = self.find_contact_by_phone_or_email(**kw)
+            except requests.HTTPError:
+                found = None
+            c = (found or {}).get("contact")
+            if c and c.get("id") and self._names_match(c, first_name, last_name):
+                return found
+        return None
 
     def get_opportunities(self, pipeline_id=None):
         """
@@ -196,6 +237,15 @@ class GHLClient:
             print(f"  DEBUG - GHL response body: {resp.text}")
         resp.raise_for_status()
         return resp.json().get("contact", {})
+
+    def update_contact_name(self, contact_id, first_name, last_name):
+        """Rename a contact (Open Dental's spelling of a linked patient's name)."""
+        resp = requests.put(f"{self.base_url}/contacts/{contact_id}", headers=self.headers,
+                            json={"firstName": first_name, "lastName": last_name}, timeout=30)
+        if resp.status_code >= 400:
+            print(f"  DEBUG - GHL response body: {resp.text}")
+        resp.raise_for_status()
+        return resp.json()
 
     def get_opportunity(self, opp_id):
         """Fetch one opportunity by ID (including its custom fields)."""

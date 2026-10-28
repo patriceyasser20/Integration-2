@@ -165,6 +165,10 @@ class FakeGHL:
     def get_contact(self, cid):
         return self.contacts[cid]
 
+    def update_contact_name(self, cid, first, last):
+        self.contacts[cid].update(firstName=first, lastName=last)
+        self.calls.append(("rename", cid, first, last))
+
     def add_contact_tags(self, cid, tags):
         c = self.contacts.get(cid)
         if c is not None:
@@ -610,6 +614,37 @@ assert cr
 b_num, st, cr = handlers._resolve_patient(od, "FAM1", "Janat", "Lewis", "+12266412000", "fam@x.com")   # same contact, renamed
 assert cr and b_num != a_num and od.patients[b_num]["FName"] == "Janat", "a new patient, not Allan's chart"
 assert handlers.load_contacts()["FAM1"]["pat_num"] == b_num
+
+print("--- 31. the front desk fixes a linked patient's name in Open Dental -> GHL takes Open Dental's spelling")
+add_contact(ghl, "CJ", "Jon", "Smithe", "jon.smithe@x.com", "5550888", tagged=True)
+j_num, st, cr = handlers._resolve_patient(od, "CJ", "Jon", "Smithe", "5550888", "jon.smithe@x.com", ghl=ghl, tags=[])
+assert cr and od.patients[j_num]["FName"] == "Jon"
+od.patients[j_num]["FName"] = "John"                       # spelling fixed in Open Dental
+# (a) the next booking comes from GHL first, while GHL still says "Jon": same patient, NOT a second one
+n_pat = len(od.patients)
+j2, st, cr = handlers._resolve_patient(od, "CJ", "Jon", "Smithe", "5550888", "jon.smithe@x.com", ghl=ghl, tags=[])
+assert j2 == j_num and not cr and len(od.patients) == n_pat, "no duplicate patient"
+assert ghl.contacts["CJ"]["firstName"] == "John", ghl.contacts["CJ"]
+# (b) a new last name, picked up from an Open Dental appointment change
+od.patients[j_num]["LName"] = "Kim"
+assert handlers.follow_od_name(od, ghl, "CJ", j_num) and ghl.contacts["CJ"]["lastName"] == "Kim"
+assert not handlers.follow_od_name(od, ghl, "CJ", j_num), "nothing to do the second time"
+# (c) capitals only, even with no remembered name (linked before this version)
+cc = handlers.load_contacts(); cc["CJ"].pop("name", None); handlers.save_contacts(cc)
+ghl.contacts["CJ"].update(firstName="john", lastName="kim")
+assert handlers.follow_od_name(od, ghl, "CJ", j_num) and ghl.contacts["CJ"]["firstName"] == "John"
+# (d) a contact that now has SOMEONE ELSE's name (a family member took it over) is never renamed
+ghl.contacts["CJ"].update(firstName="Mary", lastName="Kim")
+assert not handlers.follow_od_name(od, ghl, "CJ", j_num) and ghl.contacts["CJ"]["firstName"] == "Mary"
+m3, st, cr = handlers._resolve_patient(od, "CJ", "Mary", "Kim", "5550888", "jon.smithe@x.com", ghl=ghl, tags=[])
+assert m3 != j_num and od.patients[j_num]["FName"] == "John", "Mary gets her own chart; John's is untouched"
+# (f) end to end: an appointment change in Open Dental carries the new spelling to GHL
+f_pat = handlers.load_contacts()["CF"]["pat_num"]
+od.patients[f_pat]["FName"] = "Faye"
+handlers.od_appointment_event(apt_f1, od, ghl)
+assert ghl.contacts["CF"]["firstName"] == "Faye", ghl.contacts["CF"]
+# (e) a contact linked to ANOTHER patient is never renamed after this one
+assert not handlers.follow_od_name(od, ghl, "CJ", j_num)
 
 print("--- 30. the server restarts and forgets everything (no disk), then a NEW patient's next visit arrives:")
 print("        still a new patient (GHL's tag remembers), and the value is ALL arrived visits (Open Dental remembers)")

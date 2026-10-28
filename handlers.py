@@ -643,6 +643,11 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
 
         # ---- UPDATE: we already track this appointment -------------
         if entry:
+            if entry.get("contact_id") and str(entry.get("pat_num") or appt.get("PatNum")) == str(appt.get("PatNum")):
+                try:
+                    follow_od_name(od, ghl, entry["contact_id"], appt.get("PatNum"))
+                except Exception as e:
+                    log(f"WARNING: couldn't check the contact's name for appointment {apt_num}: {e}")
             origin = entry.get("origin")
             opp_id = entry["opp_id"]
             was_cancelled = bool(entry.get("cancelled"))
@@ -731,7 +736,16 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             except requests.HTTPError as e:
                 if not (phone and e.response is not None and e.response.status_code in (400, 422)):
                     raise
-                log(f"GHL rejected phone '{phone}'; creating the contact without it.")
+                try:
+                    meta = (e.response.json() or {}).get("meta") or {}
+                except ValueError:
+                    meta = {}
+                if meta.get("contactId"):
+                    log(f"WARNING: two GHL contacts match {first} {last} from Open Dental: one by email ({email or '-'}), "
+                        f"and '{meta.get('contactName', '')}' ({meta['contactId']}) by phone {phone}. Linking to the "
+                        f"email one. If they are the same person, merge the two contacts in GHL.")
+                else:
+                    log(f"GHL rejected phone '{phone}'; creating the contact without it.")
                 contact_result = ghl.upsert_contact(
                     first_name=first, last_name=last, phone="", email=email,
                     tags=["Open Dental Patient"],
@@ -741,6 +755,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
         # One opportunity per contact: attach to theirs if they already have one.
         opp = _opportunity_for_contact(ghl, m, contact_id)
         patient_status = _od_contact_status(contact_id, pat_num, appt, has_card=bool(opp and opp.get("id")), ghl=ghl)
+        _store_link_name(contact_id, first, last, pat_num=pat_num)
         is_new_flag = patient_status == "new"
 
         if opp and opp.get("id"):
@@ -1325,6 +1340,74 @@ def _birthdate(value):
     return f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}" if m else None
 
 
+def _norm_name(first, last):
+    return " ".join(f"{first or ''} {last or ''}".lower().split())
+
+
+def _store_link_name(contact_id, first, last, pat_num=None):
+    """Remember the name a contact had when it was (last) confirmed as this patient. If the GHL contact still has
+    that name later while Open Dental shows another one, it is the clinic that changed it (a spelling fix, a new
+    last name), not a family member who took over the contact."""
+    if not contact_id or not (str(first or "").strip() or str(last or "").strip()):
+        return
+    contacts = load_contacts()
+    known = contacts.setdefault(contact_id, {})
+    want = [str(first or "").strip(), str(last or "").strip()]
+    if known.get("name") != want or (pat_num and not known.get("pat_num")):
+        known["name"] = want
+        if pat_num and not known.get("pat_num"):
+            known["pat_num"] = pat_num
+        save_contacts(contacts)
+
+
+def _od_patient_name(od, pat_num):
+    try:
+        p = od.get_patient(pat_num) or {}
+    except Exception:
+        return None
+    if isinstance(p, list):
+        p = p[0] if p else {}
+    first, last = str(p.get("FName") or "").strip(), str(p.get("LName") or "").strip()
+    return (first, last) if (first or last) else None
+
+
+def follow_od_name(od, ghl, contact_id, pat_num):
+    """A LINKED contact takes Open Dental's spelling of the patient's name (the front desk keeps Open Dental right).
+    Only when the GHL contact still has the name it had when it was linked to this patient: a contact that now carries
+    a different person's name (a family member took it over) is never renamed. Returns True if it renamed."""
+    if ghl is None or not contact_id or not pat_num or not hasattr(ghl, "update_contact_name"):
+        return False
+    known = load_contacts().get(contact_id) or {}
+    if known.get("pat_num") and str(known["pat_num"]) != str(pat_num):
+        return False   # this contact belongs to another patient
+    od_name = _od_patient_name(od, pat_num)
+    if not od_name:
+        return False
+    if known.get("name") == list(od_name):
+        return False   # nothing changed since we last looked
+    try:
+        c = ghl.get_contact(contact_id) or {}
+    except Exception:
+        return False
+    g_first, g_last = str(c.get("firstName") or "").strip(), str(c.get("lastName") or "").strip()
+    if (g_first, g_last) == od_name:
+        _store_link_name(contact_id, *od_name, pat_num=pat_num)
+        return False
+    link = known.get("name")
+    unchanged_in_ghl = bool(link) and _norm_name(*link) == _norm_name(g_first, g_last)
+    only_case = _norm_name(g_first, g_last) == _norm_name(*od_name)   # "justin pawlo" -> "Justin Pawlo"
+    if not (unchanged_in_ghl or only_case):
+        return False   # the GHL contact now has someone else's name: leave it (and its owner) alone
+    try:
+        ghl.update_contact_name(contact_id, *od_name)
+    except Exception as e:
+        log(f"WARNING: couldn't rename contact {contact_id} to Open Dental's '{' '.join(od_name)}': {e}")
+        return False
+    _store_link_name(contact_id, *od_name, pat_num=pat_num)
+    log(f"Contact {contact_id}: renamed '{g_first} {g_last}' -> '{' '.join(od_name)}' to match Open Dental.")
+    return True
+
+
 def _same_person(od, pat_num, first, last):
     """True if Open Dental patient `pat_num` has this first AND last name (case and spaces ignored). If the
     patient can't be read, or the contact has no full name, the link is kept as it was."""
@@ -1365,6 +1448,14 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
     if known.get("pat_num") and known.get("status") in ("new", "existing"):
         if _same_person(od, known["pat_num"], first, last):
             _fill_birthdate(od, known["pat_num"], birthdate)
+            _store_link_name(contact_id, first, last, pat_num=known["pat_num"])
+            return known["pat_num"], known["status"], False
+        link = known.get("name")
+        if link and _norm_name(*link) == _norm_name(first, last):
+            # The GHL contact still has the name it was linked with, so it is OPEN DENTAL that changed (the front
+            # desk fixed the spelling or a last name): same patient. GHL takes Open Dental's name.
+            follow_od_name(od, ghl, contact_id, known["pat_num"])
+            _fill_birthdate(od, known["pat_num"], birthdate)
             return known["pat_num"], known["status"], False
         # The contact now carries a different name than the patient it was linked to (a family member took
         # over the contact, say): never put this person's appointments on someone else's chart.
@@ -1386,7 +1477,7 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
         pat_num, status, created = patient.get("PatNum"), "new", True
     if found:
         _fill_birthdate(od, pat_num, birthdate)
-    known.update(status=status, pat_num=pat_num)
+    known.update(status=status, pat_num=pat_num, name=[str(first or "").strip(), str(last or "").strip()])
     contacts[contact_id] = known
     save_contacts(contacts)
     remember_status(ghl, contact_id, status, tags)
