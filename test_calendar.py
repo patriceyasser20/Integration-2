@@ -166,7 +166,7 @@ n = len([x for x in od.calls if x[0] == "create"])
 cs.ghl_appointment_event("E4", ghl, od)
 assert [x for x in od.calls if x[0] == "patient"], "patient must be created"
 assert len([x for x in od.calls if x[0] == "create"]) == n + 1
-assert not [c for c in ghl.calls if c[0] == "tag"], "no 'Not in Open Dental' tag any more"
+assert not [c for c in ghl.calls if c[0] == "tag" and "Not in Open Dental" in str(c)], "no 'Not in Open Dental' tag any more"
 nc = [c for c in ghl.calls if c[0] == "newcard"][-1]
 assert nc[2] == 0, "no value from fees"
 assert handlers.load_contacts()["CY"]["status"] == "new"

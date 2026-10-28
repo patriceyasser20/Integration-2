@@ -807,7 +807,7 @@ def ghl_appointment_event(event_id, ghl, od):
             _save(BLOCKS_FILE, st)
             pat_num, pstatus, _c = handlers._resolve_patient(
                 od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-                birthdate=contact.get("dateOfBirth"))
+                birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"))
             try:
                 _card_after_booking(ghl, contact_id, pstatus, labels, start)
             except Exception as e:
@@ -825,7 +825,7 @@ def ghl_appointment_event(event_id, ghl, od):
         # Link to the patient's record, or create it (only GHL bookings do this).
         pat_num, pstatus, created = handlers._resolve_patient(
             od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-            birthdate=contact.get("dateOfBirth"),
+            birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
         )
         log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
             else f"linked to their existing Open Dental record ({pstatus})."))

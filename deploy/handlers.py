@@ -158,7 +158,119 @@ def fees_mode():
     return getattr(config, "VALUE_MODE", "fees") != "payments"
 
 
-def _value_after_arrivals(m, opp_id, current):
+# ── Patient status kept in GHL (so a restart never forgets it) ──────
+# The server's own notes (contact_map.json) are lost whenever the host wipes its files. The status is therefore
+# also written as a tag on the GHL contact, and read back from there whenever the notes don't have it.
+
+def _status_tag(status):
+    return {"lead": getattr(config, "GHL_TAG_LEAD", "od lead"),
+            "new": getattr(config, "GHL_TAG_NEW_PATIENT", "od new patient"),
+            "existing": getattr(config, "GHL_TAG_EXISTING_PATIENT", "od existing patient")}.get(status)
+
+
+def _tagged_statuses(tags):
+    have = {str(t).strip().lower() for t in (tags or [])}
+    return {st for st in ("lead", "new", "existing") if str(_status_tag(st) or "").strip().lower() in have}
+
+
+def _merge_status(local, tagged):
+    """What the patient really is, from our notes (local) and the contact's tags (tagged, a set).
+    Once a lead or a new patient, always a new patient: the tags of a lead or new patient win over a note saying
+    "existing" (that note is what a restart produces when a new patient is found already in Open Dental)."""
+    if "new" in tagged:
+        return "new"
+    if "lead" in tagged:
+        return "new" if local in ("new", "existing") else (local or "lead")
+    if "existing" in tagged:
+        return local or "existing"
+    return local
+
+
+def remember_status(ghl, contact_id, status, tags=None):
+    """Write the status as a tag on the GHL contact (skipped when tags shows it's already there)."""
+    tag = _status_tag(status)
+    if not tag or ghl is None or not contact_id or not hasattr(ghl, "add_contact_tags"):
+        return
+    if tags is not None and status in _tagged_statuses(tags):
+        return
+    try:
+        ghl.add_contact_tags(contact_id, [tag])
+    except Exception as e:
+        log(f"WARNING: couldn't tag contact {contact_id} '{tag}' ({e}); the status is only in the server's notes.")
+
+
+def contact_status(ghl, contact_id, tags=None):
+    """lead / new / existing for a contact: our notes, corrected or restored from the contact's tags in GHL.
+    Saves what it found, so the notes are right again after a restart."""
+    contacts = load_contacts()
+    known = contacts.get(contact_id) or {}
+    local = known.get("status")
+    if tags is None and ghl is not None and contact_id:
+        try:
+            tags = (ghl.get_contact(contact_id) or {}).get("tags")
+        except Exception:
+            tags = None
+    if tags is None:
+        return local
+    merged = _merge_status(local, _tagged_statuses(tags))
+    if merged and merged != local:
+        known["status"] = merged
+        contacts[contact_id] = known
+        save_contacts(contacts)
+        log(f"Contact {contact_id}: status restored from GHL -> {merged} (the server's notes said {local or 'nothing'}).")
+    if merged:
+        remember_status(ghl, contact_id, merged, tags)
+    return merged
+
+
+# ── Card value worked out from Open Dental itself ───────────────────
+
+def _arrived_total_from_od(od, m, opp_id, opp):
+    """Total fees of every arrived (or Complete) appointment, since the card was made, of the new patient(s) on
+    this card, read from Open Dental. It doesn't depend on the server's notes, so a restart can neither count a visit
+    twice nor forget one. None when it can't be worked out (the caller then uses the notes)."""
+    if od is None or not opp:
+        return None
+    pats = {str(e.get("pat_num")) for _, e in _entries(m, opp_id) if e.get("pat_num") and e.get("count_value", True)}
+    if not pats:
+        return None
+    from datetime import date, timedelta
+    since = str((opp or {}).get("createdAt") or (opp or {}).get("dateAdded") or "")[:10]
+    try:
+        date.fromisoformat(since)
+    except ValueError:
+        since = (date.today() - timedelta(days=365)).isoformat()
+    linked = [str(_entry_dt(e))[:10] for _, e in _entries(m, opp_id) if _entry_dt(e)]
+    if linked and min(linked) < since:
+        since = min(linked)   # a visit already linked to this card always counts, whatever the card's date
+    until = (date.today() + timedelta(days=400)).isoformat()
+    try:
+        seen, total = set(), 0.0
+        for pat in pats:
+            offset = 0
+            while True:
+                try:
+                    page = od.get_appointments(date_start=since, date_end=until, offset=offset, pat_num=int(pat))
+                except TypeError:   # an Open Dental client without the patient filter
+                    page = od.get_appointments(date_start=since, date_end=until, offset=offset)
+                page = page if isinstance(page, list) else []
+                for a in page:
+                    num = a.get("AptNum")
+                    if (str(a.get("PatNum")) != pat or num in seen or str(a.get("AptDateTime", ""))[:10] < since
+                            or a.get("AptStatus") in CANCELLED_APT_STATUSES or not _trigger_reached(a)):
+                        continue
+                    seen.add(num)
+                    total += sum(float(p.get("ProcFee", 0) or 0) for p in od.get_procedures_for_appointment(num))
+                if len(page) < 100:
+                    break
+                offset += 100
+        return round(total, 2)
+    except Exception as e:
+        log(f"WARNING: couldn't add up the arrived visits from Open Dental ({e}); using the server's notes.")
+        return None
+
+
+def _value_after_arrivals(m, opp_id, current, od=None, opp=None):
     """The card's Value once patients have arrived: the TOTAL of the fees of the card's arrived
     appointments (a $100 visit, then a $50 visit arrives -> $150). It is a total worked out
     from the appointments, never "what the card holds + this fee": adding to the card's current
@@ -172,9 +284,17 @@ def _value_after_arrivals(m, opp_id, current):
             total += fee
             e["counted_fee"] = fee
             any_arrived = True
+    if fees_mode():
+        od_total = _arrived_total_from_od(od, m, opp_id, opp)
+        if od_total is not None and (od_total > 0 or any_arrived):
+            # Both are totals of real arrived visits (neither can count a visit twice); the notes may have lost
+            # some after a restart, Open Dental may not show one the notes have: the larger is the complete one.
+            total, any_arrived = max(od_total, total), True
     if not any_arrived:
         return None
     total = round(total, 2)
+    if total <= 0 and float(current or 0) > 0:
+        return None   # never reset a card to 0
     return None if total == round(float(current or 0), 2) else total
 
 
@@ -467,7 +587,7 @@ def _opportunity_for_contact(ghl, m, contact_id):
     return None
 
 
-def _od_contact_status(contact_id, pat_num, appt, has_card=False):
+def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
     """lead / new / existing for an appointment created in Open Dental.
     Remembered per contact.
       known "lead"            the clinic has now added them -> "new"
@@ -475,6 +595,8 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False):
       unknown, has a GHL card a lead we hadn't classified yet -> "new"
       unknown, no GHL history already a patient before any lead -> "existing"
     """
+    if ghl is not None and contact_id:
+        contact_status(ghl, contact_id)   # restores / corrects the notes from the contact's tags first
     contacts = load_contacts()
     known = contacts.get(contact_id)
     if known and known.get("status") in ("new", "existing"):
@@ -486,6 +608,7 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False):
     c = contacts.setdefault(contact_id, {})
     c.update(status=status, pat_num=pat_num)
     save_contacts(contacts)
+    remember_status(ghl, contact_id, status)
     return status
 
 
@@ -554,7 +677,8 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
                     name = _opp_name(patient.get("FName", ""), patient.get("LName", ""), apt_dt)
 
                 # Value only changes when an arrived appointment's fee is not on the card yet.
-                value = _value_after_arrivals(m, opp_id, opp.get("monetaryValue")) if fees_mode() else None
+                value = (_value_after_arrivals(m, opp_id, opp.get("monetaryValue"), od=od, opp=opp)
+                         if fees_mode() else None)
                 ghl.update_opportunity(
                     opp_id,
                     name=name,
@@ -616,7 +740,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
 
         # One opportunity per contact: attach to theirs if they already have one.
         opp = _opportunity_for_contact(ghl, m, contact_id)
-        patient_status = _od_contact_status(contact_id, pat_num, appt, has_card=bool(opp and opp.get("id")))
+        patient_status = _od_contact_status(contact_id, pat_num, appt, has_card=bool(opp and opp.get("id")), ghl=ghl)
         is_new_flag = patient_status == "new"
 
         if opp and opp.get("id"):
@@ -730,7 +854,16 @@ def _treatment_if_arrived(apt_num, od, ghl, force=False):
         if not e or e.get("cancelled"):
             log(f"Arrived check: appointment {apt_num} isn't linked to a card (or is cancelled); nothing to move.")
             return
-        pstatus = load_contacts().get(e.get("contact_id"), {}).get("status")
+        pstatus = contact_status(ghl, e.get("contact_id"))
+        if pstatus == "new" and not e.get("count_value", True):
+            # it was linked while the server had forgotten this was a new patient: its visits count after all
+            mm = load_map()
+            for _k, x in _entries(mm, e["opp_id"]):
+                if x.get("contact_id") == e.get("contact_id"):
+                    x["count_value"] = True
+                    x["patient_status"] = "new"
+            save_map(mm)
+            e = mm.get(str(apt_num)) or e
         if pstatus != "new":
             log(f"Arrived check: appointment {apt_num} belongs to a '{pstatus}' patient; only NEW patients move to Treatment Started.")
             return
@@ -756,7 +889,7 @@ def _treatment_if_arrived(apt_num, od, ghl, force=False):
         value = None
         if fees_mode() and e.get("count_value", True):
             # this visit's fee is ADDED to what the card already holds ($100 + $50 = $150)
-            value = _value_after_arrivals(m, e["opp_id"], opp.get("monetaryValue"))
+            value = _value_after_arrivals(m, e["opp_id"], opp.get("monetaryValue"), od=od, opp=opp)
         moved = move_forward(ghl, opp, stage, monetary_value=value)
         save_map(m)  # only after GHL accepted it, so a failed update is retried, not lost
         if moved or value is not None:
@@ -803,7 +936,7 @@ def _mark_no_show(apt_num, ghl, reason):
         e = m.get(str(apt_num))
         if not e or e.get("arrived") or e.get("noshow"):
             return False
-        if load_contacts().get(e.get("contact_id"), {}).get("status") != "new":
+        if contact_status(ghl, e.get("contact_id")) != "new":
             return False
         if any(x.get("arrived") for _, x in _entries(m, e["opp_id"])):
             return False  # they have been before: not a first-visit no-show
@@ -1020,7 +1153,7 @@ def _cancel_in_ghl(key, m, ghl, reason, delete=False):
 
     # That was the last active appointment on the card. A card that belongs
     # to a lead / new patient (it carries their payment history) stays open.
-    if load_contacts().get(entry.get("contact_id"), {}).get("status") == "new":
+    if contact_status(ghl, entry.get("contact_id")) == "new":
         log(f"Appointment {key} {reason}; the card {opp_id} belongs to a new patient, so it stays open.")
         return
     if delete and getattr(config, "DELETE_OPPORTUNITY_WHEN_APPOINTMENT_DELETED", True):
@@ -1137,7 +1270,8 @@ def _apply_ghl_changes(apt_key, entry, opp, contact, od, ghl, m):
             od, ghl, apt_num, entry.get("datetime", ""), include_date=False, include_procs=True
         )
         entry["fee"] = info["fee"]
-        value = _value_after_arrivals(m, opp_id, opp.get("monetaryValue")) if fees_mode() else None
+        value = (_value_after_arrivals(m, opp_id, opp.get("monetaryValue"), od=od, opp=opp)
+                 if fees_mode() else None)
         ghl.update_opportunity(
             opp_id,
             name=name,
@@ -1216,7 +1350,7 @@ def _fill_birthdate(od, pat_num, birthdate):
         log(f"WARNING: couldn't set the birth date of patient {pat_num}: {e}")
 
 
-def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None):
+def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, ghl=None, tags=None):
     """Find (or, for a GHL booking, create) the Open Dental patient for a
     contact. Returns (pat_num, status, created_now). Remembered per contact:
       "new"       a lead that became a patient through us (found because the
@@ -1224,6 +1358,8 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None):
       "existing"  was already in Open Dental before the lead: no revenue
     This is the ONLY place a patient is ever created in Open Dental."""
     birthdate = _birthdate(birthdate)
+    if ghl is not None and contact_id:
+        contact_status(ghl, contact_id, tags)   # the contact's tags restore what a restart made us forget
     contacts = load_contacts()
     known = contacts.get(contact_id) or {}
     if known.get("pat_num") and known.get("status") in ("new", "existing"):
@@ -1253,6 +1389,7 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None):
     known.update(status=status, pat_num=pat_num)
     contacts[contact_id] = known
     save_contacts(contacts)
+    remember_status(ghl, contact_id, status, tags)
     return pat_num, status, created
 
 
@@ -1262,7 +1399,10 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
     not found            -> "lead" (nothing is created in Open Dental)"""
     contacts = load_contacts()
     if contact_id in contacts:
-        return contacts[contact_id].get("status")
+        return contact_status(ghl, contact_id, contact.get("tags"))
+    restored = contact_status(ghl, contact_id, contact.get("tags"))
+    if restored:
+        return restored   # the server had forgotten this contact; GHL's tags remember it
     found = od.find_patient_by_phone_or_email(
         phone=contact.get("phone", ""), email=contact.get("email", ""),
         first_name=contact.get("firstName", ""), last_name=contact.get("lastName", ""),
@@ -1271,6 +1411,7 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
     if found:
         contacts[contact_id] = {"status": "existing", "pat_num": found.get("PatNum")}
         save_contacts(contacts)
+        remember_status(ghl, contact_id, "existing", contact.get("tags"))
         _sync_existing_checkbox(ghl, opp, opp_id, True, field_ids)
         sid = config.GHL_STAGE_ID_EXISTING_PATIENT
         if sid and _in_lead_stage(ghl, opp) and opp.get("pipelineStageId") != sid:
@@ -1281,6 +1422,7 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
         return "existing"
     contacts[contact_id] = {"status": "lead", "pat_num": None}
     save_contacts(contacts)
+    remember_status(ghl, contact_id, "lead", contact.get("tags"))
     log(f"Contact {contact_id} isn't in Open Dental -> lead (nothing created there).")
     return "lead"
 
@@ -1309,7 +1451,7 @@ def _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, f
     last = contact.get("lastName", "")
     pat_num, patient_status, created = _resolve_patient(
         od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-        birthdate=contact.get("dateOfBirth"),
+        birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
     )
     log(
         f"  Patient {first} {last}: "

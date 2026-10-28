@@ -34,13 +34,15 @@ class OpenDentalClient:
             "Content-Type": "application/json",
         }
 
-    def get_appointments(self, date_start=None, date_end=None, offset=0):
+    def get_appointments(self, date_start=None, date_end=None, offset=0, pat_num=None):
         """
         Fetch appointments, optionally filtered by date range.
         Open Dental paginates in blocks of 100; use `offset` to page
         through (e.g. offset=100 returns records 100-199).
         """
         params = {"Offset": offset, "ClinicNum": 0}
+        if pat_num:
+            params["PatNum"] = pat_num   # one patient only (callers still check PatNum on each result)
         if date_start:
             params["dateStart"] = date_start  # format: YYYY-MM-DD
         if date_end:

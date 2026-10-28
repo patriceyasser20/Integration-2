@@ -143,7 +143,7 @@ Write each setting as `<ID>__<NAME>` for one clinic, or `<NAME>` to set it for a
 | A chair NOT bookable online (still synced and blocked) | Add `"online": false` to that chair's entry |
 | A custom chair name on the grey blocks | Add `"name": "Chair A"` to the entry. Without it, Open Dental's own chair name is used (Operatory 3, Hygiene Op 1). |
 | No chair name on the grey blocks | `SMILE__CFG_BLOCK_SHOW_OPERATORY = false` |
-| No patient names on the grey blocks (privacy) | `SMILE__BLOCK_DETAIL = minimal` (shows just "Busy (Open Dental) - Operatory 3") |
+| No patient names on the grey blocks (privacy) | `SMILE__CFG_BLOCK_DETAIL = minimal` (shows just "Busy (Open Dental) - Operatory 3") |
 | Double bookings allowed in Open Dental | `SMILE__CFG_PREVENT_DOUBLE_BOOKING = false` (the default `true` sends the later one to the Unscheduled List) |
 | Leftover grey blocks never removed | `SMILE__CFG_CLEAN_STRAY_BLOCKS = false` |
 | Clinic time zone | `SMILE__GHL_TIMEZONE = America/Vancouver` |
@@ -153,20 +153,25 @@ Write each setting as `<ID>__<NAME>` for one clinic, or `<NAME>` to set it for a
 | The clinic wants... | Setting |
 |---|---|
 | Its pipeline and stages | `SMILE__GHL_PIPELINE_ID`, `SMILE__GHL_STAGE_ID_NEW_APPOINTMENT`, `SMILE__GHL_STAGE_ID_TREATMENT_STARTED`, `SMILE__GHL_STAGE_ID_NO_SHOW`, `SMILE__GHL_STAGE_ID_EXISTING_PATIENT`. Leave one empty to skip that move. |
-| Card Value = fees of the visits the patient came to (default) | `SMILE__VALUE_MODE = fees` |
-| Card Value = money actually paid in Open Dental | `SMILE__VALUE_MODE = payments` |
-| How often payments and leads are re-checked | `SMILE__PAYMENT_CHECK_MINUTES = 15` (0 = never) |
-| A different "arrived" word in Open Dental | `SMILE__TREATMENT_CONFIRMED_VALUE = Here` (whatever that clinic's Confirmed list says) |
+| Card Value = fees of the visits the patient came to (default) | `SMILE__CFG_VALUE_MODE = fees` |
+| Card Value = money actually paid in Open Dental | `SMILE__CFG_VALUE_MODE = payments` |
+| How often payments and leads are re-checked | `SMILE__CFG_PAYMENT_CHECK_MINUTES = 15` (0 = never) |
+| Nothing for the confirmation numbers (Arrived, Confirmed, ...) | Read from each clinic's Open Dental automatically. Only if that fails: `SMILE__CFG_OPENDENTAL_CONFIRMED_DEFNUMS = {"Arrived": 22}`. Never set it in config.py, because it would then apply to every clinic. |
+| A different "arrived" word in Open Dental | `SMILE__CFG_TREATMENT_CONFIRMED_VALUE = Here` (whatever that clinic's Confirmed list says) |
 | A broken appointment NOT marked No Show | `SMILE__CFG_NOSHOW_IF_BROKEN_AFTER_START = false` |
 | The card kept when its appointment is deleted | `SMILE__CFG_DELETE_OPPORTUNITY_WHEN_APPOINTMENT_DELETED = false` |
 | A different "Existing Patient" checkbox label | `SMILE__CFG_GHL_EXISTING_PATIENT_LABEL = "Returning Patient"` |
+
+## Patient status tags
+
+The server tags each GHL contact `od lead`, `od new patient` or `od existing patient`. These tags are how it still knows a new patient is new after a restart. Don't remove them. To correct a contact, add `od new patient`. To use other words, set `CFG_GHL_TAG_LEAD`, `CFG_GHL_TAG_NEW_PATIENT` and `CFG_GHL_TAG_EXISTING_PATIENT`.
 
 ## Open Dental defaults
 
 | The clinic wants... | Setting |
 |---|---|
-| Default provider and chair for bookings with no calendar | `SMILE__OPENDENTAL_DEFAULT_PROV_NUM = 2`, `SMILE__OPENDENTAL_DEFAULT_OPERATORY = 3` |
-| Default procedure attached to a booking | `SMILE__OPENDENTAL_DEFAULT_PROC_CODE = D0150` |
+| Default provider and chair for bookings with no calendar | `SMILE__CFG_OPENDENTAL_DEFAULT_PROV_NUM = 2`, `SMILE__CFG_OPENDENTAL_DEFAULT_OPERATORY = 3` |
+| Default procedure attached to a booking | `SMILE__CFG_OPENDENTAL_DEFAULT_PROC_CODE = D0150` |
 | Broken appointments NOT sent to the Unscheduled List | `SMILE__CFG_OPENDENTAL_BREAK_SEND_TO_UNSCHEDULED = false` |
 
 ## Online booking form

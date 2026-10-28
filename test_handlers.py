@@ -165,6 +165,14 @@ class FakeGHL:
     def get_contact(self, cid):
         return self.contacts[cid]
 
+    def add_contact_tags(self, cid, tags):
+        c = self.contacts.get(cid)
+        if c is not None:
+            for t in tags:
+                if t not in c.setdefault("tags", []):
+                    c["tags"].append(t)
+        self.calls.append(("tags", cid, list(tags)))
+
     # fields
     def get_custom_field_ids(self, model):
         return dict(self.IDS) if model == "opportunity" else {}
@@ -225,7 +233,7 @@ class FakeGHL:
     # helpers for the test
     def new_card(self, oid, contact_id, date=None, codes=(), stage="S_LEAD1"):
         opp = {"id": oid, "contactId": contact_id, "status": "open", "name": "card",
-               "monetaryValue": 0, "customFields": [], "pipelineStageId": stage}
+               "monetaryValue": 0, "customFields": [], "pipelineStageId": stage, "createdAt": "2025-01-01T09:00:00.000Z"}
         cf = []
         if date:
             cf.append({"id": "FID", "field_value": date})
@@ -602,5 +610,41 @@ assert cr
 b_num, st, cr = handlers._resolve_patient(od, "FAM1", "Janat", "Lewis", "+12266412000", "fam@x.com")   # same contact, renamed
 assert cr and b_num != a_num and od.patients[b_num]["FName"] == "Janat", "a new patient, not Allan's chart"
 assert handlers.load_contacts()["FAM1"]["pat_num"] == b_num
+
+print("--- 30. the server restarts and forgets everything (no disk), then a NEW patient's next visit arrives:")
+print("        still a new patient (GHL's tag remembers), and the value is ALL arrived visits (Open Dental remembers)")
+config.VALUE_MODE = "fees"
+add_contact(ghl, "CRS", "Rae", "Restartson", "rae.restart@x.com", "5550777", tagged=True)
+ghl.new_card("GRS", "CRS", "2027-10-01 10:00", ["T1356"], stage="S_LEAD1")
+handlers.ghl_opportunity_event("GRS", ghl, od)
+apt_r1 = creates()[-1][1]
+handlers.od_appointment_event(apt_r1, od, ghl)
+od.appts[apt_r1].update(Confirmed=22, confirmed="Arrived")
+handlers.od_appointment_event(apt_r1, od, ghl)
+assert ghl.opps["GRS"]["monetaryValue"] == 55.0 and ghl.opps["GRS"]["pipelineStageId"] == "S_TREAT", ghl.opps["GRS"]
+assert "od new patient" in ghl.contacts["CRS"]["tags"], ghl.contacts["CRS"]["tags"]
+def _wipe():   # what a deploy on a host without a disk does: every saved file is gone
+    for f in (handlers.CONTACTS_FILE, handlers.MAP_FILE, config.STATE_FILE, rs.REVERSE_STATE_FILE):
+        if os.path.exists(f): os.remove(f)
+_wipe()
+ghl.set_card("GRS", date="2027-11-01 10:00", codes=["T3541"])
+handlers.ghl_opportunity_event("GRS", ghl, od)
+apt_r2 = creates()[-1][1]
+assert apt_r2 != apt_r1
+handlers.od_appointment_event(apt_r2, od, ghl)
+od.appts[apt_r2].update(Confirmed=22, confirmed="Arrived")
+handlers.od_appointment_event(apt_r2, od, ghl)
+assert handlers.load_contacts()["CRS"]["status"] == "new", handlers.load_contacts()["CRS"]
+assert ghl.opps["GRS"]["monetaryValue"] == 127.0, ghl.opps["GRS"]["monetaryValue"]   # 55 + 72: the first visit isn't lost
+handlers.od_appointment_event(apt_r2, od, ghl)
+assert ghl.opps["GRS"]["monetaryValue"] == 127.0, "the same visit is never counted twice"
+_wipe()   # and again: a second restart changes nothing
+handlers.od_appointment_event(apt_r2, od, ghl)
+assert ghl.opps["GRS"]["monetaryValue"] == 127.0, ghl.opps["GRS"]["monetaryValue"]
+print("--- 30b. notes that wrongly say 'existing' (written while the server had forgotten) are corrected by the tag")
+cc = handlers.load_contacts(); cc["CRS"]["status"] = "existing"; handlers.save_contacts(cc)
+assert handlers.contact_status(ghl, "CRS") == "new" and handlers.load_contacts()["CRS"]["status"] == "new"
+assert handlers._merge_status("existing", {"lead"}) == "new" and handlers._merge_status(None, {"lead"}) == "lead"
+assert handlers._merge_status(None, set()) is None and handlers._merge_status("existing", {"existing"}) == "existing"
 
 print("\nALL TESTS PASSED")
