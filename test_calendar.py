@@ -619,4 +619,22 @@ config.BLOCK_SHOW_OPERATORY = False; cs.od_block_event(970, od, ghl); config.BLO
 _nb = len(ghl.blocks); cs.od_block_event(970, od, ghl)
 assert len(ghl.blocks) == _nb and ghl.calls[-1][0] == "reblock", ghl.calls[-1]
 
+print("--- 35. moved in Open Dental while the server had lost its notes -> the old slot MOVES, no second one")
+od.appts[980] = {"AptNum": 980, "PatNum": 10, "AptDateTime": "2029-05-05 16:10:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+cs.od_block_event(980, od, ghl)
+_b980 = cs._state()["od"]["980"]["block_id"]
+_st = cs._state(); _st["od"] = {k: v for k, v in _st["od"].items() if k != "980"}; cs._save(cs.BLOCKS_FILE, _st)   # notes lost
+od.appts[980]["AptDateTime"] = "2029-05-05 16:30:00"                                   # moved 20 minutes later
+_nblocks = len([c for c in ghl.calls if c[0] == "block"])
+cs.od_block_event(980, od, ghl)
+assert len([c for c in ghl.calls if c[0] == "block"]) == _nblocks, "no second slot"
+assert cs._state()["od"]["980"]["block_id"] == _b980 and cs._local(ghl.blocks[_b980][1]) == _dt(2029, 5, 5, 16, 30), ghl.blocks[_b980]
+# another patient's unclaimed slot that day is never taken
+ghl.k += 1; ghl.blocks["LEE"] = ("CAL1", cs._iso(_dt(2029, 5, 5, 10, 0)), cs._iso(_dt(2029, 5, 5, 10, 30)))
+ghl.titles["LEE"] = "Busy (Open Dental) - Operatory 1 | Lee Lead | T1356 Exam"
+od.appts[981] = {"AptNum": 981, "PatNum": 10, "AptDateTime": "2029-05-05 18:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+cs.od_block_event(981, od, ghl)
+assert cs._state()["od"]["981"]["block_id"] not in ("LEE", _b980), "981 got its own slot"
+assert ghl.blocks["LEE"][1] == cs._iso(_dt(2029, 5, 5, 10, 0)), "Lee's slot untouched"
+
 print("\nALL CALENDAR TESTS PASSED")

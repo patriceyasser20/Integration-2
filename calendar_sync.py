@@ -340,12 +340,23 @@ def _events_for(ghl, cal, lo_ms, hi_ms):
     return out
 
 
-def _find_blocks(ghl, cal, start, end, title, owned):
+def _patient_part(title):
+    """The patient's name in a blocked slot's title ("Busy (Open Dental) - Op 1 | jane doe | T1356 Exam"), or ""."""
+    parts = [p.strip().lower() for p in str(title or "").split("|")]
+    return parts[1] if len(parts) > 1 else ""
+
+
+def _find_blocks(ghl, cal, start, end, title, owned, moved=None):
     """Ids of "Busy (Open Dental)" slots already on this GHL calendar with exactly this start and end that no other
-    appointment of ours owns. Ones with the same title come first."""
-    lo = (start - timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
-    hi = (end + timedelta(hours=1)).replace(tzinfo=_tz()).timestamp() * 1000
-    exact, other = [], []
+    appointment of ours owns. Ones with the same title come first.
+    If `moved` is a list, it is filled with slots of the SAME PATIENT on the same day at another time that no
+    appointment of ours owns (not in the past): where this appointment was before it was moved while the server had
+    lost its notes. One look at GHL serves both."""
+    day0 = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    lo = (min(start - timedelta(hours=1), day0)).replace(tzinfo=_tz()).timestamp() * 1000
+    hi = (max(end + timedelta(hours=1), day0 + timedelta(days=1))).replace(tzinfo=_tz()).timestamp() * 1000
+    exact, other, who = [], [], _patient_part(title)
+    now = _now_local()
     for ev in _events_for(ghl, cal, lo, hi):
         t = str(ev.get("title", ""))
         if not ev.get("id") or ev["id"] in owned or ev.get("contactId") or not t.startswith(BLOCK_TITLE):
@@ -356,6 +367,8 @@ def _find_blocks(ghl, cal, start, end, title, owned):
             continue
         if s == start and e == end:
             (exact if t == title else other).append(ev["id"])
+        elif (moved is not None and who and _patient_part(t) == who and s.date() == start.date() and s >= now):
+            moved.append(ev["id"])
     return exact + other
 
 
@@ -484,11 +497,18 @@ def od_block_event(apt_num, od, ghl):
             # GHL is the truth, not our saved list: a restart can wipe the list, and two servers can run at once for a
             # moment. So look for a slot that already has exactly this time before making one: never a duplicate.
             owned = {v.get("block_id") for k, v in st["od"].items() if k != key}
+            moved = []
             try:
-                found = _find_blocks(ghl, cal, start, end, title, owned)
+                found = _find_blocks(ghl, cal, start, end, title, owned, moved=moved)
             except Exception as e:
                 log(f"Calendar: couldn't check GHL for an existing slot ({e}); making one.")
                 found = []
+            if not found and moved:
+                # No slot at the new time, but this patient's unclaimed slot sits elsewhere that day: it is this
+                # appointment's old place (moved while the notes were lost). Move that slot: never a second one.
+                found = moved[:1]
+                log(f"Calendar: appointment {apt_num} was moved while the server had lost its notes -> moving its "
+                    f"old blocked slot instead of adding a second one.")
             if found:
                 block_id = found[0]
                 for extra in found[1:]:
