@@ -208,7 +208,38 @@ SMILE__CFG_PMS = oryx
 SMILE__CFG_ORYX_USERNAME = ...    SMILE__CFG_ORYX_PASSWORD = ...    SMILE__CFG_ORYX_OFFICE = ...
 ```
 
-No `OPENDENTAL_CUSTOMER_KEY` is needed for that clinic. The other required settings still are.
+No `OPENDENTAL_CUSTOMER_KEY` is needed for that clinic, but its **own Oryx login is required**: a clinic missing `ORYX_OFFICE`, `ORYX_USERNAME` or `ORYX_PASSWORD` is not started. Use the dedicated API user the office creates for Profound, never a staff member's login. The other required settings still apply.
+
+In a secret file the same settings are `"CFG_PMS": "oryx"`, `"CFG_ORYX_OFFICE": "..."`, `"CFG_ORYX_USERNAME": "..."` and `"CFG_ORYX_PASSWORD": "..."`.
+
+## How the code is organised: one folder per practice system
+
+The GHL side is shared by every clinic: busy blocks, the booking form, the pipeline, contact matching and the multi-clinic server. Each practice management system (PMS) has its own adapter folder:
+
+| Folder | System | How it works |
+|---|---|---|
+| `pms/opendental/` | Open Dental | Two-way. Open Dental sends events; bookings are written into it. |
+| `pms/oryx/` | Oryx | Read-only (Oryx's API can't create appointments). Oryx is read every few seconds; online bookings stay in GHL and the front desk gets an alert. |
+
+Each adapter declares what its system can do: whether it can write appointments, and whether it sends its own events. The shared code decides from that, never from the system's name. A clinic picks its system with `CFG_PMS` (`opendental` by default, or `oryx`).
+
+**Adding another system later** (Dentrix, Eaglesoft, …) means adding one folder `pms/<name>/`, plus its name and required settings in `pms/__init__.py`. `pms/base.py` lists what an adapter must provide. Nothing else changes.
+
+The old file names (`opendental_client.py`, `oryx_client.py`, `oryx_sync.py`, `oryx_probe.py`) still work, so scripts like `list_ids.py` run as before.
+
+## Oryx: how quickly changes appear
+
+Oryx can't announce changes, so the server checks it itself:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `CFG_ORYX_POLL_SECONDS` | 5 | How often the next few days are checked |
+| `CFG_ORYX_FAST_DAYS` | 14 | How many days ahead that quick check covers |
+| `CFG_ORYX_FULL_SECONDS` | 300 | How often the whole booking window is checked |
+
+A new, moved or cancelled Oryx appointment reaches GHL within about 5 seconds. The booking form refreshes about 3 seconds after that, and it also checks Oryx straight away when someone opens it. An appointment that seems to have disappeared is checked against the whole window before its busy block is removed, so a move to a later date is never mistaken for a deletion.
+
+If Oryx can ever call an address when something changes, point it at `https://profound-connector.onrender.com/c/<id>/pms?secret=<that clinic's secret>` and changes will be copied at once.
 
 ## Whole-server settings (no prefix)
 

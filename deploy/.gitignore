@@ -4,4 +4,6 @@ __pycache__/
 !package.json
 .env
 *.log
+local_data/
+clinic_data/
 # saved data (contact map, appointment map, ...) never goes to GitHub

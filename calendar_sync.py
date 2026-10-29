@@ -103,6 +103,8 @@ def _operatory_name(op, od):
     cal = calendar_for_op(op) or {}
     if str(cal.get("name") or "").strip():
         return str(cal["name"]).strip()
+    if not str(op).strip().isdigit():
+        return str(op).strip()   # the practice software already names its chairs (Oryx: "Hygiene 1"): use that
     failed_at = float(_op_names.get("_failed", 0))
     if failed_at and time.time() - failed_at > 600:
         _op_names.clear()   # asked again 10 minutes after a failure

@@ -38,7 +38,7 @@ import time
 from datetime import datetime
 
 import config
-from opendental_client import OpenDentalClient
+from pms.opendental.client import OpenDentalClient
 from ghl_client import GHLClient
 
 REVERSE_STATE_FILE = "reverse_sync_state.json"

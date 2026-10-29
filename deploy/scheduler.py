@@ -124,21 +124,28 @@ def _now():
     return datetime.now(cs._tz()).replace(tzinfo=None)
 
 
+def _caps():
+    import pms
+    return pms.capabilities()
+
+
 def _oryx():
-    """True when this practice runs on Oryx (read-only): free times come from Oryx, bookings stay in GHL."""
-    return str(getattr(config, "PMS", "opendental")).lower() == "oryx"
+    """True when the practice system is read-only (Oryx): free times come from it, bookings stay in GHL.
+    (The name is kept from when Oryx was the only one; it asks the PMS's capabilities.)"""
+    return not _caps().writes_appointments
+
+
+def _polled():
+    """True when the practice system doesn't announce changes and is read every few seconds instead (Oryx)."""
+    return not _caps().pushes_events
 
 
 def _clients():
     from ghl_client import GHLClient
     with _lock:
         if "od" not in _clients_cache:
-            if _oryx():
-                from oryx_client import get_client
-                _clients_cache["od"] = get_client()
-            else:
-                from opendental_client import OpenDentalClient
-                _clients_cache["od"] = OpenDentalClient()
+            import pms
+            _clients_cache["od"] = pms.make_client()
             _clients_cache["ghl"] = GHLClient()
     return _clients_cache["od"], _clients_cache["ghl"]
 
@@ -197,7 +204,7 @@ def _ms(dt):
 def _busy(first, last, fresh=False):
     """{calendar_id: [(start, end), ...]} between two dates, from Open Dental and from the GHL calendar."""
     key = (first, last)
-    ttl = int(_cfg("SCHEDULER_CACHE_SECONDS", 3 if _oryx() else 20))
+    ttl = int(_cfg("SCHEDULER_CACHE_SECONDS", 3 if _polled() else 20))
     hit = _busy_cache.get(key)
     if not fresh and hit and time.time() - hit[0] < ttl:
         return hit[1]
@@ -362,10 +369,10 @@ def scheduler_availability():
     first = now.date()
     last = first + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)))
     _last_seen[0] = time.time()
-    if _oryx():   # someone is looking at the times: copy any fresh Oryx change into GHL right now
+    if _polled():   # someone is looking at the times: copy any fresh change from a polled PMS (Oryx) into GHL now
         try:
-            import oryx_sync
-            oryx_sync.nudge()
+            import pms
+            pms.nudge()
         except Exception:
             pass
     version = _version[0]   # read BEFORE looking at the schedule: a change meanwhile just causes one more refresh

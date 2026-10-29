@@ -517,3 +517,4 @@ class GHLClient:
                 stages = sorted(p.get("stages", []), key=lambda s: s.get("position", 0))
                 return [s["id"] for s in stages if s.get("id")]
         return []
+

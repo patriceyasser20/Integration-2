@@ -22,6 +22,8 @@ OUT = os.path.join(HERE, "deploy")
 
 PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
                  "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "launcher.py", "config.py"]
+# whole folders: the practice-system adapters (pms/opendental, pms/oryx, ...)
+PROGRAM_DIRS = ["pms"]
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
 OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
                   "list_clinic_setup.py", "show_appointment.py", "inspect_appointments.py"]
@@ -29,7 +31,7 @@ SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_T
            "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME"]
 
 REQUIREMENTS = "flask>=3.0\nrequests>=2.31\nwaitress>=3.0\ntzdata\n"
-GITIGNORE = ("__pycache__/\n*.pyc\n*.json\n!package.json\n.env\n*.log\n"
+GITIGNORE = ("__pycache__/\n*.pyc\n*.json\n!package.json\n.env\n*.log\nlocal_data/\nclinic_data/\n"
              "# saved data (contact map, appointment map, ...) never goes to GitHub\n")
 
 
@@ -82,6 +84,13 @@ def main():
                 f.write(safe)
         else:
             shutil.copy(src, os.path.join(OUT, name))
+    for name in PROGRAM_DIRS:
+        src = os.path.join(HERE, name)
+        if not os.path.isdir(src):
+            missing.append(name + "/")
+            continue
+        shutil.copytree(src, os.path.join(OUT, name),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.json", "test_*", ".env", "*.log"))
     with open(os.path.join(OUT, "requirements.txt"), "w") as f:
         f.write(REQUIREMENTS)
     with open(os.path.join(OUT, ".gitignore"), "w") as f:

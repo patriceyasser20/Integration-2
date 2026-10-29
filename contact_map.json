@@ -93,5 +93,32 @@
     "gender": "Male",
     "status": "new",
     "pat_num": 28
+  },
+  "C1": {
+    "gender": "Male"
+  },
+  "C2": {
+    "gender": "Male"
+  },
+  "C3": {
+    "gender": "Male"
+  },
+  "C4": {
+    "gender": "Male"
+  },
+  "C5": {
+    "gender": "Male"
+  },
+  "C6": {
+    "gender": "Male"
+  },
+  "C7": {
+    "gender": "Male"
+  },
+  "C8": {
+    "gender": "Male"
+  },
+  "OLD1": {
+    "gender": "Male"
   }
 }

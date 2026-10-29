@@ -610,6 +610,7 @@ config.CALENDAR_MAP[0].pop("name")
 _t = cs._block_title(1, {"Op": 1, "PatNum": 10}, _o)
 assert _t.split("|")[1].strip() == "Ann Existing" and _t.startswith(cs.BLOCK_TITLE), "patient stays in the 2nd part (dedupe reads it)"
 config.BLOCK_DETAIL = "minimal"; assert cs._block_title(1, {"Op": 2}, _o) == "Busy (Open Dental) - Hygiene Op 1"
+assert cs._block_title(1, {"Op": "Hygiene 1"}, _o) == "Busy (Open Dental) - Hygiene 1", "a chair NAME (Oryx) is used as it is"
 config.BLOCK_SHOW_OPERATORY = False; assert cs._block_title(1, {"Op": 2}, _o) == "Busy (Open Dental)"
 config.BLOCK_DETAIL = "full"; config.BLOCK_SHOW_OPERATORY = True
 # an existing slot with the old title is renamed in place (no second slot)

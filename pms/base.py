@@ -1,0 +1,37 @@
+"""
+What every practice management system (PMS) adapter provides. The shared code (the GHL side: busy blocks, booking
+form, pipeline, contacts, multi-clinic server) only ever talks to a PMS through this.
+
+AN ADAPTER is a folder pms/<name>/ whose __init__.py defines:
+
+    CAPABILITIES       a Capabilities(...) saying what this PMS can do (below)
+    make_client()      the client object (one per server process is fine)
+    start(ghl)         optional: background work for a PMS that is READ by polling (e.g. Oryx); returns the client
+    nudge()            optional: "look now" (an event or the booking form asked); harmless when not polling
+
+THE CLIENT answers in the shapes the shared code uses (they come from Open Dental, the first PMS):
+
+  always (reading)
+    get_appointments(date_start, date_end, offset=0) -> [{"AptNum", "AptDateTime" "YYYY-MM-DD HH:MM:SS",
+                                                          "Pattern" ("X" per 5 minutes), "Op", "AptStatus", "PatNum"}]
+    get_appointment(apt_num)                          -> one of those; raises requests.HTTPError (404) when gone
+    get_patient(pat_num)                              -> {"FName", "LName", ...}
+    get_procedures_for_appointment(apt_num)           -> [{"ProcCode", "descript", "ProcFee"}]  ([] if unknown)
+    get_operatories()                                 optional: [{"OperatoryNum", "OpName"}] for chair names
+
+  only when CAPABILITIES.writes_appointments (Open Dental: see pms/opendental/client.py for the full list)
+    find_patient_by_phone_or_email, create_patient, create_appointment, update_appointment, attach_procedure,
+    break_appointment, set_confirmed, get_patient_procedures, get_payments, ...
+
+ADDING A PMS: copy pms/oryx (read-only) or pms/opendental (two-way) as a starting point, give it a name in
+pms/__init__.py (ADAPTERS and REQUIRED_SETTINGS), and set CFG_PMS=<name> for the clinic. Nothing else changes.
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    label: str                   # shown to people: "Open Dental", "Oryx"
+    writes_appointments: bool    # GHL / website bookings are created, moved and cancelled in the PMS
+    pushes_events: bool          # the PMS tells us about changes itself (webhooks); otherwise we poll it

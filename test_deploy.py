@@ -18,6 +18,7 @@ work = tempfile.mkdtemp()
 for f in os.listdir(here):
     if f.endswith((".py", ".js")):
         shutil.copy(os.path.join(here, f), work)
+shutil.copytree(os.path.join(here, "pms"), os.path.join(work, "pms"), ignore=shutil.ignore_patterns("__pycache__"))
 secrets = [v for v in (os.environ.get("OPENDENTAL_DEVELOPER_KEY") or config.__dict__.get("OPENDENTAL_DEVELOPER_KEY"),
                        config.__dict__.get("OPENDENTAL_CUSTOMER_KEY"), config.__dict__.get("GHL_PRIVATE_TOKEN"),
                        config.__dict__.get("WEBHOOK_SECRET")) if v and len(str(v)) > 5]
@@ -45,9 +46,11 @@ r = subprocess.run([sys.executable, "-c", "import config, envconfig; envconfig.a
 assert r.returncode == 0 and r.stdout.split()[-3:] == ["from-env", "sec", "sec"], r.stdout + r.stderr
 
 print("--- 3b. without the Oryx and clinic-alert files the program still starts and the checks pass")
+assert os.path.isfile(os.path.join(dep, "pms", "opendental", "client.py")) and os.path.isfile(os.path.join(dep, "pms", "oryx", "sync.py")), "the adapters are deployed"
 for f in ("oryx_client.py", "oryx_sync.py", "oryx_probe.py", "clinic_notify.py"):
     p_ = os.path.join(dep, f)
     if os.path.exists(p_): os.remove(p_)
+shutil.rmtree(os.path.join(dep, "pms", "oryx"))   # an Open Dental-only copy still starts
 r = subprocess.run([sys.executable, "-c", "import config, envconfig; envconfig.apply(); import webhook_server, scheduler; print('ok')"],
                    capture_output=True, text=True, cwd=dep, env=env)
 assert r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stdout + r.stderr

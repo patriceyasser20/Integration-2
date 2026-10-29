@@ -56,8 +56,8 @@ envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a
 import calendar_sync
 import handlers
 import scheduler
+import pms
 from ghl_client import GHLClient
-from opendental_client import OpenDentalClient
 
 # Environment variable wins; otherwise fall back to config.WEBHOOK_SECRET.
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET") or getattr(config, "WEBHOOK_SECRET", "")
@@ -72,7 +72,8 @@ BACKGROUND_KINDS = ("catchup", "payments")
 pending = set()
 pending_lock = threading.Lock()
 log = handlers.log
-ORYX = str(getattr(config, "PMS", "opendental")).lower() == "oryx"   # Oryx is read-only: see oryx_sync.py
+PMS = pms.capabilities()              # which practice system this clinic uses: see pms/
+TWO_WAY = PMS.writes_appointments     # Open Dental: bookings are written into it. Oryx: read-only.
 
 
 # ── Work queue: one worker, so changes are applied one at a time ────
@@ -87,7 +88,7 @@ def enqueue(kind, key, attempt=1):
 
 
 def worker(q):
-    od = None if ORYX else OpenDentalClient()
+    od = pms.make_client() if TWO_WAY else None
     ghl = GHLClient()
     while True:
         kind, key, attempt = q.get()
@@ -295,11 +296,12 @@ def ghl_webhook(extra=""):
     if DEBUG_PAYLOADS:
         log(f"  raw payload: {str(data)[:2000]}")
 
-    if ORYX:
-        # Oryx can't be written to, so there is nothing to book or move there: just refresh the booking form.
+    if not TWO_WAY:
+        # A read-only PMS (Oryx) can't be written to, so there is nothing to book or move there: just refresh the
+        # booking form.
         if appt_id:
             scheduler.invalidate()
-        log("GHL event received (Oryx mode: calendar changes only refresh the booking form).")
+        log(f"GHL event received ({PMS.label} is read-only: calendar changes only refresh the booking form).")
         return "", 200
 
     if appt_id:
@@ -320,18 +322,20 @@ def ghl_webhook(extra=""):
     return "", 200
 
 
+@app.post("/pms", strict_slashes=False)
+@app.post("/pms/<path:extra>", strict_slashes=False)
 @app.post("/oryx", strict_slashes=False)
 @app.post("/oryx/<path:extra>", strict_slashes=False)
-def oryx_webhook(extra=""):
-    """If Oryx can push an event when something changes, point it here: the change is copied into GHL at once."""
-    if not ORYX:
-        return jsonify(error="not in Oryx mode"), 404
+def pms_nudge_webhook(extra=""):
+    """For a PMS that is read by polling (Oryx): if it can call an address when something changes, point it here
+    (or at /oryx) and the change is copied into GHL at once instead of at the next check."""
+    if PMS.pushes_events:
+        return jsonify(error=f"{PMS.label} sends its own events; this address is for a polled PMS"), 404
     if not WEBHOOK_SECRET or request.args.get("secret") != WEBHOOK_SECRET:
         return jsonify(error="unauthorized"), 401
-    import oryx_sync
     scheduler.invalidate()
-    oryx_sync.nudge()
-    log("Oryx event -> checking Oryx now.")
+    pms.nudge()
+    log(f"{PMS.label} event -> checking {PMS.label} now.")
     return "", 200
 
 
@@ -428,20 +432,34 @@ def main():
     watch_parent()
     data_dir = os.environ.get("DATA_DIR", "")
     if data_dir:   # keep the saved files (contact map, appointment map, ...) on the host's persistent disk
-        os.makedirs(data_dir, exist_ok=True)
-        os.chdir(data_dir)
-        log(f"Saved files live in {data_dir}.")
+        try:
+            os.makedirs(data_dir, exist_ok=True)
+            probe = os.path.join(data_dir, ".write_test")
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+            os.chdir(data_dir)
+            log(f"Saved files live in {data_dir}.")
+        except OSError as e:
+            # No disk mounted there (or no permission): keep running with a temporary folder rather than not at all
+            fallback = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_data",
+                                    os.environ.get("CLINIC_ID", "") or "main")
+            os.makedirs(fallback, exist_ok=True)
+            os.chdir(fallback)
+            log(f"WARNING: can't write to DATA_DIR {data_dir} ({e.strerror or e}). Is the disk added and mounted "
+                f"there? Using the TEMPORARY folder {fallback} instead: saved files are lost at every deploy until "
+                f"this is fixed.")
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
-    if ORYX:
-        import oryx_sync
-        oryx_sync.start(GHLClient())   # reads Oryx every few seconds and mirrors it into GHL
-    else:
+    if TWO_WAY:
         enqueue("catchup", "startup")  # one-time, for changes made while offline
         t = threading.Timer(getattr(config, "PAYMENT_CHECK_MINUTES", 15) * 60, payment_timer)
         t.daemon = True
         t.start()
+    if not PMS.pushes_events:
+        pms.start(GHLClient())   # a polled PMS (Oryx): read every few seconds and mirrored into GHL
+    log(f"Practice system: {PMS.label}" + ("" if TWO_WAY else " (read-only: bookings stay in GHL)") + ".")
 
     start_keepalive()
     port = int(os.environ.get("PORT", "8080"))

@@ -163,9 +163,12 @@ def missing_settings(own):
     def has(name):
         return bool(str(own.get(name) or own.get("CFG_" + name) or "").strip())
     miss = [n for n in PER_CLINIC_REQUIRED if not has(n)]
-    pms = str(own.get("CFG_PMS") or own.get("PMS") or "opendental").strip().strip('"').lower()
-    if pms != "oryx" and not has("OPENDENTAL_CUSTOMER_KEY"):
-        miss.append("OPENDENTAL_CUSTOMER_KEY")
+    import pms
+    kind = pms.name(own.get("CFG_PMS") or own.get("PMS") or "opendental")
+    if kind not in pms.REQUIRED_SETTINGS:
+        return miss + [f"PMS (unknown practice system '{kind}'; known: {', '.join(sorted(pms.REQUIRED_SETTINGS))})"]
+    # each clinic logs in to ITS OWN practice system (Open Dental key, or the Oryx API user its office made for us)
+    miss += [n for n in pms.REQUIRED_SETTINGS[kind] if not has(n)]
     return miss
 
 

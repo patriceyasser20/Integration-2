@@ -66,7 +66,11 @@ print("--- 3. a clinic missing its own keys is not started (a SHARED token is no
 assert L.missing_settings(dict(GOOD)) == []
 m = L.missing_settings({k: v for k, v in GOOD.items() if k != "GHL_LOCATION_ID"})
 assert m == ["GHL_LOCATION_ID"], m
-assert L.missing_settings(dict({k: v for k, v in GOOD.items() if k != "OPENDENTAL_CUSTOMER_KEY"}, CFG_PMS="oryx")) == []
+_oryx = dict({k: v for k, v in GOOD.items() if k != "OPENDENTAL_CUSTOMER_KEY"}, CFG_PMS="oryx")
+assert L.missing_settings(_oryx) == ["ORYX_OFFICE", "ORYX_USERNAME", "ORYX_PASSWORD"], L.missing_settings(_oryx)
+assert L.missing_settings(dict(_oryx, CFG_ORYX_OFFICE="smile", CFG_ORYX_USERNAME="api", CFG_ORYX_PASSWORD="p")) == []
+assert L.missing_settings(dict(GOOD, CFG_PMS="Open Dental")) == [], "a forgiving spelling of Open Dental"
+assert any("unknown practice system 'dentrix'" in m for m in L.missing_settings(dict(GOOD, CFG_PMS="Dentrix"))), "unknown -> not started, clearly"
 assert L.missing_settings(dict({k: v for k, v in GOOD.items() if k != "GHL_LOCATION_ID"}, CFG_GHL_LOCATION_ID="x")) == []
 cl = L.build_clinics({"CLINICS": "a,b", "GHL_PRIVATE_TOKEN": "shared!", **{"A__" + k: v for k, v in GOOD.items() if k != "GHL_PRIVATE_TOKEN"},
                       **clinic_env("B__")}, data_root="/tmp/x")
@@ -78,11 +82,14 @@ data = tempfile.mkdtemp()
 base_env = {k: v for k, v in os.environ.items() if not k.startswith(("CFG_", "DEMO__", "SMILE__", "BROKEN__"))}
 for k in ("WEBHOOK_SECRET", "GHL_PRIVATE_TOKEN", "OPENDENTAL_CUSTOMER_KEY", "RENDER_EXTERNAL_URL", "KEEPALIVE_URL"):
     base_env.pop(k, None)
-base_env.update({"CLINICS": "demo,smile,broken", "PORT": str(port), "DATA_DIR": data, "PAYMENT_CHECK_MINUTES": "0",
+base_env.update({"CLINICS": "demo,smile,broken,orx", "PORT": str(port), "DATA_DIR": data, "PAYMENT_CHECK_MINUTES": "0",
                  "OPENDENTAL_BASE_URL": "http://127.0.0.1:9/none", "GHL_BASE_URL": "http://127.0.0.1:9/none",
                  **clinic_env("DEMO__", WEBHOOK_SECRET="demo-secret", OPENDENTAL_CUSTOMER_KEY="demo-od-key"),
                  **clinic_env("SMILE__", WEBHOOK_SECRET="smile-secret", OPENDENTAL_CUSTOMER_KEY="smile-od-key"),
-                 "BROKEN__WEBHOOK_SECRET": "x"})
+                 "BROKEN__WEBHOOK_SECRET": "x",
+                 **{"ORX__" + k: v for k, v in GOOD.items() if k not in ("OPENDENTAL_CUSTOMER_KEY", "WEBHOOK_SECRET")},
+                 "ORX__WEBHOOK_SECRET": "orx-secret", "ORX__CFG_PMS": "oryx", "ORX__CFG_ORYX_OFFICE": "nowhere-test",
+                 "ORX__CFG_ORYX_USERNAME": "api", "ORX__CFG_ORYX_PASSWORD": "orx-pass"})
 proc = subprocess.Popen([sys.executable, os.path.join(HERE, "webhook_server.py")], env=base_env, cwd=data,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 try:
@@ -107,6 +114,13 @@ try:
     assert post("/ghl?secret=demo-secret", json={"contact_id": "C1"}).status_code == 200
     assert post("/ghl?secret=smile-secret", json={"contact_id": "C1"}).status_code == 401
 
+    # an Oryx clinic runs beside the Open Dental ones: read-only, polled, its own address for "look now"
+    wait_for(B + "/c/orx/health")
+    assert requests.post(B + "/c/orx/pms?secret=orx-secret", timeout=10).status_code == 200
+    assert requests.post(B + "/c/orx/oryx?secret=orx-secret", timeout=10).status_code == 200, "the old /oryx address too"
+    assert requests.post(B + "/c/orx/pms?secret=demo-secret", timeout=10).status_code == 401, "another clinic's secret"
+    assert requests.post(B + "/c/demo/pms?secret=demo-secret", timeout=10).status_code == 404, "Open Dental sends its own events"
+    assert post("/c/orx/ghl?secret=orx-secret", json={"appointment_id": "E1"}).status_code == 200
     # unknown clinic / clinic not set up
     assert requests.get(B + "/c/nobody/health").status_code == 404
     r = requests.get(B + "/c/broken/health"); assert r.status_code == 503 and "GHL_PRIVATE_TOKEN" in r.json()["error"], r.text
@@ -153,6 +167,8 @@ finally:
         proc.kill(); out, _ = proc.communicate()
 time.sleep(1)
 assert "[demo]" in out and "[smile]" in out, "each clinic's log lines carry its id"
+assert "[orx]" in out and "Practice system: Oryx (read-only" in out and "Practice system: Open Dental." in out, out[-3000:]
+assert "orx-pass" not in out
 assert "[broken] NOT STARTED" in out, out[-2000:]
 for secret in ("demo-secret", "smile-secret", "demo-od-key", "smile-od-key"):
     assert secret not in out, "a secret was printed in the log: " + secret
@@ -205,5 +221,20 @@ os.remove(os.path.join(sdir, "clinic_demo.json"))
 import envconfig, importlib, config as _c
 envconfig.apply({k: v for k, v in L.build_clinics(e6, data_root="/tmp/x")["smile"].env.items() if k.startswith("CFG_")})
 assert _c.CALENDAR_MAP[0]["online"] is False and _c.BLOCK_SHOW_OPERATORY is False
+
+print("--- 7. DATA_DIR that can't be written (no disk mounted) -> the clinic still runs, with a loud warning")
+port = free_port(); blocker = tempfile.mktemp(); open(blocker, "w").write("x")   # a FILE where the folder should be
+env7 = dict(base_env, CLINICS="demo", PORT=str(port), DATA_DIR=os.path.join(blocker, "var", "data"))
+proc = subprocess.Popen([sys.executable, os.path.join(HERE, "webhook_server.py")], env=env7, cwd=tempfile.mkdtemp(),
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+try:
+    wait_for(f"http://127.0.0.1:{port}/c/demo/health", ok=lambda r: r.status_code == 200 and "queued" in r.text)
+finally:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    proc.terminate()
+    out7, _ = proc.communicate(timeout=20)
+assert "can't write to DATA_DIR" in out7 and "TEMPORARY folder" in out7, out7[-1500:]
+assert "Traceback" not in out7, out7[-1500:]
 
 print("\nLAUNCHER TESTS PASSED")

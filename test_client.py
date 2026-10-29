@@ -70,4 +70,44 @@ assert find(phone="+12266412000", email="other@x.com", first_name="allan", last_
 assert find(phone="+14165550000", email="fam@x.com", first_name="Allan", last_name="Lewis")["PatNum"] == 1, "same name + same email, different phone"
 assert find(phone="+12266412000", email="fam@x.com", first_name="Janat", last_name="Lewis") is None, "a family member sharing both is NOT the patient"
 assert find(phone="+12266412000", email="fam@x.com", first_name="Allan", last_name="") is None and find(phone="+12266412000") is None, "no full name, no match"
+
+# GHL contacts: a family member sharing an email or phone is never taken (or renamed) as this patient
+import ghl_client as gc
+config.GHL_PRIVATE_TOKEN = "t"; config.GHL_LOCATION_ID = "L"
+book = {"A": {"id": "A", "firstName": "pawlo", "lastName": "ricko", "email": "pawlo@gmail.com", "phone": "+12266396699", "tags": []},
+        "B": {"id": "B", "firstName": "justin", "lastName": "pawlo", "email": "justin@gmail.com", "phone": "+12266378617", "tags": []}}
+class GR:
+    def __init__(self, code, data): self.status_code, self._d, self.text, self.content = code, data, json.dumps(data), b"x"
+    def json(self): return self._d
+    def raise_for_status(self):
+        if self.status_code >= 400: raise gc.requests.HTTPError(response=self)
+import json
+def g_get(url, headers=None, params=None, timeout=None):
+    params = params or {}
+    for c in book.values():
+        if ("email" in params and c["email"] == params["email"]) or ("number" in params and c["phone"] == params["number"]):
+            return GR(200, {"contact": dict(c)})
+    return GR(400, {"message": "not found"})
+def g_post(url, headers=None, json=None, timeout=None):
+    for c in book.values():
+        if (json.get("email") and c["email"] == json["email"]) or (json.get("phone") and c["phone"] == json["phone"]):
+            return GR(400, {"message": "This location does not allow duplicated contacts.", "meta": {"contactId": c["id"]}})
+    nid = f"N{len(book)}"; book[nid] = {"id": nid, "firstName": json["firstName"], "lastName": json["lastName"],
+                                       "email": json.get("email", ""), "phone": json.get("phone", ""), "tags": json.get("tags", [])}
+    return GR(201, {"contact": {"id": nid}})
+def g_put(url, headers=None, json=None, timeout=None):
+    cid = url.rsplit("/", 1)[1]; book[cid].update(json); return GR(200, {"contact": {"id": cid}})
+gc.requests.get, gc.requests.post, gc.requests.put = g_get, g_post, g_put
+g = gc.GHLClient()
+# Justin's Open Dental record: pawlo ricko's email, his own phone -> HIS contact (B), pawlo ricko untouched
+r = g.upsert_contact("Justin", "Pawlo", "+12266378617", "pawlo@gmail.com", tags=["Open Dental Patient"])
+assert r["contact"]["id"] == "B", r
+assert (book["A"]["firstName"], book["A"]["lastName"]) == ("pawlo", "ricko"), "the family member is never renamed"
+# someone new who shares only an email with pawlo ricko -> their own contact, without the taken email
+r = g.upsert_contact("Mia", "Ricko", "+14165550000", "pawlo@gmail.com")
+nid = r["contact"]["id"]; assert nid not in ("A", "B") and book[nid]["firstName"] == "Mia" and book[nid]["phone"] == "+14165550000"
+assert (book["A"]["firstName"], book["A"]["email"]) == ("pawlo", "pawlo@gmail.com")
+# the same person (name matches, case ignored) is still found and updated, as before
+r = g.upsert_contact("PAWLO", "Ricko", "+12266396699", "pawlo@gmail.com")
+assert r["contact"]["id"] == "A"
 print("CLIENT TESTS PASSED")

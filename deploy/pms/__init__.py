@@ -1,0 +1,69 @@
+"""
+The practice management systems (PMS) the sync can work with, one folder each:
+
+    pms/opendental/   two-way: Open Dental sends events, bookings are written into it
+    pms/oryx/         read-only: Oryx is read every few seconds, bookings stay in GHL
+
+Which one a clinic uses is config.PMS ("opendental" by default; CFG_PMS=oryx for an Oryx clinic). See pms/base.py
+for what an adapter must provide and how to add another PMS.
+"""
+
+import importlib
+
+ADAPTERS = {"opendental": "pms.opendental", "oryx": "pms.oryx"}
+
+# Settings a clinic must give ITSELF (never shared with other clinics) for its PMS. Kept here, as plain names, so the
+# multi-clinic front door can check them without loading any PMS code.
+REQUIRED_SETTINGS = {
+    "opendental": ["OPENDENTAL_CUSTOMER_KEY"],
+    "oryx": ["ORYX_OFFICE", "ORYX_USERNAME", "ORYX_PASSWORD"],
+}
+
+
+# Other ways people write the same system (case, spaces, "_" and "-" are ignored).
+ALIASES = {"od": "opendental", "opendentalsoftware": "opendental", "oryxdental": "oryx"}
+
+
+def name(value=None):
+    """The PMS name, from config.PMS unless given: "opendental" (also "Open Dental", "open_dental", "OD", empty or
+    null) or "oryx". An unknown name is returned as it is, so the caller can say which one it didn't recognise."""
+    if value is None:
+        import config
+        value = getattr(config, "PMS", "opendental")
+    raw = str(value or "").strip().strip('"').strip()
+    key = "".join(ch for ch in raw.lower() if ch.isalnum())
+    if key in ("", "none", "null"):
+        return "opendental"
+    key = ALIASES.get(key, key)
+    return key if key in ADAPTERS else raw.lower()
+
+
+def adapter(value=None):
+    n = name(value)
+    if n not in ADAPTERS:
+        raise ValueError(f"Unknown PMS '{n}'. Known: {', '.join(sorted(ADAPTERS))} (set CFG_PMS to one of these).")
+    return importlib.import_module(ADAPTERS[n])
+
+
+def capabilities(value=None):
+    return adapter(value).CAPABILITIES
+
+
+def make_client(value=None):
+    return adapter(value).make_client()
+
+
+def start(ghl, value=None):
+    """Background work for a polled PMS (Oryx). Returns its client, or None when the PMS needs none."""
+    a = adapter(value)
+    return a.start(ghl) if hasattr(a, "start") else None
+
+
+def nudge(value=None):
+    """Something changed or someone is looking: a polled PMS checks right now. Harmless for the others."""
+    try:
+        a = adapter(value)
+    except Exception:
+        return
+    if hasattr(a, "nudge"):
+        a.nudge()

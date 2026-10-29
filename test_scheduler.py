@@ -1,0 +1,239 @@
+"""Offline check of the online booking scheduler (no network).  Run: python test_scheduler.py"""
+import os, tempfile
+from datetime import date, datetime, timedelta
+import requests
+from flask import Flask
+import config, handlers, calendar_sync as cs, scheduler
+
+config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1, "prov": 1}, {"ghl_calendar_id": "CAL2", "op": 2, "prov": 2}]
+config.GHL_TIMEZONE = ""
+config.GHL_TIMEZONE_OFFSET = "+00:00"
+config.SCHEDULER_CLINIC = {"name": "Demo Dental", "phone": "(416) 555-0100", "email": "hi@demo.ca"}
+config.SCHEDULER_THANK_YOU_URL = "/thank-you"
+
+
+class OD:
+    def __init__(self): self.appts = {}
+    def get_appointments(self, date_start=None, date_end=None, offset=0):
+        return [a for a in self.appts.values() if date_start <= a["AptDateTime"][:10] <= date_end]
+
+
+class GHL:
+    def __init__(self): self.events, self.created, self.notes, self.contacts, self.refuse_dob = [], [], [], [], False
+    def get_calendar_events(self, cal, s, e): return [x for x in self.events if x["calendarId"] == cal]
+    dup_phone = None
+    owners = {}   # email/phone -> (id, first, last) of contacts that already exist in GHL
+    def find_contact_by_phone_or_email(self, phone=None, email=None):
+        hit = self.owners.get(email) or self.owners.get(phone)
+        return {"contact": {"id": hit[0], "firstName": hit[1], "lastName": hit[2]}} if hit else None
+    def upsert_contact(self, first, last, phone, email, tags=None, extra=None):
+        if phone and phone == self.dup_phone:   # GHL: "This location does not allow duplicated contacts."
+            r = requests.Response(); r.status_code = 400
+            r._content = b'{"message":"This location does not allow duplicated contacts.","meta":{"contactName":"Steven Shawn","contactId":"OLD1","matchingField":"phone"}}'
+            raise requests.HTTPError(response=r)
+        if extra and self.refuse_dob:
+            r = requests.Response(); r.status_code = 422; raise requests.HTTPError(response=r)
+        self.contacts.append((first, last, phone, email, tags, extra)); return {"contact": {"id": "C%d" % len(self.contacts)}}
+    def create_calendar_appointment(self, cal, contact, s, e, title, user_id=None, notify=True):
+        self.created.append((cal, contact, s, e, title)); eid = "EV%d" % len(self.created)
+        self.events.append({"id": eid, "calendarId": cal, "startTime": s, "endTime": e, "appointmentStatus": "confirmed"}); return eid
+    def add_contact_note(self, c, text): self.notes.append((c, text))
+
+
+od, ghl, queued = OD(), GHL(), []
+scheduler._clients_cache.update(od=od, ghl=ghl)
+app = Flask(__name__); scheduler.init(app, lambda k, v: queued.append((k, v))); c = app.test_client()
+
+d = date.today() + timedelta(days=10)
+while d.weekday() != 2: d += timedelta(days=1)          # a Wednesday, at least 10 days out
+sat = d + timedelta(days=3)
+DAY, SAT = d.isoformat(), sat.isoformat()
+BODY = {"type": "np-child", "date": DAY, "time": "09:00", "first_name": "Zed", "last_name": "Tester", "birth_date": "1990-04-02",
+        "phone": "1 (416) 555-0199", "email": "Zed@Test.com", "gender": "Male", "notes": "Nervous about drills"}
+def book(**kw): return c.post("/scheduler/book", json=dict(BODY, **kw))
+def times(t="np-adult"): scheduler._busy_cache.clear(); return c.get(f"/scheduler/availability?type={t}").get_json()["days"]
+
+print("--- 1. config: the six appointment types and the clinic details")
+j = c.get("/scheduler/config").get_json()
+assert [t["minutes"] for t in j["types"]] == [20, 30, 40, 90, 60, 60] and j["clinic"]["name"] == "Demo Dental"
+assert c.get("/scheduler/config").headers["Access-Control-Allow-Origin"] == "*"
+assert c.open("/scheduler/book", method="OPTIONS").status_code == 204
+
+print("--- 2. opening hours: a 90-minute visit can start 8:30 .. 15:30; weekends closed")
+days = times()
+assert days[DAY][0] == "08:30" and days[DAY][-1] == "15:30" and "16:00" not in days[DAY]
+assert days[SAT] == [] and times("cosmetic")[DAY][-1] == "16:30"
+
+print("--- 3. a time taken in Open Dental (both chairs) is not offered")
+for n, op in ((1, 1), (2, 2)):
+    od.appts[n] = {"AptNum": n, "AptDateTime": f"{DAY} 09:00:00", "Op": op, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+days = times()
+assert "08:30" not in days[DAY] and "09:00" not in days[DAY] and "10:00" in days[DAY]       # 90 min from 8:30 / 9:00 hit the 9:00-9:30 visits
+assert "08:30" not in times("np-child")[DAY] and "08:30" in times("cosmetic")[DAY]       # a 20-minute visit still fits before 9:00
+od.appts[2]["AptStatus"] = "Broken"                                                           # one chair frees up again
+assert "09:30" in times("np-child")[DAY] and "09:00" in times("np-child")[DAY]
+od.appts.clear()
+
+print("--- 4. booking: goes to the GHL calendar, contact saved, note added, the sync is told")
+r = book(); j = r.get_json(); assert r.status_code == 200 and j["ok"] and j["when"].endswith("at 9:00 AM"), j
+cal, contact, s, e, title = ghl.created[0]
+assert cal == "CAL1" and title == "New Patient Exam and Cleaning (Child)" and s.startswith(f"{DAY}T09:00") and e.startswith(f"{DAY}T10:00")
+assert ghl.contacts[0][:4] == ("Zed", "Tester", "+14165550199", "zed@test.com") and ghl.contacts[0][5] == {"dateOfBirth": "1990-04-02"}
+assert "Nervous about drills" in ghl.notes[0][1] and queued == [("ghl_appt", "EV1")]
+
+print("--- 5. the same time again goes to the other chair; a third try is refused")
+assert book(first_name="Amy").get_json()["ok"] and ghl.created[1][0] == "CAL2"
+r = book(first_name="Bob"); assert r.status_code == 409 and r.get_json()["taken"] and len(ghl.created) == 2
+assert "09:00" not in times("np-child")[DAY] and "09:30" not in times("np-child")[DAY]
+
+print("--- 6. bad input is refused, never booked")
+n = len(ghl.created)
+for bad in ({"email": "nope"}, {"phone": "123"}, {"birth_date": "2999-01-01"}, {"birth_date": "1850-05-05"}, {"birth_date": __import__("datetime").date.today().isoformat()}, {"first_name": ""}, {"type": "x"}, {"gender": ""}, {"gender": "Other"},
+            {"phone": "(416) 555-01"}, {"phone": "4165550abc"}, {"phone": "416555019999"},
+            {"time": "08:45"}, {"time": "17:00"}, {"date": SAT}, {"date": (date.today() - timedelta(days=1)).isoformat()}):
+    scheduler._hits.clear(); assert book(**bad).status_code in (400, 409), bad
+assert len(ghl.created) == n
+
+print("--- 6b. phone numbers are normalised")
+for raw, want in (("1 (416) 555-0199", "+14165550199"), ("+1 416-555-0199", "+14165550199"), ("1.416.555.0199", "+14165550199"), ("14165550199", "+14165550199"), ("01012345678", "+01012345678"), ("4165550199", None), ("141655501999", None)):
+    assert scheduler._norm_phone(raw) == want, raw
+print("--- 7. a robot filling the hidden field gets no booking")
+scheduler._hits.clear(); assert book(website="http://spam", time="11:00").get_json() == {"ok": True} and len(ghl.created) == n
+
+print("--- 8. a GHL account that refuses the birth date still gets the contact")
+scheduler._hits.clear(); ghl.refuse_dob = True; assert book(time="13:00").get_json()["ok"] and ghl.contacts[-1][5] is None; ghl.refuse_dob = False
+
+print("--- 9. a cancelled GHL booking frees the time; too many tries slow down")
+ghl.events[0]["appointmentStatus"] = "cancelled"; assert "09:00" in times("np-child")[DAY]
+scheduler._hits.clear()
+codes = [book(time="15:00", email="x%d@t.com" % i).status_code for i in range(10)]
+assert 429 in codes and codes[0] in (200, 409)
+
+print("--- 10. the page and the script are served")
+assert b"od-scheduler" in c.get("/scheduler").data and b"attachShadow" in c.get("/scheduler/widget.js").data
+print("--- 11. several patients in one visit")
+D2 = (d + timedelta(days=7)).isoformat(); scheduler._hits.clear()
+def many(*people, **kw): return c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=D2, **p) for p in people]})
+hold = f"{D2} 10:00|60"
+scheduler._busy_cache.clear()
+j = c.get(f"/scheduler/availability?type=np-child&hold={hold}").get_json()["days"]
+assert "10:00" in j[D2], "two chairs: the held time is still bookable for the second patient"
+n = len(ghl.created); nc = len(ghl.contacts)
+r = many({"time": "10:00", "first_name": "Mia"}, {"time": "10:00", "first_name": "Leo", "birth_date": "2015-02-03"})
+j = r.get_json(); assert r.status_code == 200 and j["ok"] and [a["name"] for a in j["appointments"]] == ["Mia Tester", "Leo Tester"] and all(a["ok"] for a in j["appointments"]), j
+assert [x[0] for x in ghl.created[n:]] == ["CAL1", "CAL2"], "different chairs"
+mia, leo = ghl.contacts[nc], ghl.contacts[nc + 1]
+assert mia[2] == "+14165550199" and leo[2] == "" and leo[3] == "" and "Shared contact details" in leo[4], "the second one doesn't overwrite the first contact"
+assert len(queued) >= 2
+scheduler._hits.clear(); n = len(ghl.created)
+r = many({"time": "11:00", "first_name": "A"}, {"time": "11:00", "first_name": "B", "email": "b@t.com", "phone": "14165550111"}, {"time": "11:00", "first_name": "C"})
+assert r.status_code == 409 and r.get_json()["index"] == 2 and len(ghl.created) == n, "nothing booked unless everyone fits"
+scheduler._hits.clear(); assert many().status_code == 400 and many(*[{"time": "11:00"}] * 7).status_code == 400
+scheduler._hits.clear(); assert many({"time": "13:00", "gender": ""}).get_json()["index"] == 0
+scheduler._hits.clear()
+od.appts.clear()
+for n_, op in ((51, 1), (52, 2)):
+    od.appts[n_] = {"AptNum": n_, "AptDateTime": f"{D2} 14:00:00", "Op": op, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+scheduler._busy_cache.clear()
+assert "14:00" not in c.get("/scheduler/availability?type=cosmetic").get_json()["days"][D2]
+od.appts.clear(); od.appts[61] = {"AptNum": 61, "AptDateTime": f"{D2} 15:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+scheduler._busy_cache.clear()
+assert "15:00" in c.get("/scheduler/availability?type=cosmetic").get_json()["days"][D2]
+assert "15:00" not in c.get(f"/scheduler/availability?type=cosmetic&hold={D2}%2015:00|30").get_json()["days"][D2], "one chair left: the held time is gone for the next patient"
+
+print("--- 12. a phone that already belongs to another contact does not break the booking")
+scheduler._hits.clear(); ghl.dup_phone = "+14165550177"; nc = len(ghl.contacts); n = len(ghl.created)
+j = many({"time": "09:00", "first_name": "Steven", "last_name": "Lewis", "phone": "14165550177", "email": "sl@t.com"}).get_json()
+assert j["ok"] and j["appointments"][0]["ok"] and len(ghl.created) == n + 1
+assert ghl.contacts[-1][2] == "" and ghl.contacts[-1][3] == "sl@t.com" and "Shared contact details" in ghl.contacts[-1][4], "keeps the email, drops only the clashing phone"
+assert "Steven Shawn" in ghl.notes[-1][1]
+scheduler._hits.clear(); n = len(ghl.created)           # the same person again: their existing contact is used
+ghl.contacts.clear()
+j = many({"time": "09:00", "first_name": "Steven", "last_name": "Shawn", "phone": "14165550177", "email": "ss@t.com"}).get_json()
+assert j["ok"] and ghl.created[-1][1] == "OLD1" and not ghl.contacts
+ghl.dup_phone = None
+
+print("--- 13. a family member with the same email never takes over the other person's contact")
+scheduler._hits.clear(); ghl.owners = {"fam@t.com": ("OLDA", "Allan", "Lewis")}; nc = len(ghl.contacts)
+j = many({"time": "14:00", "first_name": "Janat", "last_name": "Lewis", "email": "fam@t.com", "phone": "14165550222"}).get_json()
+assert j["ok"], j
+last = ghl.contacts[-1]; assert last[0] == "Janat" and last[3] == "" and last[2] == "+14165550222" and "Shared contact details" in last[4], last
+assert "Allan Lewis" in ghl.notes[-1][1]
+scheduler._hits.clear(); ghl.contacts.clear()            # the same person: their contact is simply updated
+j = many({"time": "14:00", "first_name": "Allan", "last_name": "Lewis", "email": "fam@t.com"}).get_json()
+assert j["ok"] and ghl.contacts[-1][3] == "fam@t.com" and "Shared contact details" not in ghl.contacts[-1][4]
+ghl.owners = {}
+
+print("--- 14. instant updates: the schedule version moves when something changes, and the cache is dropped")
+v0 = c.get("/scheduler/version").get_json()["v"]
+a0 = c.get("/scheduler/availability?type=cosmetic").get_json()
+assert a0["version"] == v0
+D3 = (d + timedelta(days=14)).isoformat()
+od.appts.clear(); scheduler.invalidate()
+before = c.get("/scheduler/availability?type=cosmetic").get_json()
+assert "10:00" in before["days"][D3]
+for n_, op in ((71, 1), (72, 2)):
+    od.appts[n_] = {"AptNum": n_, "AptDateTime": f"{D3} 10:00:00", "Op": op, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+stale = c.get("/scheduler/availability?type=cosmetic").get_json()
+assert "10:00" in stale["days"][D3], "still cached: it needs the change signal"
+scheduler.invalidate()                                      # what the Open Dental / GHL webhook does
+assert c.get("/scheduler/version").get_json()["v"] == before["version"] + 1
+assert "10:00" not in c.get("/scheduler/availability?type=cosmetic").get_json()["days"][D3], "refreshed at once"
+od.appts.clear()
+
+print("--- 15. the server notices a change in Open Dental by itself, without any webhook")
+import time as _t
+scheduler._last_seen[0] = _t.time(); scheduler._watch_fp[0] = None
+def _tick():   # one pass of the watcher loop
+    today = scheduler._now().date()
+    last = today + timedelta(days=60)
+    fp = scheduler._fingerprint(scheduler._busy(today, last, fresh=True))
+    if scheduler._watch_fp[0] is not None and fp != scheduler._watch_fp[0]:
+        scheduler._version[0] += 1
+    scheduler._watch_fp[0] = fp
+_tick(); v1 = scheduler._version[0]
+_tick(); assert scheduler._version[0] == v1, "no change, no bump"
+od.appts[81] = {"AptNum": 81, "AptDateTime": f"{D3} 10:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+_tick(); assert scheduler._version[0] == v1 + 1, "moved in Open Dental -> version bumped"
+od.appts.clear()
+
+print("--- 16. the clinic is told about every online booking, and a broken alert never breaks the booking")
+import clinic_notify
+sent_mail, posted = [], []
+class SMTP:
+    def __init__(self, host, port, timeout=0): sent_mail.append(("connect", host, port))
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def starttls(self): pass
+    def login(self, u, p): sent_mail.append(("login", u))
+    def send_message(self, m): sent_mail.append(("mail", m["Subject"], m["To"], m.get_content()))
+clinic_notify.smtplib.SMTP = SMTP
+clinic_notify.requests.post = lambda url, json=None, timeout=0: (posted.append((url, json)), type("R", (), {"raise_for_status": lambda s: None})())[1]
+config.SCHEDULER_ALERT_EMAILS = ["desk@clinic.com"]; config.SMTP_HOST = "smtp.t"; config.SMTP_USER = "bot@clinic.com"; config.SMTP_PASSWORD = "x"
+config.SCHEDULER_ALERT_WEBHOOK_URL = "https://hook.t/abc"
+clinic_notify.send_in_background = lambda b: clinic_notify.send(b)     # run inline so the test can look
+scheduler._hits.clear(); r = book(date=(d + timedelta(days=21)).isoformat(), time="15:00", first_name="Nora", last_name="Alert", email="nora@t.com", phone="1 (416) 555-0166").get_json()
+assert r.get("ok"), r
+mail = [m for m in sent_mail if m[0] == "mail"]
+assert len(mail) == 1 and "Nora Alert" in mail[0][1] and mail[0][2] == "desk@clinic.com", mail
+assert "Birth date" not in mail[0][3] and "nora@t.com" in mail[0][3] and "also being added to Open Dental" in mail[0][3]
+assert posted and posted[0][0] == "https://hook.t/abc" and posted[0][1]["bookings"][0]["name"] == "Nora Alert" and "dob" not in posted[0][1]["bookings"][0]
+config.PMS = "oryx"; sent_mail.clear()
+scheduler._hits.clear(); book(date=(d + timedelta(days=21)).isoformat(), time="15:30", first_name="Olu", last_name="Alert", email="olu@t.com", phone="1 (416) 555-0167")
+assert "NOT in Oryx yet" in [m for m in sent_mail if m[0] == "mail"][0][3]; config.PMS = "opendental"
+clinic_notify.requests.post = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("hook down"))
+n_before = len(ghl.created); scheduler._hits.clear()
+assert book(date=(d + timedelta(days=21)).isoformat(), time="16:00", first_name="Pam", last_name="Alert", email="pam@t.com", phone="1 (416) 555-0168").get_json()["ok"] and len(ghl.created) == n_before + 1
+config.SCHEDULER_ALERT_EMAILS = []; config.SCHEDULER_ALERT_WEBHOOK_URL = ""
+
+print("--- 17. a calendar marked online: False is never given to the booking form")
+_saved_map = config.CALENDAR_MAP
+config.CALENDAR_MAP = [{"ghl_calendar_id": "HYG", "op": 5, "online": False}, {"ghl_calendar_id": "OP1", "op": 1}]
+_s, _e = datetime(2030, 1, 7, 9, 0), datetime(2030, 1, 7, 10, 0)
+assert scheduler._free_calendar({}, _s, _e)["ghl_calendar_id"] == "OP1", "the hygiene chair is skipped"
+assert scheduler._free_calendar({"OP1": [(_s, _e)]}, _s, _e) is None, "nothing else free -> no slot, not the hygiene chair"
+config.CALENDAR_MAP = [{"ghl_calendar_id": "A", "op": 1}, {"ghl_calendar_id": "B", "op": 2}]
+assert scheduler._free_calendar({}, _s, _e)["ghl_calendar_id"] == "A", "no flag = as before"
+config.CALENDAR_MAP = _saved_map
+
+print("\nSCHEDULER TESTS PASSED")
