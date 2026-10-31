@@ -396,5 +396,20 @@ finally:
 starts = [s for kind, s in g24.calls if kind == "block"]
 assert starts == sorted(starts), "blocks were made in date order"
 assert saves[:2] == [20, 40], saves
+print("--- 25. an appointment skipped for having no calendar is blocked once CALENDAR_MAP gets one; a renamed chair is retitled")
+saved_map = config.CALENDAR_MAP
+config.CALENDAR_MAP = [{"op": "1", "name": "Operatory 1", "ghl_calendar_id": "ONE"}]
+oryx_sync.STATE_FILE = os.path.join(_tf.mkdtemp(), "oryx_state.json")
+cs.BLOCKS_FILE = os.path.join(_tf.mkdtemp(), "block_map.json")
+o25, g25 = Fake(), GHL()
+o25.rows = [_r(1, [3], 9, op=1), _r(2, [1], 10)]          # #2 can't be placed: "Provider 1"
+oryx_sync.poll_once(o25, g25)
+assert len(g25.blocks) == 1, g25.blocks
+config.CALENDAR_MAP.append({"op": "*", "ghl_calendar_id": "ONE"})      # the catch-all is added (and the server restarts)
+assert oryx_sync.poll_once(o25, g25) == 1 and len(g25.blocks) == 2, "the skipped appointment is blocked now"
+assert oryx_sync.poll_once(o25, g25) == 0, "and nothing else is redone"
+config.CALENDAR_MAP[0]["name"] = "Chair A"
+assert oryx_sync.poll_once(o25, g25) == 1, "a renamed chair redoes its appointments (new title)"
+config.CALENDAR_MAP = saved_map
 print("\nORYX TESTS PASSED")
 

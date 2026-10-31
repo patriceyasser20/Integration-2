@@ -45,8 +45,13 @@ def _state():
 
 
 def _fingerprint(a):
+    """What decides the appointment's GHL blocks. Includes the calendar and chair name its chair maps to, so a change
+    to CALENDAR_MAP (a calendar added, a catch-all, a renamed chair) redoes the appointments it affects: an appointment
+    once skipped for having no calendar is never left out for good."""
+    cal = cs.calendar_for_op(a.get("Op")) or {}
     return "|".join(str(a.get(k)) for k in ("AptDateTime", "Pattern", "Op", "AptStatus", "PatNum")) + \
-        ("|" + ",".join(a.get("Providers") or []) if cs.provider_calendars() else "")
+        ("|" + ",".join(a.get("Providers") or []) if cs.provider_calendars() else "") + \
+        f"|{cal.get('ghl_calendar_id', '-')}:{cal.get('name', '') if str(cal.get('op')) != cs.ANY_CHAIR else ''}"
 
 
 class _ProviderView:
