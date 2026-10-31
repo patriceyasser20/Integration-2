@@ -217,8 +217,13 @@ def _busy(first, last, fresh=False):
         cid = cal["ghl_calendar_id"]
         spans = []
         for a in od_apts:
-            if str(a.get("Op")) != str(cal.get("op")) or a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+            if a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
                 continue
+            if "op" in cal:
+                if str(a.get("Op")) != str(cal.get("op")):
+                    continue
+            elif str(cal.get("provider", "")) not in [str(x) for x in (a.get("Providers") or [])]:
+                continue   # a provider's calendar: that provider's appointments
             try:
                 spans.append(cs._od_span(a))
             except (KeyError, ValueError):
@@ -270,8 +275,8 @@ def _free_calendar(busy, start, end):
     """The first calendar whose chair is free from start to end, or None. A calendar entry with "online": False
     (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time."""
     for cal in config.CALENDAR_MAP:
-        if cal.get("online") is False:
-            continue
+        if cal.get("online") is False or "op" not in cal:
+            continue   # (a provider's calendar is never a chair the form books into)
         if not any(start < e and end > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
             return cal
     return None
@@ -479,7 +484,8 @@ def scheduler_book():
         cal = _free_calendar(_busy(start.date(), start.date(), fresh=True), start, end)
         if not cal:
             return taken
-        contact_id = _contact(ghl, f)
+        info = {}
+        contact_id = _contact(ghl, f, info=info)
         try:   # remembered for when the sync creates the patient in Open Dental
             contacts = handlers.load_contacts()
             contacts.setdefault(contact_id, {})["gender"] = f["gender"]
@@ -494,11 +500,17 @@ def scheduler_book():
     try:
         note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
                 f"Gender: {f['gender']}.")
+        if info.get("dup_name"):
+            note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact {info['dup_name']}, so "
+                     f"this patient has a contact of their own: {f['phone']} {f['email']}")
         if f["notes"]:
             note += f"\nPatient's note: {f['notes']}"
         ghl.add_contact_note(contact_id, note)
     except Exception as e:
         log(f"Scheduler: couldn't save the patient's note: {e}")
+    if info.get("dup_name"):
+        log(f"Scheduler: {f['first']} {f['last']} gave contact details that belong to {info['dup_name']} -> booked as "
+            f"their own contact and flagged for the front desk.")
     if event_id and _enqueue and not _oryx():
         _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
     try:
@@ -506,7 +518,8 @@ def scheduler_book():
         clinic_notify.send_in_background([{"name": f"{f['first']} {f['last']}".strip(), "type": t["name"],
                                            "minutes": minutes, "when": _when(start), "phone": f["phone"],
                                            "email": f["email"], "dob": f["dob"], "gender": f["gender"],
-                                           "notes": f["notes"], "shares": ""}])
+                                           "notes": f["notes"], "shares": "",
+                                           "shared_with": info.get("dup_name", "")}])
     except ImportError:
         pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
     except Exception as e:
@@ -583,7 +596,11 @@ def scheduler_book_many():
                 booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
                                "phone": f["phone"], "email": f["email"], "dob": f["dob"], "gender": f["gender"],
                                "notes": f["notes"],
-                               "shares": f"{shares['first']} {shares['last']}" if shares else ""})
+                               "shares": f"{shares['first']} {shares['last']}" if shares else "",
+                               "shared_with": info.get("dup_name", "")})
+                if info.get("dup_name"):
+                    log(f"Scheduler: {row['name']} gave contact details that belong to {info['dup_name']} -> booked "
+                        f"as their own contact and flagged for the front desk.")
                 log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
                 try:
                     note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
@@ -592,8 +609,8 @@ def scheduler_book_many():
                         note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
                                  f"details: {f['phone']} {f['email']}")
                     if info.get("dup_name"):
-                        note += (f"\nThe phone / email given already belong to the contact {info['dup_name']}, so this "
-                                 f"patient has a contact of their own: {f['phone']} {f['email']}")
+                        note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact "
+                                 f"{info['dup_name']}, so this patient has a contact of their own: {f['phone']} {f['email']}")
                     if f["notes"]:
                         note += f"\nPatient's note: {f['notes']}"
                     ghl.add_contact_note(contact_id, note)

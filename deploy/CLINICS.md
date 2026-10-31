@@ -197,11 +197,14 @@ The server tags each GHL contact `od lead`, `od new patient` or `od existing pat
 |---|---|
 | An email for each booking | `SMILE__CFG_SCHEDULER_ALERT_EMAILS = ["frontdesk@smile.ca"]`, plus the mailbox it is sent from: `SMILE__CFG_SMTP_HOST`, `SMILE__CFG_SMTP_PORT` (587), `SMILE__CFG_SMTP_USER`, `SMILE__CFG_SMTP_PASSWORD`, `SMILE__CFG_SMTP_FROM` |
 | A message to Slack, Zapier or a GHL workflow | `SMILE__CFG_SCHEDULER_ALERT_WEBHOOK_URL = https://...` |
+| Online bookings that use another patient's phone or email flagged | Automatic. The booking always goes through as its own contact (tag **Shared contact details**). The alert email starts with **[Please check]**, and the GHL contact note says **PLEASE CHECK**. The patient is never told anything about other patients. Without alert emails, a GHL workflow on the tag "Shared contact details" can send staff an internal notification. |
 | Birth date and gender included in the alert | `SMILE__CFG_SCHEDULER_ALERT_DETAILS = full` |
 
 ## A clinic on Oryx instead of Open Dental
 
-Oryx is read-only. Times taken in Oryx are blocked in GHL, and online bookings stay in GHL and alert the front desk.
+Oryx is read-only. Times taken in Oryx are blocked in GHL, and online bookings stay in GHL and alert the front desk. Its busy blocks are titled `Busy (Oryx)` (Open Dental clinics keep `Busy (Open Dental)`).
+
+New Oryx patients are added to GHL as contacts with the tag `Oryx patient`. Before going live, check the clinic's GHL workflows: one that starts on "contact created" or on a tag would now also run for these patients.
 
 ```
 SMILE__CFG_PMS = oryx
@@ -211,6 +214,39 @@ SMILE__CFG_ORYX_USERNAME = ...    SMILE__CFG_ORYX_PASSWORD = ...    SMILE__CFG_O
 No `OPENDENTAL_CUSTOMER_KEY` is needed for that clinic, but its **own Oryx login is required**: a clinic missing `ORYX_OFFICE`, `ORYX_USERNAME` or `ORYX_PASSWORD` is not started. Use the dedicated API user the office creates for Profound, never a staff member's login. The other required settings still apply.
 
 In a secret file the same settings are `"CFG_PMS": "oryx"`, `"CFG_ORYX_OFFICE": "..."`, `"CFG_ORYX_USERNAME": "..."` and `"CFG_ORYX_PASSWORD": "..."`.
+
+`ORYX_OFFICE` can be the whole address the clinic logs in at, copied from the browser (for example `https://abc.myoryx.ca/`). Canadian offices are on `.myoryx.ca`, others on `.myoryx.com`.
+
+### Oryx calendars: chairs, providers, or both
+
+Oryx's appointments report has no chair field. The program works out the chair from the operatory schedule: the one chair where one of the appointment's providers is scheduled at that time. When it can't tell (a doctor scheduled in two chairs at once), the chair is shown as `Provider <id>`.
+
+`CALENDAR_MAP` can hold two kinds of entry, and a clinic can use both:
+
+```json
+"CFG_CALENDAR_MAP": [
+  {"op": "2",          "name": "Operatory 2", "ghl_calendar_id": "..."},
+  {"op": "Provider 1", "name": "Operatory 2", "ghl_calendar_id": "<same as Operatory 2>"},
+  {"provider": "1",    "name": "Dr. Mohamad", "ghl_calendar_id": "..."}
+]
+```
+
+- **Chair** (`"op"`): the Oryx operatory ID. Run `python oryx_probe.py` to see them. An `"op": "Provider <id>"` entry decides where appointments go when their chair can't be worked out.
+- **Provider** (`"provider"`, no `"op"`): every appointment of that provider is also blocked on this calendar. An appointment with two providers blocks both. Provider calendars are never used by the booking form to book into; the form books chairs only.
+
+Every block moves and is removed together with its appointment. A provider taken off an appointment frees only that provider's calendar.
+
+**A single calendar for the whole clinic:** give every chair the same `ghl_calendar_id`, and add a catch-all `"op": "*"` for any chair without its own entry (including appointments shown as `Provider <id>`):
+
+```json
+"CFG_CALENDAR_MAP": [
+  {"op": "1",  "name": "Operatory 1", "ghl_calendar_id": "<the one calendar>"},
+  {"op": "16", "name": "Operatory 6", "ghl_calendar_id": "<the one calendar>"},
+  {"op": "*",  "ghl_calendar_id": "<the one calendar>"}
+]
+```
+
+Each appointment is one block on that calendar, titled with its chair (`Busy (Open Dental) - Operatory 6 | ...`). The catch-all alone (`[{"op": "*", "ghl_calendar_id": "..."}]`) also works, but chairs then show only their number. With one calendar the booking form offers a time only when nothing in Oryx is booked at that time. The `"*"` entry is for Oryx clinics; Open Dental needs a real chair to write a booking into.
 
 ## How the code is organised: one folder per practice system
 

@@ -74,6 +74,7 @@ pending_lock = threading.Lock()
 log = handlers.log
 PMS = pms.capabilities()              # which practice system this clinic uses: see pms/
 TWO_WAY = PMS.writes_appointments     # Open Dental: bookings are written into it. Oryx: read-only.
+calendar_sync.BLOCK_TITLE = f"Busy ({PMS.label})"   # "Busy (Open Dental)" / "Busy (Oryx)": how our slots are recognised
 
 
 # ── Work queue: one worker, so changes are applied one at a time ────

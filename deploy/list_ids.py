@@ -1,10 +1,20 @@
 """Prints the ids you need for CALENDAR_MAP in config.py.  Run: python list_ids.py"""
 import requests
 import config
+import pms
 from ghl_client import GHLClient
-from opendental_client import OpenDentalClient
 
 ghl = GHLClient()
+r = requests.get(f"{config.GHL_BASE_URL}/users/", headers=ghl.headers,
+                 params={"locationId": config.GHL_LOCATION_ID}, timeout=30)
+print("GHL users  (status", r.status_code, ")")
+if r.ok:
+    for u in r.json().get("users", []):
+        print(f"  ghl_user_id={u.get('id')}   name={u.get('name') or (str(u.get('firstName') or '') + ' ' + str(u.get('lastName') or '')).strip()}"
+              f"   email={u.get('email')}")
+else:
+    print("  ", r.text[:200], "\n  -> the token needs the users.readonly scope (the calendar team members below still show the ids)")
+print()
 h = dict(ghl.headers); h["Version"] = "2021-04-15"
 r = requests.get(f"{config.GHL_BASE_URL}/calendars/", headers=h,
                  params={"locationId": config.GHL_LOCATION_ID}, timeout=30)
@@ -31,6 +41,10 @@ if r.ok:
 else:
     print("  ", r.text[:200], "\n  -> the token probably needs the opportunities read scope")
 
+if pms.name() != "opendental":
+    print("\n(The practice system isn't Open Dental: for Oryx chairs and providers run  python oryx_probe.py)")
+    raise SystemExit
+from opendental_client import OpenDentalClient
 od = OpenDentalClient()
 for label, path in (("Open Dental operatories", "operatories"), ("Open Dental providers", "providers")):
     r = requests.get(f"{od.base_url}/{path}", headers=od.headers, timeout=30)

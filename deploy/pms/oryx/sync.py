@@ -11,7 +11,8 @@ What it does with what it reads:
   * an appointment that has gone  -> its slot is removed and the time is bookable again. Before removing anything
     the quick look turns into a full one, so an appointment moved to a later date is never mistaken for a deleted one,
   * past appointments are never touched (history stays as it is).
-Every ORYX_PATIENT_SYNC_MINUTES the new patients are copied into GHL as contacts (tag "Oryx patient").
+Every ORYX_PATIENT_SYNC_MINUTES the new patients are copied into GHL as contacts (tag "Oryx patient"), unless
+ORYX_SYNC_PATIENTS is false (then only the busy blocks are copied).
 
 Bookings made in GHL / on the website stay in GHL: the front desk enters them in Oryx by hand.
 """
@@ -39,11 +40,55 @@ def _state():
     s.setdefault("apts", {})        # AptNum -> fingerprint
     s.setdefault("patients", {})    # Oryx patient id -> GHL contact id
     s.setdefault("patients_since", "")
+    s.setdefault("prov", {})        # AptNum -> its provider-calendar keys ["p13-<AptNum>", ...]
     return s
 
 
 def _fingerprint(a):
-    return "|".join(str(a.get(k)) for k in ("AptDateTime", "Pattern", "Op", "AptStatus", "PatNum"))
+    return "|".join(str(a.get(k)) for k in ("AptDateTime", "Pattern", "Op", "AptStatus", "PatNum")) + \
+        ("|" + ",".join(a.get("Providers") or []) if cs.provider_calendars() else "")
+
+
+class _ProviderView:
+    """The Oryx client as seen by one provider's calendar: the appointment's chair is replaced by
+    "provider:<id>", so the shared calendar code blocks that provider's GHL calendar. Keys look like "p13-134696"."""
+
+    def __init__(self, oryx, prov):
+        self._oryx, self._prov = oryx, str(prov)
+
+    def get_appointment(self, key):
+        a = dict(self._oryx.get_appointment(str(key).split("-", 1)[1]))
+        a["Op"] = cs.PROVIDER_PREFIX + self._prov
+        return a
+
+    def __getattr__(self, name):
+        return getattr(self._oryx, name)
+
+
+def _provider_keys(st, key):
+    return list(st.setdefault("prov", {}).get(key, []))
+
+
+def _sync_providers(a, oryx, ghl, st):
+    """Block the appointment on each of its providers' GHL calendars, and free the ones it no longer has."""
+    key = str(a["AptNum"])
+    with_cal = {str(c["provider"]) for c in cs.provider_calendars()}
+    want = [f"p{p}-{key}" for p in (a.get("Providers") or []) if str(p) in with_cal]
+    for old in _provider_keys(st, key):
+        if old not in want:
+            cs.od_block_deleted(old, ghl)
+    for pk in want:
+        cs.od_block_event(pk, _ProviderView(oryx, pk[1:].split("-", 1)[0]), ghl)
+    if want:
+        st["prov"][key] = want
+    else:
+        st["prov"].pop(key, None)
+
+
+def _drop_providers(key, ghl, st):
+    for old in _provider_keys(st, key):
+        cs.od_block_deleted(old, ghl)
+    st["prov"].pop(key, None)
 
 
 def _phone(raw):
@@ -105,6 +150,8 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
             continue
         try:
             cs.od_block_event(key, oryx, ghl)
+            if cs.provider_calendars() or _provider_keys(st, key):
+                _sync_providers(a, oryx, ghl, st)
             st["apts"][key] = fp
             changed += 1
         except Exception as e:
@@ -118,6 +165,7 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
     for key in gone:
         try:
             cs.od_block_deleted(key, ghl)
+            _drop_providers(key, ghl, st)
             st["apts"].pop(key, None)
             changed += 1
         except Exception as e:
@@ -126,6 +174,7 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
         # appointments now in the past: forget them (their GHL slots are history and stay as they are)
         for key in [k for k, fp in st["apts"].items() if _date_of(fp) and _date_of(fp) < first]:
             st["apts"].pop(key, None)
+            st.setdefault("prov", {}).pop(key, None)
 
     _save(STATE_FILE, st)
     if changed:
@@ -183,8 +232,8 @@ def run_forever(oryx, ghl, stop=None):
                 poll_once(oryx, ghl)            # the whole window (at start, every few minutes, and on a nudge)
             else:
                 poll_recent(oryx, ghl)          # the next few days, every few seconds
-            if time.time() - last_patients >= patient_every:
-                sync_new_patients(oryx, ghl)
+            if time.time() - last_patients >= patient_every and getattr(config, "ORYX_SYNC_PATIENTS", True):
+                sync_new_patients(oryx, ghl)    # off with CFG_ORYX_SYNC_PATIENTS=false (busy blocks only)
                 last_patients = time.time()
         except Exception as e:
             log(f"Oryx: check failed: {e}")
