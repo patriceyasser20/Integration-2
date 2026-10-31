@@ -36,26 +36,32 @@ GITIGNORE = ("__pycache__/\n*.pyc\n*.json\n!package.json\n.env\n*.log\nlocal_dat
 
 
 def strip_secrets(text):
-    """Every statement that sets a secret becomes  NAME = os.environ.get("NAME", "")."""
-    lines, out, i = text.split("\n"), [], 0
+    """Every statement that sets a secret becomes  NAME = os.environ.get("NAME", "") (indented statements too).
+    Then every secret VALUE found in those statements is also removed wherever else it appears in the file
+    (a comment like  # old token: pit-... , a second copy further down), so no copy of it survives."""
+    lines, out, i, values = text.split("\n"), [], 0, set()
     while i < len(lines):
-        m = re.match(r"^(%s)\s*=" % "|".join(SECRETS), lines[i])
+        m = re.match(r"^(\s*)(%s)\s*=" % "|".join(SECRETS), lines[i])
         if not m:
             out.append(lines[i]); i += 1; continue
         stmt = lines[i]
         while stmt.count("(") > stmt.count(")") and i + 1 < len(lines):   # a statement over several lines
             i += 1; stmt += "\n" + lines[i]
-        name = m.group(1)
-        out.append(f'{name} = os.environ.get("{name}", "")   # set on the host, never in the code')
+        values.update(v for v in re.findall(r"""["']([^"'\n]{8,})["']""", stmt) if v not in SECRETS)
+        indent, name = m.group(1), m.group(2)
+        out.append(f'{indent}{name} = os.environ.get("{name}", "")   # set on the host, never in the code')
         i += 1
-    return "\n".join(out)
+    safe = "\n".join(out)
+    for v in sorted(values, key=len, reverse=True):
+        safe = safe.replace(v, "<removed>")
+    return safe
 
 
 def leaked(text):
     """Any secret-looking assignment that still holds a literal value."""
     bad = []
     for name in SECRETS:
-        for m in re.finditer(r'^%s\s*=\s*(.+)$' % name, text, re.M):
+        for m in re.finditer(r'^\s*%s\s*=\s*(.+)$' % name, text, re.M):
             rhs = m.group(1)
             if re.search(r'os\.environ\.get\("%s", ""\)' % name, rhs):
                 continue

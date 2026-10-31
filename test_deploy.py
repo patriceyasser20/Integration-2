@@ -78,4 +78,11 @@ _cfg.KEEPALIVE_MINUTES = 10; _cfg.KEEPALIVE_URL = ""; _os.environ.pop("RENDER_EX
 assert webhook_server.start_keepalive() is None, "no address known (running on your own computer) = off"
 _os.environ["RENDER_EXTERNAL_URL"] = "https://x.onrender.com"; assert webhook_server.start_keepalive() is not None, "Render sets this itself"
 
+print("--- a secret kept in a comment, set twice, or indented is removed too")
+import prepare_deploy as _pd
+_t = ('GHL_PRIVATE_TOKEN = os.environ.get("GHL_PRIVATE_TOKEN", "pit-old-1234567890")\n# old: pit-old-1234567890\n'
+      'if True:\n    WEBHOOK_SECRET = "abcdefghijk123"\nGHL_PRIVATE_TOKEN = "pit-new-0987654321"\nPMS = "oryx"\n')
+_o = _pd.strip_secrets(_t)
+assert "pit-old" not in _o and "pit-new" not in _o and "abcdefghijk" not in _o and not _pd.leaked(_o), _o
+assert 'PMS = "oryx"' in _o and '    WEBHOOK_SECRET = os.environ.get' in _o
 print("\nDEPLOY TESTS PASSED")

@@ -212,15 +212,18 @@ def _busy(first, last, fresh=False):
     start = datetime.combine(first, datetime.min.time())
     end = datetime.combine(last + timedelta(days=1), datetime.min.time())
     od_apts = cs._all_appointments(od, first.isoformat(), last.isoformat())
-    busy = {}
+    busy, read_from_ghl = {}, set()
     for cal in config.CALENDAR_MAP:
         cid = cal["ghl_calendar_id"]
-        spans = []
+        spans = busy.setdefault(cid, [])   # several chairs can share one GHL calendar (a single-calendar clinic)
         for a in od_apts:
             if a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
                 continue
             if "op" in cal:
-                if str(a.get("Op")) != str(cal.get("op")):
+                if str(cal.get("op")) == cs.ANY_CHAIR:
+                    if any("op" in c and str(c.get("op")) == str(a.get("Op")) for c in config.CALENDAR_MAP):
+                        continue   # that chair has its own entry (it counts it, on its own calendar)
+                elif str(a.get("Op")) != str(cal.get("op")):
                     continue
             elif str(cal.get("provider", "")) not in [str(x) for x in (a.get("Providers") or [])]:
                 continue   # a provider's calendar: that provider's appointments
@@ -228,6 +231,9 @@ def _busy(first, last, fresh=False):
                 spans.append(cs._od_span(a))
             except (KeyError, ValueError):
                 pass
+        if cid in read_from_ghl:
+            continue
+        read_from_ghl.add(cid)
         try:
             cur = start
             while cur < end:
@@ -242,7 +248,6 @@ def _busy(first, last, fresh=False):
                 cur = nxt
         except Exception as e:   # still offer times from Open Dental; the sync double-checks every booking
             log(f"Scheduler: couldn't read the GHL calendar {cid}: {e}")
-        busy[cid] = spans
     _busy_cache[key] = (time.time(), busy)
     return busy
 
@@ -277,6 +282,8 @@ def _free_calendar(busy, start, end):
     for cal in config.CALENDAR_MAP:
         if cal.get("online") is False or "op" not in cal:
             continue   # (a provider's calendar is never a chair the form books into)
+        if str(cal.get("op")) == cs.ANY_CHAIR and not _oryx():
+            continue   # Open Dental needs a real chair to write the booking into
         if not any(start < e and end > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
             return cal
     return None

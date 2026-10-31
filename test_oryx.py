@@ -379,4 +379,22 @@ th23 = threading.Thread(target=oryx_sync.run_forever, args=(o23, g23, stop23), d
 _stop(stop23, th23)
 assert g23.contacts == [] and any("/report/appointments/" in c[1] for c in o23.calls), "blocks still read, no contacts"
 del config.ORYX_SYNC_PATIENTS
+print("--- 24. a first run copies the nearest days first, and saves its progress as it goes")
+oryx_sync.STATE_FILE = os.path.join(_tf.mkdtemp(), "oryx_state.json")
+cs.BLOCKS_FILE = os.path.join(_tf.mkdtemp(), "block_map.json")
+o24, g24 = Fake(), GHL()
+base24 = datetime.now(cs._tz()) + timedelta(days=1)
+o24.rows = [{"appointmentId": 2400 + i, "startTime": (base24 + timedelta(days=(i * 7) % 40)).strftime("%Y-%m-%dT09:00:00"),
+             "duration": 30, "operatory": "Op 1", "status": "Scheduled"} for i in range(45)]
+saves = []
+_orig_save = oryx_sync._save
+oryx_sync._save = lambda path, data: (saves.append(len(data.get("apts", {}))), _orig_save(path, data))
+try:
+    assert oryx_sync.poll_once(o24, g24) == 45
+finally:
+    oryx_sync._save = _orig_save
+starts = [s for kind, s in g24.calls if kind == "block"]
+assert starts == sorted(starts), "blocks were made in date order"
+assert saves[:2] == [20, 40], saves
 print("\nORYX TESTS PASSED")
+

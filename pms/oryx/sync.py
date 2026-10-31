@@ -142,7 +142,8 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
         log("Oryx: the appointment list came back empty; keeping the current GHL slots.")
         return 0
 
-    for a in appts:
+    # nearest first: on a first run (hundreds of appointments) the coming days are in GHL within minutes
+    for a in sorted(appts, key=lambda x: str(x.get("AptDateTime") or "")):
         key = str(a["AptNum"])
         seen.add(key)
         fp = _fingerprint(a)
@@ -154,6 +155,10 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
                 _sync_providers(a, oryx, ghl, st)
             st["apts"][key] = fp
             changed += 1
+            if changed % 20 == 0:
+                _save(STATE_FILE, st)   # progress kept: a restart in the middle of a long first run doesn't redo it
+                if changed % 100 == 0:
+                    log(f"Oryx: {changed} appointment(s) copied so far (up to {str(a.get('AptDateTime'))[:10]})...")
         except Exception as e:
             log(f"Oryx: couldn't update the GHL slot for appointment {key}: {e}")
 

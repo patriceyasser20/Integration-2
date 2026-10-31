@@ -81,7 +81,13 @@ def calendar_for_op(op):
     for c in config.CALENDAR_MAP:
         if "op" in c and str(c.get("op")) == op:
             return c
+    for c in config.CALENDAR_MAP:
+        if str(c.get("op")) == ANY_CHAIR:
+            return c      # the catch-all: every chair without an entry of its own (a single-calendar clinic)
     return None
+
+
+ANY_CHAIR = "*"
 
 
 def provider_calendars():
@@ -117,7 +123,7 @@ def _operatory_name(op, od):
     if op in (None, ""):
         return ""
     cal = calendar_for_op(op) or {}
-    if str(cal.get("name") or "").strip():
+    if str(cal.get("name") or "").strip() and str(cal.get("op")) != ANY_CHAIR:
         return str(cal["name"]).strip()
     if str(op).startswith(PROVIDER_PREFIX):
         return "Provider " + str(op)[len(PROVIDER_PREFIX):]

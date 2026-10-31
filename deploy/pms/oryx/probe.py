@@ -64,6 +64,17 @@ def main():
     print("\n=== the first appointments and the chair worked out for each (check a few in Oryx):")
     for a in sorted(c.get_appointments(str(today), str(today + timedelta(days=7))), key=lambda x: x["AptDateTime"])[:12]:
         print(f"  {a['AptDateTime'][:16]}  {len(a['Pattern']) * 5:>3} min  chair: {a['Op']}")
+    print("\n=== providers (staff, not patients) seen in the last 30 days of procedures - use the id as \"provider\":")
+    names = {}
+    for d in range(0, 30, 3):
+        try:
+            for r in oryx_client._rows(c._get(f"/api/dso/v2/report/procedures/{today - timedelta(days=d)}", {"json": "true"})):
+                if isinstance(r, dict) and r.get("providerId") is not None:
+                    names[str(r["providerId"])] = f"{r.get('providerFirstName') or ''} {r.get('providerLastName') or ''}".strip()
+        except Exception:
+            break
+    for pid in sorted(names, key=lambda x: int(x) if x.isdigit() else 0):
+        print(f"  provider {pid}: {names[pid]}")
     np = c.new_patients(str(today - timedelta(days=30)), str(today))
     print(f"\n=== new patients (last 30 days): {len(np)}; with a phone: {sum(1 for p in np if p['phone'])}, "
           f"with an email: {sum(1 for p in np if p['email'])}, with neither: {sum(1 for p in np if not (p['phone'] or p['email']))}")
