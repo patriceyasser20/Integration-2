@@ -35,7 +35,8 @@ class Fake(oryx_client.OryxClient):
         if path.endswith("/login/"): return Resp({"message": "TOK%d" % len([c for c in self.calls if c[1].endswith('/login/')])})
         if self.expire_once:
             self.expire_once = False; return Resp({}, 401)
-        if "new-patients" in path: return Resp(self.patients)
+        if "new-patients" in path or "/report/patients/" in path: return Resp(self.patients)
+        if "/operatory/schedule/" in path: return Resp(getattr(self, "schedule", []))
         return Resp(self.rows)
 
 
@@ -221,4 +222,161 @@ print("--- 15. the practice system's name is read forgivingly; an unknown one is
 for v, want in (("Open Dental", "opendental"), ("open_dental", "opendental"), ("OD", "opendental"), ("", "opendental"),
                 ("null", "opendental"), ('" oryx "', "oryx"), ("Oryx", "oryx"), ("Dentrix", "dentrix")):
     assert pms.name(v) == want, (v, pms.name(v))
+print("--- 16. ORYX_OFFICE can be the bare name or the whole Oryx address; a wrong name gives a clear message")
+from pms.oryx.client import office_name, office_host
+for v in ("abc123", "ABC123.myoryx.com", "https://abc123.myoryx.com/login?x=1", " http://abc123.myoryx.com/ "):
+    assert office_name(v) == "abc123" and office_host(v) == "abc123.myoryx.com", (v, office_host(v))
+assert office_host("https://abc123.myoryx.ca/kois/index.html#/schedule") == "abc123.myoryx.ca", "Canadian server kept"
+assert office_host("abc123", domain="myoryx.ca") == "abc123.myoryx.ca", "bare name + ORYX_DOMAIN"
+config.ORYX_OFFICE = "https://abc123.myoryx.ca/kois/index.html#/schedule"
+assert oryx_client.OryxClient().base == "https://abc123.myoryx.ca"
+_real = requests.request
+def _nodns(*a, **k): raise requests.exceptions.ConnectionError("Failed to resolve 'x' ([Errno 11001] getaddrinfo failed)")
+requests.request = _nodns
+try:
+    oryx_client.OryxClient()._send("GET", "/x"); raise AssertionError("should fail")
+except ConnectionError as e:
+    assert "was not found" in str(e) and "abc123.myoryx.ca" in str(e)
+finally:
+    requests.request = _real
+config.ORYX_OFFICE = "demo"
+
+print("--- 17. the real v2 shape: date and times as objects, no chair field (the provider stands in), newPatient flag")
+v2 = {"id": 900, "patientId": 77, "date": {"year": 2026, "month": 11, "day": 2},
+      "startTime": {"hour": 12, "minute": 0, "second": 0, "millis": 0},
+      "endTime": {"hour": 12, "minute": 40, "second": 0, "millis": 0},
+      "tag1": "", "tag2": "", "newPatient": True, "status": "Confirmed", "providers": [13], "procedures": [1, 2],
+      "patient": {"id": 77, "firstName": "Test", "lastName": "Person", "dob": {"year": 1990, "month": 1, "day": 1}}}
+c17 = oryx_client.OryxClient()
+n17 = c17._normalise(v2)
+assert n17 and n17["AptNum"] == "900" and n17["AptDateTime"] == "2026-11-02 12:00:00", n17
+assert len(n17["Pattern"]) == 8, "40 minutes = 8 five-minute slots"
+assert n17["Op"] == "Provider 13" and n17["PatNum"] == "77" and n17["AptStatus"] == "Scheduled"
+assert n17["IsNewPatient"] == "true" and handlers._is_new_patient(n17) is True
+assert c17.get_patient("77") == {"FName": "Test", "LName": "Person"}
+v2b = dict(v2, operatoryId=4, newPatient=False)
+n17b = c17._normalise(v2b)
+assert n17b["Op"] == "4" and n17b["IsNewPatient"] == "false", "a real chair field wins over the provider"
+from pms.oryx.probe import redact
+r17 = json.dumps(redact(v2))
+assert "Test" not in r17 and "Person" not in r17 and "1990" not in r17 and "Confirmed" in r17, r17
+print("--- 18. answers that aren't one JSON document (JSON lines, a tab-separated table) are still read")
+from pms.oryx.client import _decode
+class _R:
+    def __init__(self, text): self.text = text
+    def json(self): return json.loads(self.text)
+assert _decode(_R('{"a": 1}')) == {"a": 1}
+assert _decode(_R('{"a": 1}\n{"a": 2}\n')) == [{"a": 1}, {"a": 2}]
+assert _decode(_R("id\tFirst Name\n5\tX\n")) == [{"id": "5", "First Name": "X"}]
+assert "<hidden" in json.dumps(redact({"First Name": "X"}))
+print("--- 19. the chair is worked out from the operatory schedule (who works where, when); unclear -> the provider")
+def _slot(op, prov, h1, h2): return {"id": op * 10 + prov, "operatoryId": op, "providerId": prov, "dayOfWeek": 1,
+                                     "startTime": {"hour": h1, "minute": 0}, "endTime": {"hour": h2, "minute": 0}}
+o19 = Fake(); o19.schedule = [_slot(1, 3, 11, 19), _slot(2, 13, 8, 12), _slot(4, 13, 13, 17), _slot(5, 7, 9, 17), _slot(6, 7, 9, 17)]
+def _v2(i, prov, h): return dict(v2, id=i, providers=[prov], startTime={"hour": h, "minute": 30}, endTime={"hour": h + 1, "minute": 0})
+o19.rows = [_v2(1, 3, 12), _v2(2, 13, 9), _v2(3, 13, 14), _v2(4, 13, 12), _v2(5, 7, 10), _v2(6, 99, 10)]
+ops = {a["AptNum"]: a["Op"] for a in o19.get_appointments("2026-11-02", "2026-11-03")}
+assert ops == {"1": "1", "2": "2", "3": "4", "4": "Provider 13", "5": "Provider 7", "6": "Provider 99"}, ops
+n_sched = len([c for c in o19.calls if "/operatory/schedule/" in c[1]])
+o19.get_appointments("2026-11-02", "2026-11-03")
+assert len([c for c in o19.calls if "/operatory/schedule/" in c[1]]) == n_sched == 1, "the schedule is read once an hour per day"
+config.ORYX_CHAIR_FROM_SCHEDULE = False
+assert Fake()._schedule_for("2026-11-02") is None; del config.ORYX_CHAIR_FROM_SCHEDULE
+
+print("--- 20. new patients come from the patients report, with phone and email two levels down; inactive skipped")
+o20 = Fake(); g20 = GHL()
+o20.patients = [{"patient": {"id": 501, "inactive": False, "patientInfo": {"firstName": "Eve", "lastName": "Moss",
+                 "homePhone": "", "mobilePhone": "905-555-0199", "email": "Eve@Y.ca"}}, "age": 30, "address": {}},
+                {"patient": {"id": 502, "inactive": True, "patientInfo": {"firstName": "Old", "lastName": "One",
+                 "mobilePhone": "9055550100"}}}]
+np20 = o20.new_patients("2026-10-01", "2026-10-29")
+assert np20 == [{"id": "501", "first": "Eve", "last": "Moss", "phone": "905-555-0199", "email": "Eve@Y.ca"}], np20
+assert any("/api/dso/v1/report/patients/2026-10-01" in c[1] for c in o20.calls)
+oryx_sync.STATE_FILE = os.path.join(_tf.mkdtemp(), "oryx_state.json")
+assert oryx_sync.sync_new_patients(o20, g20) == 1 and g20.contacts[0][:4] == ("Eve", "Moss", "+19055550199", "eve@y.ca")
+print("--- 21. both kinds of calendar: each appointment blocks its chair AND each of its providers' calendars")
+saved_map = config.CALENDAR_MAP
+config.CALENDAR_MAP = [{"op": "2", "name": "Operatory 2", "ghl_calendar_id": "CH2"},
+                       {"op": "Provider 1", "name": "Operatory 2", "ghl_calendar_id": "CH2"},
+                       {"provider": "1", "name": "Dr. Mohamad", "ghl_calendar_id": "PR1"},
+                       {"provider": "13", "name": "Sandra", "ghl_calendar_id": "PR13"}]
+oryx_sync.STATE_FILE = os.path.join(_tf.mkdtemp(), "oryx_state.json")
+cs.BLOCKS_FILE = os.path.join(_tf.mkdtemp(), "block_map.json")
+o21, g21 = Fake(), GHL()
+d21 = (datetime.now(cs._tz()) + timedelta(days=3))
+def _r(i, provs, h, op=None):
+    r = {"id": i, "patientId": 5, "date": {"year": d21.year, "month": d21.month, "day": d21.day},
+         "startTime": {"hour": h, "minute": 0}, "endTime": {"hour": h, "minute": 30}, "status": "Confirmed",
+         "providers": provs, "patient": {"id": 5, "firstName": "T", "lastName": "P"}}
+    if op: r["operatoryId"] = op
+    return r
+o21.rows = [_r(1, [1], 9, op=2), _r(2, [1, 13], 10)]
+oryx_sync.poll_once(o21, g21)
+cals = sorted(c for c, s, e in g21.blocks.values())
+assert cals == ["CH2", "CH2", "PR1", "PR1", "PR13"], cals
+assert cs.calendar_for_op("provider:13")["ghl_calendar_id"] == "PR13" and cs.calendar_for_op("13") is None
+assert cs._operatory_name("provider:13", None) == "Sandra" and cs._operatory_name("provider:99", None) == "Provider 99"
+print("    ... a provider taken off the appointment frees only that provider's calendar")
+o21.rows = [_r(1, [1], 9, op=2), _r(2, [1], 10)]
+oryx_sync.poll_once(o21, g21)
+assert sorted(c for c, s, e in g21.blocks.values()) == ["CH2", "CH2", "PR1", "PR1"], g21.blocks
+print("    ... a moved appointment moves its chair and provider blocks together")
+o21.rows = [_r(1, [1], 11, op=2), _r(2, [1], 10)]
+oryx_sync.poll_once(o21, g21)
+starts = sorted((c, s[11:16]) for c, s, e in g21.blocks.values())
+assert starts == [("CH2", "10:00"), ("CH2", "11:00"), ("PR1", "10:00"), ("PR1", "11:00")], starts
+print("    ... a cancelled / deleted appointment frees every calendar it was on")
+o21.rows = [_r(2, [1], 10)]
+oryx_sync.poll_once(o21, g21)
+assert sorted(c for c, s, e in g21.blocks.values()) == ["CH2", "PR1"], g21.blocks
+print("    ... the booking form never books into a provider calendar, and sees a provider's busy times")
+import scheduler
+assert scheduler._free_calendar({}, d21, d21 + timedelta(minutes=30))["ghl_calendar_id"] == "CH2"
+assert scheduler._free_calendar({"CH2": [(d21 - timedelta(hours=1), d21 + timedelta(hours=1))]}, d21,
+                                d21 + timedelta(minutes=30)) is None, "provider calendars are not chairs"
+config.CALENDAR_MAP = saved_map
+print("--- 22. a single calendar: every chair (and any chair the program can't place) blocks the one GHL calendar")
+saved_map = config.CALENDAR_MAP
+config.CALENDAR_MAP = [{"op": "1", "name": "Operatory 1", "ghl_calendar_id": "ONE"},
+                       {"op": "16", "name": "Operatory 6", "ghl_calendar_id": "ONE"},
+                       {"op": "*", "name": "Clinic calendar", "ghl_calendar_id": "ONE"}]
+oryx_sync.STATE_FILE = os.path.join(_tf.mkdtemp(), "oryx_state.json")
+cs.BLOCKS_FILE = os.path.join(_tf.mkdtemp(), "block_map.json")
+o22, g22 = Fake(), GHL()
+o22.rows = [_r(1, [3], 9, op=1), _r(2, [7], 9, op=16), _r(3, [1], 9)]      # three chairs at once, one unplaced
+oryx_sync.poll_once(o22, g22)
+assert sorted(c for c, s, e in g22.blocks.values()) == ["ONE", "ONE", "ONE"], g22.blocks
+assert cs.calendar_for_op("Provider 1")["op"] == "*" and cs.calendar_for_op("1")["name"] == "Operatory 1"
+assert cs._operatory_name("16", None) == "Operatory 6" and cs._operatory_name("Provider 1", None) == "Provider 1", \
+    "the catch-all's name is not used as a chair name"
+print("    ... the booking form: busy once for each appointment, the GHL calendar read once")
+class _G22:
+    def __init__(self): self.reads = 0
+    def get_calendar_events(self, cid, a, b): self.reads += 1; return []
+g22b = _G22()
+scheduler._busy_cache.clear()
+_orig_clients = scheduler._clients
+scheduler._clients = lambda: (o22, g22b)
+try:
+    day = d21.date()
+    b22 = scheduler._busy(day, day, fresh=True)
+    assert list(b22) == ["ONE"] and len(b22["ONE"]) == 3, b22
+    assert g22b.reads == 1, g22b.reads
+    nine = d21.replace(hour=9, minute=0, second=0, microsecond=0, tzinfo=None)
+    assert scheduler._free_calendar(b22, nine, nine + timedelta(minutes=30)) is None, "9:00 is taken"
+    assert scheduler._free_calendar(b22, nine + timedelta(hours=2), nine + timedelta(hours=2, minutes=30))["ghl_calendar_id"] == "ONE"
+finally:
+    scheduler._clients = _orig_clients
+    scheduler._busy_cache.clear()
+config.CALENDAR_MAP = saved_map
+print("--- 23. ORYX_SYNC_PATIENTS = False: busy blocks only, no contacts are made")
+config.ORYX_SYNC_PATIENTS = False
+oryx_sync.STATE_FILE = os.path.join(_tf.mkdtemp(), "oryx_state.json")
+o23, g23 = Fake(), GHL(); o23.rows = []
+o23.patients = [{"patient": {"id": 601, "patientInfo": {"firstName": "A", "lastName": "B", "mobilePhone": "4165550100"}}}]
+stop23 = threading.Event()
+th23 = threading.Thread(target=oryx_sync.run_forever, args=(o23, g23, stop23), daemon=True); th23.start(); _t.sleep(0.5)
+_stop(stop23, th23)
+assert g23.contacts == [] and any("/report/appointments/" in c[1] for c in o23.calls), "blocks still read, no contacts"
+del config.ORYX_SYNC_PATIENTS
 print("\nORYX TESTS PASSED")

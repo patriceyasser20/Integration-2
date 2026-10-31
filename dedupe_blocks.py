@@ -19,7 +19,10 @@ from datetime import datetime, timedelta
 
 import calendar_sync as cs
 import config
+import pms
 from ghl_client import GHLClient
+
+cs.BLOCK_TITLE = f"Busy ({pms.capabilities().label})"   # the same title the server uses for this clinic
 
 DAYS_BACK = 1
 DAYS_AHEAD = 90

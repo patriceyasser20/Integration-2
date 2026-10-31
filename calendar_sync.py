@@ -66,11 +66,27 @@ def _iso(dt):
     return dt.replace(tzinfo=_tz()).isoformat()  # offset is looked up for that date
 
 
+PROVIDER_PREFIX = "provider:"   # Op of a provider-calendar copy of an appointment (Oryx): "provider:13"
+
+
 def calendar_for_op(op):
+    """The CALENDAR_MAP entry for a chair ("op"), or, for "provider:<id>", the entry with that "provider"."""
+    op = "" if op is None else str(op)
+    if op.startswith(PROVIDER_PREFIX):
+        prov = op[len(PROVIDER_PREFIX):]
+        for c in config.CALENDAR_MAP:
+            if "op" not in c and str(c.get("provider", "")) == prov:
+                return c
+        return None
     for c in config.CALENDAR_MAP:
-        if str(c.get("op")) == str(op):
+        if "op" in c and str(c.get("op")) == op:
             return c
     return None
+
+
+def provider_calendars():
+    """CALENDAR_MAP entries that are a provider's calendar (a "provider" and no "op"). Oryx clinics only."""
+    return [c for c in config.CALENDAR_MAP if "op" not in c and str(c.get("provider", "")).strip()]
 
 
 def calendar_by_id(cal_id):
@@ -103,6 +119,8 @@ def _operatory_name(op, od):
     cal = calendar_for_op(op) or {}
     if str(cal.get("name") or "").strip():
         return str(cal["name"]).strip()
+    if str(op).startswith(PROVIDER_PREFIX):
+        return "Provider " + str(op)[len(PROVIDER_PREFIX):]
     if not str(op).strip().isdigit():
         return str(op).strip()   # the practice software already names its chairs (Oryx: "Hygiene 1"): use that
     failed_at = float(_op_names.get("_failed", 0))
