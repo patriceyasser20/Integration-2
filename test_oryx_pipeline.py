@@ -334,4 +334,15 @@ oryx_sync.poll_once(ox, g)
 assert stage("L_OLA") == "S_TREAT", stage("L_OLA")
 g.update_opportunity = _real_update
 
+print("--- 14. the start-up stage check names a stage setting that isn't in the clinic's pipeline")
+import io, contextlib
+config.GHL_STAGE_ID_TREATMENT_STARTED = "S_OTHER_CLINIC"
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    assert handlers.check_stage_settings(g) is False
+assert "GHL_STAGE_ID_TREATMENT_STARTED = S_OTHER_CLINIC is NOT a stage" in buf.getvalue(), buf.getvalue()
+config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"
+with contextlib.redirect_stdout(io.StringIO()):
+    assert handlers.check_stage_settings(g) is True
+
 print("\nORYX PIPELINE TESTS PASSED")

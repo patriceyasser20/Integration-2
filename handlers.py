@@ -298,6 +298,36 @@ def _value_after_arrivals(m, opp_id, current, od=None, opp=None):
     return None if total == round(float(current or 0), 2) else total
 
 
+STAGE_SETTINGS = ("GHL_STAGE_ID_NEW_APPOINTMENT", "GHL_STAGE_ID_TREATMENT_STARTED", "GHL_STAGE_ID_EXISTING_PATIENT",
+                  "GHL_STAGE_ID_NO_SHOW")
+
+
+def check_stage_settings(ghl):
+    """At start-up: each stage setting must be a stage of GHL_PIPELINE_ID. A wrong one (e.g. another clinic's id
+    left in config.py) is named in the log, instead of only failing later with GHL's "stageId must be one of"."""
+    try:
+        order = list(ghl.get_pipeline_stage_ids(config.GHL_PIPELINE_ID) or [])
+    except Exception as e:
+        log(f"Stage check: couldn't read pipeline {config.GHL_PIPELINE_ID} ({str(e)[:150]}).")
+        return False
+    if not order:
+        log(f"WARNING: Stage check: pipeline GHL_PIPELINE_ID = {config.GHL_PIPELINE_ID} wasn't found in this GHL "
+            f"location (or has no stages).")
+        return False
+    ok = True
+    for name in STAGE_SETTINGS:
+        val = str(getattr(config, name, "") or "")
+        if not val:
+            log(f"Stage check: {name} is not set.")
+        elif val in order:
+            log(f"Stage check: {name} = {val} OK.")
+        else:
+            ok = False
+            log(f"WARNING: Stage check: {name} = {val} is NOT a stage of pipeline {config.GHL_PIPELINE_ID}. "
+                f"Cards can't be moved there. Set CFG_{name} in this clinic's settings (CFG_ wins over config.py).")
+    return ok
+
+
 def _no_show_stage():
     return getattr(config, "GHL_STAGE_ID_NO_SHOW", "") or ""
 

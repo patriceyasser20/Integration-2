@@ -559,6 +559,9 @@ class OryxClient:
         a = self._apts.get(str(apt_num))
         if not a or not a.get("ProcIds"):
             return []
+        oldest = (datetime.now() - timedelta(days=int(getattr(config, "ORYX_PROC_LOOKBACK_DAYS", 14)))).strftime("%Y-%m-%d")
+        if a["AptDateTime"][:10] < oldest:
+            return []   # an old visit: its value was recorded at its checkout (see _procedures_on)
         try:
             rows = self._procedures_on(a["AptDateTime"][:10])
             hit = self._procs.get(a["AptDateTime"][:10])

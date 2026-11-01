@@ -462,6 +462,12 @@ def main():
         pms.start(GHLClient())   # a polled PMS (Oryx): read every few seconds and mirrored into GHL
     log(f"Practice system: {PMS.label}" + ("" if TWO_WAY else " (read-only: bookings stay in GHL)") + ".")
 
+    def _stage_check():
+        try:
+            handlers.check_stage_settings(GHLClient())
+        except Exception as e:
+            log(f"Stage check failed: {e}")
+    threading.Thread(target=_stage_check, name="stage-check", daemon=True).start()
     start_keepalive()
     port = int(os.environ.get("PORT", "8080"))
     if not WEBHOOK_SECRET:
