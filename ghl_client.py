@@ -485,9 +485,6 @@ class GHLClient:
     def add_contact_tags(self, contact_id, tags):
         return self._cal("POST", f"/contacts/{contact_id}/tags", json={"tags": tags})
 
-    def remove_contact_tags(self, contact_id, tags):
-        return self._cal("DELETE", f"/contacts/{contact_id}/tags", json={"tags": tags})
-
     def create_calendar_appointment(self, calendar_id, contact_id, start_iso, end_iso, title,
                                     user_id=None, notify=True):
         """Book a patient into a GHL calendar (used by the online scheduler). Returns the new event id."""

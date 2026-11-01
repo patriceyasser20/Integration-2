@@ -406,17 +406,14 @@ class OryxClient:
         except ValueError:
             pass
         if long_range:
-            # Long ranges add up a patient's visits (one card after another): they share ONE wide read, kept 2 minutes
-            # and only widened when a range reaches further, then filtered here. No chair lookups (one schedule read
-            # per day would be hundreds).
-            a0, b0 = str(date_start)[:10], str(date_end)[:10]
-            hit = self._ranges.get("wide")
-            fresh = bool(hit) and time.time() - hit[0] <= 120
-            if not (fresh and hit[1] <= a0 and hit[2] >= b0):
-                lo, hi = (min(a0, hit[1]), max(b0, hit[2])) if fresh else (a0, b0)
-                hit = (time.time(), lo, hi, self._read_appointments(lo, hi, chairs=False))
-                self._ranges["wide"] = hit
-            apts = [a for a in hit[3] if a0 <= a["AptDateTime"][:10] <= b0]
+            key = (str(date_start)[:10], str(date_end)[:10])
+            hit = self._ranges.get(key)
+            if not hit or time.time() - hit[0] > 120:
+                # a long range is for adding up visits: no chair lookups (one schedule read per day would be hundreds)
+                hit = (time.time(), self._read_appointments(date_start, date_end, chairs=False))
+                self._ranges.clear()
+                self._ranges[key] = hit
+            apts = hit[1]
         else:
             apts = self._read_appointments(date_start, date_end)
         if pat_num is not None:
@@ -528,19 +525,7 @@ class OryxClient:
                 "HmPhone": str(r.get("homePhone") or "").strip(),
                 "Email": str(_pick(r, "email") or "").strip(),
                 "Birthdate": dob or "",
-                "Created": str(r.get("created") or r.get("createdDate") or "")[:10],
             }
-
-    def patient_before(self, pat_num, card_created):
-        """True when the patient's record existed in Oryx BEFORE the GHL card was made (an earlier day): they were
-        already a patient of the clinic, whatever brought them back. None when Oryx doesn't say."""
-        if not card_created:
-            return None
-        self.knows_patient(pat_num)
-        created = (self._directory.get(str(pat_num)) or {}).get("Created") or ""
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", created):
-            return None
-        return created < str(card_created)[:10]
 
     def _procedures_on(self, day):
         """{procedure id: row} covering an appointment date. Oryx's procedures report lists every procedure CHANGED
