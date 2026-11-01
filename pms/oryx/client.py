@@ -528,7 +528,19 @@ class OryxClient:
                 "HmPhone": str(r.get("homePhone") or "").strip(),
                 "Email": str(_pick(r, "email") or "").strip(),
                 "Birthdate": dob or "",
+                "Created": str(r.get("created") or r.get("createdDate") or "")[:10],
             }
+
+    def patient_before(self, pat_num, card_created):
+        """True when the patient's record existed in Oryx BEFORE the GHL card was made (an earlier day): they were
+        already a patient of the clinic, whatever brought them back. None when Oryx doesn't say."""
+        if not card_created:
+            return None
+        self.knows_patient(pat_num)
+        created = (self._directory.get(str(pat_num)) or {}).get("Created") or ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", created):
+            return None
+        return created < str(card_created)[:10]
 
     def _procedures_on(self, day):
         """{procedure id: row} covering an appointment date. Oryx's procedures report lists every procedure CHANGED

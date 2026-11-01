@@ -216,6 +216,45 @@ def remember_status(ghl, contact_id, status, tags=None):
         log(f"WARNING: couldn't tag contact {contact_id} '{tag}' ({e}); the status is only in the server's notes.")
 
 
+def make_existing(ghl, contact_id, opp, reason):
+    """The patient was already a patient before their card (see the PMS's patient_before): their status becomes
+    "existing" for good (notes, entries and tags: the new / lead tags are removed, since a "new" tag always wins),
+    and the card moves forward to the Existing Patient stage. Returns True if anything changed."""
+    contacts = load_contacts()
+    c = contacts.setdefault(contact_id, {})
+    changed = c.get("status") != "existing"
+    c["status"] = "existing"
+    c["existing_rule"] = True
+    save_contacts(contacts)
+    m = load_map()
+    for e in m.values():
+        if e.get("contact_id") == contact_id and e.get("patient_status") != "existing":
+            e["patient_status"] = "existing"
+            changed = True
+    save_map(m)
+    try:
+        tags = (ghl.get_contact(contact_id) or {}).get("tags") or []
+    except Exception:
+        tags = []
+    have = {str(t).strip().lower(): t for t in tags}
+    drop = [have[n] for n in {str(_status_tag(st) or "").strip().lower() for st in ("new", "lead")}
+            | {_DEFAULT_STATUS_TAGS["new"], _DEFAULT_STATUS_TAGS["lead"]} if n in have]
+    if drop and hasattr(ghl, "remove_contact_tags"):
+        try:
+            ghl.remove_contact_tags(contact_id, drop)
+            changed = True
+        except Exception as ex:
+            log(f"WARNING: couldn't remove {drop} from contact {contact_id} ({ex}).")
+    remember_status(ghl, contact_id, "existing", [t for t in tags if t not in drop])
+    moved = False
+    if opp and config.GHL_STAGE_ID_EXISTING_PATIENT:
+        moved = move_forward(ghl, opp, config.GHL_STAGE_ID_EXISTING_PATIENT)
+    if changed or moved:
+        log(f"Contact {contact_id}: {reason} -> existing patient" + (f"; card {opp.get('id')} moved to Existing Patient."
+                                                                       if moved else "."))
+    return changed or moved
+
+
 def contact_status(ghl, contact_id, tags=None):
     """lead / new / existing for a contact: our notes, corrected or restored from the contact's tags in GHL.
     Saves what it found, so the notes are right again after a restart."""
@@ -229,7 +268,7 @@ def contact_status(ghl, contact_id, tags=None):
             tags = None
     if tags is None:
         return local
-    merged = _merge_status(local, _tagged_statuses(tags))
+    merged = "existing" if known.get("existing_rule") else _merge_status(local, _tagged_statuses(tags))
     if merged and merged != local:
         known["status"] = merged
         contacts[contact_id] = known

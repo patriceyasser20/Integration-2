@@ -180,6 +180,27 @@ def _carded_contact(oryx, ghl, a):
 _waiting = set()   # appointments whose patient isn't in Oryx's patient list yet (logged once)
 
 
+def _existing_rule(oryx, ghl, key):
+    """CFG_EXISTING_IF_PATIENT_BEFORE_CARD (default on): a patient whose Oryx record is older than their GHL card was
+    already the clinic's patient (e.g. came back by filling in the website form): an existing patient, not a lead
+    the marketing brought. Applied to the card this appointment is linked to."""
+    if not getattr(config, "EXISTING_IF_PATIENT_BEFORE_CARD", True) or not hasattr(oryx, "patient_before"):
+        return False
+    e = handlers.load_map().get(str(key))
+    if not e or not e.get("contact_id") or not e.get("opp_id"):
+        return False
+    if (handlers.load_contacts().get(e["contact_id"]) or {}).get("existing_rule"):
+        return False   # already done
+    try:
+        opp = ghl.get_opportunity(e["opp_id"])
+    except Exception:
+        return False
+    if not oryx.patient_before(e.get("pat_num"), opp.get("createdAt") or opp.get("dateAdded")):
+        return False
+    return handlers.make_existing(ghl, e["contact_id"], opp, "their Oryx record is older than their card "
+                                                              "(already a patient of the clinic)")
+
+
 def _pipeline_event(a, oryx, ghl, baseline):
     """The appointment was added or changed in Oryx: the shared pipeline code (the one Open Dental uses) links it to
     the patient's card and moves the card: Appointment Booked, Treatment Started with the value once the patient is
@@ -195,13 +216,16 @@ def _pipeline_event(a, oryx, ghl, baseline):
             log(f"Oryx: appointment {key}'s patient isn't in Oryx's patient list yet; trying again shortly.")
         return "wait"
     _waiting.discard(key)
+    _existing_rule(oryx, ghl, key)            # already linked: decided before the card can move
     if key in baseline and key not in handlers.load_map():
         cid = _carded_contact(oryx, ghl, a)
         if not cid:
             return "skipped"
         handlers.od_appointment_event(key, oryx, ghl, contact_id=cid)
+        _existing_rule(oryx, ghl, key)
         return "linked"
     handlers.od_appointment_event(key, oryx, ghl)
+    _existing_rule(oryx, ghl, key)            # just linked: decided right away
     return "done"
 
 
@@ -217,7 +241,7 @@ def _pipeline_gone(key, fp, ghl):
     handlers.od_appointment_deleted(str(key), ghl, "removed from Oryx" + (" (no show)" if started else " (cancelled)"))
 
 
-REVALUE_VERSION = 4   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
+REVALUE_VERSION = 5   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
 
 
 def _revalue_cards_once(oryx, ghl, st):
@@ -233,6 +257,9 @@ def _revalue_cards_once(oryx, ghl, st):
         opp_ids = sorted({e["opp_id"] for e in m.values() if e.get("opp_id")})
         for oid in opp_ids:
             try:
+                key = next((k for k, e in m.items() if e.get("opp_id") == oid), None)
+                if key and _existing_rule(oryx, ghl, key):
+                    m = handlers.load_map()   # version 5: existing patients found by the Oryx record rule
                 opp = ghl.get_opportunity(oid)
                 cur = float(opp.get("monetaryValue") or 0)
                 val = handlers._value_after_arrivals(m, oid, cur, od=oryx, opp=opp)

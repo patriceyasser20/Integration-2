@@ -77,8 +77,8 @@ class FakeOryx(oryx_client.OryxClient):
         return Resp([])
 
     # helpers
-    def patient(self, pid, first, last, phone, email):
-        self.patients[pid] = {"patient": {"id": pid, "inactive": False, "patientInfo": {
+    def patient(self, pid, first, last, phone, email, created=None):
+        self.patients[pid] = {"patient": {"id": pid, "inactive": False, "created": created, "patientInfo": {
             "firstName": first, "lastName": last, "homePhone": "", "mobilePhone": phone, "email": email}}}
 
     def book(self, aid, pid, when, status="Unconfirmed", procs=(), new=False, minutes=60):
@@ -125,6 +125,11 @@ class FakeGHL:
 
     def get_contact(self, cid): return self.contacts[cid]
     def update_contact_name(self, cid, first, last): self.contacts[cid].update(firstName=first, lastName=last)
+
+    def remove_contact_tags(self, cid, tags):
+        c = self.contacts.get(cid)
+        if c is not None:
+            c["tags"] = [x for x in c.get("tags", []) if x not in tags]
 
     def add_contact_tags(self, cid, tags):
         c = self.contacts.get(cid)
@@ -430,5 +435,38 @@ oryx_sync.poll_once(ox, g)
 assert stage("L_PIA") == "S_TREAT" and value("L_PIA") == 266.0, (stage("L_PIA"), value("L_PIA"))
 yara_opp = [o for o in g.opps.values() if g.contacts.get(o["contactId"], {}).get("firstName") == "Yara"][0]
 assert yara_opp["pipelineStageId"] == "S_EXIST", "an existing patient keeps their stage"
+
+print("--- 18. a patient whose Oryx record is older than their card (came back via the website form) is EXISTING")
+config.ORYX_PIPELINE = True
+ox.patient(14, "Pra", "Returning", "4165550014", "pra@x.com", created="2021-03-20T14:00:00Z")
+g.lead("L_PRA", "C_PRA", "Pra", "Returning", "pra@x.com", "4165550014", stage="S_LEAD2")
+g.opps["L_PRA"]["createdAt"] = (now - timedelta(days=8)).strftime("%Y-%m-%dT16:23:00.000Z")
+ox._directory_at[1] = 0.0
+ox.book(150, 14, now - timedelta(hours=3), status="CheckedoutCompleted", procs=[9150]); ox.proc(9150, 14, 266.0, status="Completed")
+oryx_sync.poll_once(ox, g)
+assert stage("L_PRA") == "S_EXIST", stage("L_PRA")
+assert handlers.contact_status(g, "C_PRA") == "existing"
+assert not any("new patient" in x or x == "od lead" for x in g.contacts["C_PRA"]["tags"]), g.contacts["C_PRA"]["tags"]
+print("    ... a real new lead (Oryx record made AFTER the card) stays new and moves to Treatment Started")
+ox.patient(15, "Nia", "Brandnew", "4165550015", "nia@x.com", created=now.strftime("%Y-%m-%dT08:00:00Z"))
+g.lead("L_NIA", "C_NIA", "Nia", "Brandnew", "nia@x.com", "4165550015", stage="S_LEAD2")
+g.opps["L_NIA"]["createdAt"] = (now - timedelta(days=3)).strftime("%Y-%m-%dT10:00:00.000Z")
+ox._directory_at[1] = 0.0
+ox.book(151, 15, now - timedelta(hours=2), status="CheckedoutCompleted", procs=[9151]); ox.proc(9151, 15, 120.0, status="Completed")
+oryx_sync.poll_once(ox, g)
+assert stage("L_NIA") == "S_TREAT", stage("L_NIA")
+print("    ... and a card that was already moved to Treatment Started is put right at start-up")
+ox.patient(16, "Rex", "Oldtimer", "4165550016", "rex@x.com", created="2020-01-10T10:00:00Z")
+g.lead("L_REX", "C_REX", "Rex", "Oldtimer", "rex@x.com", "4165550016", stage="S_LEAD1")
+g.opps["L_REX"]["createdAt"] = (now - timedelta(days=6)).strftime("%Y-%m-%dT10:00:00.000Z")
+config.EXISTING_IF_PATIENT_BEFORE_CARD = False                # as before this rule existed
+ox._directory_at[1] = 0.0
+ox.book(152, 16, now - timedelta(hours=1), status="CheckedoutCompleted", procs=[9152]); ox.proc(9152, 16, 80.0, status="Completed")
+oryx_sync.poll_once(ox, g)
+assert stage("L_REX") == "S_TREAT"
+config.EXISTING_IF_PATIENT_BEFORE_CARD = True
+st0 = json.load(open(oryx_sync.STATE_FILE)); st0.pop("revalued", None); json.dump(st0, open(oryx_sync.STATE_FILE, "w"))
+oryx_sync.poll_once(ox, g)
+assert stage("L_REX") == "S_EXIST", stage("L_REX")
 
 print("\nORYX PIPELINE TESTS PASSED")
