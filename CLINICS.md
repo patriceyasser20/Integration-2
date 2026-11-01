@@ -232,6 +232,7 @@ Off by default. `"CFG_ORYX_PIPELINE": true` runs every Oryx appointment through 
 - **Switching it on never floods the pipeline:** what is already booked at that moment is only followed for patients who already have a card (a lead). Every booking made after that gets a card, as with Open Dental.
 - **Phones and emails** come from Oryx's patients report, read once a day plus the newest patients every 10 minutes. They stay in memory only. A booking whose patient was created minutes ago waits until the patient list has them, so no contact is made without phone and email.
 - **Card value** = every checked-out visit since the card was created, up to 60 days back (`CFG_ORYX_PROC_LOOKBACK_DAYS`), including visits from before the pipeline was switched on. It is filled in at checkout (Oryx lists a visit's procedures once they're completed).
+- **Existing patients' values** (any clinic): `"CFG_VALUE_PATIENTS": "all"` gives existing patients' cards the value of their checked-out visits too; the cards stay in Existing Patient. Default `"new"`: only new patients' (leads') cards carry a value.
 - New contacts get the tag `Oryx patient`. Check the clinic's GHL workflows first (contact created / tag added).
 - `python oryx_check_fees.py` checks against the real Oryx that each appointment's procedures and value are found.
 - The busy blocks can be switched off with `"CFG_ORYX_BLOCKS": false`; our blocks are then taken off the calendar.

@@ -217,19 +217,21 @@ def _pipeline_gone(key, fp, ghl):
     handlers.od_appointment_deleted(str(key), ghl, "removed from Oryx" + (" (no show)" if started else " (cancelled)"))
 
 
-REVALUE_VERSION = 2   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
+REVALUE_VERSION = 3   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
 
 
 def _revalue_cards_once(oryx, ghl, st):
     """Once per REVALUE_VERSION: every card with a checked-out / arrived visit is valued again with the current rule
-    (version 2: visits up to 60 days back, so ones from before the pipeline was switched on count too). A value is
+    (version 2: visits up to 60 days back, so ones from before the pipeline was switched on count too; version 3:
+    with VALUE_PATIENTS "all", existing patients' cards too). A value is
     only ever raised here, never lowered."""
     if st.get("revalued") == REVALUE_VERSION:
         return 0
     done = 0
     with handlers.LOCK:
         m = handlers.load_map()
-        opp_ids = sorted({e["opp_id"] for e in m.values() if e.get("arrived") and e.get("opp_id")})
+        opp_ids = sorted({e["opp_id"] for e in m.values() if e.get("opp_id")
+                          and (e.get("arrived") or handlers.value_all_patients())})
         for oid in opp_ids:
             try:
                 opp = ghl.get_opportunity(oid)

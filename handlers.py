@@ -150,6 +150,17 @@ def _current_key(m, opp_id):
     return max(act, key=lambda ke: (_entry_dt(ke[1]), int(ke[0])))[0]
 
 
+def value_all_patients():
+    """VALUE_PATIENTS "all": existing patients' cards get the value of their visits too (they stay in their own
+    stage). Default "new": only new patients' (leads') cards carry a value."""
+    return str(getattr(config, "VALUE_PATIENTS", "new") or "new").strip().lower() == "all"
+
+
+def _counts(e):
+    """Does this appointment's fee count in its card's value?"""
+    return value_all_patients() or e.get("count_value", True)
+
+
 def fees_mode():
     """VALUE_MODE "fees" (default): the card Value is the total of the fees of the
     procedures chosen for the contact's appointments (stacking, existing patients
@@ -237,7 +248,7 @@ def _arrived_total_from_od(od, m, opp_id, opp):
     twice nor forget one. None when it can't be worked out (the caller then uses the notes)."""
     if od is None or not opp:
         return None
-    pats = {str(e.get("pat_num")) for _, e in _entries(m, opp_id) if e.get("pat_num") and e.get("count_value", True)}
+    pats = {str(e.get("pat_num")) for _, e in _entries(m, opp_id) if e.get("pat_num") and _counts(e)}
     if not pats:
         return None
     from datetime import date, timedelta
@@ -285,7 +296,7 @@ def _value_after_arrivals(m, opp_id, current, od=None, opp=None):
     is already right, so it is never reset to 0."""
     total, any_arrived = 0.0, False
     for _, e in _active(m, opp_id):
-        if e.get("arrived") and e.get("count_value", True):
+        if e.get("arrived") and _counts(e):
             fee = float(e.get("fee") or 0)
             total += fee
             e["counted_fee"] = fee
@@ -937,7 +948,7 @@ def _treatment_if_arrived(apt_num, od, ghl, force=False):
                     x["patient_status"] = "new"
             save_map(mm)
             e = mm.get(str(apt_num)) or e
-        if pstatus != "new":
+        if pstatus != "new" and not (value_all_patients() and fees_mode()):
             log(f"Arrived check: appointment {apt_num} belongs to a '{pstatus}' patient; only NEW patients move to Treatment Started.")
             return
         if not force:  # force: staff set "Showed" in the GHL calendar, no need to wait for Open Dental
@@ -949,6 +960,19 @@ def _treatment_if_arrived(apt_num, od, ghl, force=False):
                 log(f"Arrived check: appointment {apt_num} Confirmed={conf}, status {(appt or {}).get('AptStatus')} "
                     f"-> not '{getattr(config, 'TREATMENT_CONFIRMED_VALUE', 'Arrived')}' yet.")
                 return
+        if pstatus != "new":
+            # VALUE_PATIENTS "all": an existing patient's visit adds to their card's value; the card stays in its stage
+            m = load_map()
+            e = m.get(str(apt_num)) or e
+            e["arrived"] = True
+            opp = ghl.get_opportunity(e["opp_id"])
+            value = _value_after_arrivals(m, e["opp_id"], opp.get("monetaryValue"), od=od, opp=opp)
+            if value is not None:
+                ghl.update_opportunity(e["opp_id"], monetary_value=value)
+            save_map(m)
+            log(f"Appointment {apt_num}: existing patient seen -> opportunity {e['opp_id']} value "
+                + (f"${value:.2f}" if value is not None else "unchanged") + " (stays in its stage).")
+            return
         stage = config.GHL_STAGE_ID_TREATMENT_STARTED
         if not stage:
             log("WARNING: GHL_STAGE_ID_TREATMENT_STARTED isn't set in config.py, so the card "
@@ -960,7 +984,7 @@ def _treatment_if_arrived(apt_num, od, ghl, force=False):
         e.pop("noshow", None)
         opp = ghl.get_opportunity(e["opp_id"])
         value = None
-        if fees_mode() and e.get("count_value", True):
+        if fees_mode() and _counts(e):
             # this visit's fee is ADDED to what the card already holds ($100 + $50 = $150)
             value = _value_after_arrivals(m, e["opp_id"], opp.get("monetaryValue"), od=od, opp=opp)
         moved = move_forward(ghl, opp, stage, monetary_value=value)

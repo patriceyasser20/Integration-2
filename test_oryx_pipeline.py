@@ -387,4 +387,25 @@ handlers.remember_status(_G(), "C2", "new", tags=[])
 assert calls == [["sync new patient"]], calls
 del config.GHL_TAG_NEW_PATIENT
 
+print("--- 16. VALUE_PATIENTS = all: an existing patient's card gets its visit's value, and stays in Existing Patient")
+config.ORYX_PIPELINE = True
+config.VALUE_PATIENTS = "all"
+ox.patient(11, "Ed", "Regular", "4165550011", "ed@x.com")
+ox.book(130, 11, now - timedelta(hours=2), status="Confirmed", procs=[9130]); ox.proc(9130, 11, 150.0)
+oryx_sync.poll_once(ox, g)
+ed = [o for o in g.opps.values() if g.contacts.get(o["contactId"], {}).get("firstName") == "Ed"][0]
+assert ed["pipelineStageId"] == "S_EXIST" and float(ed["monetaryValue"] or 0) == 0.0
+ox.apts[130]["status"] = "CheckedoutCompleted"; ox.procs[9130]["status"] = "Completed"
+oryx_sync.poll_once(ox, g)
+assert ed["pipelineStageId"] == "S_EXIST" and float(ed["monetaryValue"]) == 150.0, (ed["pipelineStageId"], ed["monetaryValue"])
+print("    ... and with the default (new patients only) an existing patient's card stays at $0")
+config.VALUE_PATIENTS = "new"
+ox.patient(12, "Fay", "Regular", "4165550012", "fay@x.com")
+ox.book(131, 12, now - timedelta(hours=2), status="Confirmed", procs=[9131]); ox.proc(9131, 12, 90.0)
+oryx_sync.poll_once(ox, g)
+ox.apts[131]["status"] = "CheckedoutCompleted"; ox.procs[9131]["status"] = "Completed"
+oryx_sync.poll_once(ox, g)
+fay = [o for o in g.opps.values() if g.contacts.get(o["contactId"], {}).get("firstName") == "Fay"][0]
+assert fay["pipelineStageId"] == "S_EXIST" and float(fay["monetaryValue"] or 0) == 0.0, fay
+
 print("\nORYX PIPELINE TESTS PASSED")
