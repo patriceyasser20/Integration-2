@@ -168,9 +168,15 @@ def _status_tag(status):
             "existing": getattr(config, "GHL_TAG_EXISTING_PATIENT", "od existing patient")}.get(status)
 
 
+_DEFAULT_STATUS_TAGS = {"lead": "od lead", "new": "od new patient", "existing": "od existing patient"}
+
+
 def _tagged_statuses(tags):
+    """The statuses a contact's tags show. A clinic can rename the tags (CFG_GHL_TAG_LEAD / CFG_GHL_TAG_NEW_PATIENT /
+    CFG_GHL_TAG_EXISTING_PATIENT); the original "od ..." names are still recognised, so no contact loses its status."""
     have = {str(t).strip().lower() for t in (tags or [])}
-    return {st for st in ("lead", "new", "existing") if str(_status_tag(st) or "").strip().lower() in have}
+    return {st for st in ("lead", "new", "existing")
+            if str(_status_tag(st) or "").strip().lower() in have or _DEFAULT_STATUS_TAGS[st] in have}
 
 
 def _merge_status(local, tagged):

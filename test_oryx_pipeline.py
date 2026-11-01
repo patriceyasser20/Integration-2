@@ -345,4 +345,17 @@ config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"
 with contextlib.redirect_stdout(io.StringIO()):
     assert handlers.check_stage_settings(g) is True
 
+print("--- 15. renamed status tags: the new name is written, the old 'od ...' name is still understood")
+config.GHL_TAG_NEW_PATIENT = "sync new patient"
+assert handlers._tagged_statuses(["sync new patient"]) == {"new"}
+assert handlers._tagged_statuses(["OD New Patient"]) == {"new"}, "an old tag still counts"
+calls = []
+class _G:
+    def add_contact_tags(self, cid, tags): calls.append(tags)
+handlers.remember_status(_G(), "C1", "new", tags=["od new patient"])
+assert calls == [], "already tagged (old name): nothing added"
+handlers.remember_status(_G(), "C2", "new", tags=[])
+assert calls == [["sync new patient"]], calls
+del config.GHL_TAG_NEW_PATIENT
+
 print("\nORYX PIPELINE TESTS PASSED")
