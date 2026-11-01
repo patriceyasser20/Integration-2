@@ -217,6 +217,25 @@ In a secret file the same settings are `"CFG_PMS": "oryx"`, `"CFG_ORYX_OFFICE": 
 
 `ORYX_OFFICE` can be the whole address the clinic logs in at, copied from the browser (for example `https://abc.myoryx.ca/`). Canadian offices are on `.myoryx.ca`, others on `.myoryx.com`.
 
+### Oryx pipeline (cards, stages and values)
+
+Off by default. `"CFG_ORYX_PIPELINE": true` runs every Oryx appointment through the same pipeline code as Open Dental, so the same rules apply: one card per contact, cards never move backwards, existing patients go to the Existing Patient stage, values come from fees.
+
+| Oryx | Card |
+|---|---|
+| Booked (Unconfirmed, Preconfirmed, Confirmed, Call, Left message, …) | A lead's card moves to **Appointment Booked** |
+| Arrived, Ready To Be Seated, Seated, Ready For Doctor, In Treatment, Ready For Checkout | A new patient's card moves to **Treatment Started** (value $0 until checkout: Oryx only lists procedures once they change) |
+| Checked out complete / incomplete | **Treatment Started**, value = the procedures completed at checkout |
+| Removed after its start time (Oryx leaves No Show / Cancelled out of its report), or status No Show | A new patient's first visit: **No Show** |
+| Removed before its start time (cancelled, rescheduled) | The card stays where it is |
+
+- **Switching it on never floods the pipeline:** what is already booked at that moment is only followed for patients who already have a card (a lead). Every booking made after that gets a card, as with Open Dental.
+- **Phones and emails** come from Oryx's patients report, read once a day plus the newest patients every 10 minutes. They stay in memory only. A booking whose patient was created minutes ago waits until the patient list has them, so no contact is made without phone and email.
+- New contacts get the tag `Oryx patient`. Check the clinic's GHL workflows first (contact created / tag added).
+- `python oryx_check_fees.py` checks against the real Oryx that each appointment's procedures and value are found.
+- The busy blocks can be switched off with `"CFG_ORYX_BLOCKS": false`; our blocks are then taken off the calendar.
+- **Follow-up pipelines** (any clinic): if the clinic's workflows move a lead's card to another pipeline (e.g. "No Answer (Follow-up)"), list it in `"CFG_GHL_FOLLOWUP_PIPELINE_IDS": ["<pipeline id>"]`. When that lead books, their card is found there and moved back to Appointment Booked in the main pipeline, instead of a second card being made.
+
 ### Oryx calendars: chairs, providers, or both
 
 Oryx's appointments report has no chair field. The program works out the chair from the operatory schedule: the one chair where one of the appointment's providers is scheduled at that time. When it can't tell (a doctor scheduled in two chairs at once), the chair is shown as `Provider <id>`.

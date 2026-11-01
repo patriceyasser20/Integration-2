@@ -411,5 +411,23 @@ assert oryx_sync.poll_once(o25, g25) == 0, "and nothing else is redone"
 config.CALENDAR_MAP[0]["name"] = "Chair A"
 assert oryx_sync.poll_once(o25, g25) == 1, "a renamed chair redoes its appointments (new title)"
 config.CALENDAR_MAP = saved_map
+print("--- 26. a hygiene visit with the dentist's exam: the hygienist's one chair wins over the dentist's two")
+from pms.oryx.client import chair_from_schedule as _cfs
+_sch = [_slot(2, 1, 9, 18), _slot(3, 1, 9, 19), _slot(16, 7, 9, 19), _slot(4, 6, 9, 19)]
+_nine = datetime(2026, 11, 5, 9, 0)
+assert _cfs(_sch, ["1", "7"], _nine) == "16", "dentist (2 chairs) + hygienist (1 chair) -> the hygienist's chair"
+assert _cfs(_sch, ["7", "1"], _nine) == "16", "whatever the order"
+assert _cfs(_sch, ["1"], _nine) is None, "the dentist alone: still can't tell"
+assert _cfs(_sch, ["7", "6"], _nine) is None, "two providers certain of different chairs: can't tell"
+assert _cfs(_sch, ["7"], _nine) == "16"
+print("--- 26. every status in Oryx's list: the ones that free the chair, and the ones that hold it")
+from pms.oryx.client import _status
+for free in ("Cancelled", "CancelledShortNotice", "Cancelled Short Notice", "NoShow", "No Show", "Rescheduled"):
+    assert _status(free) == "Broken", free
+for hold in ("Unconfirmed", "Preconfirmed", "Confirmed", "Arrived", "ReadyToBeSeated", "Seated", "ReadyForDoctor",
+             "InTreatment", "ReadyForCheckout", "Call", "LeftMessage", "RunningLate", "SentEmailOrText"):
+    assert _status(hold) == "Scheduled", hold
+for done in ("CheckedoutCompleted", "CheckedoutNotCompleted"):
+    assert _status(done) == "Complete", done
 print("\nORYX TESTS PASSED")
 

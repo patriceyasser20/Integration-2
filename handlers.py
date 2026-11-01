@@ -328,10 +328,20 @@ def move_forward(ghl, opp, stage_id, **update):
     fields). Returns True if the stage changed."""
     move = _should_move(ghl, opp, stage_id)
     if move or any(v for v in update.values()):
+        if move and _in_other_pipeline(opp):
+            update["pipeline_id"] = config.GHL_PIPELINE_ID   # back from a follow-up pipeline into the main one
         ghl.update_opportunity(opp["id"], stage_id=stage_id if move else None, **update)
         if move:
             opp["pipelineStageId"] = stage_id
+            if update.get("pipeline_id"):
+                opp["pipelineId"] = config.GHL_PIPELINE_ID
+                log(f"Opportunity {opp['id']} moved back from a follow-up pipeline into the main pipeline.")
     return move
+
+
+def _in_other_pipeline(opp):
+    pid = (opp or {}).get("pipelineId")
+    return bool(pid) and pid != config.GHL_PIPELINE_ID
 
 
 def _in_lead_stage(ghl, opp):
@@ -584,6 +594,13 @@ def _opportunity_for_contact(ghl, m, contact_id):
     found = ghl.search_opportunities_by_contact(contact_id, config.GHL_PIPELINE_ID)
     if found and found[0].get("id"):
         return ghl.get_opportunity(found[0]["id"])
+    # A clinic's workflows may move a lead's card to a follow-up pipeline (e.g. "No Answer (Follow-up)"): it is
+    # still that lead's card. GHL_FOLLOWUP_PIPELINE_IDS lists those pipelines; booking brings the card back.
+    for pid in getattr(config, "GHL_FOLLOWUP_PIPELINE_IDS", None) or []:
+        found = ghl.search_opportunities_by_contact(contact_id, pid)
+        open_ones = [o for o in found or [] if o.get("id") and str(o.get("status") or "open").lower() == "open"]
+        if open_ones:
+            return ghl.get_opportunity(open_ones[0]["id"])
     return None
 
 
@@ -731,7 +748,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             try:
                 contact_result = ghl.upsert_contact(
                     first_name=first, last_name=last, phone=phone, email=email,
-                    tags=["Open Dental Patient"],
+                    tags=[getattr(od, "PATIENT_TAG", "Open Dental Patient")],
                 )
             except requests.HTTPError as e:
                 if not (phone and e.response is not None and e.response.status_code in (400, 422)):
@@ -748,7 +765,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
                     log(f"GHL rejected phone '{phone}'; creating the contact without it.")
                 contact_result = ghl.upsert_contact(
                     first_name=first, last_name=last, phone="", email=email,
-                    tags=["Open Dental Patient"],
+                    tags=[getattr(od, "PATIENT_TAG", "Open Dental Patient")],
                 )
             contact_id = (contact_result.get("contact") or {}).get("id") or contact_result.get("id")
 
@@ -1098,11 +1115,11 @@ def od_appointment_event(apt_num, od, ghl, contact_id=None):
     return result
 
 
-def od_appointment_deleted(apt_num, ghl):
-    """An appointment was deleted in Open Dental."""
+def od_appointment_deleted(apt_num, ghl, reason="deleted in Open Dental"):
+    """An appointment was deleted in Open Dental (or removed from another practice system: see `reason`)."""
     with LOCK:
         m = load_map()
-        _cancel_in_ghl(str(apt_num), m, ghl, "deleted in Open Dental", delete=True)
+        _cancel_in_ghl(str(apt_num), m, ghl, reason, delete=True)
         try:
             rs.unmark_apt_as_synced(apt_num)
         except Exception as ex:

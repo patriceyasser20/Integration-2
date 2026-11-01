@@ -278,10 +278,13 @@ class GHLClient:
         return resp.json().get("opportunities", [])
 
     def update_opportunity(self, opp_id, name=None, monetary_value=None, custom_fields=None,
-                           stage_id=None):
+                           stage_id=None, pipeline_id=None):
         """Update an opportunity's name, value, stage and/or custom fields (only
-        what is given). custom_fields: [{"id": field_id, "field_value": ...}]"""
+        what is given). custom_fields: [{"id": field_id, "field_value": ...}]
+        pipeline_id: moves the card into that pipeline too (with stage_id)."""
         payload = {}
+        if pipeline_id is not None:
+            payload["pipelineId"] = pipeline_id
         if stage_id is not None:
             payload["pipelineStageId"] = stage_id
         if name is not None:

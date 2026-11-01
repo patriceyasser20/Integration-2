@@ -145,13 +145,42 @@ def _object_time(row, which):
 
 def _status(text):
     t = str(text or "").lower()
-    if any(w in t for w in ("cancel", "broken", "no show", "noshow", "no-show", "missed", "deleted", "removed")):
+    # Oryx's list: Cancelled, Cancelled Short Notice, No Show, Rescheduled free the chair (the moved appointment is a
+    # new one); everything else (Unconfirmed ... Checked out complete, Running Late, Left message, ...) holds it.
+    if any(w in t.replace(" ", "").replace("_", "").replace("-", "") for w in
+           ("cancel", "broken", "noshow", "missed", "deleted", "removed", "reschedul")):
         return "Broken"
     if "unsched" in t or "waitlist" in t or "wait list" in t:
         return "UnschedList"
     if "complete" in t:
         return "Complete"
     return "Scheduled"
+
+
+IN_CLINIC = ("arrived", "readytobeseated", "seated", "readyfordoctor", "intreatment", "readyforcheckout")
+
+
+def _squash(text):
+    return re.sub(r"[^a-z]", "", str(text or "").lower())
+
+
+def in_clinic(raw_status):
+    """The patient is in the clinic (Arrived ... Ready For Checkout). Checked out = AptStatus "Complete"."""
+    return _squash(raw_status) in IN_CLINIC
+
+
+def checked_out(raw_status):
+    return _squash(raw_status).startswith("checkedout")
+
+
+def _proc_counts(proc_status, appointment_checked_out):
+    """Which procedures make up an appointment's fee. After checkout only the ones done (Completed, CompletedArchived:
+    the front desk completes the fees at checkout); before, also the ones planned for it (Scheduled). Never Not
+    Completed (treatment plan not done) or Inactive."""
+    st = _squash(proc_status)
+    if st in ("completed", "completedarchived"):
+        return True
+    return st == "scheduled" and not appointment_checked_out
 
 
 def _decode(resp):
@@ -207,12 +236,15 @@ def _providers(row):
 
 def chair_from_schedule(schedule, providers, start):
     """The operatory an appointment is in, worked out from the day's operatory schedule (which provider works in
-    which chair, and when): the one chair where one of its providers is scheduled at its start time.
-    None when no chair or more than one chair fits (then the provider stands in)."""
+    which chair, and when). Per provider, the chairs it is scheduled in at the appointment's start:
+      * all of them point to one chair                         -> that chair
+      * else exactly one chair is CERTAIN for some provider     -> that chair (a hygiene visit with a dentist's exam:
+        the hygienist has one chair, the dentist works two -> the hygienist's chair)
+      * else (nothing fits, or two providers certain of different chairs) -> None (the provider stands in)."""
     if not schedule or not providers or start is None:
         return None
     minute = start.hour * 60 + start.minute
-    chairs = set()
+    per = {}
     for r in schedule:
         if not isinstance(r, dict) or str(r.get("providerId")) not in providers or r.get("closed") is True:
             continue
@@ -220,8 +252,12 @@ def chair_from_schedule(schedule, providers, start):
         if not (a and b):
             continue
         if a[0] * 60 + a[1] <= minute < b[0] * 60 + b[1] and r.get("operatoryId") not in (None, ""):
-            chairs.add(str(r["operatoryId"]))
-    return chairs.pop() if len(chairs) == 1 else None
+            per.setdefault(str(r["providerId"]), set()).add(str(r["operatoryId"]))
+    every = set().union(*per.values()) if per else set()
+    if len(every) == 1:
+        return next(iter(every))
+    certain = {next(iter(c)) for c in per.values() if len(c) == 1}
+    return certain.pop() if len(certain) == 1 else None
 
 
 def _op_of(row, schedule=None, start=None):
@@ -254,6 +290,10 @@ class OryxClient:
         self._apts = {}       # AptNum -> normalised appointment (from the latest read)
         self._patients = {}   # PatNum -> {"FName", "LName"}
         self._schedules = {}  # "YYYY-MM-DD" -> (read at, [operatory schedule rows])
+        self._ranges = {}     # (from, to) -> (read at, appointments): one long range kept for 2 minutes
+        self._procs = {}      # "YYYY-MM-DD" -> (read at, {procedure id: row})
+        self._directory = {}  # PatNum -> {"FName","LName","WirelessPhone","HmPhone","Email","Birthdate"}
+        self._directory_at = [0.0, 0.0]   # last full read, last recent read
 
     # ── HTTP ────────────────────────────────────────────────────────
     def _send(self, method, path, **kw):
@@ -304,7 +344,7 @@ class OryxClient:
                 return _decode(resp)
 
     # ── Appointments (the shape the rest of the sync expects) ──────
-    def _normalise(self, row):
+    def _normalise(self, row, chairs=True):
         row = _flatten(row)
         apt = _pick(row, "id")
         start = _object_time(row, "start") or parse_time(_pick(row, "start"))
@@ -335,11 +375,18 @@ class OryxClient:
             "AptNum": str(apt),
             "AptDateTime": start.strftime("%Y-%m-%d %H:%M:%S"),
             "Pattern": "X" * max(1, round(minutes / 5)),
-            "Op": _op_of(row, self._schedule_for(start.date()) if not _pick(row, "op") else None, start),
+            "Op": _op_of(row, self._schedule_for(start.date()) if chairs and not _pick(row, "op") else None, start),
             "AptStatus": _status(_pick(row, "status")),
             "PatNum": str(pat) if pat is not None else None,
         }
         out["Providers"] = _providers(row)
+        raw = _pick(row, "status")
+        out["OryxStatus"] = str(raw or "")
+        # what the shared pipeline code reads as "the patient arrived" (Open Dental's Confirmed = Arrived)
+        out["confirmed"] = (str(getattr(config, "TREATMENT_CONFIRMED_VALUE", "Arrived") or "Arrived")
+                            if in_clinic(raw) else str(raw or ""))
+        procs = row.get("procedures")
+        out["ProcIds"] = [str(x.get("id") if isinstance(x, dict) else x) for x in procs] if isinstance(procs, list) else []
         if isinstance(row.get("newPatient"), bool):
             out["IsNewPatient"] = "true" if row["newPatient"] else "false"
         first, last = _pick(row, "first"), _pick(row, "last")
@@ -347,10 +394,32 @@ class OryxClient:
             self._patients[out["PatNum"]] = {"FName": str(first or ""), "LName": str(last or "")}
         return out
 
-    def get_appointments(self, date_start=None, date_end=None, offset=0):
-        """All appointments between two dates (YYYY-MM-DD). Oryx answers in one go, so a later page is empty."""
+    def get_appointments(self, date_start=None, date_end=None, offset=0, pat_num=None):
+        """All appointments between two dates (YYYY-MM-DD), or only one patient's (pat_num). Oryx answers in one go,
+        so a later page is empty. A long range (the pipeline adding up a patient's visits) is kept for 2 minutes."""
         if offset:
             return []
+        long_range = False
+        try:
+            long_range = (datetime.fromisoformat(str(date_end)[:10]) - datetime.fromisoformat(str(date_start)[:10])).days > 90
+        except ValueError:
+            pass
+        if long_range:
+            key = (str(date_start)[:10], str(date_end)[:10])
+            hit = self._ranges.get(key)
+            if not hit or time.time() - hit[0] > 120:
+                # a long range is for adding up visits: no chair lookups (one schedule read per day would be hundreds)
+                hit = (time.time(), self._read_appointments(date_start, date_end, chairs=False))
+                self._ranges.clear()
+                self._ranges[key] = hit
+            apts = hit[1]
+        else:
+            apts = self._read_appointments(date_start, date_end)
+        if pat_num is not None:
+            apts = [a for a in apts if str(a.get("PatNum")) == str(pat_num)]
+        return apts
+
+    def _read_appointments(self, date_start, date_end, chairs=True):
         out, page = [], 1
         while True:
             data = self._get(f"/api/dso/v2/report/appointments/{date_start}/{date_end}",
@@ -360,8 +429,13 @@ class OryxClient:
             if len(rows) < 100000:
                 break
             page += 1
-        apts = [a for a in (self._normalise(r) for r in out) if a]
-        self._apts.update({a["AptNum"]: a for a in apts})
+        apts = [a for a in (self._normalise(r, chairs=chairs) for r in out) if a]
+        if chairs:
+            self._apts.update({a["AptNum"]: a for a in apts})
+        else:   # never replace a chair worked out by the regular reads
+            for a in apts:
+                have = self._apts.get(a["AptNum"])
+                self._apts[a["AptNum"]] = dict(a, Op=have["Op"]) if have else a
         return apts
 
     def _schedule_for(self, day):
@@ -387,11 +461,152 @@ class OryxClient:
             raise requests.HTTPError("appointment not found", response=r)
         return a
 
+    PATIENT_TAG = "Oryx patient"   # the tag new GHL contacts get (Open Dental: "Open Dental Patient")
+
     def get_patient(self, pat_num):
-        return self._patients.get(str(pat_num), {"FName": "", "LName": ""})
+        """Open Dental-style patient: FName, LName and, once the patient list is loaded (the pipeline needs it),
+        WirelessPhone, HmPhone, Email and Birthdate. Kept in memory only, never written to disk."""
+        p = dict(self._patients.get(str(pat_num), {"FName": "", "LName": ""}))
+        if getattr(config, "ORYX_PIPELINE", False):
+            self.knows_patient(pat_num)
+            d = self._directory.get(str(pat_num))
+            if d:
+                p.update({k: v for k, v in d.items() if v not in (None, "")})
+        return p
+
+    def knows_patient(self, pat_num):
+        """True once the patient is in the loaded patient list. A patient created minutes ago may not be there yet:
+        the newest patients are then read again (at most every ORYX_DIRECTORY_RETRY_SECONDS, default 15)."""
+        self._refresh_directory()
+        if str(pat_num) in self._directory:
+            return True
+        if time.time() - self._directory_at[1] > float(getattr(config, "ORYX_DIRECTORY_RETRY_SECONDS", 15)):
+            self._directory_at[1] = 0.0
+            self._refresh_directory()
+        return str(pat_num) in self._directory
+
+    def _refresh_directory(self, force=False):
+        """The patient list (phone, email) from the patients report: all of it once a day
+        (ORYX_DIRECTORY_HOURS), the newest patients every 10 minutes."""
+        now = time.time()
+        full_every = float(getattr(config, "ORYX_DIRECTORY_HOURS", 24)) * 3600
+        if force or now - self._directory_at[0] > full_every:
+            since = str(getattr(config, "ORYX_PATIENTS_SINCE", "2000-01-01"))
+            self._directory_at[0] = self._directory_at[1] = now
+        elif now - self._directory_at[1] > 600 or self._directory_at[1] == 0.0:
+            since = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+            self._directory_at[1] = now
+        else:
+            return
+        try:
+            rows = _rows(self._get(f"/api/dso/v1/report/patients/{since}", {"json": "true"}))
+        except Exception as e:
+            import handlers
+            handlers.log(f"Oryx: couldn't read the patient list ({str(e)[:200]}); phones and emails may be missing.")
+            return
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            r = _flatten(r)
+            pid = _pick(r, "patient") or _pick(r, "id")
+            if pid is None:
+                continue
+            dob = None
+            for k in ("dob", "birthDate", "dateOfBirth"):
+                v = r.get(k)
+                if isinstance(v, dict) and _part(v, "year", "month", "day"):
+                    y, mth, d = _part(v, "year", "month", "day")
+                    dob = f"{y:04d}-{mth:02d}-{d:02d}"
+                    break
+            self._directory[str(pid)] = {
+                "FName": str(_pick(r, "first") or "").strip(), "LName": str(_pick(r, "last") or "").strip(),
+                "WirelessPhone": str(r.get("mobilePhone") or r.get("cellPhone") or "").strip(),
+                "HmPhone": str(r.get("homePhone") or "").strip(),
+                "Email": str(_pick(r, "email") or "").strip(),
+                "Birthdate": dob or "",
+            }
+
+    def _procedures_on(self, day):
+        """{procedure id: row} from the procedures report for a date. Oryx's report lists every procedure CHANGED
+        SINCE that date (measured at Mississauga: 1,854 rows 3 days back, 88 for today, 0 for a future date), so an
+        appointment's procedures are found once they are completed at checkout. Kept 5 minutes (today and later) or
+        an hour. Dates older than ORYX_PROC_LOOKBACK_DAYS (default 14) aren't read: that would be tens of thousands of
+        rows, and those visits' values were already recorded at their checkout."""
+        key = str(day)[:10]
+        oldest = (datetime.now() - timedelta(days=int(getattr(config, "ORYX_PROC_LOOKBACK_DAYS", 14)))).strftime("%Y-%m-%d")
+        if key < oldest:
+            return {}
+        hit = self._procs.get(key)
+        ttl = 300 if key >= datetime.now().strftime("%Y-%m-%d") else 3600
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        rows, page = [], 1
+        while True:
+            got = _rows(self._get(f"/api/dso/v2/report/procedures/{key}", {"json": "true", "page": page}))
+            rows.extend(got)
+            if len(got) < 100000 or page >= 20:
+                break
+            page += 1
+        found = {str(r.get("id")): r for r in rows if isinstance(r, dict) and r.get("id") is not None}
+        if len(self._procs) > 40:
+            self._procs.clear()
+        self._procs[key] = (time.time(), found)
+        return found
 
     def get_procedures_for_appointment(self, apt_num):
-        return []   # the Oryx reports used here don't list procedures per appointment
+        """Open Dental-style procedures of one appointment ({"ProcFee","ProcCode","descript"}): the appointment's
+        procedure ids, looked up in the procedures report of its day. Which ones count: see _proc_counts."""
+        a = self._apts.get(str(apt_num))
+        if not a or not a.get("ProcIds"):
+            return []
+        try:
+            rows = self._procedures_on(a["AptDateTime"][:10])
+            hit = self._procs.get(a["AptDateTime"][:10])
+            if any(str(p) not in rows for p in a["ProcIds"]) and hit and time.time() - hit[0] > 30:
+                self._procs.pop(a["AptDateTime"][:10], None)   # a procedure added since the last read: read again
+                rows = self._procedures_on(a["AptDateTime"][:10])
+        except Exception as e:
+            import handlers
+            handlers.log(f"Oryx: couldn't read the procedures for appointment {apt_num} ({str(e)[:200]}).")
+            return []
+        done = checked_out(a.get("OryxStatus"))
+        out, missing = [], 0
+        for pid in a["ProcIds"]:
+            r = rows.get(str(pid))
+            if r is None:
+                missing += 1
+                continue
+            if not _proc_counts(r.get("status"), done):
+                continue
+            try:
+                fee = float(r.get("total") or 0)
+            except (TypeError, ValueError):
+                fee = 0.0
+            out.append({"ProcFee": fee, "ProcCode": str(r.get("code") or ""), "descript": str(r.get("category") or ""),
+                        "ProcNum": str(pid)})
+        if missing and done:   # before checkout this is expected: Oryx lists procedures once they are completed
+            import handlers
+            handlers.log(f"Oryx: {missing} of appointment {apt_num}'s {len(a['ProcIds'])} procedure(s) aren't in the "
+                         f"procedures report for {a['AptDateTime'][:10]}; its value counts only the ones found.")
+        return out
+
+    def get_patient_procedures(self, pat_num):
+        """Open Dental marks a missed / cancelled break with procedure D9986 / D9987. Oryx has statuses instead:
+        today's No Show / Cancelled appointment of this patient is given as that procedure, so the shared No Show
+        logic works unchanged."""
+        today = datetime.now().strftime("%Y-%m-%d")
+        out = []
+        for a in self._apts.values():
+            if str(a.get("PatNum")) != str(pat_num) or a.get("AptStatus") != "Broken":
+                continue
+            raw = _squash(a.get("OryxStatus"))
+            code = "D9986" if "noshow" in raw or "missed" in raw else "D9987" if "cancel" in raw else None
+            if code:
+                out.append({"ProcCode": code, "ProcDate": today, "ProcNum": f"oryx-{a['AptNum']}"})
+        return out
+
+    def get_payments(self, pat_num):
+        return []   # the Oryx reports have no payments: Oryx clinics use VALUE_MODE "fees"
 
     # ── New patients ───────────────────────────────────────────────
     def new_patients(self, date_start, date_end):

@@ -14,6 +14,16 @@ What it does with what it reads:
 Every ORYX_PATIENT_SYNC_MINUTES the new patients are copied into GHL as contacts (tag "Oryx patient"), unless
 ORYX_SYNC_PATIENTS is false (then only the busy blocks are copied).
 
+With ORYX_PIPELINE on, every appointment also goes through the same pipeline code as Open Dental's (handlers.py):
+  * booked                                -> the patient's card; a lead's card moves to Appointment Booked,
+  * Arrived ... Ready For Checkout, or
+    Checked out (complete or incomplete)  -> a new patient's card moves to Treatment Started, with the value of the
+                                             appointment's procedures (after checkout: the completed ones),
+  * removed after its start time          -> No Show (a new patient's first visit); removed before: cancelled,
+  * existing patients get their card in the Existing Patient stage, cards never move backwards.
+  What was already booked when the pipeline was switched on is followed only for patients who already have a card.
+ORYX_BLOCKS = false switches the busy blocks off (and takes ours off the calendar).
+
 Bookings made in GHL / on the website stay in GHL: the front desk enters them in Oryx by hand.
 """
 
@@ -41,6 +51,7 @@ def _state():
     s.setdefault("patients", {})    # Oryx patient id -> GHL contact id
     s.setdefault("patients_since", "")
     s.setdefault("prov", {})        # AptNum -> its provider-calendar keys ["p13-<AptNum>", ...]
+    s.setdefault("pfp", {})         # AptNum -> pipeline fingerprint (when ORYX_PIPELINE is on)
     return s
 
 
@@ -127,48 +138,169 @@ def _date_of(fp):
     return str(fp or "")[:10]   # a fingerprint starts with AptDateTime "YYYY-MM-DD HH:MM:SS"
 
 
+def _blocks_on():
+    return bool(getattr(config, "ORYX_BLOCKS", True))
+
+
+def _pipeline_on():
+    return bool(getattr(config, "ORYX_PIPELINE", False))
+
+
+def _pipe_fingerprint(a):
+    """What matters to the pipeline card: time, length, Oryx's own status (Confirmed, Arrived, Checked out ...),
+    patient and procedures."""
+    return "|".join(str(a.get(k)) for k in ("AptDateTime", "Pattern", "OryxStatus", "AptStatus", "PatNum")) + \
+        "|" + ",".join(a.get("ProcIds") or [])
+
+
+def _carded_contact(oryx, ghl, a):
+    """The GHL contact of this appointment's patient IF they already have a card in the pipeline (a lead), found
+    by email or phone with the same name. Nothing is created. None otherwise."""
+    p = oryx.get_patient(a.get("PatNum")) or {}
+    first, last = p.get("FName", ""), p.get("LName", "")
+    for phone, email in ((None, p.get("Email")), (p.get("WirelessPhone") or p.get("HmPhone"), None)):
+        if not (phone or email):
+            continue
+        try:
+            found = ghl.find_contact_by_phone_or_email(phone=phone, email=email) or {}
+        except Exception:
+            continue
+        c = found.get("contact") or found
+        if not c.get("id") or not ghl._names_match(c, first, last):
+            continue
+        if ghl.search_opportunities_by_contact(c["id"], config.GHL_PIPELINE_ID):
+            return c["id"]
+    return None
+
+
+_waiting = set()   # appointments whose patient isn't in Oryx's patient list yet (logged once)
+
+
+def _pipeline_event(a, oryx, ghl, baseline):
+    """The appointment was added or changed in Oryx: the shared pipeline code (the one Open Dental uses) links it to
+    the patient's card and moves the card: Appointment Booked, Treatment Started with the value once the patient is
+    in the clinic or checked out, No Show. An appointment that already existed when the pipeline was switched on is
+    only followed if its patient already has a card (a lead), so switching on never floods the pipeline with
+    cards for every booked patient."""
+    key = str(a["AptNum"])
+    if hasattr(oryx, "knows_patient") and not oryx.knows_patient(a.get("PatNum")):
+        # a patient created minutes ago, not in Oryx's patient list yet: without their phone and email the card
+        # could go to the wrong contact (or a duplicate), so this booking waits for the next look
+        if key not in _waiting:
+            _waiting.add(key)
+            log(f"Oryx: appointment {key}'s patient isn't in Oryx's patient list yet; trying again shortly.")
+        return "wait"
+    _waiting.discard(key)
+    if key in baseline and key not in handlers.load_map():
+        cid = _carded_contact(oryx, ghl, a)
+        if not cid:
+            return "skipped"
+        handlers.od_appointment_event(key, oryx, ghl, contact_id=cid)
+        return "linked"
+    handlers.od_appointment_event(key, oryx, ghl)
+    return "done"
+
+
+def _pipeline_gone(key, fp, ghl):
+    """The appointment disappeared from Oryx (cancelled, rescheduled, no show: Oryx's report leaves those out).
+    After its start time it counts as a no-show (NOSHOW_IF_BROKEN_AFTER_START, on by default): a new patient's card
+    goes to No Show. Then it leaves the card like an Open Dental deletion."""
+    if str(key) not in handlers.load_map():
+        return
+    started = bool(_date_of(fp)) and str(fp)[:19] <= datetime.now(cs._tz()).strftime("%Y-%m-%d %H:%M:%S")
+    if started and getattr(config, "NOSHOW_IF_BROKEN_AFTER_START", True):
+        handlers._mark_no_show(str(key), ghl, "removed from Oryx after its start time (no show)")
+    handlers.od_appointment_deleted(str(key), ghl, "removed from Oryx" + (" (no show)" if started else " (cancelled)"))
+
+
+def _remove_old_blocks(ghl, st, limit=50):
+    """ORYX_BLOCKS was switched off: our busy blocks are taken off the GHL calendar (a few each look)."""
+    done = 0
+    for key in list(st["apts"])[:limit]:
+        try:
+            cs.od_block_deleted(key, ghl)
+            _drop_providers(key, ghl, st)
+            st["apts"].pop(key, None)
+            done += 1
+        except Exception as e:
+            log(f"Oryx: couldn't remove the busy block of appointment {key}: {e}")
+            break
+    if done:
+        log(f"Oryx: busy blocks are switched off (ORYX_BLOCKS = false): {done} removed from the GHL calendar"
+            + (f", {len(st['apts'])} to go." if st["apts"] else "; all removed."))
+    return done
+
+
 def _poll_once(oryx, ghl, window_days=None, full=True):
     """One look at Oryx. Returns how many appointments changed (added, moved, removed)."""
     whole = int(getattr(config, "SCHEDULER_WINDOW_DAYS", 60))
     window = min(int(window_days or whole), whole) if not full else int(window_days or whole)
     today = datetime.now(cs._tz()).date()
     first, last = today.isoformat(), (today + timedelta(days=window)).isoformat()
+    blocks, pipeline = _blocks_on(), _pipeline_on()
+    # the pipeline also looks at yesterday: a patient checked out late in the evening still counts
+    read_from = (today - timedelta(days=1)).isoformat() if pipeline else first
     # ask for one day more than we judge: whether Oryx's end date is included or not, every day up to `last` is in
-    appts = oryx.get_appointments(date_start=first, date_end=(today + timedelta(days=window + 1)).isoformat())
+    appts = oryx.get_appointments(date_start=read_from, date_end=(today + timedelta(days=window + 1)).isoformat())
     if full:
         _last_full[0] = time.time()
     st = _state()
     seen, changed = set(), 0
-    known_here = [k for k, fp in st["apts"].items() if first <= _date_of(fp) <= last]
+    known_here = [k for k, fp in st["apts"].items() if first <= _date_of(fp) <= last] if blocks else []
+    pipe_known = [k for k, fp in st["pfp"].items() if read_from <= _date_of(fp) <= last] if pipeline else []
 
-    if not appts and len(known_here) >= 5:
+    if not appts and len(known_here) + len(pipe_known) >= 5:
         # Oryx answering "nothing at all" while we know of many appointments is far more likely a hiccup than the
-        # whole schedule being cleared: don't wipe the GHL calendar on that.
-        log("Oryx: the appointment list came back empty; keeping the current GHL slots.")
+        # whole schedule being cleared: don't wipe the GHL calendar (or the cards) on that.
+        log("Oryx: the appointment list came back empty; keeping the current GHL slots and cards.")
         return 0
+
+    if not blocks and st["apts"]:
+        changed += _remove_old_blocks(ghl, st)
+
+    if pipeline and "pipeline" not in st and full:
+        # switched on just now: what is already booked is the baseline (followed only for patients with a card)
+        st["pipeline"] = {"since": datetime.now(cs._tz()).strftime("%Y-%m-%d %H:%M:%S"),
+                          "baseline": sorted({str(a["AptNum"]) for a in appts})}
+        log(f"Oryx: pipeline switched on. {len(st['pipeline']['baseline'])} appointment(s) already booked are "
+            f"followed only if the patient already has a card (a lead); every new booking from now on gets one.")
+    pipe_ready = pipeline and "pipeline" in st
+    baseline = set(st["pipeline"].get("baseline", [])) if pipe_ready else set()
 
     # nearest first: on a first run (hundreds of appointments) the coming days are in GHL within minutes
     for a in sorted(appts, key=lambda x: str(x.get("AptDateTime") or "")):
         key = str(a["AptNum"])
         seen.add(key)
+        did = False
         fp = _fingerprint(a)
-        if st["apts"].get(key) == fp:
-            continue
-        try:
-            cs.od_block_event(key, oryx, ghl)
-            if cs.provider_calendars() or _provider_keys(st, key):
-                _sync_providers(a, oryx, ghl, st)
-            st["apts"][key] = fp
+        if blocks and _date_of(a.get("AptDateTime")) >= first and st["apts"].get(key) != fp:
+            try:
+                cs.od_block_event(key, oryx, ghl)
+                if cs.provider_calendars() or _provider_keys(st, key):
+                    _sync_providers(a, oryx, ghl, st)
+                st["apts"][key] = fp
+                did = True
+            except Exception as e:
+                log(f"Oryx: couldn't update the GHL slot for appointment {key}: {e}")
+        if pipe_ready:
+            pfp = _pipe_fingerprint(a)
+            if st["pfp"].get(key) != pfp:
+                try:
+                    if _pipeline_event(a, oryx, ghl, baseline) != "wait":
+                        st["pfp"][key] = pfp
+                        did = True
+                except Exception as e:
+                    log(f"Oryx: couldn't update the pipeline card for appointment {key}: {e}")
+        if did:
             changed += 1
             if changed % 20 == 0:
                 _save(STATE_FILE, st)   # progress kept: a restart in the middle of a long first run doesn't redo it
                 if changed % 100 == 0:
                     log(f"Oryx: {changed} appointment(s) copied so far (up to {str(a.get('AptDateTime'))[:10]})...")
-        except Exception as e:
-            log(f"Oryx: couldn't update the GHL slot for appointment {key}: {e}")
 
     gone = [k for k in known_here if k not in seen]
-    if gone and not full:
+    pipe_gone = [k for k in pipe_known if k not in seen] if pipe_ready else []
+    if (gone or pipe_gone) and not full:
         _save(STATE_FILE, st)   # keep what this quick look already copied
         return changed + _poll_once(oryx, ghl, None, full=True)
 
@@ -180,12 +312,23 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
             changed += 1
         except Exception as e:
             log(f"Oryx: couldn't remove the GHL slot for appointment {key}: {e}")
+    for key in pipe_gone:
+        try:
+            _pipeline_gone(key, st["pfp"].get(key), ghl)
+            st["pfp"].pop(key, None)
+            changed += 1
+        except Exception as e:
+            log(f"Oryx: couldn't update the pipeline card for removed appointment {key}: {e}")
     if full:
-        # appointments now in the past: forget them (their GHL slots are history and stay as they are)
+        # appointments now in the past: forget them (their GHL slots and cards are history and stay as they are)
         for key in [k for k, fp in st["apts"].items() if _date_of(fp) and _date_of(fp) < first]:
             st["apts"].pop(key, None)
             st.setdefault("prov", {}).pop(key, None)
+        for key in [k for k, fp in st["pfp"].items() if _date_of(fp) and _date_of(fp) < read_from]:
+            st["pfp"].pop(key, None)
 
+    if pipe_ready and baseline and full:   # baseline appointments that are past or gone are no longer needed
+        st["pipeline"]["baseline"] = sorted(k for k in baseline if k in seen)
     _save(STATE_FILE, st)
     if changed:
         try:
