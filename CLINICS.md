@@ -295,6 +295,8 @@ Oryx can't announce changes, so the server checks it itself:
 
 A new, moved or cancelled Oryx appointment reaches GHL within about 5 seconds. The booking form refreshes about 3 seconds after that, and it also checks Oryx straight away when someone opens it. An appointment that seems to have disappeared is checked against the whole window before its busy block is removed, so a move to a later date is never mistaken for a deletion.
 
+If Oryx answers "too many requests" (429) or "unavailable" (502/503/504), the server slows down: 30 s, 1, 2, 5, then 10 minutes between looks (longer if Oryx's Retry-After asks), and returns to every 5 seconds as soon as Oryx answers normally. To check less often all the time, set `"CFG_ORYX_POLL_SECONDS": 15`.
+
 If Oryx can ever call an address when something changes, point it at `https://profound-connector.onrender.com/c/<id>/pms?secret=<that clinic's secret>` and changes will be copied at once.
 
 ## Whole-server settings (no prefix)

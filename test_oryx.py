@@ -429,5 +429,14 @@ for hold in ("Unconfirmed", "Preconfirmed", "Confirmed", "Arrived", "ReadyToBeSe
     assert _status(hold) == "Scheduled", hold
 for done in ("CheckedoutCompleted", "CheckedoutNotCompleted"):
     assert _status(done) == "Complete", done
+print("--- 27. Oryx saying 'too many requests' / 'unavailable': the loop slows down step by step, honours Retry-After")
+def _err(code, retry=None):
+    r = requests.Response(); r.status_code = code
+    if retry: r.headers["Retry-After"] = str(retry)
+    return requests.HTTPError(response=r)
+assert oryx_sync._backoff_seconds(_err(429), 1) == 30 and oryx_sync._backoff_seconds(_err(503), 2) == 60
+assert oryx_sync._backoff_seconds(_err(429), 9) == 600, "capped at the last step"
+assert oryx_sync._backoff_seconds(_err(429, retry=900), 1) == 900, "Retry-After wins when longer"
+assert oryx_sync._backoff_seconds(_err(401), 1) is None and oryx_sync._backoff_seconds(ValueError("x"), 1) is None
 print("\nORYX TESTS PASSED")
 

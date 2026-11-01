@@ -406,6 +406,25 @@ def sync_new_patients(oryx, ghl):
     return added
 
 
+BACKOFF_STEPS = (30, 60, 120, 300, 600)   # seconds to wait after Oryx says "too many requests" / "unavailable"
+
+
+def _backoff_seconds(error, failures):
+    """How long to wait after a failed look. Oryx saying 429 (too many requests) or 502/503/504 (busy, down):
+    slow down step by step (or as long as its Retry-After says), so we never keep hitting it. Other errors: None
+    (the normal pace)."""
+    resp = getattr(error, "response", None)
+    code = getattr(resp, "status_code", None)
+    if code not in (429, 502, 503, 504):
+        return None
+    try:
+        retry_after = int(float((getattr(resp, "headers", None) or {}).get("Retry-After") or 0))
+    except (TypeError, ValueError):
+        retry_after = 0
+    step = BACKOFF_STEPS[min(max(failures, 1), len(BACKOFF_STEPS)) - 1]
+    return min(max(step, retry_after), 3600)
+
+
 def run_forever(oryx, ghl, stop=None):
     """The Oryx loop (one per clinic process). `stop`: an optional threading.Event that ends it (used by tests)."""
     every = max(2, int(getattr(config, "ORYX_POLL_SECONDS", 5)))
@@ -413,7 +432,9 @@ def run_forever(oryx, ghl, stop=None):
     patient_every = max(1, int(getattr(config, "ORYX_PATIENT_SYNC_MINUTES", 15))) * 60
     last_patients = 0.0
     _last_full[0] = 0.0
+    failures = 0
     while not (stop is not None and stop.is_set()):
+        wait = every
         try:
             since_full = time.time() - _last_full[0]
             asked = _want_full.is_set() and since_full >= NUDGE_FULL_MIN_SECONDS
@@ -425,9 +446,22 @@ def run_forever(oryx, ghl, stop=None):
             if time.time() - last_patients >= patient_every and getattr(config, "ORYX_SYNC_PATIENTS", True):
                 sync_new_patients(oryx, ghl)    # off with CFG_ORYX_SYNC_PATIENTS=false (busy blocks only)
                 last_patients = time.time()
+            if failures:
+                log("Oryx answers normally again; back to checking every few seconds.")
+            failures = 0
         except Exception as e:
-            log(f"Oryx: check failed: {e}")
-        _wake.wait(every)     # a nudge cuts the wait short: the change is copied immediately
+            pause = _backoff_seconds(e, failures + 1)
+            if pause:
+                failures += 1
+                wait = pause
+                log(f"Oryx: check failed ({e}). Oryx is busy or limiting us: waiting {pause} s before the next look.")
+            else:
+                log(f"Oryx: check failed: {e}")
+        if wait > every:
+            stop_wait = stop.wait if stop is not None else time.sleep
+            stop_wait(wait)   # a back-off isn't cut short by nudges
+        else:
+            _wake.wait(wait)  # a nudge cuts the wait short: the change is copied immediately
         _wake.clear()
 
 
