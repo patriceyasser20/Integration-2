@@ -304,10 +304,16 @@ assert not g.blocks, g.blocks
 assert not json.load(open(oryx_sync.STATE_FILE))["apts"]
 config.ORYX_BLOCKS = True
 
-print("--- 11. reading a patient's visits for the value never reads the chair schedule day by day")
+print("--- 11. reading a patient's visits for the value never reads the chair schedule day by day, and long ranges share one read")
 n_sched = len([c for c in ox.calls if "/operatory/schedule/" in c])
+ox._ranges.clear()
 ox.get_appointments("2026-01-01", "2027-06-01", pat_num=1)
 assert len([c for c in ox.calls if "/operatory/schedule/" in c]) == n_sched
+n_apt = len([c for c in ox.calls if "/report/appointments/" in c])
+ox.get_appointments("2026-03-01", "2027-06-01", pat_num=2); ox.get_appointments("2026-06-01", "2027-05-01", pat_num=3)
+assert len([c for c in ox.calls if "/report/appointments/" in c]) == n_apt, "inside the wide read: no new read"
+ox.get_appointments("2025-06-01", "2027-06-01", pat_num=2)
+assert len([c for c in ox.calls if "/report/appointments/" in c]) == n_apt + 1, "reaching further: one wider read"
 
 print("--- 12. procedures: one read since the oldest date covers later dates; older than 60 days isn't read")
 n_proc = lambda: len([c for c in ox.calls if "/report/procedures/" in c])
@@ -407,5 +413,22 @@ ox.apts[131]["status"] = "CheckedoutCompleted"; ox.procs[9131]["status"] = "Comp
 oryx_sync.poll_once(ox, g)
 fay = [o for o in g.opps.values() if g.contacts.get(o["contactId"], {}).get("firstName") == "Fay"][0]
 assert fay["pipelineStageId"] == "S_EXIST" and float(fay["monetaryValue"] or 0) == 0.0, fay
+
+print("--- 17. a lead seen before the switch-on (visit since the card was made) is moved to Treatment Started at start-up")
+config.ORYX_PIPELINE = True
+ox.patient(13, "Pia", "Seenbefore", "4165550013", "pia@x.com")
+g.lead("L_PIA", "C_PIA", "Pia", "Seenbefore", "pia@x.com", "4165550013", stage="S_BOOKED")
+g.opps["L_PIA"]["createdAt"] = (now - timedelta(days=9)).strftime("%Y-%m-%dT09:00:00.000Z")
+ox.book(140, 13, (now - timedelta(days=5)).replace(hour=10, minute=0), status="CheckedoutCompleted", procs=[9140])
+ox.proc(9140, 13, 266.0, status="Completed")
+ox.book(141, 13, soon + timedelta(days=10), procs=[])        # her next visit, booked: what links her card
+oryx_sync.poll_once(ox, g)
+assert stage("L_PIA") == "S_BOOKED", stage("L_PIA")
+st0 = json.load(open(oryx_sync.STATE_FILE)); st0.pop("revalued", None); json.dump(st0, open(oryx_sync.STATE_FILE, "w"))
+ox._proc_index = None; ox._ranges.clear()
+oryx_sync.poll_once(ox, g)
+assert stage("L_PIA") == "S_TREAT" and value("L_PIA") == 266.0, (stage("L_PIA"), value("L_PIA"))
+yara_opp = [o for o in g.opps.values() if g.contacts.get(o["contactId"], {}).get("firstName") == "Yara"][0]
+assert yara_opp["pipelineStageId"] == "S_EXIST", "an existing patient keeps their stage"
 
 print("\nORYX PIPELINE TESTS PASSED")

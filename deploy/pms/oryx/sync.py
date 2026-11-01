@@ -217,7 +217,7 @@ def _pipeline_gone(key, fp, ghl):
     handlers.od_appointment_deleted(str(key), ghl, "removed from Oryx" + (" (no show)" if started else " (cancelled)"))
 
 
-REVALUE_VERSION = 3   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
+REVALUE_VERSION = 4   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
 
 
 def _revalue_cards_once(oryx, ghl, st):
@@ -230,17 +230,26 @@ def _revalue_cards_once(oryx, ghl, st):
     done = 0
     with handlers.LOCK:
         m = handlers.load_map()
-        opp_ids = sorted({e["opp_id"] for e in m.values() if e.get("opp_id")
-                          and (e.get("arrived") or handlers.value_all_patients())})
+        opp_ids = sorted({e["opp_id"] for e in m.values() if e.get("opp_id")})
         for oid in opp_ids:
             try:
                 opp = ghl.get_opportunity(oid)
                 cur = float(opp.get("monetaryValue") or 0)
                 val = handlers._value_after_arrivals(m, oid, cur, od=oryx, opp=opp)
-                if val is not None and val > cur:
-                    ghl.update_opportunity(oid, monetary_value=val)
+                raise_to = val if (val is not None and val > cur) else None
+                # version 4: a NEW patient (lead) whose card has a checked-out visit since it was made was seen:
+                # the card moves forward to Treatment Started (never backwards; existing patients keep their stage)
+                cid = next((e.get("contact_id") for e in m.values() if e.get("opp_id") == oid and e.get("contact_id")), None)
+                seen = (handlers._arrived_total_from_od(oryx, m, oid, opp) or 0) > 0
+                moved = False
+                if seen and cid and handlers.contact_status(ghl, cid) == "new" and config.GHL_STAGE_ID_TREATMENT_STARTED:
+                    moved = handlers.move_forward(ghl, opp, config.GHL_STAGE_ID_TREATMENT_STARTED, monetary_value=raise_to)
+                elif raise_to is not None:
+                    ghl.update_opportunity(oid, monetary_value=raise_to)
+                if raise_to is not None or moved:
                     done += 1
-                    log(f"Oryx: opportunity {oid} valued again: ${cur:.2f} -> ${val:.2f}.")
+                    log(f"Oryx: opportunity {oid} valued again: ${cur:.2f} -> ${(raise_to if raise_to is not None else cur):.2f}"
+                        + (" and moved to Treatment Started (a visit since the card was made)." if moved else "."))
             except Exception as e:
                 log(f"Oryx: couldn't value opportunity {oid} again ({str(e)[:150]}); its value is unchanged.")
         handlers.save_map(m)
