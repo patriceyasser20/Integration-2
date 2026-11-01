@@ -148,9 +148,13 @@ def _pipeline_on():
 
 def _pipe_fingerprint(a):
     """What matters to the pipeline card: time, length, Oryx's own status (Confirmed, Arrived, Checked out ...),
-    patient and procedures."""
+    patient and procedures, and the pipeline / stage settings: when those are corrected, appointments whose card
+    couldn't be moved before are done again."""
+    stages = ",".join(str(getattr(config, n, "") or "") for n in (
+        "GHL_PIPELINE_ID", "GHL_STAGE_ID_NEW_APPOINTMENT", "GHL_STAGE_ID_TREATMENT_STARTED",
+        "GHL_STAGE_ID_EXISTING_PATIENT", "GHL_STAGE_ID_NO_SHOW"))
     return "|".join(str(a.get(k)) for k in ("AptDateTime", "Pattern", "OryxStatus", "AptStatus", "PatNum")) + \
-        "|" + ",".join(a.get("ProcIds") or [])
+        "|" + ",".join(a.get("ProcIds") or []) + "|" + stages
 
 
 def _carded_contact(oryx, ghl, a):

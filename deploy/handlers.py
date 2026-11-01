@@ -455,6 +455,9 @@ def _ghl_values(opp, contact, ids):
     return g_dt, g_codes
 
 
+_WARNED_NO_PROC_FIELD = []
+
+
 def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=True,
                         is_new_patient=None, current_opp=None):
     """Work out what to write on the GHL opportunity for this appointment.
@@ -505,8 +508,10 @@ def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=Tr
                 labels_written = list(to_write)
             except Exception as e:
                 log(f"WARNING: couldn't set Procedures for appointment {apt_num}: {e}")
-        else:
-            log("WARNING: no 'Procedures' custom field found on opportunities -- skipping it.")
+        elif not _WARNED_NO_PROC_FIELD:
+            _WARNED_NO_PROC_FIELD.append(True)   # once: a clinic without this field would see it on every update
+            log("WARNING: no 'Procedures' custom field found on opportunities -- skipping it (the card's Value is "
+                "still set).")
 
     existing_id = ids.get(_field_key("GHL_CUSTOM_FIELD_EXISTING_PATIENT", "existing_patient"))
     if is_new_patient is not None and existing_id:

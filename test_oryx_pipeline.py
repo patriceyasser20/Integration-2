@@ -316,4 +316,22 @@ assert len([c for c in ox.calls if "/report/procedures/" in c]) == n_proc
 ox._procs.clear(); ox._procedures_on(now.strftime("%Y-%m-%d"))
 assert len([c for c in ox.calls if "/report/procedures/" in c]) == n_proc + 1
 
+print("--- 13. a wrong stage setting, corrected afterwards: the appointments are done again (cards not left behind)")
+config.ORYX_PIPELINE = True
+ox.patient(9, "Ola", "Fixlater", "4165550009", "ola@x.com")
+g.lead("L_OLA", "C_OLA", "Ola", "Fixlater", "ola@x.com", "4165550009")
+config.GHL_STAGE_ID_TREATMENT_STARTED = "S_WRONG"          # e.g. another clinic's stage id
+_real_update = g.update_opportunity
+def _strict(oid, **kw):
+    if kw.get("stage_id") == "S_WRONG":
+        raise http_error(400, {"message": "stageId must be one of the following values"})
+    return _real_update(oid, **kw)
+g.update_opportunity = _strict
+ox.book(109, 9, now - timedelta(hours=1), status="CheckedoutCompleted"); oryx_sync.poll_once(ox, g)
+assert stage("L_OLA") == "S_BOOKED", stage("L_OLA")
+config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"          # corrected in the settings (the server restarts)
+oryx_sync.poll_once(ox, g)
+assert stage("L_OLA") == "S_TREAT", stage("L_OLA")
+g.update_opportunity = _real_update
+
 print("\nORYX PIPELINE TESTS PASSED")
