@@ -217,6 +217,37 @@ def _pipeline_gone(key, fp, ghl):
     handlers.od_appointment_deleted(str(key), ghl, "removed from Oryx" + (" (no show)" if started else " (cancelled)"))
 
 
+REVALUE_VERSION = 2   # bump to have every card with a checked-out visit valued again once (after a value-rule fix)
+
+
+def _revalue_cards_once(oryx, ghl, st):
+    """Once per REVALUE_VERSION: every card with a checked-out / arrived visit is valued again with the current rule
+    (version 2: visits up to 60 days back, so ones from before the pipeline was switched on count too). A value is
+    only ever raised here, never lowered."""
+    if st.get("revalued") == REVALUE_VERSION:
+        return 0
+    done = 0
+    with handlers.LOCK:
+        m = handlers.load_map()
+        opp_ids = sorted({e["opp_id"] for e in m.values() if e.get("arrived") and e.get("opp_id")})
+        for oid in opp_ids:
+            try:
+                opp = ghl.get_opportunity(oid)
+                cur = float(opp.get("monetaryValue") or 0)
+                val = handlers._value_after_arrivals(m, oid, cur, od=oryx, opp=opp)
+                if val is not None and val > cur:
+                    ghl.update_opportunity(oid, monetary_value=val)
+                    done += 1
+                    log(f"Oryx: opportunity {oid} valued again: ${cur:.2f} -> ${val:.2f}.")
+            except Exception as e:
+                log(f"Oryx: couldn't value opportunity {oid} again ({str(e)[:150]}); its value is unchanged.")
+        handlers.save_map(m)
+    st["revalued"] = REVALUE_VERSION
+    if opp_ids:
+        log(f"Oryx: {len(opp_ids)} card(s) with a visit checked, {done} value(s) raised.")
+    return done
+
+
 def _remove_old_blocks(ghl, st, limit=50):
     """ORYX_BLOCKS was switched off: our busy blocks are taken off the GHL calendar (a few each look)."""
     done = 0
@@ -270,6 +301,8 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
             f"followed only if the patient already has a card (a lead); every new booking from now on gets one.")
     pipe_ready = pipeline and "pipeline" in st
     baseline = set(st["pipeline"].get("baseline", [])) if pipe_ready else set()
+    if pipe_ready and full and st.get("revalued") != REVALUE_VERSION:
+        _revalue_cards_once(oryx, ghl, st)
 
     # nearest first: on a first run (hundreds of appointments) the coming days are in GHL within minutes
     for a in sorted(appts, key=lambda x: str(x.get("AptDateTime") or "")):

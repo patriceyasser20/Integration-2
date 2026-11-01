@@ -291,7 +291,8 @@ class OryxClient:
         self._patients = {}   # PatNum -> {"FName", "LName"}
         self._schedules = {}  # "YYYY-MM-DD" -> (read at, [operatory schedule rows])
         self._ranges = {}     # (from, to) -> (read at, appointments): one long range kept for 2 minutes
-        self._procs = {}      # "YYYY-MM-DD" -> (read at, {procedure id: row})
+        self._proc_index = None   # (read at, since "YYYY-MM-DD", {procedure id: row}): see _procedures_on
+        self._fresh_done = set()  # (appointment, status, procedures) already read fresh after its checkout
         self._directory = {}  # PatNum -> {"FName","LName","WirelessPhone","HmPhone","Email","Birthdate"}
         self._directory_at = [0.0, 0.0]   # last full read, last recent read
 
@@ -527,31 +528,45 @@ class OryxClient:
             }
 
     def _procedures_on(self, day):
-        """{procedure id: row} from the procedures report for a date. Oryx's report lists every procedure CHANGED
-        SINCE that date (measured at Mississauga: 1,854 rows 3 days back, 88 for today, 0 for a future date), so an
-        appointment's procedures are found once they are completed at checkout. Kept 5 minutes (today and later) or
-        an hour. Dates older than ORYX_PROC_LOOKBACK_DAYS (default 14) aren't read: that would be tens of thousands of
-        rows, and those visits' values were already recorded at their checkout."""
+        """{procedure id: row} covering an appointment date. Oryx's procedures report lists every procedure CHANGED
+        SINCE a date (measured at Mississauga: 1,854 rows 3 days back, 88 for today, 0 for a future date), so one read
+        since the oldest date needed also covers every later date: it is kept as one index (5 minutes when it starts
+        today or later, otherwise 10) and only read again further back when an older date is asked for. Dates older
+        than ORYX_PROC_LOOKBACK_DAYS (default 60) aren't read."""
         key = str(day)[:10]
-        oldest = (datetime.now() - timedelta(days=int(getattr(config, "ORYX_PROC_LOOKBACK_DAYS", 14)))).strftime("%Y-%m-%d")
+        oldest = (datetime.now() - timedelta(days=int(getattr(config, "ORYX_PROC_LOOKBACK_DAYS", 60)))).strftime("%Y-%m-%d")
         if key < oldest:
             return {}
-        hit = self._procs.get(key)
-        ttl = 300 if key >= datetime.now().strftime("%Y-%m-%d") else 3600
-        if hit and time.time() - hit[0] < ttl:
-            return hit[1]
+        idx = self._proc_index
+        today = datetime.now().strftime("%Y-%m-%d")
+        fresh = bool(idx) and time.time() - idx[0] < (300 if idx[1] >= today else 600)
+        if fresh and idx[1] <= key:
+            return idx[2]
+        since = min(key, idx[1]) if fresh else key
         rows, page = [], 1
         while True:
-            got = _rows(self._get(f"/api/dso/v2/report/procedures/{key}", {"json": "true", "page": page}))
+            got = _rows(self._get(f"/api/dso/v2/report/procedures/{since}", {"json": "true", "page": page}))
             rows.extend(got)
             if len(got) < 100000 or page >= 20:
                 break
             page += 1
-        found = {str(r.get("id")): r for r in rows if isinstance(r, dict) and r.get("id") is not None}
-        if len(self._procs) > 40:
-            self._procs.clear()
-        self._procs[key] = (time.time(), found)
+        keep = ("id", "patientId", "code", "category", "status", "total")   # only what the value needs
+        found = {str(r.get("id")): {k: r.get(k) for k in keep}
+                 for r in rows if isinstance(r, dict) and r.get("id") is not None}
+        self._proc_index = (time.time(), since, found)
         return found
+
+    def _fresh_procedures(self, day):
+        """Read the procedures changed since `day` now and merge them into the index (newer rows win)."""
+        got = _rows(self._get(f"/api/dso/v2/report/procedures/{str(day)[:10]}", {"json": "true"}))
+        keep = ("id", "patientId", "code", "category", "status", "total")
+        fresh = {str(r.get("id")): {k: r.get(k) for k in keep} for r in got if isinstance(r, dict) and r.get("id") is not None}
+        idx = self._proc_index
+        if idx and idx[1] <= str(day)[:10]:
+            idx[2].update(fresh)
+            return idx[2]
+        self._proc_index = (time.time(), str(day)[:10], fresh)
+        return fresh
 
     def get_procedures_for_appointment(self, apt_num):
         """Open Dental-style procedures of one appointment ({"ProcFee","ProcCode","descript"}): the appointment's
@@ -559,20 +574,26 @@ class OryxClient:
         a = self._apts.get(str(apt_num))
         if not a or not a.get("ProcIds"):
             return []
-        oldest = (datetime.now() - timedelta(days=int(getattr(config, "ORYX_PROC_LOOKBACK_DAYS", 14)))).strftime("%Y-%m-%d")
+        oldest = (datetime.now() - timedelta(days=int(getattr(config, "ORYX_PROC_LOOKBACK_DAYS", 60)))).strftime("%Y-%m-%d")
         if a["AptDateTime"][:10] < oldest:
-            return []   # an old visit: its value was recorded at its checkout (see _procedures_on)
+            return []   # beyond the look-back (see _procedures_on)
+        done = checked_out(a.get("OryxStatus"))
         try:
             rows = self._procedures_on(a["AptDateTime"][:10])
-            hit = self._procs.get(a["AptDateTime"][:10])
-            if any(str(p) not in rows for p in a["ProcIds"]) and hit and time.time() - hit[0] > 30:
-                self._procs.pop(a["AptDateTime"][:10], None)   # a procedure added since the last read: read again
-                rows = self._procedures_on(a["AptDateTime"][:10])
+            idx = self._proc_index
+            mark = (a["AptNum"], a.get("OryxStatus"), tuple(a["ProcIds"]))
+            stale_missing = any(str(p) not in rows for p in a["ProcIds"]) and idx and time.time() - idx[0] > 30
+            if (done and mark not in self._fresh_done) or stale_missing:
+                self._fresh_done.add(mark)   # once per checkout (several value look-ups follow in the same update)
+                if len(self._fresh_done) > 5000:
+                    self._fresh_done.clear()
+                # checkout is when the procedures change (completed, fees): read them fresh from this day, a small
+                # read, and merge it into the index, so the value is never the one from before checkout
+                rows = self._fresh_procedures(a["AptDateTime"][:10])
         except Exception as e:
             import handlers
             handlers.log(f"Oryx: couldn't read the procedures for appointment {apt_num} ({str(e)[:200]}).")
             return []
-        done = checked_out(a.get("OryxStatus"))
         out, missing = [], 0
         for pid in a["ProcIds"]:
             r = rows.get(str(pid))

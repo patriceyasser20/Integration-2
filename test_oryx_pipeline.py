@@ -309,12 +309,41 @@ n_sched = len([c for c in ox.calls if "/operatory/schedule/" in c])
 ox.get_appointments("2026-01-01", "2027-06-01", pat_num=1)
 assert len([c for c in ox.calls if "/operatory/schedule/" in c]) == n_sched
 
-print("--- 12. procedures of visits older than 14 days aren't read (the report would be huge); recent ones are")
-n_proc = len([c for c in ox.calls if "/report/procedures/" in c])
-assert ox._procedures_on((now - timedelta(days=30)).strftime("%Y-%m-%d")) == {}
-assert len([c for c in ox.calls if "/report/procedures/" in c]) == n_proc
-ox._procs.clear(); ox._procedures_on(now.strftime("%Y-%m-%d"))
-assert len([c for c in ox.calls if "/report/procedures/" in c]) == n_proc + 1
+print("--- 12. procedures: one read since the oldest date covers later dates; older than 60 days isn't read")
+n_proc = lambda: len([c for c in ox.calls if "/report/procedures/" in c])
+before = n_proc()
+assert ox._procedures_on((now - timedelta(days=90)).strftime("%Y-%m-%d")) == {} and n_proc() == before
+ox._proc_index = None
+ox._procedures_on((now - timedelta(days=20)).strftime("%Y-%m-%d"))
+assert n_proc() == before + 1 and ox._proc_index[1] == (now - timedelta(days=20)).strftime("%Y-%m-%d")
+ox._procedures_on((now - timedelta(days=5)).strftime("%Y-%m-%d")); ox._procedures_on(now.strftime("%Y-%m-%d"))
+assert n_proc() == before + 1, "later dates come from the same read"
+ox._procedures_on((now - timedelta(days=40)).strftime("%Y-%m-%d"))
+assert n_proc() == before + 2 and ox._proc_index[1] == (now - timedelta(days=40)).strftime("%Y-%m-%d")
+
+print("--- 12b. a visit from before the switch-on, since the card was made, counts in the value (Oct 6 card: 3 visits)")
+config.ORYX_PIPELINE = True
+ox.patient(10, "Mark", "Visits", "4165550010", "mark@x.com")
+g.lead("L_MARK", "C_MARK", "Mark", "Visits", "mark@x.com", "4165550010", stage="S_LEAD1")
+g.opps["L_MARK"]["createdAt"] = (now - timedelta(days=25)).strftime("%Y-%m-%dT09:00:00.000Z")
+for aid, days, prid, fee in ((120, 15, 9120, 437.0), (121, 12, 9121, 271.0)):
+    ox.book(aid, 10, (now - timedelta(days=days)).replace(hour=10, minute=0), status="CheckedoutCompleted", procs=[prid])
+    ox.proc(prid, 10, fee, status="Completed")
+ox.book(122, 10, now - timedelta(hours=3), status="CheckedoutCompleted", procs=[9122]); ox.proc(9122, 10, 1060.0, status="Completed")
+ox._proc_index = None; ox._ranges.clear()
+oryx_sync.poll_once(ox, g)
+assert stage("L_MARK") == "S_TREAT" and value("L_MARK") == 1768.0, (stage("L_MARK"), value("L_MARK"))
+
+print("--- 12c. cards valued before the fix are valued again once at start-up (raised, never lowered)")
+g.opps["L_MARK"]["monetaryValue"] = 1331.0            # what the old 14-day rule had set
+st0 = json.load(open(oryx_sync.STATE_FILE)); st0.pop("revalued", None); json.dump(st0, open(oryx_sync.STATE_FILE, "w"))
+ox._proc_index = None; ox._ranges.clear()
+oryx_sync.poll_once(ox, g)
+assert value("L_MARK") == 1768.0, value("L_MARK")
+g.opps["L_MARK"]["monetaryValue"] = 1331.0
+oryx_sync.poll_once(ox, g)
+assert value("L_MARK") == 1331.0, "only once (the revaluation is done)"
+g.opps["L_MARK"]["monetaryValue"] = 1768.0
 
 print("--- 13. a wrong stage setting, corrected afterwards: the appointments are done again (cards not left behind)")
 config.ORYX_PIPELINE = True

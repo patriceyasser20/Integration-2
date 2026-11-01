@@ -23,6 +23,7 @@ def main():
     for d in (today - timedelta(days=3), today - timedelta(days=1), today, today + timedelta(days=2)):
         t0 = time.time()
         try:
+            c._proc_index = None   # each date read on its own here, to see the report's size
             n = len(c._procedures_on(d.isoformat()))
             print(f"  {d}: {n:>6} rows  ({time.time() - t0:.1f} s)")
         except Exception as e:
