@@ -260,10 +260,28 @@ def chair_from_schedule(schedule, providers, start):
     return certain.pop() if len(certain) == 1 else None
 
 
+REAL_CHAIRS_PATH = "/api/kois/appointment/all/{day}"
+
+
+def real_chairs_from(data):
+    """{appointment id: chair id} from the Oryx calendar page's appointment list
+    ([{"appointment": {"id": ..., "apptInfo": {"operatoryId": ...}}}, ...])."""
+    out = {}
+    for r in (data if isinstance(data, list) else _rows(data)):
+        a = (r or {}).get("appointment") if isinstance(r, dict) else None
+        if not isinstance(a, dict) or a.get("id") is None:
+            continue
+        op = (a.get("apptInfo") or {}).get("operatoryId")
+        if op not in (None, ""):
+            out[str(a["id"])] = str(op)
+    return out
+
+
 def _op_of(row, schedule=None, start=None):
-    """The chair. The v2 appointments report has no chair field, so it is worked out from the operatory schedule
-    (ORYX_CHAIR_FROM_SCHEDULE, default on). If that can't tell, the appointment's first provider stands in for it
-    ("Provider 13"): put that in CALENDAR_MAP as "op" (with a "name" to show)."""
+    """The chair. The v2 appointments report has no chair field: the REAL chair comes from the calendar page's
+    appointment list (see OryxClient._real_chair); this is the fallback when that can't be read. The chair is then
+    worked out from the operatory schedule (ORYX_CHAIR_FROM_SCHEDULE, default on). If that can't tell, the
+    appointment's first provider stands in for it ("Provider 13"): put that in CALENDAR_MAP as "op" (with a "name")."""
     op = _pick(row, "op")
     if op not in (None, ""):
         return str(op)
@@ -295,6 +313,8 @@ class OryxClient:
         self._fresh_done = set()  # (appointment, status, procedures) already read fresh after its checkout
         self._directory = {}  # PatNum -> {"FName","LName","WirelessPhone","HmPhone","Email","Birthdate"}
         self._directory_at = [0.0, 0.0]   # last full read, last recent read
+        self._chairs = {}     # "YYYY-MM-DD" -> (read at, {appointment id: chair id}): see _real_chair
+        self._chairs_off_until = 0.0      # the chair list failed: the schedule guess is used until then
 
     # ── HTTP ────────────────────────────────────────────────────────
     def _send(self, method, path, **kw):
@@ -372,11 +392,13 @@ class OryxClient:
                 minutes = None
         minutes = max(5, minutes or 60)
         pat = _pick(row, "patient")
+        real = self._real_chair(start.date(), apt) if chairs and not _pick(row, "op") else None
         out = {
             "AptNum": str(apt),
             "AptDateTime": start.strftime("%Y-%m-%d %H:%M:%S"),
             "Pattern": "X" * max(1, round(minutes / 5)),
-            "Op": _op_of(row, self._schedule_for(start.date()) if chairs and not _pick(row, "op") else None, start),
+            "Op": real or _op_of(row, self._schedule_for(start.date()) if chairs and not _pick(row, "op") else None,
+                                 start),
             "AptStatus": _status(_pick(row, "status")),
             "PatNum": str(pat) if pat is not None else None,
         }
@@ -438,6 +460,39 @@ class OryxClient:
                 have = self._apts.get(a["AptNum"])
                 self._apts[a["AptNum"]] = dict(a, Op=have["Op"]) if have else a
         return apts
+
+    def _real_chair(self, day, apt_id):
+        """The chair the appointment really is in, as the Oryx calendar shows it. The reporting API has no chair, so
+        this reads the list the Oryx calendar page itself uses (REAL_CHAIRS_PATH, one read per day, with the sync's
+        own login). Kept 2 minutes for the next 14 days, 10 minutes further out; read again sooner (at most every
+        20 seconds) when an appointment isn't in it yet. ORYX_REAL_CHAIRS = False switches it off. If the list can't
+        be read (Oryx changed it, or refuses it), None is returned for 30 minutes (10 after "too many requests") and
+        the chair is guessed from the schedule as before: never an error for the sync."""
+        if not getattr(config, "ORYX_REAL_CHAIRS", True):
+            return None
+        now = time.time()
+        if now < self._chairs_off_until:
+            return None
+        key, apt_id = str(day)[:10], str(apt_id)
+        got = self._chairs.get(key)
+        near = key <= (datetime.now() + timedelta(days=14)).strftime("%Y-%m-%d")
+        if got and now - got[0] < (120 if near else 600) and (apt_id in got[1] or now - got[0] < 20):
+            return got[1].get(apt_id)
+        try:
+            found = real_chairs_from(self._get(REAL_CHAIRS_PATH.format(day=key)))
+        except Exception as e:
+            resp = getattr(e, "response", None)
+            busy = getattr(resp, "status_code", None) == 429
+            self._chairs_off_until = now + (600 if busy else 1800)
+            import handlers
+            handlers.log(f"Oryx: couldn't read the real chairs ({str(e)[:150]}); the chair is guessed from the "
+                         f"schedule for the next {10 if busy else 30} minutes.")
+            return got[1].get(apt_id) if got else None
+        self._chairs[key] = (now, found)
+        if len(self._chairs) > 120:   # days long gone
+            for k in sorted(self._chairs)[:-90]:
+                self._chairs.pop(k, None)
+        return found.get(apt_id)
 
     def _schedule_for(self, day):
         """The operatory schedule for one day (who works in which chair), read at most once an hour per day."""

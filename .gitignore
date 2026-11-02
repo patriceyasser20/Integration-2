@@ -16,3 +16,7 @@ venv/
 .venv/
 
 *.log
+
+import_done.json
+import_oryx_patients.py
+oryx_chairs_probe.py

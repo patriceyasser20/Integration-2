@@ -37,6 +37,8 @@ class Fake(oryx_client.OryxClient):
             self.expire_once = False; return Resp({}, 401)
         if "new-patients" in path or "/report/patients/" in path: return Resp(self.patients)
         if "/operatory/schedule/" in path: return Resp(getattr(self, "schedule", []))
+        if "/api/kois/appointment/all/" in path:
+            return Resp(*getattr(self, "kois", ([],)))
         return Resp(self.rows)
 
 
@@ -438,5 +440,41 @@ assert oryx_sync._backoff_seconds(_err(429), 1) == 30 and oryx_sync._backoff_sec
 assert oryx_sync._backoff_seconds(_err(429), 9) == 600, "capped at the last step"
 assert oryx_sync._backoff_seconds(_err(429, retry=900), 1) == 900, "Retry-After wins when longer"
 assert oryx_sync._backoff_seconds(_err(401), 1) is None and oryx_sync._backoff_seconds(ValueError("x"), 1) is None
+print("--- 28. the REAL chair comes from the Oryx calendar's own list; the schedule guess only when it can't be read")
+from pms.oryx.client import real_chairs_from
+assert real_chairs_from([{"result": {"success": True}, "appointment": {"id": 149334, "apptInfo": {"operatoryId": 2}}},
+                         {"appointment": {"id": 5, "apptInfo": {}}}, {"x": 1}]) == {"149334": "2"}
+o28 = Fake(); o28.schedule = [_slot(2, 1, 9, 18), _slot(3, 1, 9, 19)]
+o28.rows = [_v2(1, 1, 9), _v2(2, 13, 10)]
+o28.kois = ([{"appointment": {"id": 1, "apptInfo": {"operatoryId": 16}}}],)
+def _kois_calls(o): return len([c for c in o.calls if "/api/kois/appointment/all/2026-11-02" in c[1]])
+ops = {a["AptNum"]: a["Op"] for a in o28.get_appointments("2026-11-02", "2026-11-02")}
+assert ops == {"1": "16", "2": "Provider 13"}, ops          # 1: real chair (the schedule says 2 or 3); 2: not listed yet
+assert _kois_calls(o28) == 1, "one read for the day, not one per appointment"
+o28.get_appointments("2026-11-02", "2026-11-02")
+assert _kois_calls(o28) == 1, "kept: a missing appointment doesn't re-read within 20 seconds"
+print("    ... an appointment that wasn't in the list yet gets its real chair on a later read")
+o28.kois = ([{"appointment": {"id": 1, "apptInfo": {"operatoryId": 16}}}, {"appointment": {"id": 2, "apptInfo": {"operatoryId": 4}}}],)
+t, m = o28._chairs["2026-11-02"]; o28._chairs["2026-11-02"] = (t - 30, m)
+ops = {a["AptNum"]: a["Op"] for a in o28.get_appointments("2026-11-02", "2026-11-02")}
+assert ops == {"1": "16", "2": "4"} and _kois_calls(o28) == 2, (ops, _kois_calls(o28))
+print("    ... the list refused (Oryx changed it / no access): the schedule guess, and no retry for 30 minutes")
+o28b = Fake(); o28b.schedule = o28.schedule; o28b.rows = [_v2(1, 1, 9)]; o28b.kois = ({"error": "forbidden"}, 403)
+_logged = []
+_orig_log = handlers.log
+handlers.log = lambda msg: _logged.append(msg)
+try:
+    assert o28b.get_appointments("2026-11-02", "2026-11-02")[0]["Op"] == "Provider 1"
+    o28b.get_appointments("2026-11-02", "2026-11-02")
+finally:
+    handlers.log = _orig_log
+assert _kois_calls(o28b) == 1 and len(_logged) == 1 and "real chairs" in _logged[0], (_kois_calls(o28b), _logged)
+print("    ... ORYX_REAL_CHAIRS = False: never read; a long range (adding up visits) never reads it either")
+config.ORYX_REAL_CHAIRS = False
+o28c = Fake(); o28c.rows = [_v2(1, 1, 9)]; o28c.kois = o28.kois
+o28c.get_appointments("2026-11-02", "2026-11-02"); assert _kois_calls(o28c) == 0
+del config.ORYX_REAL_CHAIRS
+o28d = Fake(); o28d.rows = [_v2(1, 1, 9)]; o28d.kois = o28.kois
+o28d.get_appointments("2026-06-01", "2026-11-02")
+assert not [c for c in o28d.calls if "/api/kois/" in c[1]], "no chair reads for a long range"
 print("\nORYX TESTS PASSED")
-
