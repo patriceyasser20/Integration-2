@@ -786,6 +786,11 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
         email = patient.get("Email", "")
 
         if not contact_id:
+            # The contact already linked to this patient (a GHL booking created the patient and remembered the link)
+            # comes first: a family member booked with a shared phone / email has a contact WITHOUT them, so a
+            # search by phone / email would never find it and would make a second contact.
+            contact_id = _linked_contact(ghl, pat_num, first, last)
+        if not contact_id:
             try:
                 contact_result = ghl.upsert_contact(
                     first_name=first, last_name=last, phone=phone, email=email,
@@ -1396,6 +1401,29 @@ def _birthdate(value):
         return "-".join(m.groups())
     m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", t)
     return f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}" if m else None
+
+
+def _linked_contact(ghl, pat_num, first, last):
+    """The GHL contact already linked to this Open Dental patient (in the saved links), if it still exists in GHL
+    and still has this patient's name (or none). None otherwise: then the contact is looked up by phone / email."""
+    if pat_num in (None, ""):
+        return None
+    want = _norm_name(first, last)
+    for cid, known in load_contacts().items():
+        if str(known.get("pat_num")) != str(pat_num):
+            continue
+        link = known.get("name")
+        if link and want and _norm_name(*link) != want:
+            continue   # linked under another name: a family member's contact, never reused
+        try:
+            ghl.get_contact(cid)
+        except requests.HTTPError as e:
+            if _is_404(e):
+                continue   # deleted in GHL since
+            raise
+        log(f"Open Dental patient {pat_num} ({first} {last}) is already linked to GHL contact {cid}; using it.")
+        return cid
+    return None
 
 
 def _norm_name(first, last):
