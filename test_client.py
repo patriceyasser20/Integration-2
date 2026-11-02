@@ -110,4 +110,40 @@ assert (book["A"]["firstName"], book["A"]["email"]) == ("pawlo", "pawlo@gmail.co
 # the same person (name matches, case ignored) is still found and updated, as before
 r = g.upsert_contact("PAWLO", "Ricko", "+12266396699", "pawlo@gmail.com")
 assert r["contact"]["id"] == "A"
+# FAMILY_CHECK_TAG: a new contact sharing a phone / email with someone else is tagged and noted for the front desk
+flags = []
+g.add_contact_note = lambda cid, text: flags.append(("note", cid, text))
+g.add_contact_tags = lambda cid, tags: flags.append(("tag", cid, tags))
+assert not getattr(config, "FAMILY_CHECK_TAG", ""), "off by default"
+r = g.upsert_contact("Leo", "Ricko", "+14165550001", "pawlo@gmail.com")
+assert flags == [], "setting off: nothing tagged, as before"
+config.FAMILY_CHECK_TAG = "sync check family"
+r = g.upsert_contact("Ava", "Ricko", "+14165550002", "pawlo@gmail.com")
+nid = r["contact"]["id"]
+notes = [f for f in flags if f[0] == "note"]; tags = [f for f in flags if f[0] == "tag"]
+assert tags == [("tag", nid, ["sync check family"])], flags
+assert len(notes) == 1 and notes[0][1] == nid and "pawlo ricko" in notes[0][2].lower() and "email pawlo@gmail.com" in notes[0][2] \
+    and "WITHOUT it" in notes[0][2] and "(contact A)" in notes[0][2], notes
+assert "email" not in book[nid] or not book[nid]["email"], "still created without the taken email"
+print("    ... a location that ALLOWS duplicates: still flagged, the note says both have it")
+flags.clear()
+_strict = gc.requests.post
+def g_post_allow(url, headers=None, json=None, timeout=None):
+    nid = f"N{len(book)}"; book[nid] = {"id": nid, "firstName": json["firstName"], "lastName": json["lastName"],
+                                       "email": json.get("email", ""), "phone": json.get("phone", ""), "tags": []}
+    return GR(201, {"contact": {"id": nid}})
+gc.requests.post = g_post_allow
+r = g.upsert_contact("Zoe", "Pawlo", "+12266378617", "zoe@x.com")
+assert [f[0] for f in flags] == ["note", "tag"] and "justin pawlo" in flags[0][2].lower() and "Both contacts now have it" in flags[0][2], flags
+gc.requests.post = _strict
+print("    ... the same person (name matches) is never flagged")
+flags.clear()
+r = g.upsert_contact("Pawlo", "Ricko", "+12266396699", "pawlo@gmail.com")
+assert r["contact"]["id"] == "A" and flags == []
+print("    ... a failing tag/note never fails the contact")
+def boom(*a): raise RuntimeError("GHL down")
+g.add_contact_note = boom
+r = g.upsert_contact("Eli", "Ricko", "+14165550003", "pawlo@gmail.com")
+assert r["contact"]["id"] in book
+config.FAMILY_CHECK_TAG = ""
 print("CLIENT TESTS PASSED")

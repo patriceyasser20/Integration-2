@@ -97,6 +97,10 @@ class GHLClient:
                 timeout=30,
             )
         else:
+            # FAMILY_CHECK_TAG on: who else already has this phone / email (a family member), looked up before
+            # creating, so the front desk can be told whatever GHL then does with the duplicate
+            family = self._family_members(first_name, last_name, phone, email) if self._family_tag() else []
+            dropped = ()
             resp = requests.post(
                 f"{self.base_url}/contacts/",
                 headers=self.headers,
@@ -112,15 +116,67 @@ class GHLClient:
                         continue
                     resp = requests.post(f"{self.base_url}/contacts/", headers=self.headers, json=trimmed, timeout=30)
                     if resp.status_code < 400:
+                        dropped = drop
                         print(f"  NOTE - {first_name} {last_name}: their {' and '.join(drop)} already belongs to "
                               f"another GHL contact with a different name; created their own contact without it.",
                               flush=True)
                         break
+            if resp.status_code < 400 and (family or dropped) and self._family_tag():
+                self._flag_family(resp, first_name, last_name, phone, email, family, dropped)
 
         if resp.status_code >= 400:
             print(f"  DEBUG - GHL response body: {resp.text}")
         resp.raise_for_status()
         return resp.json()
+
+    # ── Family members sharing a phone / email (FAMILY_CHECK_TAG) ─────
+    @staticmethod
+    def _family_tag():
+        """The tag that tells the front desk to check a new contact (a GHL workflow on "tag added" emails them).
+        Empty (the default) = off."""
+        return str(getattr(config, "FAMILY_CHECK_TAG", "") or "").strip()
+
+    def _family_members(self, first_name, last_name, phone, email):
+        """[(field, value, contact)] of OTHER people's contacts that already hold this email or phone."""
+        out = []
+        for field, kw in (("email", {"email": email}), ("phone", {"phone": phone})):
+            if not kw[field]:
+                continue
+            try:
+                found = self.find_contact_by_phone_or_email(**kw)
+            except requests.RequestException:
+                found = None
+            c = (found or {}).get("contact")
+            if c and c.get("id") and not self._names_match(c, first_name, last_name):
+                out.append((field, kw[field], c))
+        return out
+
+    def _flag_family(self, resp, first_name, last_name, phone, email, family, dropped):
+        """Tag the new contact for the front desk and leave a note saying who shares what. Never fails the contact."""
+        try:
+            data = resp.json()
+            cid = (data.get("contact") or {}).get("id") or data.get("id")
+            if not cid:
+                return
+            lines = [f"Possible family member: {first_name} {last_name} shares contact details with another contact."]
+            for field, value, c in family:
+                other = f"{c.get('firstName') or ''} {c.get('lastName') or ''}".strip() or c.get("contactName") or "?"
+                lines.append(f"- {field} {value} also belongs to {other} (contact {c.get('id')}).")
+            if not family:
+                lines.append(f"- their {' and '.join(dropped)} already belongs to another contact.")
+            if dropped:
+                lines.append(f"GHL doesn't allow the same {' / '.join(dropped)} twice, so this contact was created "
+                             f"WITHOUT it.")
+            else:
+                lines.append("Both contacts now have it.")
+            lines.append("Please check: if it is the same person, merge the two contacts. If it is a family member, "
+                         "add their own phone/email here if they have one.")
+            self.add_contact_note(cid, "\n".join(lines))
+            self.add_contact_tags(cid, [self._family_tag()])
+            print(f"  NOTE - {first_name} {last_name}: shares a phone/email with another contact -> tagged "
+                  f"'{self._family_tag()}' for the front desk.", flush=True)
+        except Exception as e:   # the contact itself is made: a missing tag or note never undoes that
+            print(f"  WARNING - couldn't tag {first_name} {last_name} for the family check: {e}", flush=True)
 
     @staticmethod
     def _names_match(contact, first_name, last_name):
@@ -520,4 +576,3 @@ class GHLClient:
                 stages = sorted(p.get("stages", []), key=lambda s: s.get("position", 0))
                 return [s["id"] for s in stages if s.get("id")]
         return []
-

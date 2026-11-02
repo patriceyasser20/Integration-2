@@ -20,3 +20,5 @@ venv/
 import_done.json
 import_oryx_patients.py
 oryx_chairs_probe.py
+check_chairs_ghl.py
+count_sync_records.py
