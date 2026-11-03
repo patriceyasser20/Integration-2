@@ -24,6 +24,10 @@ All settings are optional and live in config.py (defaults are used when missing)
     SCHEDULER_WINDOW_DAYS      60      how far ahead people can book
     SCHEDULER_CLOSED_DATES     ["2026-12-25"]
     SCHEDULER_GAP_MINUTES      0       free minutes kept before and after every appointment in the chair (e.g. 20)
+    SCHEDULER_START_AFTER_GAP  True    with a gap, two more start times around each appointment, not only the
+                                       every-30-minutes ones: the first minute the chair is free again (end + gap,
+                                       e.g. 10:30 + 20 = 10:50) and the latest start that still ends a gap before it
+                                       (e.g. a 30-min visit before a 10:00 appointment: 9:10)
     SCHEDULER_OD_SCHEDULE_DAYS []      weekdays (0 = Monday ... 5 = Saturday, or "all") whose opening hours come from
                                        the Open Dental schedule instead of SCHEDULER_HOURS: the day is offered only
                                        when a provider is scheduled in Open Dental, during those hours (e.g. [5] for
@@ -262,19 +266,40 @@ def _windows(day):
     return [(_hm(o), _hm(c)) for o, c in _cfg("SCHEDULER_HOURS", DEFAULT_HOURS).get(day.weekday(), [])]
 
 
-def _candidates(day, minutes, earliest):
-    """Every start time the clinic offers on `day` for an appointment of `minutes` (naive datetimes)."""
+def _gap_minutes():
+    return max(0, int(_cfg("SCHEDULER_GAP_MINUTES", 0) or 0))
+
+
+def _candidates(day, minutes, earliest, busy=None):
+    """Every start time the clinic offers on `day` for an appointment of `minutes` (naive datetimes).
+    With SCHEDULER_GAP_MINUTES and `busy` ({calendar: [(start, end)]}), two more start times per appointment
+    (SCHEDULER_START_AFTER_GAP, on by default): the minute right after its gap (10:30 + 20 = 10:50), and the latest
+    start that ends a gap before it (a 30-min visit before 10:00: 9:10). Whether a chair is really free then is
+    still checked by _free_calendar."""
     if day.isoformat() in _cfg("SCHEDULER_CLOSED_DATES", []):
         return []
     step = max(5, int(_cfg("SCHEDULER_STEP_MINUTES", 30)))
+    windows = _windows(day)
     out = []
-    for open_m, close_m in _windows(day):
+    for open_m, close_m in windows:
         t = open_m
         while t + minutes <= close_m:
             s = datetime.combine(day, datetime.min.time()) + timedelta(minutes=t)
             if s >= earliest:
                 out.append(s)
             t += step
+    gap = _gap_minutes()
+    if busy and gap and _cfg("SCHEDULER_START_AFTER_GAP", True):
+        extra = set()
+        for spans in busy.values():
+            for st, e in spans:
+                for t in (e + timedelta(minutes=gap), st - timedelta(minutes=gap + minutes)):   # after it, before it
+                    if t.date() != day or t < earliest:
+                        continue
+                    m = t.hour * 60 + t.minute
+                    if any(o <= m and m + minutes <= c for o, c in windows):
+                        extra.add(t)
+        out = sorted(set(out) | extra)
     return out
 
 
@@ -363,7 +388,7 @@ def _free_calendar(busy, start, end):
     """The first calendar whose chair is free from start to end, or None. A calendar entry with "online": False
     (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time.
     SCHEDULER_GAP_MINUTES: that many free minutes must stay before and after the other appointments in the chair."""
-    gap = timedelta(minutes=max(0, int(_cfg("SCHEDULER_GAP_MINUTES", 0) or 0)))
+    gap = timedelta(minutes=_gap_minutes())
     for cal in config.CALENDAR_MAP:
         if cal.get("online") is False or "op" not in cal:
             continue   # (a provider's calendar is never a chair the form books into)
@@ -478,7 +503,7 @@ def scheduler_availability():
     d = first
     while d <= last:
         free = []
-        for s in _candidates(d, t["minutes"], earliest):
+        for s in _candidates(d, t["minutes"], earliest, busy):
             if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"])):
                 free.append(s.strftime("%H:%M"))
         days[d.isoformat()] = free
@@ -567,7 +592,7 @@ def scheduler_book():
     now = _now()
     earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
     if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))) \
-            or start not in _candidates(start.date(), minutes, earliest):
+            or start not in _candidates(start.date(), minutes, earliest, _busy(start.date(), start.date())):
         return jsonify(error="That time isn't available any more. Please pick another one.", taken=True), 409
 
     od, ghl = _clients()
@@ -648,10 +673,14 @@ def scheduler_book_many():
         except ValueError:
             return jsonify(error="Please choose a date and time.", index=i), 400
         end = start + timedelta(minutes=t["minutes"])
-        if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))) \
-                or start not in _candidates(start.date(), t["minutes"], earliest):
+        if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))):
             return jsonify(error="That time isn't available any more. Please pick another one.", taken=True, index=i), 409
         parsed.append((t, f, start, end))
+    for i, (t, f, start, end) in enumerate(parsed):
+        seen = {k: list(v) for k, v in _busy(start.date(), start.date()).items()}
+        seen["(same visit)"] = [(p[2], p[3]) for j, p in enumerate(parsed) if j != i]   # the times the page held
+        if start not in _candidates(start.date(), t["minutes"], earliest, seen):
+            return jsonify(error="That time isn't available any more. Please pick another one.", taken=True, index=i), 409
 
     od, ghl = _clients()
     results, booked = [], []

@@ -250,6 +250,25 @@ got = _t()
 assert "09:00" in got and "09:30" not in got and "10:30" not in got and "11:00" in got, got
 _gs, _ge = datetime.strptime(f"{D4} 10:30", "%Y-%m-%d %H:%M"), datetime.strptime(f"{D4} 11:00", "%Y-%m-%d %H:%M")
 assert scheduler._free_calendar(scheduler._busy(_gs.date(), _gs.date(), fresh=True), _gs, _ge) is None, "booking checks the gap too"
+print("    ... the first free minute after an appointment + gap (10:30 + 20 = 10:50) is offered, and can be booked")
+assert "10:50" in got and got.index("10:50") < got.index("11:00"), got
+print("    ... and the latest start that still ends 20 minutes before it (30 min before 10:00: 9:10)")
+assert "09:10" in got and got.index("09:00") < got.index("09:10") and "09:20" not in got, got
+config.SCHEDULER_START_AFTER_GAP = False
+assert "10:50" not in _t() and "09:10" not in _t(), "switched off: only the every-30-minutes times"
+del config.SCHEDULER_START_AFTER_GAP
+scheduler._hits.clear()
+r = book(type="emergency", date=D4, time="10:50")
+assert r.status_code == 200, r.get_json()
+r = book(type="emergency", date=D4, time="10:40")
+assert r.status_code == 409, "a minute that isn't offered is refused"
+r = book(type="emergency", date=D4, time="09:10")
+assert r.status_code == 200, r.get_json()
+ghl.events.clear()
+print("    ... a family visit: the next patient can take the minute after the first one's appointment + gap")
+scheduler._hits.clear()
+_fam = c.get(f"/scheduler/availability?type=emergency&hold={D4} 14:00|30").get_json()["days"][D4]
+assert "14:50" in _fam, _fam
 config.SCHEDULER_GAP_MINUTES = 0
 od.appts.clear()
 

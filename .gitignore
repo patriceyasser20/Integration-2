@@ -24,4 +24,5 @@ check_chairs_ghl.py
 count_sync_records.py
 patient_since_backfill.py
 who_sees_emergencies.py
-
+diag_busy.py
+check_booking_busy.py
