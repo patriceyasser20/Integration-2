@@ -703,6 +703,17 @@ def _procedure_labels(opp, contact, ids):
     return []
 
 
+def _type_codes(title):
+    """The procedure codes of the online booking type this GHL booking was made as (SCHEDULER_TYPES "codes", matched
+    by the booking's title, which the booking form sets to the type's name). [] if none."""
+    want = str(title or "").strip().lower()
+    for t in getattr(config, "SCHEDULER_TYPES", None) or []:
+        if want and str(t.get("name", "")).strip().lower() == want:
+            codes = t.get("codes") or ([t["code"]] if t.get("code") else [])
+            return [str(c).strip() for c in codes if str(c).strip()]
+    return []
+
+
 def _label_fee(label):
     m = re.search(r"\$\s*([\d,]+(?:\.\d+)?)", label)
     return float(m.group(1).replace(",", "")) if m else 0.0
@@ -884,7 +895,8 @@ def ghl_appointment_event(event_id, ghl, od):
         st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
                                "start": span[0], "end": span[1], "status": status}
         _save(BLOCKS_FILE, st)  # saved BEFORE procedures, so the Open Dental echo is recognised
-        codes = [l.split()[0] for l in labels] or [config.OPENDENTAL_DEFAULT_PROC_CODE]
+        codes = ([l.split()[0] for l in labels] or _type_codes(ev.get("title"))
+                 or [config.OPENDENTAL_DEFAULT_PROC_CODE])
         for code in dict.fromkeys(codes):
             try:
                 od.attach_procedure(pat_num, apt_num, code, proc_date=span[0][:10])

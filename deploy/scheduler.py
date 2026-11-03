@@ -23,6 +23,14 @@ All settings are optional and live in config.py (defaults are used when missing)
     SCHEDULER_MIN_NOTICE_HOURS 4       nobody can book a time that is closer than this
     SCHEDULER_WINDOW_DAYS      60      how far ahead people can book
     SCHEDULER_CLOSED_DATES     ["2026-12-25"]
+    SCHEDULER_GAP_MINUTES      0       free minutes kept before and after every appointment in the chair (e.g. 20)
+    SCHEDULER_OD_SCHEDULE_DAYS []      weekdays (0 = Monday ... 5 = Saturday, or "all") whose opening hours come from
+                                       the Open Dental schedule instead of SCHEDULER_HOURS: the day is offered only
+                                       when a provider is scheduled in Open Dental, during those hours (e.g. [5] for
+                                       a clinic that opens one Saturday a month). Optional: SCHEDULER_OD_SCHEDULE_PROVS
+                                       [22, 24] counts only these providers' schedules.
+    SCHEDULER_TYPES "codes"    ["01205", "02111"]   the procedure codes Open Dental gets for a booking of that
+                                       type (else the procedures picked on the card, else OPENDENTAL_DEFAULT_PROC_CODE)
     SCHEDULER_CLINIC           {"name","phone","email","logo"}
     SCHEDULER_COLORS           {"main": "#1f3a68"}
     SCHEDULER_THANK_YOU_URL    ""      send the patient here after booking (e.g. your /thank-you page)
@@ -179,15 +187,90 @@ def _hm(text):
     return int(h) * 60 + int(m)
 
 
+_od_sched = {"at": 0.0, "days": {}, "failed_at": 0.0}
+
+
+def _od_schedule_days():
+    """The weekdays whose hours come from the Open Dental schedule (SCHEDULER_OD_SCHEDULE_DAYS): a set of 0-6."""
+    v = _cfg("SCHEDULER_OD_SCHEDULE_DAYS", []) or []
+    if str(v).strip().lower() == "all":
+        return set(range(7))
+    try:
+        return {int(x) for x in v}
+    except (TypeError, ValueError):
+        return set()
+
+
+def _read_od_schedules(dates):
+    """{"YYYY-MM-DD": [(open minute, close minute), ...]} of the providers scheduled in Open Dental on those dates
+    (GET /schedules, SchedType Provider). Only SCHEDULER_OD_SCHEDULE_PROVS count, when that is set."""
+    od, _ghl = _clients()
+    provs = {str(x) for x in (_cfg("SCHEDULER_OD_SCHEDULE_PROVS", []) or [])}
+    out = {d: [] for d in dates}
+    for d in dates:
+        r = requests.get(f"{od.base_url}/schedules", headers=od.headers, timeout=30,
+                         params={"date": d, "SchedType": "Provider"})
+        if r.status_code == 404:
+            continue   # Open Dental answers 404 when nothing is scheduled that day
+        r.raise_for_status()
+        rows = r.json() if isinstance(r.json(), list) else []
+        for row in rows:
+            if provs and str(row.get("ProvNum")) not in provs:
+                continue
+            try:
+                a, b = _hm(str(row["StartTime"])[:5]), _hm(str(row["StopTime"])[:5])
+            except (KeyError, ValueError):
+                continue
+            if b > a:
+                out.setdefault(str(row.get("SchedDate") or d)[:10], []).append((a, b))
+    return out
+
+
+def _od_windows(day):
+    """Opening hours of `day` from the Open Dental schedule, as [(open, close)] minutes (merged). Read for the whole
+    booking window at once and kept 10 minutes. If Open Dental can't be read, the day is closed (never a time that
+    isn't really open) and it is tried again after 2 minutes."""
+    now = time.time()
+    if now - _od_sched["at"] > 600 and now - _od_sched["failed_at"] > 120:
+        today = _now().date()
+        wanted = _od_schedule_days()
+        dates = [(today + timedelta(days=i)).isoformat()
+                 for i in range(int(_cfg("SCHEDULER_WINDOW_DAYS", 60)) + 1)
+                 if (today + timedelta(days=i)).weekday() in wanted]
+        try:
+            _od_sched["days"] = _read_od_schedules(dates)
+            _od_sched["at"] = now
+        except Exception as e:
+            _od_sched["failed_at"] = now
+            log(f"Scheduler: couldn't read the Open Dental schedule ({str(e)[:150]}); those days are closed online "
+                f"for now.")
+    spans = sorted(_od_sched["days"].get(day.isoformat(), []))
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _windows(day):
+    """[(open minute, close minute)] the clinic is open on `day`: SCHEDULER_HOURS, or the Open Dental schedule for the
+    weekdays in SCHEDULER_OD_SCHEDULE_DAYS."""
+    if day.weekday() in _od_schedule_days():
+        return _od_windows(day)
+    return [(_hm(o), _hm(c)) for o, c in _cfg("SCHEDULER_HOURS", DEFAULT_HOURS).get(day.weekday(), [])]
+
+
 def _candidates(day, minutes, earliest):
     """Every start time the clinic offers on `day` for an appointment of `minutes` (naive datetimes)."""
     if day.isoformat() in _cfg("SCHEDULER_CLOSED_DATES", []):
         return []
     step = max(5, int(_cfg("SCHEDULER_STEP_MINUTES", 30)))
     out = []
-    for open_, close in _cfg("SCHEDULER_HOURS", DEFAULT_HOURS).get(day.weekday(), []):
-        t = _hm(open_)
-        while t + minutes <= _hm(close):
+    for open_m, close_m in _windows(day):
+        t = open_m
+        while t + minutes <= close_m:
             s = datetime.combine(day, datetime.min.time()) + timedelta(minutes=t)
             if s >= earliest:
                 out.append(s)
@@ -278,13 +361,15 @@ def _with_holds(busy, holds):
 
 def _free_calendar(busy, start, end):
     """The first calendar whose chair is free from start to end, or None. A calendar entry with "online": False
-    (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time."""
+    (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time.
+    SCHEDULER_GAP_MINUTES: that many free minutes must stay before and after the other appointments in the chair."""
+    gap = timedelta(minutes=max(0, int(_cfg("SCHEDULER_GAP_MINUTES", 0) or 0)))
     for cal in config.CALENDAR_MAP:
         if cal.get("online") is False or "op" not in cal:
             continue   # (a provider's calendar is never a chair the form books into)
         if str(cal.get("op")) == cs.ANY_CHAIR and not _oryx():
             continue   # Open Dental needs a real chair to write the booking into
-        if not any(start < e and end > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
+        if not any(start - gap < e and end + gap > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
             return cal
     return None
 

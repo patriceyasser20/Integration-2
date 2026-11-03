@@ -236,4 +236,71 @@ config.CALENDAR_MAP = [{"ghl_calendar_id": "A", "op": 1}, {"ghl_calendar_id": "B
 assert scheduler._free_calendar({}, _s, _e)["ghl_calendar_id"] == "A", "no flag = as before"
 config.CALENDAR_MAP = _saved_map
 
+print("--- 18. SCHEDULER_GAP_MINUTES keeps free minutes before and after every appointment in the chair")
+_saved_map = config.CALENDAR_MAP
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22}]
+config.SCHEDULER_TYPES = [{"id": "emergency", "name": "Emergency Visit", "minutes": 30, "icon": "alert"}]
+D4 = (d + timedelta(days=28)).isoformat()
+od.appts.clear(); ghl.events.clear()
+od.appts[91] = {"AptNum": 91, "AptDateTime": f"{D4} 10:00:00", "Op": 12, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+def _t(): scheduler._busy_cache.clear(); return c.get("/scheduler/availability?type=emergency").get_json()["days"][D4]
+assert "09:30" in _t() and "10:00" not in _t() and "10:30" in _t(), "no gap: right before and right after are fine"
+config.SCHEDULER_GAP_MINUTES = 20
+got = _t()
+assert "09:00" in got and "09:30" not in got and "10:30" not in got and "11:00" in got, got
+_gs, _ge = datetime.strptime(f"{D4} 10:30", "%Y-%m-%d %H:%M"), datetime.strptime(f"{D4} 11:00", "%Y-%m-%d %H:%M")
+assert scheduler._free_calendar(scheduler._busy(_gs.date(), _gs.date(), fresh=True), _gs, _ge) is None, "booking checks the gap too"
+config.SCHEDULER_GAP_MINUTES = 0
+od.appts.clear()
+
+print("--- 19. SCHEDULER_OD_SCHEDULE_DAYS: a Saturday is offered only when Open Dental has a provider scheduled, at those hours")
+class _R:
+    def __init__(self, code, data): self.status_code, self._d = code, data
+    def json(self): return self._d
+    def raise_for_status(self):
+        if self.status_code >= 400: raise requests.HTTPError(response=self)
+_sat_open = d + timedelta(days=3)                     # a Saturday
+while _sat_open.weekday() != 5: _sat_open += timedelta(days=1)
+_sat_closed = _sat_open + timedelta(days=7)
+asked = []
+def _fake_get(url, headers=None, params=None, timeout=None):
+    asked.append(params)
+    if params["date"] == _sat_open.isoformat():
+        return _R(200, [{"SchedDate": params["date"], "StartTime": "09:00:00", "StopTime": "15:00:00", "SchedType": "Provider", "ProvNum": "22"},
+                        {"SchedDate": params["date"], "StartTime": "12:00:00", "StopTime": "13:00:00", "SchedType": "Provider", "ProvNum": "49"}])
+    return _R(404, {"error": "none"})
+od.base_url, od.headers = "https://od.test", {}
+_orig_get = scheduler.requests.get
+scheduler.requests.get = _fake_get
+config.SCHEDULER_OD_SCHEDULE_DAYS = [5]
+scheduler._od_sched.update(at=0.0, days={}, failed_at=0.0)
+def _days(): scheduler._busy_cache.clear(); return c.get("/scheduler/availability?type=emergency").get_json()["days"]
+dd = _days()
+assert dd[_sat_open.isoformat()][0] == "09:00" and dd[_sat_open.isoformat()][-1] == "14:30", dd[_sat_open.isoformat()]
+assert dd[_sat_closed.isoformat()] == [], "no one scheduled in Open Dental: closed online"
+assert dd[DAY] and dd[DAY][0] == "08:30", "weekdays still use SCHEDULER_HOURS"
+assert all(p["SchedType"] == "Provider" and date.fromisoformat(p["date"]).weekday() == 5 for p in asked), "only Saturdays are asked"
+n_asked = len(asked); _days(); assert len(asked) == n_asked, "kept 10 minutes, not read on every look"
+print("    ... only the listed providers' schedules count")
+config.SCHEDULER_OD_SCHEDULE_PROVS = [24]
+scheduler._od_sched.update(at=0.0, days={}, failed_at=0.0)
+assert _days()[_sat_open.isoformat()] == []
+config.SCHEDULER_OD_SCHEDULE_PROVS = [22, 49]
+scheduler._od_sched.update(at=0.0, days={}, failed_at=0.0)
+assert _days()[_sat_open.isoformat()][-1] == "14:30", "overlapping schedules are merged"
+print("    ... Open Dental can't be read: those days are closed (never a time that isn't open), the rest still works")
+def _down(*a, **k): raise requests.ConnectionError("down")
+scheduler.requests.get = _down
+scheduler._od_sched.update(at=0.0, days={}, failed_at=0.0)
+dd = _days()
+assert dd[_sat_open.isoformat()] == [] and dd[DAY], dd[DAY]
+print("    ... a booking on a closed Saturday is refused")
+scheduler._hits.clear()
+r = book(type="emergency", date=_sat_closed.isoformat(), time="10:00")
+assert r.status_code == 409, r.get_json()
+scheduler.requests.get = _orig_get
+config.SCHEDULER_OD_SCHEDULE_DAYS = []; config.SCHEDULER_OD_SCHEDULE_PROVS = []
+del config.SCHEDULER_TYPES
+config.CALENDAR_MAP = _saved_map
+
 print("\nSCHEDULER TESTS PASSED")

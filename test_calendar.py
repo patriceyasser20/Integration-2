@@ -637,4 +637,21 @@ cs.od_block_event(981, od, ghl)
 assert cs._state()["od"]["981"]["block_id"] not in ("LEE", _b980), "981 got its own slot"
 assert ghl.blocks["LEE"][1] == cs._iso(_dt(2029, 5, 5, 10, 0)), "Lee's slot untouched"
 
+print("--- 36. a booking made as an online booking type gets that type's procedure codes in Open Dental")
+config.SCHEDULER_TYPES = [{"id": "emergency", "name": "Emergency Visit", "minutes": 30, "codes": ["01205", "02111", "02601"]},
+                          {"id": "np", "name": "New Patient Exam", "minutes": 60, "code": "D0150"},
+                          {"id": "plain", "name": "Cleaning", "minutes": 60}]
+config.OPENDENTAL_DEFAULT_PROC_CODE = "DEF1"
+for cid, first in (("CE1", "Ema"), ("CE2", "Nora"), ("CE3", "Pia")):
+    ghl.contacts[cid] = {"firstName": first, "lastName": "Typed", "email": f"{first}@t.x", "phone": cid, "customFields": []}
+def _booked(eid, cid, title, h):
+    ghl.events[eid] = {"contactId": cid, "calendarId": "CAL1", "startTime": f"2030-01-0{h}T09:00:00+03:00",
+                       "endTime": f"2030-01-0{h}T09:30:00+03:00", "appointmentStatus": "confirmed", "title": title}
+    k = len(od.calls); cs.ghl_appointment_event(eid, ghl, od)
+    return [c[2] for c in od.calls[k:] if c[0] == "proc"]
+assert _booked("E36a", "CE1", "Emergency Visit", 2) == ["01205", "02111", "02601"]
+assert _booked("E36b", "CE2", "new patient exam", 3) == ["D0150"], "one code, name case ignored"
+assert _booked("E36c", "CE3", "Cleaning", 4) == ["DEF1"], "a type without codes: the default, as before"
+del config.SCHEDULER_TYPES
+
 print("\nALL CALENDAR TESTS PASSED")

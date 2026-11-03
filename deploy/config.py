@@ -111,15 +111,3 @@ GHL_STAGE_ID_NO_SHOW = "654e0391-56da-49a2-9d1b-d00f5a59dfaf"
 OPENDENTAL_CONFIRMED_DEFNUMS = {}
 
 # SCHEDULER_MIN_NOTICE_HOURS = 0
-#---------------------------------------------------------------------------------
-# PMS = "oryx"
-# ORYX_OFFICE = "https://mississaugasmilesdentistry.myoryx.ca/"      # the part before .myoryx.com in the clinic's Oryx web address
-# ORYX_USERNAME = "fadi@profoundmarketing.com"
-# ORYX_PASSWORD = "Fadi1234?321"
-
-# GHL_PRIVATE_TOKEN = "pit-us-b944397a-5d3b-42b6-9c39-ef7dd256921c"     # the Mississauga token
-# GHL_LOCATION_ID = "8wTcpdqX729yKjD6NB3Y"           # the Mississauga location ID
-# PMS = "oryx"
-
-# GHL_PRIVATE_TOKEN = os.environ.get("GHL_PRIVATE_TOKEN", "pit-us-b944397a-5d3b-42b6-9c39-ef7dd256921c")
-# GHL_LOCATION_ID = os.environ.get("GHL_LOCATION_ID", "DKyiSR4WSvTJKZrd39zv")  # the sub-account ID
