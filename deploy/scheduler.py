@@ -291,7 +291,12 @@ def _candidates(day, minutes, earliest, busy=None):
     gap = _gap_minutes()
     if busy and gap and _cfg("SCHEDULER_START_AFTER_GAP", True):
         extra = set()
-        for spans in busy.values():
+        # only the chairs the form books into: an appointment in a chair that isn't bookable online (or in another
+        # chair) says nothing about when THIS chair is free, so it adds no odd times like 10:50
+        bookable = {c["ghl_calendar_id"] for c in config.CALENDAR_MAP if "op" in c and c.get("online") is not False}
+        for cal_id, spans in busy.items():
+            if cal_id not in bookable and cal_id != "(same visit)":
+                continue
             for st, e in spans:
                 for t in (e + timedelta(minutes=gap), st - timedelta(minutes=gap + minutes)):   # after it, before it
                     if t.date() != day or t < earliest:

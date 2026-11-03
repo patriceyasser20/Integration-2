@@ -264,6 +264,14 @@ r = book(type="emergency", date=D4, time="10:40")
 assert r.status_code == 409, "a minute that isn't offered is refused"
 r = book(type="emergency", date=D4, time="09:10")
 assert r.status_code == 200, r.get_json()
+print("    ... an appointment in a chair that isn't bookable online adds no odd times")
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22},
+                       {"ghl_calendar_id": "HYG", "op": 13, "prov": 22, "online": False}]
+od.appts[92] = {"AptNum": 92, "AptDateTime": f"{D4} 14:00:00", "Op": 13, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+_h = _t()
+assert "14:50" not in _h and "13:10" not in _h and "14:00" in _h, _h
+del od.appts[92]
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22}]
 ghl.events.clear()
 print("    ... a family visit: the next patient can take the minute after the first one's appointment + gap")
 scheduler._hits.clear()
