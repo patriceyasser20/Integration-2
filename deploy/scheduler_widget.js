@@ -99,8 +99,15 @@
       "@media(max-width:640px){.types{grid-template-columns:repeat(2,1fr);gap:12px}.g2{grid-template-columns:1fr}.st{font-size:14px}.ty{min-height:130px;font-size:15px;padding:16px 8px}.day span{font-size:15px}.tm{padding:8px 22px}}";
   }
 
+  function onlyType() { return S.cfg && S.cfg.types && S.cfg.types.length === 1 ? S.cfg.types[0] : null; }
+
   function render() {
     var c = S.cfg, cl = c.clinic || {}, main = (c.colors && c.colors.main) || "#1f3a68";
+    if (S.step === 0 && !S.type && onlyType()) {   // one appointment type only: nothing to choose, show its times
+      S.type = onlyType();
+      S.date = null; S.time = null; S.days = null; S.error = ""; S.notice = ""; S.ver = null; S.loading = true; S.monthOpen = false;
+      setTimeout(function () { load(); }, 0);
+    }
     var h = '<style>' + css(main) + '</style><div class="w">';
     h += '<div class="logo">' + (cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : esc(cl.name || "Book an appointment")) + '</div>';
     if (S.step < 3) {
@@ -119,13 +126,18 @@
   }
 
   function stepType() {
-    var h = '<div class="card"><div class="q">What type of appointment would you like to book?</div><div class="types">' +
-      S.cfg.types.map(function (t) {
-        return '<button class="ty' + (S.type && S.type.id === t.id ? " on" : "") + '" data-type="' + esc(t.id) + '" aria-pressed="' + !!(S.type && S.type.id === t.id) + '">' +
-          icon(t.icon, 34) + '<span>' + esc(t.name) + '</span><small>(' + t.minutes + ' mins)</small></button>';
-      }).join("") + '</div>';
+    var one = onlyType(), h;
+    if (one) {   // a single type: just say what is booked, no buttons to pick
+      h = '<div class="card"><div class="q">' + icon(one.icon, 28) + ' ' + esc(one.name) + ' <small>(' + one.minutes + ' mins)</small></div>';
+    } else {
+      h = '<div class="card"><div class="q">What type of appointment would you like to book?</div><div class="types">' +
+        S.cfg.types.map(function (t) {
+          return '<button class="ty' + (S.type && S.type.id === t.id ? " on" : "") + '" data-type="' + esc(t.id) + '" aria-pressed="' + !!(S.type && S.type.id === t.id) + '">' +
+            icon(t.icon, 34) + '<span>' + esc(t.name) + '</span><small>(' + t.minutes + ' mins)</small></button>';
+        }).join("") + '</div>';
+    }
     if (S.type) {
-      h += '<hr><h3>Available Appointments</h3>';
+      h += (one ? '' : '<hr>') + '<h3>Available Appointments</h3>';
       if (S.loading) h += '<p class="hint" style="text-align:center">Loading available times…</p>';
       else if (S.error) h += '<div class="err" role="alert">' + esc(S.error) + '</div>';
       else if (S.notice) h += '<div class="err" role="status">' + esc(S.notice) + '</div>' + calendar();
