@@ -673,6 +673,52 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
     return status
 
 
+def _contact_without_refused(ghl, od, err, first, last, phone, email):
+    """GHL refused a new contact (400/422). Try again WITHOUT only the detail it refused: an email that isn't a
+    valid address ("email must be an email"), a phone it doesn't accept, or a phone that already belongs to
+    another contact (then it links by email). If GHL doesn't say which, the phone goes first, then the email.
+    Anything else is raised as before."""
+    resp = getattr(err, "response", None)
+    if not (resp is not None and resp.status_code in (400, 422) and (phone or email)):
+        raise err
+    text = (resp.text or "").lower()
+    try:
+        meta = (resp.json() or {}).get("meta") or {}
+    except ValueError:
+        meta = {}
+    tags = [getattr(od, "PATIENT_TAG", "Open Dental Patient")]
+    if meta.get("contactId") and phone:
+        log(f"WARNING: two GHL contacts match {first} {last} from Open Dental: one by email ({email or '-'}), "
+            f"and '{meta.get('contactName', '')}' ({meta['contactId']}) by phone {phone}. Linking to the "
+            f"email one. If they are the same person, merge the two contacts in GHL.")
+        drops = [("phone",), ("phone", "email")]
+    elif "email" in text and email and "phone" not in text:
+        drops = [("email",), ("email", "phone")]
+    elif "phone" in text and phone and "email" not in text:
+        drops = [("phone",), ("phone", "email")]
+    else:
+        drops = [d for d in (("phone",), ("email",), ("phone", "email"))
+                 if (phone or "phone" not in d) and (email or "email" not in d)]
+    last_err = err
+    for drop in drops:
+        p, m = ("" if "phone" in drop else phone), ("" if "email" in drop else email)
+        if (p, m) == (phone, email):
+            continue
+        try:
+            res = ghl.upsert_contact(first_name=first, last_name=last, phone=p, email=m, tags=tags)
+        except requests.HTTPError as e2:
+            r2 = getattr(e2, "response", None)
+            if r2 is None or r2.status_code not in (400, 422):
+                raise
+            last_err = e2
+            continue
+        gone = " and ".join(f"{k} '{phone if k == 'phone' else email}'" for k in drop)
+        log(f"GHL refused {first} {last}'s {gone}; created the contact without it. "
+            f"Please correct it in Open Dental.")
+        return res
+    raise last_err
+
+
 def _od_appointment_core(apt_num, od, ghl, contact_id=None):
     """An appointment was added or changed in Open Dental."""
     with LOCK:
@@ -788,8 +834,8 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
         patient = od.get_patient(pat_num)
         first = patient.get("FName", "")
         last = patient.get("LName", "")
-        phone = patient.get("WirelessPhone") or patient.get("HmPhone", "")
-        email = patient.get("Email", "")
+        phone = str(patient.get("WirelessPhone") or patient.get("HmPhone") or "").strip()
+        email = str(patient.get("Email") or "").strip()
 
         if not contact_id:
             # The contact already linked to this patient (a GHL booking created the patient and remembered the link)
@@ -803,22 +849,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
                     tags=[getattr(od, "PATIENT_TAG", "Open Dental Patient")],
                 )
             except requests.HTTPError as e:
-                if not (phone and e.response is not None and e.response.status_code in (400, 422)):
-                    raise
-                try:
-                    meta = (e.response.json() or {}).get("meta") or {}
-                except ValueError:
-                    meta = {}
-                if meta.get("contactId"):
-                    log(f"WARNING: two GHL contacts match {first} {last} from Open Dental: one by email ({email or '-'}), "
-                        f"and '{meta.get('contactName', '')}' ({meta['contactId']}) by phone {phone}. Linking to the "
-                        f"email one. If they are the same person, merge the two contacts in GHL.")
-                else:
-                    log(f"GHL rejected phone '{phone}'; creating the contact without it.")
-                contact_result = ghl.upsert_contact(
-                    first_name=first, last_name=last, phone="", email=email,
-                    tags=[getattr(od, "PATIENT_TAG", "Open Dental Patient")],
-                )
+                contact_result = _contact_without_refused(ghl, od, e, first, last, phone, email)
             contact_id = (contact_result.get("contact") or {}).get("id") or contact_result.get("id")
 
         # One opportunity per contact: attach to theirs if they already have one.

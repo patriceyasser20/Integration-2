@@ -696,4 +696,29 @@ od.appts[901]["AptStatus"] = "Scheduled"; od.appts[901]["AptDateTime"] = "2027-0
 handlers.od_appointment_event(901, od, ghl)
 assert "901" in handlers.load_map()
 
+print("--- 32. GHL refuses a detail: only that one is left out, the contact is still made")
+_real_upsert = ghl.upsert_contact
+_tries = []
+def _picky(first_name, last_name, phone, email, tags=None):
+    _tries.append((phone, email))
+    if email and "@" not in email:
+        raise http_error(422, {"message": ["email must be an email"], "error": "Unprocessable Entity", "statusCode": 422})
+    if phone == "000":
+        raise http_error(400, {"message": "Invalid phone number"})
+    return _real_upsert(first_name, last_name, phone, email, tags)
+ghl.upsert_contact = _picky
+od.patients[911] = {"PatNum": 911, "FName": "Ella", "LName": "Typo", "WirelessPhone": "(705)266-0171 ", "Email": "ella.typo.ca "}
+od.appts[911] = {"AptNum": 911, "PatNum": 911, "AptDateTime": "2027-03-02 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(911, od, ghl)
+_c = handlers.load_map()["911"]["contact_id"]
+assert ghl.contacts[_c]["phone"] == "(705)266-0171" and ghl.contacts[_c]["email"] == "", ghl.contacts[_c]
+assert _tries[0] == ("(705)266-0171", "ella.typo.ca"), "spaces are trimmed first"
+print("    ... a phone GHL refuses: the email is kept")
+od.patients[912] = {"PatNum": 912, "FName": "Finn", "LName": "Phone", "WirelessPhone": "000", "Email": "finn@x.com"}
+od.appts[912] = {"AptNum": 912, "PatNum": 912, "AptDateTime": "2027-03-02 11:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(912, od, ghl)
+_c = handlers.load_map()["912"]["contact_id"]
+assert ghl.contacts[_c]["email"] == "finn@x.com" and ghl.contacts[_c]["phone"] == "", ghl.contacts[_c]
+ghl.upsert_contact = _real_upsert
+
 print("\nALL TESTS PASSED")
