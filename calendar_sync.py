@@ -271,16 +271,37 @@ def od_overlap_guard(apt_num, od, ghl):
         return True
 
 
-def _all_appointments(od, start, end):
-    """Every appointment between two dates (Open Dental answers 100 at a time)."""
-    out = []
-    for offset in range(0, 1000, 100):
-        page = od.get_appointments(date_start=start, date_end=end, offset=offset)
-        if not isinstance(page, list):
+def _all_appointments(od, start, end, op=None):
+    """Every appointment between two dates, or only one chair's (op). Open Dental answers a page at a time (usually
+    100, some versions more): the next page starts after the ones received, each appointment is kept once, and
+    there is no fixed limit (a busy clinic has thousands in two months). A PMS client without the chair filter
+    (Oryx, test fakes) answers for all chairs; callers check the chair on each result anyway."""
+    out, seen, offset = [], set(), 0
+    for _ in range(500):
+        kw = {"date_start": start, "date_end": end, "offset": offset}
+        if op is not None:
+            kw["op"] = op
+        try:
+            page = od.get_appointments(**kw)
+        except TypeError:
+            if op is None:
+                raise
+            op = None
+            kw.pop("op")
+            page = od.get_appointments(**kw)
+        if not isinstance(page, list) or not page:
             break
-        out.extend(page)
-        if len(page) < 100:
+        new = 0
+        for a in page:
+            key = a.get("AptNum")
+            if key is not None and key in seen:
+                continue
+            seen.add(key)
+            out.append(a)
+            new += 1
+        if len(page) < 100 or not new:
             break
+        offset += len(page)
     return out
 
 

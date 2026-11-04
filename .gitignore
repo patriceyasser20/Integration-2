@@ -26,3 +26,5 @@ patient_since_backfill.py
 who_sees_emergencies.py
 diag_busy.py
 check_booking_busy.py
+check_proc_codes.py
+check_patient_since.py

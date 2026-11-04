@@ -324,7 +324,11 @@ def _busy(first, last, fresh=False):
     od, ghl = _clients()
     start = datetime.combine(first, datetime.min.time())
     end = datetime.combine(last + timedelta(days=1), datetime.min.time())
-    od_apts = cs._all_appointments(od, first.isoformat(), last.isoformat())
+    ops = _booking_ops()
+    if ops:   # only the chairs the form books into: fast, and no limit even for a clinic with thousands of visits
+        od_apts = [a for op in ops for a in cs._all_appointments(od, first.isoformat(), last.isoformat(), op=op)]
+    else:
+        od_apts = cs._all_appointments(od, first.isoformat(), last.isoformat())
     busy, read_from_ghl = {}, set()
     for cal in config.CALENDAR_MAP:
         cid = cal["ghl_calendar_id"]
@@ -387,6 +391,20 @@ def _with_holds(busy, holds):
         if cal:
             busy[cal["ghl_calendar_id"]].append((st, en))
     return busy
+
+
+def _booking_ops():
+    """The Open Dental chairs the booking form can book into (their appointments are all it needs to read), or None
+    to read every appointment: Oryx, a provider's calendar, a catch-all chair."""
+    if _oryx():
+        return None
+    ops = []
+    for c in config.CALENDAR_MAP:
+        if "op" not in c or str(c.get("op")) == cs.ANY_CHAIR:
+            return None
+        if c.get("online") is not False and str(c["op"]) not in ops:
+            ops.append(str(c["op"]))
+    return ops or None
 
 
 def _free_calendar(busy, start, end):

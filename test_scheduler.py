@@ -330,4 +330,30 @@ config.SCHEDULER_OD_SCHEDULE_DAYS = []; config.SCHEDULER_OD_SCHEDULE_PROVS = []
 del config.SCHEDULER_TYPES
 config.CALENDAR_MAP = _saved_map
 
+print("--- 20. a busy clinic: only the bookable chairs are read, page by page, each appointment once, no 1000 limit")
+class _BigOD:
+    def __init__(self): self.calls = []
+    def get_appointments(self, date_start=None, date_end=None, offset=0, op=None):
+        self.calls.append(op)
+        rows = [{"AptNum": n, "AptDateTime": f"{D4} 08:00:00", "Op": 99, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+                for n in range(1, 4001)] + [{"AptNum": 5000, "AptDateTime": f"{D4} 15:00:00", "Op": 12,
+                                              "Pattern": "X" * 6, "AptStatus": "Scheduled"}]
+        if op is not None:
+            rows = [r for r in rows if str(r["Op"]) == str(op)]
+        return rows[offset:offset + 250]          # this Open Dental answers 250 at a time
+_big = _BigOD()
+import calendar_sync as _cs
+assert len(_cs._all_appointments(_big, D4, D4)) == 4001, "every appointment, once, past 1000"
+_saved_clients = scheduler._clients
+scheduler._clients = lambda: (_big, ghl)
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22},
+                       {"ghl_calendar_id": "HYG", "op": 13, "prov": 22, "online": False}]
+_big.calls.clear()
+scheduler._busy_cache.clear()
+_bz = scheduler._busy(date.fromisoformat(D4), date.fromisoformat(D4), fresh=True)
+assert _big.calls == ["12"], _big.calls
+assert any(s.hour == 15 for s, e in _bz["ONLY"]), _bz
+scheduler._clients = _saved_clients
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22}]
+
 print("\nSCHEDULER TESTS PASSED")
