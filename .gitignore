@@ -28,3 +28,6 @@ diag_busy.py
 check_booking_busy.py
 check_proc_codes.py
 check_patient_since.py
+od_subscriptions.py
+od_subscriptions_demo.json
+sync_cleanup.py

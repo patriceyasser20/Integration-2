@@ -66,6 +66,9 @@ CONTACTS_FILE = "contact_map.json"
 LOCK = threading.RLock()
 
 CANCELLED_APT_STATUSES = {"Broken", "UnschedList"}
+# Not visits at all: a treatment plan's planned appointment (no time yet, Open Dental shows it as 00:00) and patient
+# notes. They never get a contact, a card or a blocked slot; a card made for one earlier is left as it is.
+IGNORED_APT_STATUSES = {"Planned", "PtNote", "PtNoteCompleted"}
 CLOSED_OPP_STATUSES = {"lost", "abandoned"}
 
 
@@ -687,6 +690,9 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
         status = appt.get("AptStatus")
         apt_dt = appt.get("AptDateTime", "")
         key = str(apt_num)
+        if status in IGNORED_APT_STATUSES:
+            log(f"Appointment {apt_num}: status {status} (not a visit) -> ignored.")
+            return
         m = load_map()
         entry = m.get(key)
         recreate = False

@@ -682,4 +682,18 @@ assert handlers.contact_status(ghl, "CRS") == "new" and handlers.load_contacts()
 assert handlers._merge_status("existing", {"lead"}) == "new" and handlers._merge_status(None, {"lead"}) == "lead"
 assert handlers._merge_status(None, set()) is None and handlers._merge_status("existing", {"existing"}) == "existing"
 
+print("--- 31. a 'Planned' appointment (a treatment plan, no time yet) or a patient note gets no contact and no card")
+_n_opps, _n_contacts = len(ghl.opps), len(handlers.load_contacts())
+od.patients[901] = {"PatNum": 901, "FName": "Pia", "LName": "Planned", "WirelessPhone": "5559010", "Email": "p@x.com"}
+for _n, _st in ((901, "Planned"), (902, "PtNote"), (903, "PtNoteCompleted")):
+    od.appts[_n] = {"AptNum": _n, "PatNum": 901, "AptDateTime": "2027-03-01 00:00:00", "AptStatus": _st}
+    handlers.od_appointment_event(_n, od, ghl)
+assert len(ghl.opps) == _n_opps, "no card"
+assert len(handlers.load_contacts()) == _n_contacts, "no contact"
+assert not any(k in handlers.load_map() for k in ("901", "902", "903")), "not linked"
+print("    ... once it is booked (Scheduled) it is handled as usual")
+od.appts[901]["AptStatus"] = "Scheduled"; od.appts[901]["AptDateTime"] = "2027-03-01 10:00:00"
+handlers.od_appointment_event(901, od, ghl)
+assert "901" in handlers.load_map()
+
 print("\nALL TESTS PASSED")
