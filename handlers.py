@@ -69,6 +69,14 @@ CANCELLED_APT_STATUSES = {"Broken", "UnschedList"}
 # Not visits at all: a treatment plan's planned appointment (no time yet, Open Dental shows it as 00:00) and patient
 # notes. They never get a contact, a card or a blocked slot; a card made for one earlier is left as it is.
 IGNORED_APT_STATUSES = {"Planned", "PtNote", "PtNoteCompleted"}
+
+
+def cards_for_existing():
+    """CARDS_FOR_EXISTING_PATIENTS (default True): make a pipeline card for a patient the clinic already had
+    before GoHighLevel knew them. False = the clinic's own patients get a CONTACT and their time is still blocked
+    on the GHL calendar, but no card, so the pipeline stays a marketing pipeline. If one of them later reaches
+    GHL (a form, a tracked call), the card GHL makes is moved to the Existing Patient column as usual."""
+    return bool(getattr(config, "CARDS_FOR_EXISTING_PATIENTS", True))
 CLOSED_OPP_STATUSES = {"lost", "abandoned"}
 
 
@@ -858,6 +866,13 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
         _store_link_name(contact_id, first, last, pat_num=pat_num)
         is_new_flag = patient_status == "new"
 
+        # The clinic's own patient, and this clinic doesn't want them in the pipeline: the contact is made and
+        # their time is still blocked on the calendar, but no card. A card GHL makes for them later still works.
+        if patient_status == "existing" and not (opp and opp.get("id")) and not cards_for_existing():
+            log(f"Appointment {apt_num}: {first} {last} was already the clinic's patient -> contact kept, no card "
+                f"(CARDS_FOR_EXISTING_PATIENTS is off).")
+            return
+
         if opp and opp.get("id"):
             opp_id = opp["id"]
             act = _active(m, opp_id)
@@ -1613,9 +1628,16 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
     not found            -> "lead" (nothing is created in Open Dental)"""
     contacts = load_contacts()
     if contact_id in contacts:
-        return contact_status(ghl, contact_id, contact.get("tags"))
+        known = contact_status(ghl, contact_id, contact.get("tags"))
+        if known == "existing":
+            # a patient the clinic already had, who has now reached GHL (a form, a tracked call): the card GHL
+            # just made for them belongs in the Existing Patient column, not among the leads
+            _place_existing_card(ghl, opp, opp.get("id"), contact_id, field_ids)
+        return known
     restored = contact_status(ghl, contact_id, contact.get("tags"))
     if restored:
+        if restored == "existing":
+            _place_existing_card(ghl, opp, opp.get("id"), contact_id, field_ids)
         return restored   # the server had forgotten this contact; GHL's tags remember it
     found = od.find_patient_by_phone_or_email(
         phone=contact.get("phone", ""), email=contact.get("email", ""),
@@ -1626,19 +1648,29 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
         contacts[contact_id] = {"status": "existing", "pat_num": found.get("PatNum")}
         save_contacts(contacts)
         remember_status(ghl, contact_id, "existing", contact.get("tags"))
-        _sync_existing_checkbox(ghl, opp, opp_id, True, field_ids)
-        sid = config.GHL_STAGE_ID_EXISTING_PATIENT
-        if sid and _in_lead_stage(ghl, opp) and opp.get("pipelineStageId") != sid:
-            ghl.update_opportunity(opp_id, stage_id=sid)
-            log(f"Contact {contact_id} is already a patient -> card {opp_id} moved to the Existing Patient column.")
-        else:
-            log(f"Contact {contact_id} is already a patient -> marked Existing Patient.")
+        _place_existing_card(ghl, opp, opp_id, contact_id, field_ids)
         return "existing"
     contacts[contact_id] = {"status": "lead", "pat_num": None}
     save_contacts(contacts)
     remember_status(ghl, contact_id, "lead", contact.get("tags"))
     log(f"Contact {contact_id} isn't in Open Dental -> lead (nothing created there).")
     return "lead"
+
+
+def _place_existing_card(ghl, opp, opp_id, contact_id, field_ids):
+    """This contact is already the clinic's patient: tick the card's "Existing Patient" box and, while the card is
+    still sitting in a lead column, move it to the Existing Patient one. A card staff have moved on themselves
+    (booked, treatment started, ...) is left where it is."""
+    if not opp_id:
+        return
+    try:
+        _sync_existing_checkbox(ghl, opp, opp_id, True, field_ids)
+        sid = config.GHL_STAGE_ID_EXISTING_PATIENT
+        if sid and _in_lead_stage(ghl, opp) and opp.get("pipelineStageId") != sid:
+            ghl.update_opportunity(opp_id, stage_id=sid)
+            log(f"Contact {contact_id} is already a patient -> card {opp_id} moved to the Existing Patient column.")
+    except Exception as e:
+        log(f"WARNING: couldn't mark card {opp_id} as an existing patient's: {e}")
 
 
 def _sync_existing_checkbox(ghl, opp, opp_id, existing, field_ids):

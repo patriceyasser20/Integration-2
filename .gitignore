@@ -31,3 +31,12 @@ check_patient_since.py
 od_subscriptions.py
 od_subscriptions_demo.json
 sync_cleanup.py
+verify_free_times.py
+check_saturdays.py
+existing_patient_backfill.py
+last_appointment_backfill.py
+oryx_contact_fields.py
+title_date_to_field.py
+who_works_where.py
+count_existing_patients.py
+prepare_deploy (1).py

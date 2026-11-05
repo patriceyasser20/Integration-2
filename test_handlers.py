@@ -721,4 +721,35 @@ _c = handlers.load_map()["912"]["contact_id"]
 assert ghl.contacts[_c]["email"] == "finn@x.com" and ghl.contacts[_c]["phone"] == "", ghl.contacts[_c]
 ghl.upsert_contact = _real_upsert
 
+print("--- 33. CARDS_FOR_EXISTING_PATIENTS off: the clinic's own patient gets a contact but NO card")
+config.CARDS_FOR_EXISTING_PATIENTS = False
+_n_opps = len(ghl.opps)
+od.patients[920] = {"PatNum": 920, "FName": "Walt", "LName": "Walkin", "WirelessPhone": "5559200", "Email": "walt@x.com"}
+od.appts[920] = {"AptNum": 920, "PatNum": 920, "AptDateTime": "2027-04-01 10:00:00", "AptStatus": "Scheduled"}
+od.add_proc(920, "T1356")
+handlers.od_appointment_event(920, od, ghl)
+assert len(ghl.opps) == _n_opps, "no card was made"
+_walt = next(c for c, v in ghl.contacts.items() if v.get("lastName") == "Walkin")
+assert handlers.load_contacts()[_walt]["status"] == "existing", handlers.load_contacts()[_walt]
+assert "920" not in handlers.load_map(), "the appointment is not linked to a card"
+print("    ... a NEW patient (a lead the clinic then booked) still gets one")
+ghl.new_card("GW2", "CW2", stage="S_LEAD1")
+add_contact(ghl, "CW2", "Lea", "Leadly", "lea@x.com", "5559300")
+handlers.ghl_opportunity_event("GW2", ghl, od)
+od.patients[921] = {"PatNum": 921, "FName": "Lea", "LName": "Leadly", "WirelessPhone": "5559300", "Email": "lea@x.com"}
+od.appts[921] = {"AptNum": 921, "PatNum": 921, "AptDateTime": "2027-04-02 10:00:00", "AptStatus": "Scheduled"}
+od.add_proc(921, "T1356")
+handlers.od_appointment_event(921, od, ghl)
+assert "921" in handlers.load_map(), "a lead the clinic booked is still linked to their card"
+
+print("--- 34. when that walk-in patient later reaches GHL, the card goes to Existing Patient")
+ghl.new_card("GW3", _walt, stage="S_LEAD1")
+handlers.ghl_opportunity_event("GW3", ghl, od)
+assert ghl.opps["GW3"]["pipelineStageId"] == "S_EXIST", ghl.opps["GW3"]["pipelineStageId"]
+print("    ... and a card staff already moved on is left where it is")
+ghl.opps["GW3"]["pipelineStageId"] = "S_TREAT"
+handlers.ghl_opportunity_event("GW3", ghl, od)
+assert ghl.opps["GW3"]["pipelineStageId"] == "S_TREAT"
+config.CARDS_FOR_EXISTING_PATIENTS = True
+
 print("\nALL TESTS PASSED")
