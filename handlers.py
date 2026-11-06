@@ -80,6 +80,37 @@ def cards_for_existing():
 CLOSED_OPP_STATUSES = {"lost", "abandoned"}
 
 
+def _pms_sync_label():
+    """What a card says when the clinic has no referral for the patient: "Open Dental Sync" or "Oryx Sync",
+    whichever system the card actually came from. (Every card used to say "Open Dental Sync", including an
+    Oryx clinic's.)"""
+    try:
+        import pms
+        return f"{pms.capabilities().label} Sync"
+    except Exception:
+        return "Open Dental Sync"
+
+
+def _card_source(od, pat_num):
+    """What goes in the card's Source in GHL -- what the clinic's own reporting attributes it to.
+
+    The patient's answer to "how did you hear about us" when the practice management system has one
+    ("Google search", "Instagram", "Friend or family"): then the pipeline shows real channels next to the
+    Phone Call and Website Form cards GHL makes itself, instead of every card naming this program.
+    Falls back to the PMS label when the clinic didn't ask, and never raises: a card with a dull source is
+    much better than an appointment that doesn't sync. Off with "CFG_CARD_SOURCE_FROM_PMS": false."""
+    if not bool(getattr(config, "CARD_SOURCE_FROM_PMS", True)):
+        return _pms_sync_label()
+    try:
+        fn = getattr(od, "referral_of", None)
+        got = str(fn(pat_num) or "").strip() if callable(fn) else ""
+    except Exception as e:
+        log(f"WARNING: couldn't read the referral source of patient {pat_num}: {str(e)[:120]}")
+        got = ""
+    # GHL's own reporting groups by this string, so it is kept exactly as the clinic typed it, only trimmed.
+    return got[:255] if got else _pms_sync_label()
+
+
 def log(msg):
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
 
@@ -584,7 +615,8 @@ def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=Tr
     }
 
 
-def _create_or_reuse_opportunity(ghl, m, contact_id, name, fee, custom_fields, stage_id=None):
+def _create_or_reuse_opportunity(ghl, m, contact_id, name, fee, custom_fields, stage_id=None,
+                                 source=None):
     """Create the opportunity. GHL normally allows only ONE opportunity per
     contact per pipeline, so if one already exists and isn't tied to an
     active appointment (e.g. it was marked abandoned when the previous
@@ -595,7 +627,7 @@ def _create_or_reuse_opportunity(ghl, m, contact_id, name, fee, custom_fields, s
             contact_id=contact_id,
             name=name,
             monetary_value=fee,
-            source="Open Dental Sync",
+            source=source or _pms_sync_label(),
             custom_fields=custom_fields or None,
             stage_id=stage_id,
         )
@@ -622,6 +654,8 @@ def _create_or_reuse_opportunity(ghl, m, contact_id, name, fee, custom_fields, s
 
         for k in [k for k, v in m.items() if v.get("opp_id") == existing]:
             m.pop(k)  # stale links from earlier, cancelled appointments
+        # The source is deliberately left alone here: this card already existed, and if GHL made it the
+        # source is real attribution ("Website Form", "Phone Call") that must not be overwritten with ours.
         ghl.update_opportunity(
             existing, name=name, custom_fields=custom_fields or None
         )
@@ -923,6 +957,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             ghl, m, contact_id, _opp_name(first, last, apt_dt),
             0, info["custom_fields"],
             stage_id=(config.GHL_STAGE_ID_EXISTING_PATIENT or None) if patient_status == "existing" else None,
+            source=_card_source(od, pat_num),
         )
         if not opp_id:
             return

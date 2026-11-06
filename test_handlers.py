@@ -200,15 +200,18 @@ class FakeGHL:
         self.n += 1
         oid = f"N{self.n}"
         opp = {"id": oid, "contactId": contact_id, "status": "open", "name": name,
-               "monetaryValue": monetary_value, "customFields": [],
+               "monetaryValue": monetary_value, "customFields": [], "source": source,
                "pipelineStageId": stage_id or "S_BOOKED"}
         self._store(opp, custom_fields)
         self.opps[oid] = opp
         self.calls.append(("create", oid, name, monetary_value))
         return {"opportunity": {"id": oid}}
 
-    def update_opportunity(self, oid, name=None, monetary_value=None, custom_fields=None, stage_id=None):
+    def update_opportunity(self, oid, name=None, monetary_value=None, custom_fields=None, stage_id=None,
+                           pipeline_id=None, source=None):
         opp = self.opps[oid]
+        if source is not None:
+            opp["source"] = source
         if stage_id:
             opp["pipelineStageId"] = stage_id
         if name is not None:
@@ -751,5 +754,49 @@ ghl.opps["GW3"]["pipelineStageId"] = "S_TREAT"
 handlers.ghl_opportunity_event("GW3", ghl, od)
 assert ghl.opps["GW3"]["pipelineStageId"] == "S_TREAT"
 config.CARDS_FOR_EXISTING_PATIENTS = True
+
+print("--- 35. the card's Source is where the patient says they heard about the clinic")
+od.patients[930] = {"PatNum": 930, "FName": "Gia", "LName": "Google", "WirelessPhone": "5559400", "Email": "gia@x.com"}
+od.appts[930] = {"AptNum": 930, "PatNum": 930, "AptDateTime": "2027-05-01 10:00:00", "AptStatus": "Scheduled"}
+od.referral_of = lambda n: {930: "Google search, Instagram"}.get(int(n), "")
+handlers.od_appointment_event(930, od, ghl)
+_gia = handlers.load_map()["930"]["opp_id"]
+assert ghl.opps[_gia]["source"] == "Google search, Instagram", ghl.opps[_gia]["source"]
+
+print("    ... a patient the clinic never asked falls back to the name of their system")
+od.patients[931] = {"PatNum": 931, "FName": "Una", "LName": "Unknown", "WirelessPhone": "5559401", "Email": "una@x.com"}
+od.appts[931] = {"AptNum": 931, "PatNum": 931, "AptDateTime": "2027-05-02 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(931, od, ghl)
+_una = handlers.load_map()["931"]["opp_id"]
+assert ghl.opps[_una]["source"].endswith(" Sync"), ghl.opps[_una]["source"]
+
+print("    ... a PMS that errors never stops the appointment syncing")
+od.referral_of = lambda n: (_ for _ in ()).throw(RuntimeError("boom"))
+od.patients[932] = {"PatNum": 932, "FName": "Bea", "LName": "Broken", "WirelessPhone": "5559402", "Email": "bea@x.com"}
+od.appts[932] = {"AptNum": 932, "PatNum": 932, "AptDateTime": "2027-05-03 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(932, od, ghl)
+assert "932" in handlers.load_map(), "the appointment still synced"
+assert ghl.opps[handlers.load_map()["932"]["opp_id"]]["source"].endswith(" Sync")
+
+print("    ... CARD_SOURCE_FROM_PMS off keeps the plain label")
+config.CARD_SOURCE_FROM_PMS = False
+od.referral_of = lambda n: "Instagram"
+od.patients[933] = {"PatNum": 933, "FName": "Ora", "LName": "Offswitch", "WirelessPhone": "5559403", "Email": "ora@x.com"}
+od.appts[933] = {"AptNum": 933, "PatNum": 933, "AptDateTime": "2027-05-04 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(933, od, ghl)
+assert ghl.opps[handlers.load_map()["933"]["opp_id"]]["source"].endswith(" Sync")
+config.CARD_SOURCE_FROM_PMS = True
+del od.referral_of
+
+print("--- 36. Oryx's referral field is read without the free text that holds people's names")
+from pms.oryx.client import referral_text
+assert referral_text({"referral": [{"name": "Google search"}]}) == "Google search"
+assert referral_text({"referral": [{"name": "Google search"}, {"name": "Instagram"}]}) == "Google search, Instagram"
+assert referral_text({"referral": [{"name": "Friend or family", "text": "Dr. Mindi"}]}) == "Friend or family"
+assert referral_text({"referral": []}) == ""
+assert referral_text({}) == ""
+assert referral_text({"referral": None}) == ""
+assert referral_text({"referral": {"name": "Instagram"}}) == "Instagram"
+assert referral_text({"referral": [{"name": "Instagram"}, {"name": "Instagram"}]}) == "Instagram"
 
 print("\nALL TESTS PASSED")

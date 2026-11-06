@@ -123,6 +123,28 @@ def _part(v, *keys):
         return None
 
 
+def referral_text(row):
+    """Oryx's intake answer to "how did you hear about us", as one plain string: "Google search" or
+    "Google search, Instagram". It is a multi-select, so the value is a list of {"name": ...}.
+
+    Each entry may also carry a free-text "text" ("Friend or family" -> "Dr. Mindi"), which holds the name of a
+    person. That is NOT used: it would put one patient's details on another patient's card in GHL."""
+    v = row.get("referral")
+    if isinstance(v, dict):
+        v = [v]
+    if isinstance(v, str):
+        v = [{"name": v}]
+    if not isinstance(v, list):
+        return ""
+    names = []
+    for item in v:
+        n = (item or {}).get("name") if isinstance(item, dict) else item
+        n = str(n or "").strip()
+        if n and n not in names:
+            names.append(n)
+    return ", ".join(names)
+
+
 def _object_time(row, which):
     """Oryx v2 sends the day and the times as objects: "date": {"year","month","day"},
     "startTime"/"endTime": {"hour","minute","second"}. -> naive datetime, or None for other shapes."""
@@ -530,6 +552,19 @@ class OryxClient:
                 p.update({k: v for k, v in d.items() if v not in (None, "")})
         return p
 
+    def referral_of(self, pat_num):
+        """Where this patient said they heard about the clinic ("Google search", "Instagram", "Friend or family",
+        ...), or "" when the front desk didn't ask. Used as the Source on their GHL card, so the pipeline shows
+        the real channel instead of the name of this program. Nothing is fetched: it comes from the patient list
+        the pipeline already reads."""
+        try:
+            # _refresh_directory, not knows_patient: the pipeline has already looked this patient up by the time
+            # a card is made, and a patient who still isn't listed simply has no referral to read.
+            self._refresh_directory()
+            return (self._directory.get(str(pat_num)) or {}).get("Referral", "") or ""
+        except Exception:
+            return ""
+
     def knows_patient(self, pat_num):
         """True once the patient is in the loaded patient list. A patient created minutes ago may not be there yet:
         the newest patients are then read again (at most every ORYX_DIRECTORY_RETRY_SECONDS, default 15)."""
@@ -580,6 +615,7 @@ class OryxClient:
                 "HmPhone": str(r.get("homePhone") or "").strip(),
                 "Email": str(_pick(r, "email") or "").strip(),
                 "Birthdate": dob or "",
+                "Referral": referral_text(r),
             }
 
     def _procedures_on(self, day):
