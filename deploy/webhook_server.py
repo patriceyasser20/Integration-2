@@ -151,6 +151,47 @@ def worker(q):
 scheduler.init(app, enqueue)
 
 
+# ── Repeats from Open Dental ────────────────────────────────────────
+# Some clinics' eConnector sends the same appointment many times a second. The first copy is queued at once; a
+# repeat within REPEAT_WINDOW seconds is not run again right away but once more when the window ends, so a real
+# second change is still picked up (at most REPEAT_WINDOW seconds later) and a flood costs nothing.
+REPEAT_WINDOW = 30
+_recent = {}            # (kind, AptNum) -> when it was last queued
+_deferred = set()       # (kind, AptNum) with a re-check already planned
+_recent_lock = threading.Lock()
+
+
+def enqueue_od(kind, n):
+    """Returns "now", "later" (a re-check is planned) or "repeat" (one is already planned)."""
+    item, now = (kind, n), time.time()
+    with _recent_lock:
+        if len(_recent) > 5000:
+            for k in [k for k, t in _recent.items() if now - t > REPEAT_WINDOW]:
+                del _recent[k]
+        last = _recent.get(item)
+        if last is None or now - last >= REPEAT_WINDOW:
+            _recent[item] = now
+            delay = 0
+        elif item in _deferred:
+            return "repeat"
+        else:
+            _deferred.add(item)
+            delay = REPEAT_WINDOW - (now - last)
+    if not delay:
+        enqueue(kind, n)
+        return "now"
+
+    def later():
+        with _recent_lock:
+            _deferred.discard(item)
+            _recent[item] = time.time()
+        enqueue(kind, n)
+    t = threading.Timer(delay, later)
+    t.daemon = True
+    t.start()
+    return "later"
+
+
 # ── Helpers ─────────────────────────────────────────────────────────
 
 def find_apt_nums(payload):
@@ -258,19 +299,26 @@ def opendental_webhook(extra=""):
     deleted = "deleted" in event_type.lower() or "deleted" in extra.lower()
 
     scheduler.invalidate()   # open booking forms refresh their times right away
-    log(f"Open Dental event '{event_type}' -> appointments {apt_nums or '(none found)'}")
     if DEBUG_PAYLOADS:
         log(f"  raw payload: {str(payload)[:2000]}")
 
     if apt_nums:
-        for n in apt_nums:
-            enqueue("od_deleted" if deleted else "od_apt", n)
+        kind = "od_deleted" if deleted else "od_apt"
+        res = {n: enqueue_od(kind, n) for n in apt_nums}
+        fresh = [n for n, r in res.items() if r == "now"]
+        if fresh:
+            log(f"Open Dental event '{event_type}' -> appointments {fresh}")
+        if len(fresh) < len(apt_nums):
+            # A short line instead of the whole list again: these were queued less than REPEAT_WINDOW s ago.
+            log(f"Open Dental sent {len(apt_nums) - len(fresh)} appointment(s) again within {REPEAT_WINDOW} s: "
+                f"re-checked once when the {REPEAT_WINDOW} s are up.")
     else:
+        log(f"Open Dental event '{event_type}' -> appointments (none found)")
         # Payload shape wasn't what we expected: fall back to a one-off
         # catch-up so the change isn't lost. Turn on DEBUG_PAYLOADS to see why.
         log("  No AptNum in payload -- running a catch-up instead.")
         enqueue("catchup", "od")
-    return "", 200
+    return jsonify(ok=True), 200
 
 
 @app.post("/ghl", strict_slashes=False)
