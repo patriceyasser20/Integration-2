@@ -135,6 +135,7 @@ def main():
     new_contacts, upd_contacts, no_card, linked, moved, new_cards = set(), set(), set(), set(), Counter(), set()
     phone_change, email_change, tags_added = 0, 0, Counter()
     seen_pat = {}
+    decided = {}   # contact id -> status decided in B; the real startup does B BEFORE D, and D keeps these
     print(f"  checking {len(work)} appointment(s) against GHL ...")
     for i, a in enumerate(work, 1):
         pat = str(a.get("PatNum"))
@@ -169,6 +170,7 @@ def main():
         else:
             status = "new" if (tagged == "lead" or card) else "existing"
         seen_pat[pat] = status
+        decided[cid] = status
         if status not in handlers._tagged_statuses(full.get("tags")):
             tags_added[handlers._status_tag(status)] += 1
         if status == "existing" and not card and not handlers.cards_for_existing():
@@ -225,9 +227,13 @@ def main():
     # ── D. cards already in the pipeline ─────────────────────────────
     section("D. Cards already in the pipeline (the page the startup reads)")
     to_exist, to_lead, at_risk, unknown_fv, already = 0, 0, [], 0, 0
+    in_b = Counter()
     for o in opps_first:
         cid = o.get("contactId") or (o.get("contact") or {}).get("id")
         if not cid:
+            continue
+        if cid in decided:   # already classified by its appointment in B: D leaves it as it is
+            in_b[decided[cid]] += 1
             continue
         ct = slow(ghl.get_contact, cid)
         restored = handlers._merge_status(None, handlers._tagged_statuses(ct.get("tags")))
@@ -249,6 +255,8 @@ def main():
         elif made and fv >= made:
             at_risk.append((o.get("id"), made, fv, names.get(o.get("pipelineStageId"), "?"),
                             handlers._in_lead_stage(ghl, o)))
+    for st, n in in_b.most_common():
+        line(n, f"already decided in B (they have an appointment): stay '{st}'")
     line(already, "already carry a status tag: left as they are")
     line(to_lead, "contact NOT in Open Dental -> recorded as a lead (tag added, nothing created in Open Dental)")
     line(to_exist, "contact IS in Open Dental -> marked 'existing' (box ticked; moved to Existing Patient if in a lead column)")
