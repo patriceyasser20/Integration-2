@@ -53,6 +53,16 @@ if CID and os.environ.get("PREFLIGHT_CHILD") != "1" and os.path.exists(os.path.j
         env["PYTHONPATH"] = os.getcwd()
         sys.exit(subprocess.run([sys.executable, __file__] + sys.argv[1:], env=env).returncode)
 
+# A clinic was named but its settings couldn't be loaded (run on a PC, or the clinic isn't in CLINICS yet):
+# carrying on would silently check config.py -- Demo -- under that clinic's name. Stop instead.
+if CID and os.environ.get("PREFLIGHT_CHILD") != "1":
+    print(f'STOPPED: couldn\'t load clinic "{CID}"\'s own settings here, so this would really check config.py '
+          f"(Demo) under that name.\n"
+          f"  On the Render Shell: check \"{CID}\" is in CLINICS and its secret file is uploaded, then run again.\n"
+          f"  On your PC: set that clinic's $env: lines in a fresh terminal and run WITHOUT a clinic id:\n"
+          f"      python clinic_preflight.py")
+    sys.exit(2)
+
 import config
 import envconfig
 envconfig.apply()
@@ -125,13 +135,18 @@ def check_ghl():
     head(2, "GoHighLevel")
     h = {"Authorization": f"Bearer {cfg('GHL_PRIVATE_TOKEN', '')}", "Version": "2021-07-28", "Accept": "application/json"}
     loc = cfg("GHL_LOCATION_ID", "")
-    r = get(f"{config.GHL_BASE_URL}/locations/{loc}", h)
+    # The token is tested on what the sync really uses (the pipelines, opportunities.readonly). Reading the location
+    # itself needs locations.readonly, which the sync never uses -- so it only adds the clinic's name when allowed.
+    r = get(f"{config.GHL_BASE_URL}/opportunities/pipelines", h, params={"locationId": loc})
     ok = r.status_code < 400
-    nm = (jsonof(r).get("location") or {}).get("name", "") if ok else r.text[:90]
-    say(ok, "token works, location reachable", f"{loc}  {nm}" if ok else f"{r.status_code} {nm}")
+    nm = ""
+    if ok:
+        lr = get(f"{config.GHL_BASE_URL}/locations/{loc}", h)
+        nm = (jsonof(lr).get("location") or {}).get("name", "") if lr.status_code < 400 else ""
+    say(ok, "token works, location reachable",
+        f"{loc}  {nm}".rstrip() if ok else f"{r.status_code} {r.text[:90]}")
     if not ok:
         return h
-    r = get(f"{config.GHL_BASE_URL}/opportunities/pipelines", h, params={"locationId": loc})
     pipes = jsonof(r).get("pipelines", []) if r.status_code < 400 else []
     mine = next((p for p in pipes if p.get("id") == cfg("GHL_PIPELINE_ID", "")), None)
     say(bool(mine), "pipeline exists", (mine or {}).get("name", "") or "not in this location")
@@ -191,6 +206,15 @@ def check_pms(kind):
     say(bool(cal_map), "CFG_CALENDAR_MAP is set", f"{len(cal_map)} chair(s)")
     for c in cal_map:
         op = str(c.get("op", ""))
+        if op == "*":
+            # the catch-all: not a chair of its own, but every column that has no entry of its own
+            named = {str(x.get("op")) for x in cal_map if str(x.get("op", "")) != "*"}
+            rest = [o for k, o in ops.items() if k not in named and not flag(o.get("IsHidden"))]
+            say(True, "catch-all \"*\" (" + ("not online" if c.get("online") is False else "ONLINE") + ")",
+                f"shows the other {len(rest)} column(s) on {c.get('name') or 'one calendar'}")
+            if c.get("online") is not False:
+                say(None, "  the catch-all is bookable", 'Open Dental never books into "*": add "online": false')
+            continue
         o = ops.get(op)
         online = c.get("online") is not False
         say(bool(o), f"chair {op} exists" + ("" if online else " (not online)"),
@@ -291,8 +315,15 @@ def check_first_start(kind):
     ignored = {"Planned", "PtNote", "PtNoteCompleted"}
     cards = sum(n for s, n in by.items() if s not in ignored | {"Broken", "UnschedList"})
     print(f"  {len(apts)} record(s) from {start} to {end}: " + ", ".join(f"{s} {n}" for s, n in by.most_common()))
-    say(True, "would be linked to a card", f"{cards} appointment(s), for about {len({str(a.get('PatNum')) for a in apts if str(a.get('AptStatus')) not in ignored})} patient(s)")
+    pats = len({str(a.get('PatNum')) for a in apts if str(a.get('AptStatus')) not in ignored})
     say(True, "would be ignored", f"{sum(by[s] for s in ignored)} treatment plan(s) / note(s)")
+    if not cfg("CARDS_FOR_EXISTING_PATIENTS", True):
+        # the clinic's own patients get a contact and no card: only leads and new patients get one, and that can't
+        # be counted from Open Dental alone (it depends on who GHL already knows), so no big number is shown
+        say(True, "the clinic's own patients", f"{cards} appointment(s) of about {pats} patient(s) get a CONTACT; "
+                                               f"only new patients get a card (CARDS_FOR_EXISTING_PATIENTS off)")
+        return
+    say(True, "would be linked to a card", f"{cards} appointment(s), for about {pats} patient(s)")
     if cards > 300:
         say(None, "that is a lot of cards", "check with the clinic before the first start")
 
