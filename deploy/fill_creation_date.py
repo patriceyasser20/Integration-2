@@ -1,22 +1,22 @@
-"""Put the appointment's day into "Opportunity Creation Date (Custom)" on every card that has it empty.
-Run on the Render Shell.
+"""One-time backfill of "custom creation date" (the opportunity field named "... Creation Date ...") on cards that
+came from our import. Run on the Render Shell.
 
-    python fill_creation_date.py welland                         DRY RUN, nothing is changed
-    python fill_creation_date.py welland --apply --limit 1       writes ONE card, to check GHL accepts it
-    python fill_creation_date.py welland --apply                 fills every empty one
-    python fill_creation_date.py welland --apply --overwrite-wrong   also corrects dates that differ (see below)
+    python fill_creation_date.py mississauga                      DRY RUN, nothing is changed
+    python fill_creation_date.py mississauga --apply --limit 1    writes ONE card, to check it in GHL
+    python fill_creation_date.py mississauga --apply              writes them all
 
-Despite its name, that field holds the day of the patient's appointment. For each card the day is taken from,
-in this order:
-  1. the card's own "Appointment Date Time" field (what the sync keeps up to date),
-  2. the appointments the sync linked to the card (apt_map.json), the latest one,
-  3. the card's name, "Appointment - First Last - 2026-11-24 17:30:00".
-A card with none of these (a lead that never booked) is left empty.
+Why: a card our import made shows the IMPORT day as "Created on", which is wrong for reporting. Its real start is
+the patient's FIRST appointment at the clinic. A card a lead made in GHL (form, call, ad) is already dated right.
 
-A card that already has the right day is left alone. Cards whose day differs from the appointment are only
-LISTED (by card id, no patient names) unless --overwrite-wrong is given.
-
-From the new handlers.py on, the sync fills the field by itself on every card it makes or updates.
+The rule, per card in the pipeline:
+  * its contact isn't linked to a patient (contact_map.json)          -> a GHL-only lead: left alone
+  * the patient's first appointment is BEFORE the card was created    -> our import: the field gets that day
+  * the first appointment is on/after the day the card was created    -> a lead who became a patient: left alone
+First appointment:
+  * Open Dental: the patient's "First Visit" date (DateFirstVisit);
+  * Oryx: the earliest appointment in Oryx's appointments report that wasn't cancelled / no show; if Oryx has no
+    appointment for them at all, the day the patient was created in Oryx.
+The field is only written when it is empty or holds another day; the counts say which.
 """
 import json
 import os
@@ -29,7 +29,6 @@ from datetime import datetime, timezone
 
 CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
 APPLY = "--apply" in sys.argv
-OVERWRITE = "--overwrite-wrong" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
 
 if os.environ.get("CDATE_CHILD") != "1":
@@ -48,9 +47,12 @@ import requests
 import config
 import envconfig
 envconfig.apply()
+import pms
 from ghl_client import GHLClient
 
 g = GHLClient()
+LABEL = pms.capabilities().label
+EMPTY = ("", "0001-01-01", "0000-00-00", "None", "null")
 
 
 def tz():
@@ -77,9 +79,7 @@ def call(method, url, **kw):
 
 
 def all_cards():
-    """Every opportunity in the clinic's pipeline (any status), page by page."""
-    out, seen, page = [], set(), 1
-    after, after_id = None, None
+    out, seen, page, after, after_id = [], set(), 1, None, None
     while True:
         params = {"location_id": config.GHL_LOCATION_ID, "pipeline_id": config.GHL_PIPELINE_ID, "limit": 100}
         if after_id:
@@ -92,8 +92,7 @@ def all_cards():
         data = r.json()
         rows = data.get("opportunities") or []
         new = [o for o in rows if o.get("id") not in seen]
-        for o in new:
-            seen.add(o["id"])
+        seen.update(o["id"] for o in new)
         out += new
         if len(rows) < 100 or not new:
             break
@@ -105,114 +104,159 @@ def all_cards():
     return out
 
 
-NAME_DT = re.compile(r"(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}")
+def field_id():
+    defs = g.get_custom_field_defs("opportunity")
+    want = str(getattr(config, "GHL_CUSTOM_FIELD_CREATION_DATE", "") or "").split(".", 1)[-1].strip()
+    if want:
+        return (defs.get(want) or {}).get("id")
+    for f in defs.values():
+        if "creation date" in str(f.get("name", "")).lower():
+            return f.get("id")
+    return None
 
 
-def field_value(card, fid):
+def field_day(card, fid):
+    """The field's current day, "" when empty. GHL keeps a date field as midnight UTC: read it in UTC."""
     for f in card.get("customFields") or []:
         if f.get("id") != fid:
             continue
         for k in ("fieldValueDate", "fieldValue", "value", "fieldValueString"):
             v = f.get(k)
-            if v not in (None, "", []):
-                return v
-    return None
+            if v in (None, "", []):
+                continue
+            if isinstance(v, (int, float)) or str(v).isdigit():
+                return datetime.fromtimestamp(int(v) / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+            m = re.match(r"\d{4}-\d{2}-\d{2}", str(v).strip())
+            return m.group(0) if m else ""
+    return ""
 
 
-def day_of(v):
-    """Any date GHL gives back (epoch ms, ISO text, "2026-11-24 17:30") -> "2026-11-24" at the clinic, or None."""
-    if v in (None, "", []):
-        return None
-    if isinstance(v, (int, float)) or str(v).isdigit():
-        return datetime.fromtimestamp(int(v) / 1000, tz=timezone.utc).astimezone(TZ).strftime("%Y-%m-%d")
-    t = str(v).strip()
-    if "T" in t and (t.endswith("Z") or "+" in t[10:]):
-        try:
-            return datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(TZ).strftime("%Y-%m-%d")
-        except ValueError:
-            pass
-    m = re.match(r"\d{4}-\d{2}-\d{2}", t)
-    return m.group(0) if m else None
-
-
-def linked_days():
-    """opp_id -> day of the latest appointment the sync linked to it."""
-    path = f"/var/data/{CID}/apt_map.json"
-    out = {}
+def card_day(card):
+    raw = card.get("createdAt") or card.get("dateAdded") or ""
     try:
-        for e in json.load(open(path)).values():
-            oid, dt = e.get("opp_id"), str(e.get("datetime") or "")
-            if oid and re.match(r"\d{4}-\d{2}-\d{2}", dt) and dt[:10] > out.get(oid, ""):
-                out[oid] = dt[:10]
-    except (OSError, ValueError):
-        pass
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(TZ).strftime("%Y-%m-%d")
+
+
+# ── first appointment per patient ──────────────────────────────────
+
+def firsts_opendental(od, pats):
+    out = {}
+    for i, p in enumerate(sorted(pats), 1):
+        if i % 100 == 0:
+            print(f"    ... {i}/{len(pats)} patients read")
+        for attempt in range(4):
+            try:
+                rec = od.get_patient(p)
+                break
+            except Exception:
+                time.sleep(4 * (attempt + 1)); rec = None
+        rec = rec[0] if isinstance(rec, list) and rec else (rec or {})
+        for k in ("DateFirstVisit", "dateFirstVisit"):
+            v = str(rec.get(k) or "")[:10]
+            if v and v not in EMPTY:
+                out[p] = v
+                break
     return out
 
 
-def appointment_day(card, adt_id, linked):
-    """(day, where it came from) or (None, None)."""
-    d = day_of(field_value(card, adt_id)) if adt_id else None
-    if d:
-        return d, "Appointment Date Time"
-    if card.get("id") in linked:
-        return linked[card["id"]], "linked appointment"
-    m = NAME_DT.search(str(card.get("name") or ""))
-    if m:
-        return m.group(1), "card name"
-    return None, None
+def firsts_oryx(od, pats):
+    """Earliest real appointment per patient, read year by year from Oryx's appointments report."""
+    from pms.oryx import client as oc
+    out, start = {}, int(str(getattr(config, "ORYX_PATIENTS_SINCE", "2000-01-01"))[:4])
+    this_year = datetime.now().year
+    for year in range(start, this_year + 1):
+        rows, page = [], 1
+        while True:
+            try:
+                got = oc._rows(od._get(f"/api/dso/v2/report/appointments/{year}-01-01/{year}-12-31",
+                                       {"json": "true", "page": page}))
+            except Exception as e:
+                print(f"    {year}: couldn't read ({str(e)[:120]})"); got = []
+            rows += got
+            if len(got) < 100000:
+                break
+            page += 1
+        n = 0
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            r = oc._flatten(r)
+            pid = oc._pick(r, "patient")
+            if pid is None or str(pid) not in pats or oc._status(oc._pick(r, "status")) in ("Broken", "UnschedList"):
+                continue
+            d = oc._part(r.get("date"), "year", "month", "day")
+            day = f"{d[0]:04d}-{d[1]:02d}-{d[2]:02d}" if d else None
+            if day and (str(pid) not in out or day < out[str(pid)]):
+                out[str(pid)] = day
+                n += 1
+        if rows:
+            print(f"    {year}: {len(rows)} appointment(s) read")
+    # no appointment at all in Oryx: the day the patient was created there
+    missing = pats - set(out)
+    if missing:
+        try:
+            for r in oc._rows(od._get(f"/api/dso/v1/report/patients/{getattr(config, 'ORYX_PATIENTS_SINCE', '2000-01-01')}",
+                                      {"json": "true"})):
+                r = oc._flatten(r) if isinstance(r, dict) else {}
+                pid = str(oc._pick(r, "patient") or oc._pick(r, "id") or "")
+                created = str(r.get("created") or "")[:10]
+                if pid in missing and re.match(r"\d{4}-\d{2}-\d{2}", created):
+                    out[pid] = created
+        except Exception as e:
+            print(f"    couldn't read the patients report ({str(e)[:120]})")
+    return out
 
 
 def main():
-    print(f'Clinic "{CID}"   GHL location {config.GHL_LOCATION_ID}   time zone {TZ}   '
+    print(f'Clinic "{CID}"   GHL location {config.GHL_LOCATION_ID}   {LABEL}   time zone {TZ}   '
           + ("WRITING" if APPLY else "DRY RUN"))
-    import handlers
-    fid = handlers.appt_day_field_id(g)
+    fid = field_id()
     if not fid:
-        print('This clinic has no opportunity field named "Opportunity Creation Date" (or GHL_CUSTOM_FIELD_APPT_DAY '
-              "points nowhere). Nothing to do.")
-        return 1
-    adt_id = g.get_custom_field_ids("opportunity").get(
-        handlers._field_key("GHL_CUSTOM_FIELD_APPT_DATETIME", "appointment_date_time"))
-    print(f"Field id {fid}   (Appointment Date Time field: {adt_id or 'none'})")
-    linked = linked_days()
+        print('No opportunity field with "creation date" in its name here. Nothing to do.')
+        return 0
+    print(f"Field id {fid}")
+    cm = json.load(open(f"/var/data/{CID}/contact_map.json"))
+    pat_of = {cid: str(v["pat_num"]) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
     cards = all_cards()
-    print(f"{len(cards)} card(s) in the pipeline.\n")
+    print(f"{len(cards)} card(s) in the pipeline, {len(pat_of)} contact(s) linked to a patient.")
 
-    todo, wrong, tally, where = [], [], Counter(), Counter()
-    for c in cards:
-        want, src = appointment_day(c, adt_id, linked)
-        have = day_of(field_value(c, fid))
-        if not want:
-            tally["no appointment on the card (left empty)" if not have else "no appointment found, has a day (left)"] += 1
-        elif not have:
-            tally["empty -> will be filled"] += 1
-            where[src] += 1
-            todo.append((c["id"], want))
-        elif have == want:
+    linked = [(c, pat_of[c.get("contactId") or (c.get("contact") or {}).get("id")]) for c in cards
+              if (c.get("contactId") or (c.get("contact") or {}).get("id")) in pat_of]
+    pats = {p for _, p in linked}
+    print(f"{len(linked)} card(s) belong to a linked patient. Finding {len(pats)} patient(s)' first appointment ...")
+    od = pms.make_client()
+    first = firsts_oryx(od, pats) if hasattr(od, "_refresh_directory") else firsts_opendental(od, pats)
+
+    tally, todo = Counter(), []
+    tally["GHL-only lead (not linked): left alone"] = len(cards) - len(linked)
+    for c, p in linked:
+        made, fv, have = card_day(c), first.get(p), field_day(c, fid)
+        if not fv or not made:
+            tally["no first appointment found: left alone"] += 1
+        elif fv >= made:
+            tally["lead who became a patient (first visit on/after the card): left alone"] += 1
+        elif have == fv:
             tally["already right"] += 1
         else:
-            tally["has a DIFFERENT day than the appointment"] += 1
-            wrong.append((c["id"], have, want))
-    for k, v in tally.most_common():
-        print(f"  {v:5}  {k}")
-    if where:
-        print("  day taken from: " + ", ".join(f"{k} {v}" for k, v in where.most_common()))
-
-    if wrong:
-        print(f"\nCards whose day isn't their appointment's (first 15; open a few in GHL):")
-        for oid, have, want in wrong[:15]:
-            print(f"    {oid}   has {have}   appointment {want}")
-        if OVERWRITE:
-            todo += [(oid, want) for oid, have, want in wrong]
-        else:
-            print("  Left alone. Add --overwrite-wrong to set them to the appointment day.")
+            tally["empty -> will be filled" if not have else "holds another day -> will be corrected"] += 1
+            todo.append((c["id"], fv))
+    for k, n in tally.most_common():
+        print(f"  {n:5}  {k}")
+    years = Counter(d[:4] for _, d in todo)
+    if years:
+        print("  first appointment of the cards to write, by year: "
+              + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())))
 
     if LIMIT:
         todo = todo[:LIMIT]
     if not APPLY:
         print(f"\nWould write {len(todo)} card(s). Nothing was changed. Add --apply to write.")
         return 0
-
     ok = failed = 0
     for i, (oid, day) in enumerate(todo, 1):
         r = call("PUT", f"{g.base_url}/opportunities/{oid}", json={"customFields": [{"id": fid, "field_value": day}]})
@@ -225,7 +269,7 @@ def main():
             print(f"  ... {i}/{len(todo)}")
     print(f"\nWrote {ok} card(s), {failed} failed.")
     if LIMIT and ok:
-        print("Open that card in GHL and check the date shows right, then run again without --limit.")
+        print(f"Open card {todo[0][0]} in GHL: the field should show {todo[0][1]}. Then run again without --limit.")
     return 0 if not failed else 1
 
 
