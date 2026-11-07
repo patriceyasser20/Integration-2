@@ -133,6 +133,7 @@ def main():
         for s in p.get("stages", []):
             names[s["id"]] = s.get("name")
     new_contacts, upd_contacts, no_card, linked, moved, new_cards = set(), set(), set(), set(), Counter(), set()
+    moved_cards = {}
     phone_change, email_change, tags_added = 0, 0, Counter()
     seen_pat = {}
     decided = {}   # contact id -> status decided in B; the real startup does B BEFORE D, and D keeps these
@@ -183,7 +184,10 @@ def main():
             linked.add(card["id"])
             stage = card.get("pipelineStageId")
             if handlers._in_lead_stage(ghl, card):
-                moved[f'{names.get(stage, stage)} -> {names.get(config.GHL_STAGE_ID_NEW_APPOINTMENT, "Appointment Booked")}'] += 1
+                # per CARD: two patients sharing one contact (a family) would otherwise count one card twice
+                moved_cards[card["id"]] = (f'{names.get(stage, stage)} -> '
+                                           f'{names.get(config.GHL_STAGE_ID_NEW_APPOINTMENT, "Appointment Booked")}',
+                                           str(card.get("status") or "open").lower())
         if i % 50 == 0:
             print(f"    ... {i}/{len(work)}")
     pats = len(seen_pat)
@@ -195,8 +199,11 @@ def main():
         line(email_change, "  ... of which the GHL email would be REPLACED by Open Dental's")
     line(len(no_card), "the clinic's own patients: contact only, NO card")
     line(len(linked), "existing GHL cards linked to their appointment")
-    for what, n in moved.most_common():
+    for what, n in Counter(w for w, _ in moved_cards.values()).most_common():
         line(n, f"  card moved {what}")
+    for oid, (what, st) in moved_cards.items():
+        print(f"            card {oid}  status {st}" + ("   <- NOT open: hidden on a board filtered to open cards"
+                                                       if st != "open" else ""))
     line(len(new_cards), "NEW cards created")
 
     # ── C. calendar blocks ───────────────────────────────────────────
