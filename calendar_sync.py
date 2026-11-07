@@ -145,6 +145,33 @@ def _operatory_name(op, od):
     return _op_names.get(str(op)) or f"Operatory {op}"
 
 
+_prov_names = {}
+
+
+def _provider_name(prov, od):
+    """A provider's name as Open Dental has it ("Logan Bouker"), or "". Open Dental's provider list is read once and
+    kept for 6 hours (10 minutes after a failure), so a busy-block never costs an extra call. Practice systems
+    without such a list (Oryx) simply show no name."""
+    if prov in (None, "", 0, "0") or od is None or not getattr(od, "base_url", None):
+        return ""
+    age = time.time() - float(_prov_names.get("_at", 0))
+    if age > (600 if _prov_names.get("_failed") else 6 * 3600):
+        _prov_names.clear()
+        _prov_names["_at"] = time.time()
+        try:
+            r = requests.get(f"{od.base_url}/providers", headers=od.headers, timeout=30)
+            r.raise_for_status()
+            rows = r.json()
+            for p in (rows if isinstance(rows, list) else []):
+                name = f"{p.get('FName') or ''} {p.get('LName') or ''}".strip() or str(p.get("Abbr") or "").strip()
+                if p.get("ProvNum") not in (None, "") and name:
+                    _prov_names[str(p["ProvNum"])] = name
+        except Exception as e:
+            log(f"Calendar: couldn't read the providers from Open Dental ({e}); blocks show no provider for now.")
+            _prov_names["_failed"] = True
+    return str(_prov_names.get(str(prov)) or "")
+
+
 def _block_title(apt_num, appt, od):
     """The label shown on the blocked slot in GHL, built from Open Dental:
     who and what.
@@ -154,6 +181,16 @@ def _block_title(apt_num, appt, od):
     op_name = _operatory_name(appt.get("Op"), od) if getattr(config, "BLOCK_SHOW_OPERATORY", True) else ""
     if op_name:
         head = f"{BLOCK_TITLE} - {op_name}"   # stays in the first part: "| patient | procedures" keep their places
+    if getattr(config, "BLOCK_SHOW_PROVIDER", False):
+        # who the appointment is with: its provider, plus its hygienist when that is someone else. Also kept in the
+        # first part, so the patient's name stays the second part (that is where _patient_part reads it).
+        prov, hyg = appt.get("ProvNum"), appt.get("ProvHyg")
+        names = [_provider_name(prov, od)]
+        if str(hyg or "0") not in ("0", str(prov or "")):
+            names.append(_provider_name(hyg, od))
+        who = " / ".join(n for n in names if n)
+        if who:
+            head = f"{head} - {who}"
     if getattr(config, "BLOCK_DETAIL", "full") == "minimal":
         return head
     parts = [head]
