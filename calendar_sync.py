@@ -797,6 +797,9 @@ def _card_after_booking(ghl, contact_id, status, labels, start):
         fields.append({"id": proc_id, "field_value": [l for l in labels if l not in unavailable]})
     if appt_id:
         fields.append({"id": appt_id, "field_value": _fmt(start)[:16]})
+    day_id = handlers.appt_day_field_id(ghl)
+    if day_id:
+        fields.append({"id": day_id, "field_value": _fmt(start)[:10]})   # "Opportunity Creation Date (Custom)"
     total = 0.0  # booked is worth $0: fees are added when the patient arrives
     if not opp:
         ghl.create_opportunity(

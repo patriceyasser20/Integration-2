@@ -534,6 +534,31 @@ def _ghl_values(opp, contact, ids):
 
 
 _WARNED_NO_PROC_FIELD = []
+_APPT_DAY_FIELD = {}   # {"id": field id or None} once looked up
+
+
+def appt_day_field_id(ghl):
+    """Id of the clinic's "Opportunity Creation Date (Custom)" date field, where the appointment's DAY goes
+    (a date field, unlike Appointment Date Time, can be filtered and reported on in GHL). None if the clinic
+    hasn't got it. GHL_CUSTOM_FIELD_APPT_DAY = its key picks one exactly; otherwise it is found by its name."""
+    if "id" in _APPT_DAY_FIELD:
+        return _APPT_DAY_FIELD["id"]
+    try:
+        defs = ghl.get_custom_field_defs("opportunity")
+    except Exception as e:
+        log(f"WARNING: couldn't look up the opportunity date field: {e}")
+        return None   # not remembered: asked again next time
+    want = str(getattr(config, "GHL_CUSTOM_FIELD_APPT_DAY", "") or "").split(".", 1)[-1].strip()
+    fid = None
+    if want:
+        fid = (defs.get(want) or {}).get("id")
+    else:
+        for f in defs.values():
+            if "opportunity creation date" in str(f.get("name", "")).lower():
+                fid = f.get("id")
+                break
+    _APPT_DAY_FIELD["id"] = fid
+    return fid
 
 
 def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=True,
@@ -599,11 +624,16 @@ def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=Tr
         if want != have and (want or current_opp is not None):
             custom_fields.append({"id": existing_id, "field_value": want})
 
-    if include_date and appt_id and apt_dt:
+    day_id = appt_day_field_id(ghl) if include_date else None
+    if include_date and (appt_id or day_id) and apt_dt:
         n = _norm_dt(apt_dt)
         if n:
-            custom_fields.append({"id": appt_id, "field_value": n[:16]})
-            date_written = n
+            if appt_id:
+                custom_fields.append({"id": appt_id, "field_value": n[:16]})
+                date_written = n
+            if day_id:
+                # "Opportunity Creation Date (Custom)": the appointment's day, kept in step with the field above
+                custom_fields.append({"id": day_id, "field_value": n[:10]})
         else:
             log(f"WARNING: couldn't read appointment date '{apt_dt}'.")
     return {
