@@ -35,6 +35,10 @@ All settings are optional and live in config.py (defaults are used when missing)
                                        [22, 24] counts only these providers' schedules.
     SCHEDULER_TYPES "codes"    ["01205", "02111"]   the procedure codes Open Dental gets for a booking of that
                                        type (else the procedures picked on the card, else OPENDENTAL_DEFAULT_PROC_CODE)
+    SCHEDULER_TYPES "op"       3       the chair this type should go in (an "op" in CALENDAR_MAP), e.g. new patients
+                                       in the New Patient column and emergencies in another. It is only a preference:
+                                       when that chair is taken the other bookable chairs are still used, so a type
+                                       never makes the form look full. Without it, the first free chair is used.
     SCHEDULER_CLINIC           {"name","phone","email","logo"}
     SCHEDULER_COLORS           {"main": "#1f3a68"}
     SCHEDULER_THANK_YOU_URL    ""      send the patient here after booking (e.g. your /thank-you page)
@@ -383,11 +387,11 @@ def _parse_holds(text):
     return out
 
 
-def _with_holds(busy, holds):
+def _with_holds(busy, holds, want_op=None):
     """A copy of `busy` where each held time already uses up the first free chair, exactly like booking will."""
     busy = {k: list(v) for k, v in busy.items()}
     for st, en in holds:
-        cal = _free_calendar(busy, st, en)
+        cal = _free_calendar(busy, st, en, want_op)
         if cal:
             busy[cal["ghl_calendar_id"]].append((st, en))
     return busy
@@ -400,19 +404,32 @@ def _booking_ops():
         return None
     ops = []
     for c in config.CALENDAR_MAP:
-        if "op" not in c or str(c.get("op")) == cs.ANY_CHAIR:
-            return None
+        if "op" not in c:
+            return None   # a provider's calendar: every appointment of that provider counts
+        if str(c.get("op")) == cs.ANY_CHAIR:
+            # Open Dental never books into the catch-all (see _free_calendar), so its appointments say nothing
+            # about when a bookable chair is free. Skipping it keeps reading to the bookable chairs only, even
+            # for a clinic that shows its WHOLE schedule on GHL ("op": "*") -- otherwise every open form would
+            # read every appointment every few seconds, on the same Open Dental key the sync uses. A clinic whose
+            # only entry is the catch-all still reads everything (ops stays empty -> None).
+            continue
         if c.get("online") is not False and str(c["op"]) not in ops:
             ops.append(str(c["op"]))
     return ops or None
 
 
-def _free_calendar(busy, start, end):
+def _free_calendar(busy, start, end, want_op=None):
     """The first calendar whose chair is free from start to end, or None. A calendar entry with "online": False
     (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time.
-    SCHEDULER_GAP_MINUTES: that many free minutes must stay before and after the other appointments in the chair."""
+    SCHEDULER_GAP_MINUTES: that many free minutes must stay before and after the other appointments in the chair.
+    want_op: the chair this appointment type asks for ("op" on its SCHEDULER_TYPES entry, e.g. emergencies in the
+    clinic's emergency column). It is tried first and the rest are kept in their usual order behind it, so a busy
+    chair never makes the form look full -- the booking simply goes where it fits, as before."""
     gap = timedelta(minutes=_gap_minutes())
-    for cal in config.CALENDAR_MAP:
+    cals = list(config.CALENDAR_MAP)
+    if want_op is not None:
+        cals.sort(key=lambda c: str(c.get("op")) != str(want_op))   # stable: only the wanted chair moves to the front
+    for cal in cals:
         if cal.get("online") is False or "op" not in cal:
             continue   # (a provider's calendar is never a chair the form books into)
         if str(cal.get("op")) == cs.ANY_CHAIR and not _oryx():
@@ -521,13 +538,13 @@ def scheduler_availability():
         except Exception:
             pass
     version = _version[0]   # read BEFORE looking at the schedule: a change meanwhile just causes one more refresh
-    busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")))
+    busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")), t.get("op"))
     days = {}
     d = first
     while d <= last:
         free = []
         for s in _candidates(d, t["minutes"], earliest, busy):
-            if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"])):
+            if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"]), t.get("op")):
                 free.append(s.strftime("%H:%M"))
         days[d.isoformat()] = free
         d += timedelta(days=1)
@@ -621,7 +638,7 @@ def scheduler_book():
     od, ghl = _clients()
     taken = jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True), 409
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
-        cal = _free_calendar(_busy(start.date(), start.date(), fresh=True), start, end)
+        cal = _free_calendar(_busy(start.date(), start.date(), fresh=True), start, end, t.get("op"))
         if not cal:
             return taken
         info = {}
@@ -712,7 +729,7 @@ def scheduler_book_many():
                                               fresh=True).items()}
         cals = []
         for i, (t, f, start, end) in enumerate(parsed):   # every patient needs a free chair, or nothing is booked
-            cal = _free_calendar(busy, start, end)
+            cal = _free_calendar(busy, start, end, t.get("op"))
             if not cal:
                 return jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True, index=i), 409
             busy[cal["ghl_calendar_id"]].append((start, end))
