@@ -232,7 +232,7 @@ def main():
     od = pms.make_client()
     first = firsts_oryx(od, pats) if hasattr(od, "_refresh_directory") else firsts_opendental(od, pats)
 
-    tally, todo = Counter(), []
+    tally, todo, other = Counter(), [], []
     tally["GHL-only lead (not linked): left alone"] = len(cards) - len(linked)
     for c, p in linked:
         made, fv, have = card_day(c), first.get(p), field_day(c, fid)
@@ -245,8 +245,24 @@ def main():
         else:
             tally["empty -> will be filled" if not have else "holds another day -> will be corrected"] += 1
             todo.append((c["id"], fv))
+            if have:
+                other.append((c["id"], have, fv, made))
     for k, n in tally.most_common():
         print(f"  {n:5}  {k}")
+
+    # Cards NOT linked to a patient, by the day they were created: a day with very many is a bulk import
+    ids_linked = {c["id"] for c, _ in linked}
+    days = Counter(card_day(c) for c in cards if c["id"] not in ids_linked)
+    print("\n  Not-linked cards: the 10 days with the most cards created (a bulk import shows up here):")
+    for d, n in days.most_common(10):
+        print(f"    {d}  {n}")
+    if other:
+        seen = Counter(h for _, h, _, _ in other)
+        print(f"\n  Cards that will be CORRECTED: their current value, most common first: "
+              + ", ".join(f"{d} ({n})" for d, n in seen.most_common(8)))
+        print("  A few of them (card, has now, first appointment, card created):")
+        for oid, h, fv, made in other[:8]:
+            print(f"    {oid}   has {h}   first appointment {fv}   card created {made}")
     years = Counter(d[:4] for _, d in todo)
     if years:
         print("  first appointment of the cards to write, by year: "
