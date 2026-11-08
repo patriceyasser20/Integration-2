@@ -213,11 +213,25 @@ def history(od, pats_first):
     if not pats_first:
         return out
     if ORYX:
+        # one year at a time: Oryx times out on a 10-year range in one read
         start = min(pats_first.values())
-        for a in cs._all_appointments(od, start, TO):
-            p = str(a.get("PatNum"))
-            if p in out and a.get("AptStatus") not in SKIP_STATUS and a["AptDateTime"][:10] >= pats_first[p]:
-                out[p].append(a)
+        for year in range(int(start[:4]), int(TO[:4]) + 1):
+            a_from, a_to = max(start, f"{year}-01-01"), min(TO, f"{year}-12-31")
+            got = None
+            for attempt in range(3):
+                try:
+                    got = cs._all_appointments(od, a_from, a_to)
+                    break
+                except Exception as e:
+                    print(f"    {year}: Oryx didn't answer ({str(e)[:80]}), trying again")
+                    time.sleep(20 * (attempt + 1))
+            if got is None:
+                raise RuntimeError(f"Oryx didn't give the {year} appointments after 3 tries: stopped, nothing written")
+            for a in got:
+                p = str(a.get("PatNum"))
+                if p in out and a.get("AptStatus") not in SKIP_STATUS and a["AptDateTime"][:10] >= pats_first[p]:
+                    out[p].append(a)
+            print(f"    {year}: {len(got)} appointment(s) read")
         return out
     for p, first in pats_first.items():
         offset = 0
@@ -264,6 +278,10 @@ def main():
           f"Patient Created Date field {f_pat_created or '-'}")
 
     od = pms.make_client()
+    if ORYX:
+        # big history reads (years of appointments, every procedure since the first visit) take Oryx longer than
+        # the 30 seconds the live sync allows: this one-time script waits up to 5 minutes per read
+        od._send = lambda method, path, **kw: requests.request(method, od.base + path, timeout=300, **kw)
     appts = [a for a in cs._all_appointments(od, FROM, TO) if a.get("AptStatus") not in SKIP_STATUS and a.get("PatNum")]
     by_pat = {}
     for a in appts:
