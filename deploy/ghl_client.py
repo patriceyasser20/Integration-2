@@ -235,8 +235,7 @@ class GHLClient:
         """The existing contact for THIS person, found by email, then by phone:
           * the same name                                  -> this person
           * a placeholder name holding theirs ("asmisharma710") -> this person (and it gets the real name)
-          * BOTH the same email and the same phone         -> this person (their name in GHL is kept)
-        A family member who shares only the email or only the phone is never picked (and so never renamed)."""
+        Anyone else sharing the email and/or the phone is a family member: never picked, never renamed."""
         for kw in ({"email": email} if email else None, {"phone": phone} if phone else None):
             if not kw:
                 continue
@@ -249,9 +248,8 @@ class GHLClient:
                 continue
             if self._names_match(c, first_name, last_name) or self._placeholder_match(c, first_name, last_name):
                 return found
-            if self._details_match(c, phone, email):
-                found["_keep_name"] = True
-                return found
+            # Sharing the email AND the phone under another name is NOT enough: families often share both
+            # (a parent's phone and email on their children's files). Those stay separate contacts.
         return None
 
     def get_opportunities(self, pipeline_id=None):

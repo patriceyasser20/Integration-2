@@ -10,8 +10,8 @@ a second contact WITHOUT phone and email (GHL allows each only once), with a sec
 
 For every contact the sync linked (contact_map.json) that has no phone and no email in GHL while the practice
 system has them, the contact holding them is looked up and the pair sorted with the same rule ghl_client.py now uses:
-  SAME PERSON   the other contact has the same name, a placeholder name holding theirs, or BOTH the email and phone
-  FAMILY        it shares only one of them under another name: left alone
+  SAME PERSON   the other contact has the same name, or a placeholder name holding theirs ("asmisharma710")
+  FAMILY        it shares the email and/or phone under another name: left alone
 Merging a SAME PERSON pair (--apply):
   1. the duplicate's cards are DELETED (the original card, with the lead's source and value, stays),
   2. the sync's notes (contact_map.json, apt_map.json) point at the original contact from then on,
@@ -72,8 +72,9 @@ def call(fn, *a, **kw):
 
 
 def same_person(holder, first, last, phone, email):
-    return (g._names_match(holder, first, last) or g._placeholder_match(holder, first, last)
-            or g._details_match(holder, phone, email))
+    """Same name, or a placeholder name holding theirs ("asmisharma710"). Sharing the email and the phone under
+    another name is a FAMILY (a parent's details on a child's file): never merged."""
+    return g._names_match(holder, first, last) or g._placeholder_match(holder, first, last)
 
 
 def merge(dup, keep, cm, am):
@@ -144,7 +145,7 @@ def main():
             tally["SAME PERSON: to merge"] += 1
             pairs.append((cid, holder["id"]))
         else:
-            tally["FAMILY (shares only one, other name): left alone"] += 1
+            tally["FAMILY (shares email/phone, other name): left alone"] += 1
 
     for k, n in tally.most_common():
         print(f"  {n:5}  {k}")
