@@ -64,7 +64,6 @@ import config
 import envconfig
 envconfig.apply()
 config.ORYX_PIPELINE = True                 # phones and emails from Oryx's patient list
-config.ORYX_PROC_LOOKBACK_DAYS = 400        # the visits' fees reach back to FROM
 import pms
 import calendar_sync as cs
 from ghl_client import GHLClient
@@ -213,25 +212,36 @@ def history(od, pats_first):
     if not pats_first:
         return out
     if ORYX:
-        # one year at a time: Oryx times out on a 10-year range in one read
+        # One year at a time (Oryx times out on ten years in one read), and only the target patients' rows are kept:
+        # holding every appointment of every patient for ten years is what ran the server out of memory.
+        from pms.oryx import client as oc
         start = min(pats_first.values())
         for year in range(int(start[:4]), int(TO[:4]) + 1):
             a_from, a_to = max(start, f"{year}-01-01"), min(TO, f"{year}-12-31")
-            got = None
+            rows = None
             for attempt in range(3):
                 try:
-                    got = cs._all_appointments(od, a_from, a_to)
+                    rows = oc._rows(od._get(f"/api/dso/v2/report/appointments/{a_from}/{a_to}",
+                                            {"json": "true", "includePatient": "true"}))
                     break
                 except Exception as e:
                     print(f"    {year}: Oryx didn't answer ({str(e)[:80]}), trying again")
                     time.sleep(20 * (attempt + 1))
-            if got is None:
+            if rows is None:
                 raise RuntimeError(f"Oryx didn't give the {year} appointments after 3 tries: stopped, nothing written")
-            for a in got:
-                p = str(a.get("PatNum"))
-                if p in out and a.get("AptStatus") not in SKIP_STATUS and a["AptDateTime"][:10] >= pats_first[p]:
-                    out[p].append(a)
-            print(f"    {year}: {len(got)} appointment(s) read")
+            kept = 0
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                pid = str(oc._pick(oc._flatten(r), "patient") or "")
+                if pid not in out:
+                    continue
+                a = od._normalise(r, chairs=False)
+                if a and a.get("AptStatus") not in SKIP_STATUS and a["AptDateTime"][:10] >= pats_first[pid]:
+                    out[pid].append(a)
+                    kept += 1
+            print(f"    {year}: {len(rows)} appointment(s) read, {kept} kept")
+            del rows
         return out
     for p, first in pats_first.items():
         offset = 0
@@ -246,6 +256,51 @@ def history(od, pats_first):
                 break
             offset += len(page)
     return out
+
+
+def oryx_values(od, hist, since):
+    """Oryx: patient -> total fees of the visits they came to. The procedures report is read page by page and only
+    the procedures of these visits are kept (the whole report since years back doesn't fit in memory)."""
+    from pms.oryx import client as oc
+    want = {}                      # procedure id -> (patient, the visit was checked out)
+    for p, appts in hist.items():
+        for a in appts:
+            if came(a):
+                for pid in a.get("ProcIds") or []:
+                    want[str(pid)] = (p, oc.checked_out(a.get("OryxStatus")))
+    found, page = {}, 1
+    while want:
+        rows = None
+        for attempt in range(3):
+            try:
+                rows = oc._rows(od._get(f"/api/dso/v2/report/procedures/{since}", {"json": "true", "page": page}))
+                break
+            except Exception as e:
+                print(f"    procedures page {page}: Oryx didn't answer ({str(e)[:80]}), trying again")
+                time.sleep(20 * (attempt + 1))
+        if rows is None:
+            raise RuntimeError("Oryx didn't give the procedures after 3 tries: stopped, nothing written")
+        for r in rows:
+            if isinstance(r, dict) and str(r.get("id")) in want:
+                found[str(r["id"])] = (r.get("status"), r.get("total"))
+        print(f"    procedures page {page}: {len(rows)} read, {len(found)} of {len(want)} needed found so far")
+        n = len(rows)
+        del rows
+        if n < 100000 or page >= 30:
+            break
+        page += 1
+    out = {p: 0.0 for p in hist}
+    for pid, (p, done) in want.items():
+        st, total = found.get(pid, (None, None))
+        if st is not None and oc._proc_counts(st, done):
+            try:
+                out[p] += float(total or 0)
+            except (TypeError, ValueError):
+                pass
+    missing = sum(1 for pid in want if pid not in found)
+    if missing:
+        print(f"    note: {missing} procedure(s) of these visits weren't in Oryx's procedures report (not counted)")
+    return {p: round(v, 2) for p, v in out.items()}
 
 
 def value_total(od, appts):
@@ -369,11 +424,12 @@ def main():
     if treat:
         # value of a card moving to Treatment Started: every visit they came to, from their first appointment
         start = {p: firsts.get(p) or FROM for p in treat}
-        days_back = (datetime.now() - datetime.fromisoformat(min(start.values()))).days + 5
-        config.ORYX_PROC_LOOKBACK_DAYS = max(400, days_back)
         print(f"Reading the visits of {len(treat)} patient(s) moving to Treatment Started, from their first appointment ...")
         hist = history(od, start)
-        values = {p: value_total(od, hist[p]) for p in treat}
+        if ORYX:
+            values = oryx_values(od, hist, min(start.values()))
+        else:
+            values = {p: value_total(od, hist[p]) for p in treat}
         print(f"  their values: total {sum(values.values()):,.2f}, "
               f"{sum(1 for v in values.values() if v == 0)} at 0 (no fee recorded for their visits)")
     else:
