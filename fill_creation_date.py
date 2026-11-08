@@ -4,6 +4,9 @@ came from our import. Run on the Render Shell.
     python fill_creation_date.py mississauga                      DRY RUN, nothing is changed
     python fill_creation_date.py mississauga --apply --limit 1    writes ONE card, to check it in GHL
     python fill_creation_date.py mississauga --apply              writes them all
+    python fill_creation_date.py mississauga --tag "oryx import"      ONLY the cards whose contact has this tag (the
+                                                                       contacts imported from Oryx): each gets its
+                                                                       patient's first appointment. Add --apply to write.
     python fill_creation_date.py mississauga --apply --clear-leads     also EMPTIES the field on cards of leads who
                                                                        became patients (the field isn't used for them)
     python fill_creation_date.py mississauga --apply --clear-leads --clear-unlinked
@@ -34,6 +37,7 @@ from datetime import datetime, timezone
 CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
 APPLY = "--apply" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
+TAG = sys.argv[sys.argv.index("--tag") + 1].strip().lower() if "--tag" in sys.argv else ""
 CLEAR_LEADS = "--clear-leads" in sys.argv          # empty the field on cards of leads who became patients
 CLEAR_UNLINKED = "--clear-unlinked" in sys.argv    # ... and on cards not linked to any patient
 
@@ -230,6 +234,8 @@ def main():
     pat_of = {cid: str(v["pat_num"]) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
     cards = all_cards()
     print(f"{len(cards)} card(s) in the pipeline, {len(pat_of)} contact(s) linked to a patient.")
+    if TAG:
+        return run_tag(fid, cards, pat_of)
 
     linked = [(c, pat_of[c.get("contactId") or (c.get("contact") or {}).get("id")]) for c in cards
               if (c.get("contactId") or (c.get("contact") or {}).get("id")) in pat_of]
@@ -292,6 +298,10 @@ def main():
         print("  first appointment of the cards to write, by year: "
               + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())))
 
+    return write_all(fid, todo)
+
+
+def write_all(fid, todo):
     if LIMIT:
         todo = todo[:LIMIT]
     if not APPLY:
@@ -314,6 +324,103 @@ def main():
               f"Then run again without --limit.")
     return 0 if not failed else 1
 
+
+# ── --tag: the contacts imported from the practice system ───────────
+
+def digits(v):
+    d = "".join(ch for ch in str(v or "") if ch.isdigit())
+    return d[-10:]
+
+
+def squash(v):
+    return "".join(ch for ch in str(v or "").lower() if ch.isalpha())
+
+
+def contact_of(card, cache):
+    """The card's contact with its tags, phone and email (from the card when GHL includes it, else looked up)."""
+    c = card.get("contact") or {}
+    cid = card.get("contactId") or c.get("id")
+    if c.get("tags") is not None and (c.get("email") or c.get("phone") or c.get("name")):
+        return cid, c
+    if cid not in cache:
+        try:
+            cache[cid] = g.get_contact(cid) or {}
+        except Exception:
+            cache[cid] = {}
+        time.sleep(0.12)
+    return cid, cache[cid]
+
+
+def run_tag(fid, cards, pat_of):
+    od = pms.make_client()
+    cache, tagged = {}, []
+    print(f'Looking for cards whose contact has the tag "{TAG}" ...')
+    for i, card in enumerate(cards, 1):
+        if i % 500 == 0:
+            print(f"    ... {i}/{len(cards)} cards looked at")
+        cid, c = contact_of(card, cache)
+        if TAG in [str(t).strip().lower() for t in (c.get("tags") or [])]:
+            tagged.append((card, cid, c))
+    print(f"{len(tagged)} card(s) have a contact tagged \"{TAG}\".")
+    if not tagged:
+        return 0
+
+    # Which patient is each contact? The sync's own link first, else the practice system's patient list:
+    # same email or same phone, AND the same name (a family shares phones and emails).
+    by_email, by_phone = {}, {}
+    if hasattr(od, "_refresh_directory"):
+        od._refresh_directory(force=True)
+        for pid, p in od._directory.items():
+            if p.get("Email"):
+                by_email.setdefault(p["Email"].strip().lower(), []).append(pid)
+            for ph in (p.get("WirelessPhone"), p.get("HmPhone")):
+                if digits(ph):
+                    by_phone.setdefault(digits(ph), []).append(pid)
+        names = {pid: squash(p.get("FName")) + squash(p.get("LName")) for pid, p in od._directory.items()}
+    else:
+        names = {}
+    tally, pick = Counter(), []
+    for card, cid, c in tagged:
+        if cid in pat_of:
+            pick.append((card, pat_of[cid])); tally["linked by the sync"] += 1; continue
+        cands = set(by_email.get(str(c.get("email") or "").strip().lower(), [])) | set(by_phone.get(digits(c.get("phone")), []))
+        full = squash(c.get("firstName")) + squash(c.get("lastName")) or squash(c.get("name") or c.get("contactName"))
+        same = [p for p in cands if names.get(p) and names[p] == full]
+        if len(same) == 1:
+            pick.append((card, same[0])); tally["found in the patient list (email/phone + name)"] += 1
+        elif len(cands) == 1 and not full:
+            pick.append((card, next(iter(cands)))); tally["found in the patient list (email/phone, contact has no name)"] += 1
+        else:
+            tally["NOT found as a patient (left alone)" if not same else "several patients match (left alone)"] += 1
+    for k, n in tally.most_common():
+        print(f"  {n:5}  {k}")
+
+    pats = {p for _, p in pick}
+    print(f"Finding {len(pats)} patient(s)' first appointment ...")
+    first = firsts_oryx(od, pats) if hasattr(od, "_refresh_directory") else firsts_opendental(od, pats)
+    todo, t2, odd = [], Counter(), []
+    for card, p in pick:
+        fv, have, made = first.get(p), field_day(card, fid), card_day(card)
+        if not fv:
+            t2["no appointment found (left alone)"] += 1
+        elif have == fv:
+            t2["already right"] += 1
+        else:
+            t2["empty -> will be filled" if not have else "holds another day -> will be corrected"] += 1
+            todo.append((card["id"], fv))
+            if made and fv > made:
+                odd.append((card["id"], fv, made))
+    print()
+    for k, n in t2.most_common():
+        print(f"  {n:5}  {k}")
+    years = Counter(d[:4] for _, d in todo)
+    if years:
+        print("  first appointment of the cards to write, by year: "
+              + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())))
+    if odd:
+        print(f"  note: {len(odd)} of them had their first appointment AFTER the card was made, e.g. "
+              + ", ".join(f"{o} ({fv}, card {m})" for o, fv, m in odd[:3]))
+    return write_all(fid, todo)
 
 if __name__ == "__main__":
     sys.exit(main())
