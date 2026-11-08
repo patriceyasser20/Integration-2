@@ -11,6 +11,8 @@ flow -- appropriate here since this is a one-off internal build for
 a single client, not a public app.
 """
 
+import re
+
 import requests
 import config
 
@@ -82,6 +84,11 @@ class GHLClient:
 
         if existing and existing.get("contact"):
             contact_id = existing["contact"]["id"]
+            if existing.get("_keep_name"):
+                # matched on BOTH email and phone but under another name: it is this person, but their name in GHL
+                # is left as staff / the form wrote it (only a placeholder like "asmisharma710" is replaced)
+                payload.pop("firstName", None)
+                payload.pop("lastName", None)
             # GHL rejects "locationId" in an update body (422), and an update
             # REPLACES the tag list -- so drop locationId and merge in the
             # contact's current tags to avoid wiping e.g. "Sync to Open Dental".
@@ -191,9 +198,45 @@ class GHLClient:
             return name == f"{first_name} {last_name}".strip().lower()
         return (cf, cl) == (str(first_name or "").strip().lower(), str(last_name or "").strip().lower())
 
+    @staticmethod
+    def _digits(v):
+        return "".join(ch for ch in str(v or "") if ch.isdigit())[-10:]
+
+    @staticmethod
+    def _placeholder_match(contact, first_name, last_name):
+        """A lead whose "name" is really their email or user name ("asmisharma710", no last name: what a form or ad
+        fills in when nobody typed a name) is this patient when it contains their whole name ("asmi" + "sharma")."""
+        cf = str(contact.get("firstName") or "").strip().lower()
+        cl = str(contact.get("lastName") or "").strip().lower()
+        if not cf and not cl:
+            cf = str(contact.get("contactName") or contact.get("name") or "").strip().lower()
+        if cl or not cf or " " in cf:
+            return False
+        local = str(contact.get("email") or "").split("@")[0].strip().lower()
+        if not (cf == local or "@" in cf or any(ch.isdigit() for ch in cf)):
+            return False
+        whole = re.sub(r"[^a-z]", "", f"{first_name}{last_name}".lower())
+        return len(whole) >= 4 and whole in re.sub(r"[^a-z]", "", cf)
+
+    def _details_match(self, contact, phone, email):
+        """The contact has BOTH this email and this phone. A family member may share one of them; sharing both,
+        under another name, is taken to be the same person written differently (a lead's form name, a nickname)."""
+        if not (phone and email) or str(contact.get("email") or "").strip().lower() != str(email).strip().lower():
+            return False
+        have = contact.get("phone")
+        if not have and contact.get("id"):
+            try:
+                have = (self.get_contact(contact["id"]) or {}).get("phone")
+            except Exception:
+                have = None
+        return bool(self._digits(have)) and self._digits(have) == self._digits(phone)
+
     def _same_person_contact(self, first_name, last_name, phone, email):
-        """The existing contact for THIS person: found by email, then by phone, and only if the name matches.
-        A family member who shares the email or phone is never picked (and so never renamed)."""
+        """The existing contact for THIS person, found by email, then by phone:
+          * the same name                                  -> this person
+          * a placeholder name holding theirs ("asmisharma710") -> this person (and it gets the real name)
+          * BOTH the same email and the same phone         -> this person (their name in GHL is kept)
+        A family member who shares only the email or only the phone is never picked (and so never renamed)."""
         for kw in ({"email": email} if email else None, {"phone": phone} if phone else None):
             if not kw:
                 continue
@@ -202,7 +245,12 @@ class GHLClient:
             except requests.HTTPError:
                 found = None
             c = (found or {}).get("contact")
-            if c and c.get("id") and self._names_match(c, first_name, last_name):
+            if not (c and c.get("id")):
+                continue
+            if self._names_match(c, first_name, last_name) or self._placeholder_match(c, first_name, last_name):
+                return found
+            if self._details_match(c, phone, email):
+                found["_keep_name"] = True
                 return found
         return None
 

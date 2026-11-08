@@ -1,0 +1,417 @@
+"""ONE-TIME: bring the clinic's appointments from FROM to TO into GHL. Works for Oryx and Open Dental clinics.
+Run on the Render Shell.
+
+    python import_appointments.py mississauga                       DRY RUN: what would happen, nothing changed
+    python import_appointments.py mississauga --apply --limit 3     does it for 3 patients, to check in GHL
+    python import_appointments.py mississauga --apply               does it for all
+    options: --from 2026-01-01 --to 2026-10-31 (defaults)
+
+Only patients with a real appointment (not cancelled, no show, unscheduled or a treatment plan) in that window
+are touched; a contact without one gets no card. For each of them:
+  1. the patient's GHL contact: the sync's own link, else a contact with the SAME NAME and the same phone or email
+     (a family shares phones and emails). Not in GHL -> the contact is CREATED (name, phone, email, the patient
+     source as its source, tag "<system> import", and "Patient Created Date" when the clinic has that field).
+  2. the contact's card (opportunity):
+     * a card in this pipeline -> UPDATED, never a second one. It only moves FORWARD:
+         came to an appointment (checked out / complete / arrived)  -> Treatment Started, value = the total fees of
+                                                                       every appointment they came to, from their
+                                                                       FIRST appointment up to TO
+         only booked                                                -> Appointment Booked, value 0
+       A card already in Treatment Started or Existing Patient is left where it is; one in Appointment Booked only
+       moves on to Treatment Started.
+     * a card only in ANOTHER pipeline -> left alone and listed (a follow-up pipeline: check it by hand).
+     * no card -> CREATED in Existing Patient: value 0, named with the patient's name, the patient source as its
+       source, and the "custom creation date" field (if the clinic has it) = the patient's first appointment.
+       The contact gets the tag "sync existing patient".
+Nothing is ever deleted, and no card moves backwards. Only ids and counts are printed, no names.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timezone
+
+CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
+APPLY = "--apply" in sys.argv
+
+
+def arg(name, default):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv and sys.argv.index(name) + 1 < len(sys.argv) else default
+
+
+LIMIT = int(arg("--limit", "0") or 0)
+FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
+WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}     # a contact source that would start the clinic's DM workflow
+SKIP_STATUS = ("Broken", "UnschedList", "Planned")
+
+if os.environ.get("IMPAPT_CHILD") != "1":
+    if not CID:
+        print(__doc__); sys.exit(1)
+    sys.path.insert(0, os.getcwd())
+    import launcher
+    ids = list(dict.fromkeys(launcher.clinic_ids(os.environ) + [CID]))
+    env = launcher.child_environment(CID, ids, os.environ, 0, "/tmp/impapt_data")
+    env["IMPAPT_CHILD"] = "1"
+    env["PYTHONPATH"] = os.getcwd()
+    sys.exit(subprocess.run([sys.executable, __file__] + sys.argv[1:], env=env).returncode)
+
+import requests
+
+import config
+import envconfig
+envconfig.apply()
+config.ORYX_PIPELINE = True                 # phones and emails from Oryx's patient list
+config.ORYX_PROC_LOOKBACK_DAYS = 400        # the visits' fees reach back to FROM
+import pms
+import calendar_sync as cs
+from ghl_client import GHLClient
+
+g = GHLClient()
+LABEL = pms.capabilities().label
+ORYX = LABEL.lower() == "oryx"
+
+
+def tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(getattr(config, "GHL_TIMEZONE", "") or "America/Toronto")
+    except Exception:
+        return timezone.utc
+
+
+TZ = tz()
+
+
+def call(method, url, **kw):
+    r = None
+    for attempt in range(6):
+        try:
+            r = requests.request(method, url, headers=g.headers, timeout=45, **kw)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            time.sleep(5 * (attempt + 1)); continue
+        if r.status_code == 429 or r.status_code >= 500:
+            time.sleep(8 * (attempt + 1)); continue
+        time.sleep(0.12)
+        return r
+    return r
+
+
+def squash(v):
+    return "".join(ch for ch in str(v or "").lower() if ch.isalpha())
+
+
+def digits(v):
+    return "".join(ch for ch in str(v or "") if ch.isdigit())[-10:]
+
+
+def phone_of(raw):
+    d = re.sub(r"\D", "", str(raw or ""))
+    if len(d) == 10:
+        d = "1" + d
+    return "+" + d if len(d) == 11 else None
+
+
+def email_of(raw):
+    e = str(raw or "").strip().lower()
+    return e if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) else None
+
+
+def field(model, *words):
+    """Id of the custom field (contact / opportunity) whose name holds all these words, or None."""
+    r = call("GET", f"{g.base_url}/locations/{config.GHL_LOCATION_ID}/customFields", params={"model": model})
+    for f in (r.json().get("customFields") or []) if r is not None and r.status_code < 400 else []:
+        n = str(f.get("name", "")).lower()
+        if all(w in n for w in words):
+            return f.get("id")
+    return None
+
+
+def day_of(iso):
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(TZ).strftime("%Y-%m-%d")
+
+
+# ── the practice system ─────────────────────────────────────────────
+
+def came(a):
+    """The patient came to this appointment."""
+    if a.get("AptStatus") == "Complete":
+        return True
+    arrived = str(getattr(config, "TREATMENT_CONFIRMED_VALUE", "Arrived") or "Arrived").lower()
+    return str(a.get("confirmed") or "").strip().lower() == arrived
+
+
+def first_appointments(od, pats):
+    """Patient -> day of their first real appointment (Oryx: earliest in its history; Open Dental: First Visit)."""
+    out = {}
+    if ORYX:
+        from pms.oryx import client as oc
+        for year in range(int(str(getattr(config, "ORYX_PATIENTS_SINCE", "2015-01-01"))[:4]), datetime.now().year + 1):
+            try:
+                rows = oc._rows(od._get(f"/api/dso/v2/report/appointments/{year}-01-01/{year}-12-31", {"json": "true"}))
+            except Exception as e:
+                print(f"    {year}: couldn't read ({str(e)[:100]})"); continue
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                r = oc._flatten(r)
+                pid = str(oc._pick(r, "patient") or "")
+                if pid not in pats or oc._status(oc._pick(r, "status")) in ("Broken", "UnschedList"):
+                    continue
+                d = oc._part(r.get("date"), "year", "month", "day")
+                if d:
+                    day = f"{d[0]:04d}-{d[1]:02d}-{d[2]:02d}"
+                    if pid not in out or day < out[pid]:
+                        out[pid] = day
+        return out
+    for p in pats:
+        try:
+            rec = od.get_patient(p)
+        except Exception:
+            continue
+        rec = rec[0] if isinstance(rec, list) and rec else (rec or {})
+        v = str(rec.get("DateFirstVisit") or "")[:10]
+        if v and not v.startswith("0001"):
+            out[p] = v
+    return out
+
+
+def created_days(od):
+    """Patient -> the day they were created in the practice system (for "Patient Created Date")."""
+    out = {}
+    if ORYX:
+        from pms.oryx import client as oc
+        try:
+            for r in oc._rows(od._get(f"/api/dso/v1/report/patients/{getattr(config, 'ORYX_PATIENTS_SINCE', '2000-01-01')}",
+                                      {"json": "true"})):
+                r = oc._flatten(r) if isinstance(r, dict) else {}
+                pid = str(oc._pick(r, "patient") or oc._pick(r, "id") or "")
+                if pid and r.get("created"):
+                    out[pid] = day_of(r["created"])
+        except Exception as e:
+            print(f"  couldn't read Oryx's creation dates ({str(e)[:100]})")
+    return out
+
+
+def od_created(rec):
+    for k in ("SecDateEntry", "DateTimeEntry", "DateEntry", "SecDateTEntry"):
+        v = str((rec or {}).get(k) or "")[:10]
+        if re.match(r"\d{4}-\d{2}-\d{2}", v) and not v.startswith("0001"):
+            return v
+    return ""
+
+
+def history(od, pats_first):
+    """Patient -> their appointments from their FIRST appointment up to TO (real ones only)."""
+    out = {p: [] for p in pats_first}
+    if not pats_first:
+        return out
+    if ORYX:
+        start = min(pats_first.values())
+        for a in cs._all_appointments(od, start, TO):
+            p = str(a.get("PatNum"))
+            if p in out and a.get("AptStatus") not in SKIP_STATUS and a["AptDateTime"][:10] >= pats_first[p]:
+                out[p].append(a)
+        return out
+    for p, first in pats_first.items():
+        offset = 0
+        while True:
+            try:
+                page = od.get_appointments(date_start=first, date_end=TO, pat_num=p, offset=offset)
+            except Exception as e:
+                print(f"    couldn't read patient #{p}'s appointments ({str(e)[:80]})"); break
+            page = page if isinstance(page, list) else []
+            out[p] += [a for a in page if str(a.get("PatNum")) == p and a.get("AptStatus") not in SKIP_STATUS]
+            if len(page) < 100:
+                break
+            offset += len(page)
+    return out
+
+
+def value_total(od, appts):
+    """Treatment Started value: the total fees of every appointment, from the patient's first one, they came to."""
+    total = 0.0
+    for a in appts:
+        if came(a):
+            for pr in od.get_procedures_for_appointment(a["AptNum"]) or []:
+                try:
+                    total += float(pr.get("ProcFee") or 0)
+                except (TypeError, ValueError):
+                    pass
+    return round(total, 2)
+
+
+# ── main ────────────────────────────────────────────────────────────
+
+def main():
+    print(f'Clinic "{CID}"   GHL location {config.GHL_LOCATION_ID}   {LABEL}   appointments {FROM} to {TO}   '
+          + ("WRITING" if APPLY else "DRY RUN"))
+    S_BOOKED = config.GHL_STAGE_ID_NEW_APPOINTMENT
+    S_TREAT = getattr(config, "GHL_STAGE_ID_TREATMENT_STARTED", "") or ""
+    S_EXIST = getattr(config, "GHL_STAGE_ID_EXISTING_PATIENT", "") or ""
+    if not (S_BOOKED and S_EXIST):
+        print("This clinic's Appointment Booked / Existing Patient stages aren't set. Stopped."); return 1
+    order = list(g.get_pipeline_stage_ids(config.GHL_PIPELINE_ID) or [])
+    f_card_date = field("opportunity", "creation date")
+    f_pat_created = field("contact", "patient created date")
+    print(f"Pipeline {config.GHL_PIPELINE_ID} ({len(order)} stages)   card date field {f_card_date or '-'}   "
+          f"Patient Created Date field {f_pat_created or '-'}")
+
+    od = pms.make_client()
+    appts = [a for a in cs._all_appointments(od, FROM, TO) if a.get("AptStatus") not in SKIP_STATUS and a.get("PatNum")]
+    by_pat = {}
+    for a in appts:
+        by_pat.setdefault(str(a["PatNum"]), []).append(a)
+    print(f"{len(appts)} real appointment(s) for {len(by_pat)} patient(s).\n")
+
+    try:
+        cm = json.load(open(f"/var/data/{CID}/contact_map.json"))
+    except (OSError, ValueError):
+        cm = {}
+    linked = {str(v["pat_num"]): cid for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
+    created = created_days(od)
+
+    plan, tally = [], Counter()
+    for i, (pat, pa) in enumerate(sorted(by_pat.items()), 1):
+        if i % 250 == 0:
+            print(f"    ... {i}/{len(by_pat)} patients looked at")
+        rec = od.get_patient(pat) or {}
+        rec = rec[0] if isinstance(rec, list) and rec else rec
+        first, last = str(rec.get("FName") or "").strip(), str(rec.get("LName") or "").strip()
+        phone = phone_of(rec.get("WirelessPhone") or rec.get("HmPhone"))
+        email = email_of(rec.get("Email"))
+        cid, contact = linked.get(pat), None
+        if cid:
+            try:
+                contact = g.get_contact(cid) or None
+            except Exception:
+                contact = None
+            if not contact:
+                cid = None
+        if not cid and first and last and (phone or email):
+            found = g._same_person_contact(first, last, phone, email)
+            contact = (found or {}).get("contact")
+            cid = (contact or {}).get("id")
+        if not cid and not (first and last):
+            tally["patient has no first/last name: skipped"] += 1
+            continue
+        step = {"pat": pat, "first": first, "last": last, "phone": phone, "email": email, "cid": cid,
+                "contact": contact or {}, "appts": pa, "came": any(came(a) for a in pa),
+                "created": created.get(pat) or od_created(rec)}
+        if not cid:
+            step["do"] = "new contact + card"
+            plan.append(step); continue
+        cards = [o for o in (g.search_opportunities_by_contact(cid) or [])]
+        mine = [o for o in cards if o.get("pipelineId") == config.GHL_PIPELINE_ID]
+        if mine:
+            card = mine[0]
+            step["card"] = card
+            target = S_TREAT if (step["came"] and S_TREAT) else S_BOOKED
+            cur = card.get("pipelineStageId")
+            # Forward only. The board's left-to-right order isn't used: a clinic may keep lead columns (e.g.
+            # "Contacted (Interested for later)") to the right of Treatment Started.
+            if cur != target and cur not in (S_TREAT, S_EXIST) and not (target == S_BOOKED and cur == S_BOOKED):
+                step["do"] = "move card"
+                step["target"] = target
+            else:
+                step["do"] = "card already there or further: left"
+        elif cards:
+            step["do"] = "card only in another pipeline: left"
+        else:
+            step["do"] = "new card"
+        plan.append(step)
+
+    for s in plan:
+        tally[s["do"]] += 1
+    names = {S_BOOKED: "Appointment Booked", S_TREAT: "Treatment Started"}
+    moves = Counter(names.get(s.get("target"), "?") for s in plan if s["do"] == "move card")
+    print()
+    for k, n in tally.most_common():
+        print(f"  {n:5}  {k}")
+    if moves:
+        print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
+    other = [s["cid"] for s in plan if s["do"] == "card only in another pipeline: left"]
+    if other:
+        print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
+
+    todo = [s for s in plan if s["do"] in ("new contact + card", "new card", "move card")]
+    treat = {s["pat"] for s in todo if s["do"] == "move card" and s.get("target") == S_TREAT}
+    need_first = {s["pat"] for s in todo if s["do"] != "move card" and f_card_date} | treat
+    print(f"\nFinding the first appointment of {len(need_first)} patient(s) ...")
+    firsts = first_appointments(od, need_first) if need_first else {}
+    if firsts:
+        yrs = Counter(d[:4] for d in firsts.values())
+        print("  first appointment, by year: " + ", ".join(f"{y}: {n}" for y, n in sorted(yrs.items())))
+    if treat:
+        # value of a card moving to Treatment Started: every visit they came to, from their first appointment
+        start = {p: firsts.get(p) or FROM for p in treat}
+        days_back = (datetime.now() - datetime.fromisoformat(min(start.values()))).days + 5
+        config.ORYX_PROC_LOOKBACK_DAYS = max(400, days_back)
+        print(f"Reading the visits of {len(treat)} patient(s) moving to Treatment Started, from their first appointment ...")
+        hist = history(od, start)
+        values = {p: value_total(od, hist[p]) for p in treat}
+        print(f"  their values: total {sum(values.values()):,.2f}, "
+              f"{sum(1 for v in values.values() if v == 0)} at 0 (no fee recorded for their visits)")
+    else:
+        values = {}
+
+    if LIMIT:
+        todo = todo[:LIMIT]
+    if not APPLY:
+        print(f"\nWould act on {len(todo)} patient(s). Nothing was changed. Add --apply to do it.")
+        return 0
+
+    done = Counter()
+    for i, s in enumerate(todo, 1):
+        src = od.referral_of(s["pat"]) if hasattr(od, "referral_of") else ""
+        name = f"{s['first']} {s['last']}".strip() or "Patient"
+        try:
+            if s["do"] == "new contact + card":
+                extra = {}
+                if src and src.strip().lower() not in WORKFLOW_SOURCES:
+                    extra["source"] = src
+                if f_pat_created and s["created"]:
+                    extra["customFields"] = [{"id": f_pat_created, "field_value": s["created"]}]
+                res = g.upsert_contact(s["first"], s["last"], s["phone"], s["email"],
+                                       tags=[f"{LABEL.lower()} import"], extra=extra or None)
+                s["cid"] = (res.get("contact") or {}).get("id") or res.get("id")
+                done["contacts created"] += 1
+            if s["do"] in ("new contact + card", "new card"):
+                if g.search_opportunities_by_contact(s["cid"]):
+                    done["skipped: has a card now"] += 1; continue
+                fields = [{"id": f_card_date, "field_value": firsts[s["pat"]]}] \
+                    if f_card_date and firsts.get(s["pat"]) else None
+                g.create_opportunity(contact_id=s["cid"], name=name, monetary_value=0,
+                                     source=src or f"{LABEL} Sync", custom_fields=fields, stage_id=S_EXIST)
+                try:
+                    g.add_contact_tags(s["cid"], ["sync existing patient"])
+                except Exception:
+                    pass
+                done["cards created (Existing Patient)"] += 1
+            elif s["do"] == "move card":
+                card = s["card"]
+                kw = {"stage_id": s["target"],
+                      "monetary_value": values.get(s["pat"], 0) if s["target"] == S_TREAT else 0}
+                g.update_opportunity(card["id"], **kw)
+                done[f"cards moved to {names.get(s['target'])}"] += 1
+        except Exception as e:
+            done["failed"] += 1
+            print(f"  FAILED patient #{i} ({s['do']}): {str(e)[:200]}")
+        if i % 50 == 0:
+            print(f"  ... {i}/{len(todo)}")
+    print()
+    for k, n in done.most_common():
+        print(f"  {n:5}  {k}")
+    if LIMIT:
+        print("Check those in GHL, then run again without --limit (nothing already done is done twice).")
+    return 0 if not done.get("failed") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
