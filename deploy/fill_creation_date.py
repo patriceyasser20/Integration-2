@@ -4,6 +4,10 @@ came from our import. Run on the Render Shell.
     python fill_creation_date.py mississauga                      DRY RUN, nothing is changed
     python fill_creation_date.py mississauga --apply --limit 1    writes ONE card, to check it in GHL
     python fill_creation_date.py mississauga --apply              writes them all
+    python fill_creation_date.py mississauga --apply --clear-leads     also EMPTIES the field on cards of leads who
+                                                                       became patients (the field isn't used for them)
+    python fill_creation_date.py mississauga --apply --clear-leads --clear-unlinked
+                                                                       ... and on cards not linked to any patient
 
 Why: a card our import made shows the IMPORT day as "Created on", which is wrong for reporting. Its real start is
 the patient's FIRST appointment at the clinic. A card a lead made in GHL (form, call, ad) is already dated right.
@@ -30,6 +34,8 @@ from datetime import datetime, timezone
 CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
 APPLY = "--apply" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
+CLEAR_LEADS = "--clear-leads" in sys.argv          # empty the field on cards of leads who became patients
+CLEAR_UNLINKED = "--clear-unlinked" in sys.argv    # ... and on cards not linked to any patient
 
 if os.environ.get("CDATE_CHILD") != "1":
     if not CID:
@@ -232,7 +238,7 @@ def main():
     od = pms.make_client()
     first = firsts_oryx(od, pats) if hasattr(od, "_refresh_directory") else firsts_opendental(od, pats)
 
-    tally, todo, other = Counter(), [], []
+    tally, todo, other, leadfix = Counter(), [], [], []
     tally["GHL-only lead (not linked): left alone"] = len(cards) - len(linked)
     for c, p in linked:
         made, fv, have = card_day(c), first.get(p), field_day(c, fid)
@@ -240,6 +246,8 @@ def main():
             tally["no first appointment found: left alone"] += 1
         elif fv >= made:
             tally["lead who became a patient (first visit on/after the card): left alone"] += 1
+            if have:
+                leadfix.append((c["id"], have, made))
         elif have == fv:
             tally["already right"] += 1
         else:
@@ -252,10 +260,26 @@ def main():
 
     # Cards NOT linked to a patient, by the day they were created: a day with very many is a bulk import
     ids_linked = {c["id"] for c, _ in linked}
-    days = Counter(card_day(c) for c in cards if c["id"] not in ids_linked)
-    print("\n  Not-linked cards: the 10 days with the most cards created (a bulk import shows up here):")
-    for d, n in days.most_common(10):
-        print(f"    {d}  {n}")
+    unlinked = []
+    for c in cards:
+        if c["id"] in ids_linked:
+            continue
+        have = field_day(c, fid)
+        if have:
+            unlinked.append((c["id"], have, card_day(c)))
+    for label, rows, flag, on in (("cards of LEADS who became patients", leadfix, "--clear-leads", CLEAR_LEADS),
+                                  ("cards NOT linked to any patient", unlinked, "--clear-unlinked", CLEAR_UNLINKED)):
+        if not rows:
+            continue
+        print(f"\n  {label} that have a day in the field: {len(rows)}")
+        for oid, h, made in rows[:6]:
+            print(f"    {oid}   has {h}   card created {made}")
+        if on:
+            todo += [(oid, None) for oid, h, made in rows]
+            print(f"  {flag}: the field will be EMPTIED on these.")
+        else:
+            print(f"  Left alone. Add {flag} to empty the field on them.")
+
     if other:
         seen = Counter(h for _, h, _, _ in other)
         print(f"\n  Cards that will be CORRECTED: their current value, most common first: "
@@ -263,7 +287,7 @@ def main():
         print("  A few of them (card, has now, first appointment, card created):")
         for oid, h, fv, made in other[:8]:
             print(f"    {oid}   has {h}   first appointment {fv}   card created {made}")
-    years = Counter(d[:4] for _, d in todo)
+    years = Counter(d[:4] for _, d in todo if d)
     if years:
         print("  first appointment of the cards to write, by year: "
               + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())))
@@ -275,7 +299,8 @@ def main():
         return 0
     ok = failed = 0
     for i, (oid, day) in enumerate(todo, 1):
-        r = call("PUT", f"{g.base_url}/opportunities/{oid}", json={"customFields": [{"id": fid, "field_value": day}]})
+        r = call("PUT", f"{g.base_url}/opportunities/{oid}",
+                 json={"customFields": [{"id": fid, "field_value": day if day else ""}]})
         if r is not None and r.status_code < 400:
             ok += 1
         else:
@@ -285,7 +310,8 @@ def main():
             print(f"  ... {i}/{len(todo)}")
     print(f"\nWrote {ok} card(s), {failed} failed.")
     if LIMIT and ok:
-        print(f"Open card {todo[0][0]} in GHL: the field should show {todo[0][1]}. Then run again without --limit.")
+        print(f"Open card {todo[0][0]} in GHL: the field should show {todo[0][1] or 'nothing (empty)'}. "
+              f"Then run again without --limit.")
     return 0 if not failed else 1
 
 
