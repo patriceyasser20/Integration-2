@@ -183,13 +183,30 @@ def main():
             tally["one contact (fine)"] += 1; continue
         if same_person(holder, p.get("FName", ""), p.get("LName", ""), phone, email):
             tally[f"SAME PERSON: to merge (matched by {via})"] += 1
-            pairs.append((cid, holder["id"], p))
+            pairs.append((cid, holder["id"], dict(p, _pat=str(v["pat_num"]))))
         else:
             tally[f"FAMILY: stays separate, to tag (matched by {via})"] += 1
             others.append((cid, holder, via))
 
+    # Two DIFFERENT patients of the clinic pointing at ONE website contact can't both be that person (a parent and a
+    # child): none of them is merged automatically; they are listed to check by hand. The SAME patient linked to two
+    # GHL contacts (entered twice) is fine: both duplicates are merged onto the website contact.
+    pats_of = {}
+    for a, b, p in pairs:
+        pats_of.setdefault(b, set()).add(p.get("_pat"))
+    shared = [(a, b, p) for a, b, p in pairs if len(pats_of[b]) > 1]
+    if shared:
+        pairs = [(a, b, p) for a, b, p in pairs if len(pats_of[b]) == 1]
+        tally = Counter({k: v for k, v in tally.items() if not k.startswith("SAME PERSON: to merge")})
+        tally["SAME PERSON: to merge"] = len(pairs)
+        tally["SAME PERSON?: two different patients point at one website contact -> NOT merged, check by hand"] = len(shared)
+        tally = Counter({k: v for k, v in tally.items() if v})
+
     for k, n in tally.most_common():
         print(f"  {n:5}  {k}")
+    if shared:
+        print("  checked by hand (clinic's contact -> shared website contact): "
+              + ", ".join(f"{a}->{b}" for a, b, _ in shared))
     if pairs:
         print("\nSAME PERSON pairs (clinic's duplicate -> website contact that stays), first 30:")
         for a, b, _p in pairs[:30]:
