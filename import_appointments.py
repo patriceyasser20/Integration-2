@@ -5,6 +5,8 @@ Run on the Render Shell.
     python import_appointments.py mississauga --apply --limit 3     does it for 3 patients, to check in GHL
     python import_appointments.py mississauga --apply               does it for all
     options: --from 2026-01-01 --to 2026-10-31 (defaults)
+             --value-since 2026-01-01   count only the visits from that day in the value (default: from each
+                                        patient's first appointment)
 
 Only patients with a real appointment (not cancelled, no show, unscheduled or a treatment plan) in that window
 are touched; a contact without one gets no card. For each of them:
@@ -44,6 +46,7 @@ def arg(name, default):
 
 LIMIT = int(arg("--limit", "0") or 0)
 FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
+VALUE_SINCE = arg("--value-since", "")      # count visits only from this day (default: each patient's first visit)
 WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}     # a contact source that would start the clinic's DM workflow
 SKIP_STATUS = ("Broken", "UnschedList", "Planned")
 
@@ -401,8 +404,9 @@ def main():
     if firsts:
         yrs = Counter(d[:4] for d in firsts.values())
         print("  first appointment, by year: " + ", ".join(f"{y}: {n}" for y, n in sorted(yrs.items())))
-    start = {p: firsts.get(p) or FROM for p in pats}
-    print(f"Reading their visits from their first appointment, for the values ...")
+    start = {p: max(firsts.get(p) or FROM, VALUE_SINCE or "") for p in pats}
+    print(f"Reading their visits from " + (f"{VALUE_SINCE} (or their first appointment if later)" if VALUE_SINCE
+                                            else "their first appointment") + ", for the values ...")
     hist = history(od, start) if pats else {}
     if ORYX:
         values = oryx_values(od, hist, min(start.values())) if pats else {}
