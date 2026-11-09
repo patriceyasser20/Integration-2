@@ -215,18 +215,38 @@ class GHLClient:
         whole = re.sub(r"[^a-z]", "", f"{first_name}{last_name}".lower())
         return len(whole) >= 4 and whole in re.sub(r"[^a-z]", "", cf)
 
+    CALLER_ID_WORDS = ("wireless", "caller", "unknown", "unavailable", "private", "cell phone", "cellular", "mobile",
+                       "toll free", "anonymous", "restricted", "name not", "no name")
+    PROVINCES = ("on", "qc", "bc", "ab", "mb", "sk", "ns", "nb", "nl", "pe", "yt", "nt", "nu", "canada")
+
+    @staticmethod
+    def _no_real_name(contact):
+        """A contact whose "name" isn't a person's name: only a phone number or a dash ("(437) 829-7976", "-"), or the
+        caller ID a phone call left ("TORONTO ON", "WIRELESS CALLER", "MISSISSAUGA ON"). Whoever's phone it holds is
+        that person."""
+        raw = " ".join(str(contact.get(k) or "") for k in ("firstName", "lastName")).strip() \
+            or str(contact.get("contactName") or contact.get("name") or "").strip()
+        if not re.search(r"[A-Za-z]", raw):
+            return True                       # a phone number, a dash, or nothing
+        low = re.sub(r"\s+", " ", raw.lower())
+        if any(w in low for w in GHLClient.CALLER_ID_WORDS):
+            return True
+        words = low.replace(",", " ").split()
+        return raw.upper() == raw and len(words) >= 2 and words[-1] in GHLClient.PROVINCES   # "TORONTO ON"
+
     @staticmethod
     def same_person(contact, first_name, last_name):
         """Whether a contact that ALREADY HOLDS this patient's phone (or email) is this patient. The phone / email
         decide which contact it is; the name only keeps two different people of one family apart:
           * the same name, or no name at all                                   -> yes
+          * no real name: a phone number, "-", a caller ID ("TORONTO ON")     -> yes
           * the whole name typed in one field ("Patrice Yasser" as first name) -> yes
           * a placeholder holding their name ("asmisharma710")                 -> yes
           * the same first name ("Patrice" vs "Patrice Yasser", "Maria Lopez" vs "Maria Garcia") -> yes
           * one first name the start of the other, 3+ letters ("Pat" vs "Patrice") -> yes
           * first names that clearly differ ("John Lee" vs "Mary Lee")         -> no: a family member"""
         if GHLClient._names_match(contact, first_name, last_name) or \
-                GHLClient._placeholder_match(contact, first_name, last_name):
+                GHLClient._placeholder_match(contact, first_name, last_name) or GHLClient._no_real_name(contact):
             return True
         sq = lambda v: re.sub(r"[^a-z]", "", str(v or "").lower())
         cf, cl = sq(contact.get("firstName")), sq(contact.get("lastName"))

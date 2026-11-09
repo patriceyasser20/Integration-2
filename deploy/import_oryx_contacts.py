@@ -4,8 +4,8 @@
     python import_oryx_contacts.py mississauga --apply --limit 5    creates 5 contacts, to check them in GHL
     python import_oryx_contacts.py mississauga --apply              creates all of them
     options: --skip-inactive   leave out patients marked inactive in Oryx (default: they are imported too)
-             --family-tag      tag family contacts "phone number or email belongs to another contact" + a note
-                               naming the first contact (default: ON HOLD, they are created without the tag)
+             --no-family-tag   don't tag family contacts (default: a family member's contact gets the tag
+                               "phone number or email belongs to another contact" + a note naming the first contact)
 
 Who is already in GHL is decided like the sync does it: the contact holding the patient's PHONE (else EMAIL) whose
 name fits (ghl_client.same_person: "Patrice" = "Patrice Yasser"). Those contacts are LEFT AS THEY ARE.
@@ -14,7 +14,8 @@ Everyone else gets a new contact with:
   * tag "oryx import" (like the first import, so the other scripts find them),
   * the patient source ("Referring sources") as the contact Source (never "Instagram DM" / "Facebook DM"),
   * "Patient Created Date" (the day) and "Patient Created Time" ("YYYY-MM-DD HH:MM", clinic time): the real date,
-    since GHL's own "Created" date can't be set.
+    since GHL's own "Created" date can't be set. When the patient's FIRST APPOINTMENT is earlier than Oryx's date
+    (Oryx's date is then the day the records were moved into Oryx, 2023), the first appointment is used instead.
 A family member whose phone / email is already on someone else's contact still gets their own contact, without the
 detail GHL already has (GHL allows each phone and email once).
 No cards are made here: import_appointments.py does the cards. Nothing is deleted or renamed.
@@ -37,7 +38,7 @@ CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else 
 APPLY = "--apply" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
 SKIP_INACTIVE = "--skip-inactive" in sys.argv
-FAMILY_TAG = "--family-tag" in sys.argv
+FAMILY_TAG = "--no-family-tag" not in sys.argv
 TAG = "oryx import"
 WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}
 
@@ -178,9 +179,38 @@ def oryx_patients(od):
     return out, t
 
 
+def first_visits(od, pats):
+    """Oryx patient id -> day of their first real appointment (read one year at a time, only these patients kept)."""
+    out = {}
+    for year in range(int(str(getattr(config, "ORYX_PATIENTS_SINCE", "2015-01-01"))[:4]), datetime.now().year + 1):
+        rows = None
+        for attempt in range(3):
+            try:
+                rows = oc._rows(od._get(f"/api/dso/v2/report/appointments/{year}-01-01/{year}-12-31", {"json": "true"}))
+                break
+            except Exception as e:
+                print(f"    {year}: Oryx didn't answer ({str(e)[:80]}), trying again")
+                time.sleep(20 * (attempt + 1))
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            r = oc._flatten(r)
+            pid = str(oc._pick(r, "patient") or "")
+            if pid not in pats or oc._status(oc._pick(r, "status")) in ("Broken", "UnschedList", "Planned"):
+                continue
+            d = oc._part(r.get("date"), "year", "month", "day")
+            if d:
+                day = f"{d[0]:04d}-{d[1]:02d}-{d[2]:02d}"
+                if pid not in out or day < out[pid]:
+                    out[pid] = day
+        print(f"    {year}: read" + ("" if rows is not None else " FAILED (those patients keep Oryx's date)"))
+        del rows
+    return out
+
+
 def main():
     print(f'Clinic "{CID}"   GHL location {config.GHL_LOCATION_ID}   {pms.capabilities().label}   '
-          + ("WRITING" if APPLY else "DRY RUN") + ("" if FAMILY_TAG else "   family tag ON HOLD"))
+          + ("WRITING" if APPLY else "DRY RUN") + ("   family tag ON" if FAMILY_TAG else "   family tag OFF"))
     if pms.capabilities().label.lower() != "oryx":
         print("This script is for an Oryx clinic. Stopped."); return 1
     fields = created_fields()
@@ -202,16 +232,30 @@ def main():
             by_email.setdefault(str(c["email"]).strip().lower(), c)
     print(f"{len(contacts)} GHL contact(s).")
 
-    todo = []
+    todo, claim, fam, holder_names = [], [], Counter(), Counter()
     for p in patients:
         if p["id"] in done:
             t["created by an earlier run of this script"] += 1; continue
         holder = by_phone.get(digits(p["phone"])) if p["phone"] else None
         holder_e = by_email.get(p["email"]) if p["email"] else None
-        if (holder and g.same_person(holder, p["first"], p["last"])) or \
-                (holder_e and g.same_person(holder_e, p["first"], p["last"])):
-            t["already in GHL (left as it is)"] += 1; continue
+        same = next((h for h in (holder, holder_e) if h and g.same_person(h, p["first"], p["last"])), None)
+        if same:
+            if not same.get("id"):
+                t["same person as another Oryx patient of this import (entered twice in Oryx): skipped"] += 1
+            elif g._no_real_name(same):
+                t["already in GHL as a call lead with no real name: gets the patient's name"] += 1
+                claim.append((same, p))
+                same["firstName"], same["lastName"] = p["first"], p["last"]   # a family member after them is family
+            else:
+                t["already in GHL (left as it is)"] += 1
+            continue
         family = bool(holder or holder_e)
+        if family:
+            h = holder or holder_e
+            fam["another Oryx patient of this import (a family sharing it)" if not h.get("id")
+                else "a GHL contact with another first name"] += 1
+            if h.get("id"):
+                holder_names[" ".join(str(h.get(k) or "") for k in ("firstName", "lastName")).strip()] += 1
         t["to create" + (" (family: phone/email already on another contact)" if family else "")] += 1
         todo.append(p)
         # what this run creates counts too: a second family member after them is a family contact
@@ -222,20 +266,55 @@ def main():
             by_email[p["email"]] = fake
     for k, n in sorted(t.items(), key=lambda kv: -kv[1]):
         print(f"  {n:6}  {k}")
+    if fam:
+        print("  the family ones: their phone / email is on " + ", ".join(f"{k} ({n})" for k, n in fam.most_common()))
+        rep_names = [(k, n) for k, n in holder_names.most_common(15) if n >= 3]
+        if rep_names:
+            print("  GHL contact names holding 3+ patients' phone/email (placeholders?): "
+                  + ", ".join(f"{k or '(empty)'} ({n})" for k, n in rep_names))
     years = Counter((p["created"][:4] or "unknown") for p in todo)
     print("  to create, by the year they were created in Oryx: " + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())))
     srcs = Counter(p["source"] for p in todo if p["source"])
     print(f"  {sum(srcs.values())} of them have a patient source; most common: "
           + ", ".join(f"{s} ({n})" for s, n in srcs.most_common(8)))
     if LIMIT:
-        todo = todo[:LIMIT]
+        todo, claim = todo[:LIMIT], claim[:LIMIT]
+    print("Finding their first appointments (one year at a time) ...")
+    firsts = first_visits(od, {p["id"] for p in todo} | {p["id"] for _, p in claim})
+    moved = 0
+    for p in todo + [p for _, p in claim]:
+        fv = firsts.get(p["id"])
+        if fv and (not p["created"] or fv < p["created"][:10]):
+            p["created"] = fv
+            moved += 1
+    yrs = Counter((p["created"][:4] or "none") for p in todo)
+    print(f"  Patient Created = first appointment for {moved} of them (earlier than Oryx's date). "
+          "Patient Created by year now: " + ", ".join(f"{y}: {n}" for y, n in sorted(yrs.items())))
     if not APPLY:
-        print(f"\nWould create {len(todo)} contact(s). Nothing was changed. "
+        print(f"\nWould create {len(todo)} contact(s) and name {len(claim)} call lead(s). Nothing was changed. "
               "Set the 'Contact Created' workflows to Draft, then add --apply --limit 5.")
         return 0
 
     ok = bad = 0
     first_ids = []
+    for h, p in claim:
+        body = {"firstName": p["first"], "lastName": p["last"],
+                "tags": list(dict.fromkeys((h.get("tags") or []) + [TAG]))}
+        if p["source"] and p["source"].lower() not in WORKFLOW_SOURCES and \
+                str(h.get("source") or "").strip().lower() in g.OUR_SOURCES | {""}:
+            body["source"] = p["source"][:255]
+        if fields and p["created"]:
+            body["customFields"] = [{"id": fid, "field_value": p["created"][:10] if "DATE" in typ else p["created"]}
+                                    for fid, typ, _ in fields]
+        r = call("PUT", f"{g.base_url}/contacts/{h['id']}", json=body)
+        if r is not None and r.status_code < 400:
+            done[p["id"]] = h["id"]
+            if len(first_ids) < 5:
+                first_ids.append(h["id"])
+        else:
+            print(f"  call lead {h['id']}: not named ({getattr(r, 'status_code', '?')})")
+    if claim:
+        print(f"Named {len(claim)} call lead(s) after their patient.")
     for i, p in enumerate(todo, 1):
         extra = {"source": p["source"][:255]} if p["source"] and p["source"].lower() not in WORKFLOW_SOURCES else {}
         if fields and p["created"]:

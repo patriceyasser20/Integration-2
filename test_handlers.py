@@ -20,6 +20,7 @@ config.STATE_FILE = os.path.join(tmp, "sync_state.json")
 rs.REVERSE_STATE_FILE = os.path.join(tmp, "reverse_state.json")
 config.GHL_PIPELINE_ID = "P"
 config.VALUE_MODE = "payments"
+config.LEAD_FIRST_IS_WIN = False   # tests 1-42: the old rule (a lead already in Open Dental -> Existing Patient)
 config.GHL_STAGE_ID_NEW_APPOINTMENT = "S_BOOKED"
 config.GHL_STAGE_ID_EXISTING_PATIENT = "S_EXIST"
 config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"
@@ -874,5 +875,28 @@ assert _G.same_person({"firstName": "Patrice", "lastName": ""}, "Patrice", "Yass
 assert _G.same_person({"firstName": "asmisharma710", "email": "asmisharma710@gmail.com"}, "Asmi", "Sharma")
 assert _G.same_person({"firstName": "Maria", "lastName": "Lopez"}, "Maria", "Garcia")
 assert not _G.same_person({"firstName": "John", "lastName": "Lee"}, "Mary", "Lee")
+assert _G.same_person({"firstName": "TORONTO", "lastName": "ON"}, "Mary", "Lee"), "a caller ID is no name"
+assert _G.same_person({"firstName": "WIRELESS", "lastName": "CALLER"}, "Mary", "Lee")
+assert _G.same_person({"firstName": "(437) 829-7976"}, "Mary", "Lee") and _G.same_person({"firstName": "-"}, "Mary", "Lee")
+
+print("--- 43. LEAD_FIRST_IS_WIN: a GHL lead who is already a patient is a marketing win: Booked, then Treatment Started")
+config.LEAD_FIRST_IS_WIN = True
+config.VALUE_MODE = "payments"
+add_contact(ghl, "CWIN", "Wendy", "Winner", "w@x.com", "5550990", tagged=False)
+od.patients[990] = {"PatNum": 990, "FName": "Wendy", "LName": "Winner", "WirelessPhone": "5550990", "Email": "w@x.com"}
+od.payments[990] = [{"PayNum": 9901, "PayAmt": "700.00", "PayDate": "2020-05-01"}]     # paid years before the lead
+ghl.new_card("GWIN", "CWIN", stage="S_LEAD1")
+handlers.ghl_opportunity_event("GWIN", ghl, od)
+assert contacts_of()["CWIN"]["status"] == "new" and contacts_of()["CWIN"].get("lead_first")
+assert ghl.opps["GWIN"]["pipelineStageId"] != "S_EXIST" and ghl.field("GWIN", "EID") in ([], None)
+od.appts[990] = {"AptNum": 990, "PatNum": 990, "AptDateTime": "2027-08-01 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(990, od, ghl)
+assert ghl.opps["GWIN"]["pipelineStageId"] == "S_BOOKED", ghl.opps["GWIN"]["pipelineStageId"]
+handlers.check_all_payments(od, ghl)
+assert ghl.opps["GWIN"]["monetaryValue"] == 0, "payments from before the lead aren't the win's"
+od.payments[990].append({"PayNum": 9902, "PayAmt": "150.00", "PayDate": "2099-01-01"})
+handlers.check_all_payments(od, ghl)
+assert ghl.opps["GWIN"]["pipelineStageId"] == "S_TREAT" and ghl.opps["GWIN"]["monetaryValue"] == 150.0
+config.LEAD_FIRST_IS_WIN = False
 
 print("\nALL TESTS PASSED")

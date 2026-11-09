@@ -743,6 +743,8 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
     status = "new" if (known or has_card) else "existing"
     c = contacts.setdefault(contact_id, {})
     c.update(status=status, pat_num=pat_num)
+    if status == "new":
+        c.setdefault("since", datetime.now().strftime("%Y-%m-%d"))
     save_contacts(contacts)
     remember_status(ghl, contact_id, status)
     return status
@@ -1680,7 +1682,7 @@ def _fill_birthdate(od, pat_num, birthdate):
         log(f"WARNING: couldn't set the birth date of patient {pat_num}: {e}")
 
 
-def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, ghl=None, tags=None):
+def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, ghl=None, tags=None, lead_first=False):
     """Find (or, for a GHL booking, create) the Open Dental patient for a
     contact. Returns (pat_num, status, created_now). Remembered per contact:
       "new"       a lead that became a patient through us (found because the
@@ -1717,7 +1719,10 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
         pat_num, created = found.get("PatNum"), False
         # A known lead the clinic has since added is "new"; a contact we know
         # nothing about who is already a patient is "existing".
-        status = "new" if known.get("status") in ("lead", "new") else "existing"
+        status = "new" if known.get("status") in ("lead", "new") or (lead_first and lead_first_is_win()) \
+            else "existing"
+        if status == "new" and known.get("status") != "new":
+            known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))   # payments before this aren't the win's
     else:
         extra = {k: v for k, v in (("birthdate", birthdate), ("gender", known.get("gender"))) if v}
         patient = od.create_patient(first, last, phone, email, **extra)
@@ -1753,6 +1758,24 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
         first_name=contact.get("firstName", ""), last_name=contact.get("lastName", ""),
     )
     opp_id = opp.get("id")
+    if found and _lead_first_win(opp):
+        # Already the clinic's patient, but they came to GHL as a LEAD first (a form, a call, an ad): a marketing
+        # win, counted like a new patient. Not the Existing Patient column: Appointment Booked once they have an
+        # appointment, Treatment Started with its value when it is complete.
+        contacts[contact_id] = {"status": "new", "pat_num": found.get("PatNum"), "lead_first": True,
+                                "since": datetime.now().strftime("%Y-%m-%d")}
+        save_contacts(contacts)
+        remember_status(ghl, contact_id, "new", contact.get("tags"))
+        _sync_existing_checkbox(ghl, opp, opp_id, False, field_ids)
+        log(f"Contact {contact_id} is already patient {found.get('PatNum')} but came to GHL as a lead first -> "
+            f"marketing win (counted as a new patient, not Existing Patient).")
+        if _has_upcoming_appointment(od, found.get("PatNum")):
+            try:
+                if move_forward(ghl, opp, config.GHL_STAGE_ID_NEW_APPOINTMENT):
+                    log(f"  they already have an appointment -> card {opp_id} moved to Appointment Booked.")
+            except Exception as e:
+                log(f"WARNING: couldn't move card {opp_id} to Appointment Booked: {e}")
+        return "new"
     if found:
         contacts[contact_id] = {"status": "existing", "pat_num": found.get("PatNum")}
         save_contacts(contacts)
@@ -1764,6 +1787,31 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
     remember_status(ghl, contact_id, "lead", contact.get("tags"))
     log(f"Contact {contact_id} isn't in Open Dental -> lead (nothing created there).")
     return "lead"
+
+
+def lead_first_is_win():
+    """LEAD_FIRST_IS_WIN (default True): a GHL lead who turns out to be already the clinic's patient is a marketing
+    win (counted like a new patient: Appointment Booked, then Treatment Started with the value), not an Existing
+    Patient. False: the old way (Existing Patient column and box, no revenue)."""
+    return bool(getattr(config, "LEAD_FIRST_IS_WIN", True))
+
+
+def _lead_first_win(opp):
+    """This card is a GHL lead's (anywhere but the Existing Patient column) and the rule is on."""
+    ex = getattr(config, "GHL_STAGE_ID_EXISTING_PATIENT", "")
+    return lead_first_is_win() and bool(opp) and not (ex and opp.get("pipelineStageId") == ex)
+
+
+def _has_upcoming_appointment(od, pat_num):
+    """The patient already has a real appointment from today on (best effort: False when it can't be read)."""
+    try:
+        today = datetime.now().strftime("%Y-%m-%d")
+        later = (datetime.now() + timedelta(days=366)).strftime("%Y-%m-%d")
+        rows = od.get_appointments(date_start=today, date_end=later, pat_num=pat_num) or []
+    except Exception:
+        return False
+    return any(str(a.get("PatNum")) == str(pat_num) and a.get("AptStatus") not in CANCELLED_APT_STATUSES
+               and a.get("AptStatus") not in ("UnschedList", "Planned") for a in rows if isinstance(a, dict))
 
 
 def _place_existing_card(ghl, opp, opp_id, contact_id, field_ids):
@@ -1806,7 +1854,7 @@ def _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, f
     last = contact.get("lastName", "")
     pat_num, patient_status, created = _resolve_patient(
         od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-        birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
+        birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"), lead_first=_lead_first_win(opp),
     )
     log(
         f"  Patient {first} {last}: "
@@ -1994,7 +2042,10 @@ def check_payments_for_contact(contact_id, od, ghl):
         if not c or c.get("status") != "new" or not c.get("pat_num"):
             return
         paid = {}
+        since = c.get("since") or ""
         for p in od.get_payments(c["pat_num"]) or []:
+            if since and str(p.get("PayDate") or "")[:10] and str(p.get("PayDate"))[:10] < since:
+                continue   # a patient who was already the clinic's: what they paid before the lead isn't the win's
             paid[str(p.get("PayNum"))] = float(p.get("PayAmt") or 0)
         total = round(sum(paid.values()), 2)
         if paid == c.get("counted_payments", {}) and c.get("paid_total") is not None:
