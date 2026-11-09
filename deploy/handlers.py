@@ -833,6 +833,14 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
                     follow_od_name(od, ghl, entry["contact_id"], appt.get("PatNum"))
                 except Exception as e:
                     log(f"WARNING: couldn't check the contact's name for appointment {apt_num}: {e}")
+                try:   # a phone / email the clinic added since: onto the contact (no-op once done)
+                    _p = od.get_patient(appt.get("PatNum")) or {}
+                    _p = _p[0] if isinstance(_p, list) and _p else _p
+                    _fill_contact_details(ghl, entry["contact_id"], appt.get("PatNum"),
+                                          str(_p.get("WirelessPhone") or _p.get("HmPhone") or "").strip(),
+                                          str(_p.get("Email") or "").strip(), _p.get("FName", ""), _p.get("LName", ""))
+                except Exception as e:
+                    log(f"WARNING: couldn't check the contact's phone/email for appointment {apt_num}: {e}")
             origin = entry.get("origin")
             opp_id = entry["opp_id"]
             was_cancelled = bool(entry.get("cancelled"))
@@ -917,6 +925,15 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             # comes first: a family member booked with a shared phone / email has a contact WITHOUT them, so a
             # search by phone / email would never find it and would make a second contact.
             contact_id = _linked_contact(ghl, pat_num, first, last)
+            if contact_id:
+                _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last)
+        if not contact_id and not phone and not email:
+            # Only patients with a phone or an email go to GHL: without either they can't be matched to a lead, and
+            # a nameless-detail contact helps nobody. The time is still blocked on the calendar; once the clinic adds
+            # a phone or email, the next change to this appointment brings the patient in.
+            log(f"Appointment {apt_num}: {first} {last} has no phone and no email in {_pms_sync_label()[:-5]} -> "
+                f"no contact or card yet.")
+            return
         if not contact_id:
             try:
                 contact_result = ghl.upsert_contact(
@@ -1545,6 +1562,29 @@ def _linked_contact(ghl, pat_num, first, last):
         log(f"Open Dental patient {pat_num} ({first} {last}) is already linked to GHL contact {cid}; using it.")
         return cid
     return None
+
+
+def _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last):
+    """A linked contact without the phone / email the practice system now has (the clinic added it later): put it on.
+    Done once per new set of details (remembered in the contact's link), never raises."""
+    if not (phone or email):
+        return
+    contacts = load_contacts()
+    known = contacts.get(contact_id) or {}
+    mark = f"{phone}|{email}"
+    if known.get("details") == mark:
+        return
+    try:
+        added = ghl.fill_contact_details(contact_id, phone, email, first, last) if hasattr(ghl, "fill_contact_details") else []
+        if added:
+            log(f"Contact {contact_id} ({first} {last}): added the {' and '.join(added)} the clinic now has.")
+    except Exception as e:
+        log(f"WARNING: couldn't add the phone/email to contact {contact_id}: {str(e)[:120]}")
+        return
+    contacts = load_contacts()
+    if contact_id in contacts:
+        contacts[contact_id]["details"] = mark
+        save_contacts(contacts)
 
 
 def _norm_name(first, last):

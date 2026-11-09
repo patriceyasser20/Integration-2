@@ -1,25 +1,27 @@
-"""Find patients whose phone/email was already on ANOTHER GHL contact, and (with --apply) tag them. Render Shell.
+"""Patients the sync split into TWO GHL contacts: find them, and with --apply merge or tag them. Render Shell.
 
     python find_split_contacts.py mississauga                      DRY RUN: lists them, nothing is changed
-    python find_split_contacts.py mississauga --apply --limit 1     handles ONE pair, to check it in GHL
+    python find_split_contacts.py mississauga --apply --limit 1     handles ONE of each kind, to check it in GHL
     python find_split_contacts.py mississauga --apply              handles them all
 
-How it happened: a lead came in as "asmisharma710" (their email name). When they became a patient as "Asmi Sharma"
-the names didn't match, so the sync took the lead for a family member sharing the phone/email and made the patient
-a second contact WITHOUT phone and email (GHL allows each only once), with a second card.
+How it happened: a lead filled the website form as "Patrice" (or "asmisharma710"). When they became a patient as
+"Patrice Yasser", the names didn't match, so the sync made the patient a second contact, without the phone / email
+the first one already had (GHL allows each only once), often with a second card.
 
-For every contact the sync linked (contact_map.json) that has no phone and no email in GHL while the practice
-system has them, the contact holding them is looked up and the pair sorted with the same rule ghl_client.py now uses:
-  SAME NAME     the other contact has exactly the same name: one person split in two -> MERGED (below)
-  OTHER NAME    a family member, or the same person typed differently in GHL ("asmisharma710"): the two stay
-                separate; the second contact (the one without phone/email) gets the tag
-                "phone number or email belongs to another contact" and a note naming the first contact
-Merging a SAME NAME pair (--apply):
-  1. the duplicate's cards are DELETED (the original card, with the lead's source and value, stays),
-  2. the sync's notes (contact_map.json, apt_map.json) point at the original contact from then on,
-  3. the original contact gets the duplicate's sync status tag, and the duplicate contact is DELETED.
-Deleting can't be undone: check one pair with --limit 1 first. Run it when the clinic is closed (the sync writes
-the same notes). Only contact and card ids are printed, no names.
+The PHONE is the identifier, then the email: for every contact the sync linked (contact_map.json), the contact
+holding the patient's phone (else email) is looked up, and the pair sorted with the rule ghl_client.same_person uses:
+  SAME PERSON   the names fit ("Patrice" / "Patrice Yasser", "asmisharma710" / "Asmi Sharma", same first name)
+                -> MERGED onto the website contact (below)
+  FAMILY        clearly different first names ("John Lee" / "Mary Lee"): they stay separate; the clinic's contact
+                gets the tag "phone number or email belongs to another contact" and a note naming the first contact
+Merging a SAME PERSON pair (--apply):
+  1. the clinic's duplicate contact's cards are DELETED (the website card, with the lead's source, stays; the
+     2026 import then moves it to Treatment Started with its value),
+  2. the sync's notes (contact_map.json, apt_map.json) point at the website contact from then on,
+  3. the website contact gets the patient's full name from the clinic, the phone / email it lacked, and the
+     duplicate's sync status tag; the duplicate contact is DELETED.
+Deleting can't be undone: check with --limit 1 first. Run it when the clinic is closed (the sync writes the same
+notes). Only contact and card ids are printed, no names.
 """
 import json
 import os
@@ -74,9 +76,8 @@ def call(fn, *a, **kw):
 
 
 def same_person(holder, first, last, phone, email):
-    """Exactly the same name. Anyone else (a family member, or the same person typed differently in GHL) stays a
-    separate contact and is tagged instead."""
-    return g._names_match(holder, first, last)
+    """The rule the sync itself uses (ghl_client.same_person): names that fit = the same person."""
+    return g.same_person(holder, first, last)
 
 
 def flag(dup, holder, field):
@@ -94,11 +95,25 @@ def flag(dup, holder, field):
     return "tagged"
 
 
-def merge(dup, keep, cm, am):
-    """Point everything at `keep`, then delete `dup`'s cards and `dup`."""
+def merge(dup, keep, cm, am, p):
+    """Point everything at `keep` (the website contact), then delete `dup`'s cards and `dup`. When the website contact
+    has NO card in the pipeline, the clinic's card is copied onto it first (column, value, name, source, fields),
+    so the patient never loses their card."""
     keep_cards = [o for o in (call(g.search_opportunities_by_contact, keep, config.GHL_PIPELINE_ID) or [])]
     keep_card = keep_cards[0]["id"] if keep_cards else None
     dup_cards = call(g.search_opportunities_by_contact, dup) or []
+    if not keep_card:
+        src = next((o for o in dup_cards if o.get("pipelineId") == config.GHL_PIPELINE_ID), None)
+        if src:
+            full = call(g.get_opportunity, src["id"]) or src
+            fields = [{"id": x["id"], "field_value": x.get("fieldValueArray") or x.get("fieldValueString")
+                       or x.get("fieldValueDate") or x.get("fieldValue") or x.get("value")}
+                      for x in (full.get("customFields") or []) if x.get("id")]
+            fields = [x for x in fields if x["field_value"] not in (None, "", [])]
+            res = g.create_opportunity(contact_id=keep, name=full.get("name") or "Patient",
+                                       monetary_value=full.get("monetaryValue") or 0, source=full.get("source"),
+                                       custom_fields=fields or None, stage_id=full.get("pipelineStageId"))
+            keep_card = (res.get("opportunity") or {}).get("id") or res.get("id")
     # 1. the sync's notes
     entry = cm.pop(dup, None)
     if entry:
@@ -124,6 +139,14 @@ def merge(dup, keep, cm, am):
     for o in dup_cards:
         call(g.delete_opportunity, o["id"])
     r = requests.delete(f"{g.base_url}/contacts/{dup}", headers=g.headers, timeout=30)
+    # 4. the website contact gets the clinic's full name and the phone / email it lacked (free now)
+    try:
+        if p.get("FName") or p.get("LName"):
+            g.update_contact_name(keep, p.get("FName", ""), p.get("LName", ""))
+        g.fill_contact_details(keep, p.get("WirelessPhone") or p.get("HmPhone") or "", p.get("Email") or "",
+                               p.get("FName", ""), p.get("LName", ""))
+    except Exception as e:
+        print(f"    note: couldn't update the name / details of {keep} ({str(e)[:100]})")
     return len(dup_cards), r.status_code
 
 
@@ -142,37 +165,37 @@ def main():
         c = call(g.get_contact, cid)
         if not c:
             tally["contact no longer in GHL"] += 1; continue
-        if c.get("phone") or c.get("email"):
-            tally["has phone or email (fine)"] += 1; continue
         p = od.get_patient(v["pat_num"]) or {}
         p = p[0] if isinstance(p, list) and p else p
         phone = p.get("WirelessPhone") or p.get("HmPhone") or ""
-        email = p.get("Email") or ""
-        if not phone and not email:
-            tally["no phone/email in the practice system either (fine)"] += 1; continue
-        holder = None
-        for kw in ({"email": email} if email else None, {"phone": phone} if phone else None):
-            if kw:
-                h = (call(g.find_contact_by_phone_or_email, **kw) or {}).get("contact")
-                if h and h.get("id") and h["id"] != cid:
-                    holder = h; break
+        email = str(p.get("Email") or "").strip().lower()
+        holder, via = None, None
+        # PHONE first (the identifier), then the email: only a detail this contact lacks can be on another contact
+        if g._digits(phone) and g._digits(c.get("phone")) != g._digits(phone):
+            h = (call(g.find_contact_by_phone_or_email, phone=phone) or {}).get("contact")
+            if h and h.get("id") and h["id"] != cid:
+                holder, via = h, "phone"
+        if not holder and email and str(c.get("email") or "").strip().lower() != email:
+            h = (call(g.find_contact_by_phone_or_email, email=email) or {}).get("contact")
+            if h and h.get("id") and h["id"] != cid:
+                holder, via = h, "email"
         if not holder:
-            tally["nobody else holds them (sync just lacked them)"] += 1; continue
+            tally["one contact (fine)"] += 1; continue
         if same_person(holder, p.get("FName", ""), p.get("LName", ""), phone, email):
-            tally["SAME NAME: to merge"] += 1
-            pairs.append((cid, holder["id"]))
+            tally[f"SAME PERSON: to merge (matched by {via})"] += 1
+            pairs.append((cid, holder["id"], p))
         else:
-            tally["OTHER NAME: stays separate, to tag"] += 1
+            tally[f"FAMILY: stays separate, to tag (matched by {via})"] += 1
             others.append((cid, holder, via))
 
     for k, n in tally.most_common():
         print(f"  {n:5}  {k}")
     if pairs:
-        print("\nSAME NAME pairs (duplicate made by the sync -> original contact), first 30:")
-        for a, b in pairs[:30]:
+        print("\nSAME PERSON pairs (clinic's duplicate -> website contact that stays), first 30:")
+        for a, b, _p in pairs[:30]:
             print(f"    {a}  ->  {b}")
     if others:
-        print("\nOTHER NAME pairs (contact to tag -> contact that has the phone/email), first 30:")
+        print("\nFAMILY pairs (contact to tag -> contact that has the phone/email), first 30:")
         for a, h, via in others[:30]:
             print(f"    {a}  ->  {h['id']}   ({via})")
     if LIMIT:
@@ -194,9 +217,9 @@ def main():
     am_path = f"{DATA}/apt_map.json"
     am = json.load(open(am_path)) if os.path.exists(am_path) else {}
     done = 0
-    for dup, keep in pairs:
+    for dup, keep, p in pairs:
         try:
-            n, code = merge(dup, keep, cm, am)
+            n, code = merge(dup, keep, cm, am, p)
             print(f"  merged {dup} -> {keep}: {n} duplicate card(s) deleted, duplicate contact HTTP {code}")
             done += 1
         except Exception as e:

@@ -155,7 +155,7 @@ class GHLClient:
             except requests.RequestException:
                 found = None
             c = (found or {}).get("contact")
-            if c and c.get("id") and not self._names_match(c, first_name, last_name):
+            if c and c.get("id") and not self.same_person(c, first_name, last_name):
                 out.append((field, kw[field], c))
         return out
 
@@ -215,12 +215,38 @@ class GHLClient:
         whole = re.sub(r"[^a-z]", "", f"{first_name}{last_name}".lower())
         return len(whole) >= 4 and whole in re.sub(r"[^a-z]", "", cf)
 
+    @staticmethod
+    def same_person(contact, first_name, last_name):
+        """Whether a contact that ALREADY HOLDS this patient's phone (or email) is this patient. The phone / email
+        decide which contact it is; the name only keeps two different people of one family apart:
+          * the same name, or no name at all                                   -> yes
+          * the whole name typed in one field ("Patrice Yasser" as first name) -> yes
+          * a placeholder holding their name ("asmisharma710")                 -> yes
+          * the same first name ("Patrice" vs "Patrice Yasser", "Maria Lopez" vs "Maria Garcia") -> yes
+          * one first name the start of the other, 3+ letters ("Pat" vs "Patrice") -> yes
+          * first names that clearly differ ("John Lee" vs "Mary Lee")         -> no: a family member"""
+        if GHLClient._names_match(contact, first_name, last_name) or \
+                GHLClient._placeholder_match(contact, first_name, last_name):
+            return True
+        sq = lambda v: re.sub(r"[^a-z]", "", str(v or "").lower())
+        cf, cl = sq(contact.get("firstName")), sq(contact.get("lastName"))
+        if not cf and not cl:
+            cf = sq(contact.get("contactName") or contact.get("name"))
+        pf, pl = sq(first_name), sq(last_name)
+        if not cf or not pf:
+            return False
+        if cf == pf or cf == pf + pl:
+            return True
+        short, long_ = sorted((cf, pf), key=len)
+        return len(short) >= 3 and long_.startswith(short)
+
     def _same_person_contact(self, first_name, last_name, phone, email):
-        """The existing contact for THIS person: found by email, then by phone, and only with the SAME NAME.
-        A contact with another name that has the email or phone (a family member, or the same person typed
-        differently in GHL, like "asmisharma710") is never picked and never renamed: this person gets a second
-        contact, tagged SHARED_DETAILS_TAG, with a note naming the first one."""
-        for kw in ({"email": email} if email else None, {"phone": phone} if phone else None):
+        """The existing contact for THIS person. The PHONE is the identifier, then the EMAIL: the contact holding the
+        phone (else the email) is taken when same_person() says the names fit; a website lead who typed only
+        "Patrice" is the clinic's "Patrice Yasser". A contact holding them under a clearly different first name is a
+        family member: never picked, never renamed (this person then gets their own contact, tagged
+        SHARED_DETAILS_TAG, with a note naming the first one)."""
+        for kw in ({"phone": phone} if phone else None, {"email": email} if email else None):
             if not kw:
                 continue
             try:
@@ -228,11 +254,40 @@ class GHLClient:
             except requests.HTTPError:
                 found = None
             c = (found or {}).get("contact")
-            if not (c and c.get("id")):
-                continue
-            if self._names_match(c, first_name, last_name):
+            if c and c.get("id") and self.same_person(c, first_name, last_name):
                 return found
         return None
+
+    def fill_contact_details(self, contact_id, phone, email, first_name="", last_name=""):
+        """A linked contact that lacks the phone / email the practice system now has (the clinic added it later):
+        put it on. A detail GHL refuses because another contact holds it is left off; when that other contact is a
+        family member this contact gets the tag and the note. Returns what was added, e.g. ["phone"]."""
+        c = self.get_contact(contact_id) or {}
+        add = {}
+        if phone and not self._digits(c.get("phone")):
+            add["phone"] = phone
+        if email and not str(c.get("email") or "").strip():
+            add["email"] = email
+        done = []
+        for k, v in add.items():
+            resp = requests.put(f"{self.base_url}/contacts/{contact_id}", headers=self.headers, json={k: v}, timeout=30)
+            if resp.status_code < 400:
+                done.append(k)
+                continue
+            holder = ((self.find_contact_by_phone_or_email(**{k: v}) or {}).get("contact") or {})
+            if holder.get("id") and holder["id"] != contact_id and self._family_tag() and \
+                    not self.same_person(holder, first_name, last_name):
+                other = f"{holder.get('firstName') or ''} {holder.get('lastName') or ''}".strip() or "?"
+                try:
+                    self.add_contact_note(contact_id, f"Phone number or email belongs to another contact.\n"
+                                                      f"First contact: {other} (contact {holder['id']}) already has "
+                                                      f"this {k}: {v}.")
+                    self.add_contact_tags(contact_id, [self._family_tag()])
+                except Exception:
+                    pass
+            print(f"  NOTE - contact {contact_id}: couldn't add the {k} (GHL: {resp.status_code}); "
+                  f"another contact holds it.", flush=True)
+        return done
 
     def get_opportunities(self, pipeline_id=None):
         """

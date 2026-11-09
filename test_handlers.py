@@ -169,6 +169,15 @@ class FakeGHL:
         self.contacts[cid].update(firstName=first, lastName=last)
         self.calls.append(("rename", cid, first, last))
 
+    def fill_contact_details(self, cid, phone, email, first="", last=""):
+        c, added = self.contacts[cid], []
+        if phone and not c.get("phone"):
+            c["phone"] = phone; added.append("phone")
+        if email and not c.get("email"):
+            c["email"] = email; added.append("email")
+        self.calls.append(("fill", cid, tuple(added)))
+        return added
+
     def set_contact_source(self, cid, source, current=None):
         c = self.contacts[cid]
         if str(c.get("source") or "").strip().lower() not in ("", "oryx import", "oryx sync", "open dental sync"):
@@ -841,5 +850,29 @@ odc.requests.get = lambda url, **kw: _R(
       "IsDoctor": True}, {"ReferralNum": 3, "LName": "Ortho Clinic", "IsDoctor": False}])
 assert _od.patient_source_of(5) == "Google", _od.patient_source_of(5)
 odc.requests.get = _real_get
+
+print("--- 39. a patient with NO phone and NO email gets no contact and no card (yet)")
+_n_opps, _n_contacts = len(ghl.opps), len(ghl.contacts)
+od.patients[950] = {"PatNum": 950, "FName": "Nia", "LName": "Nodetails", "WirelessPhone": "", "Email": ""}
+od.appts[950] = {"AptNum": 950, "PatNum": 950, "AptDateTime": "2027-07-01 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(950, od, ghl)
+assert len(ghl.opps) == _n_opps and len(ghl.contacts) == _n_contacts and "950" not in handlers.load_map()
+
+print("--- 40. the clinic adds a phone later: the linked contact gets it, once")
+_lc = handlers.load_map()["940"]["contact_id"]
+ghl.contacts[_lc]["phone"] = ""
+od.patients[940]["WirelessPhone"] = "5559599"
+handlers.od_appointment_event(940, od, ghl)
+assert ghl.contacts[_lc]["phone"] == "5559599", ghl.contacts[_lc]
+n_fill = len([c for c in ghl.calls if c[0] == "fill"])
+handlers.od_appointment_event(940, od, ghl)
+assert len([c for c in ghl.calls if c[0] == "fill"]) == n_fill, "not looked at again for the same details"
+
+print("--- 41. phone first: a website lead 'Patrice' IS the clinic's 'Patrice Yasser'; 'Mary Lee' is not 'John Lee'")
+from ghl_client import GHLClient as _G
+assert _G.same_person({"firstName": "Patrice", "lastName": ""}, "Patrice", "Yasser")
+assert _G.same_person({"firstName": "asmisharma710", "email": "asmisharma710@gmail.com"}, "Asmi", "Sharma")
+assert _G.same_person({"firstName": "Maria", "lastName": "Lopez"}, "Maria", "Garcia")
+assert not _G.same_person({"firstName": "John", "lastName": "Lee"}, "Mary", "Lee")
 
 print("\nALL TESTS PASSED")
