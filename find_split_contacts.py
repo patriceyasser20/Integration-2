@@ -3,6 +3,7 @@
     python find_split_contacts.py mississauga                      DRY RUN: lists them, nothing is changed
     python find_split_contacts.py mississauga --apply --limit 1     handles ONE of each kind, to check it in GHL
     python find_split_contacts.py mississauga --apply              handles them all
+    add --merge-only to merge the SAME PERSON pairs and leave the FAMILY pairs untagged (for now)
 
 How it happened: a lead filled the website form as "Patrice" (or "asmisharma710"). When they became a patient as
 "Patrice Yasser", the names didn't match, so the sync made the patient a second contact, without the phone / email
@@ -33,6 +34,7 @@ from collections import Counter
 CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
 APPLY = "--apply" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
+MERGE_ONLY = "--merge-only" in sys.argv
 STATUS_TAGS = ("sync lead", "sync new patient", "sync existing patient")
 
 if os.environ.get("SPLIT_CHILD") != "1":
@@ -215,6 +217,9 @@ def main():
         print("\nFAMILY pairs (contact to tag -> contact that has the phone/email), first 30:")
         for a, h, via in others[:30]:
             print(f"    {a}  ->  {h['id']}   ({via})")
+    if MERGE_ONLY:
+        print(f"\n--merge-only: the {len(others)} FAMILY contact(s) are NOT tagged this time.")
+        others = []
     if LIMIT:
         pairs, others = pairs[:LIMIT], others[:LIMIT]
     if not APPLY:
