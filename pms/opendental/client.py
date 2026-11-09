@@ -76,18 +76,21 @@ class OpenDentalClient:
         self._raise_for_status(resp)
         return resp.json()
 
-    # Referral sources are a short, fixed list per clinic ("Google", "Friend", ...), so they are looked up once.
-    _referral_names = None
+    # Open Dental's list of patient sources is short and fixed per clinic ("Google", "Friend", ...): read once.
+    _source_names = None
 
-    def referral_of(self, pat_num):
-        """Where this patient said they heard about the clinic, as Open Dental's referral list records it
-        ("Google", "Walk-in", ...), or "" when nobody filled it in. Used as the Source on their GHL card, so
-        the pipeline shows the real channel instead of the name of this program.
+    @staticmethod
+    def _is_doctor(row):
+        return str(row.get("IsDoctor", "")).strip().lower() in ("true", "1", "yes")
 
-        Open Dental keeps this as a link: referralattaches joins a patient to a row of the referrals list, and
-        only "from" referrals (RefType 1) are where the patient came FROM -- the others are specialists the
-        clinic referred them TO. A clinic that doesn't use the feature simply has none, and this returns "".
-        Any failure here is swallowed: a missing source must never stop an appointment from syncing."""
+    def patient_source_of(self, pat_num):
+        """The PATIENT SOURCE: where this patient said they heard about the clinic ("Google", "Walk-in", ...), or ""
+        when nobody filled it in. Used as the Source on their GHL card and contact.
+
+        Open Dental keeps it in its "referral" tables (referralattaches joins a patient to a row of the list), and
+        that list ALSO holds dentists. A dentist sending a patient to the clinic is a REFERRAL, not a patient source,
+        so rows marked IsDoctor are skipped; so are outgoing rows (RefType other than 1: specialists the clinic sent
+        the patient TO). Any failure is swallowed: a missing source must never stop an appointment from syncing."""
         try:
             resp = requests.get(f"{self.base_url}/referralattaches", headers=self.headers,
                                 params={"PatNum": pat_num}, timeout=30)
@@ -96,26 +99,41 @@ class OpenDentalClient:
             rows = resp.json()
             if not isinstance(rows, list):
                 return ""
-            if self._referral_names is None:
+            if self._source_names is None:
                 r = requests.get(f"{self.base_url}/referrals", headers=self.headers, timeout=30)
                 data = r.json() if r.status_code < 400 else []
-                type(self)._referral_names = {
-                    str(x.get("ReferralNum")): str(x.get("LName") or x.get("FName") or "").strip()
+                type(self)._source_names = {
+                    str(x.get("ReferralNum")): ("" if self._is_doctor(x)
+                                                else str(x.get("LName") or x.get("FName") or "").strip())
                     for x in (data if isinstance(data, list) else [])
                 }
             names = []
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                # RefType: 1 = the patient came FROM here. Anything else is an outgoing referral.
-                if str(row.get("RefType") or "1") not in ("1", "RefFrom"):
+                # RefType 1 / "RefFrom" = the patient came FROM here. 0 / "RefTo" and 2 are the clinic sending them
+                # somewhere (0 is a real value, not "missing": it must not count as 1).
+                rt = row.get("RefType")
+                if str("1" if rt in (None, "") else rt) not in ("1", "RefFrom"):
                     continue
-                n = self._referral_names.get(str(row.get("ReferralNum")), "")
+                n = self._source_names.get(str(row.get("ReferralNum")), "")   # "" for a dentist
                 if n and n not in names:
                     names.append(n)
             return ", ".join(names)
         except Exception:
             return ""
+
+    def patient_created_at(self, pat_num):
+        """When the patient was entered in Open Dental, if Open Dental's answer says ("" otherwise)."""
+        try:
+            rec = self.get_patient(pat_num) or {}
+        except Exception:
+            return ""
+        for k in ("SecDateEntry", "SecDateTEntry", "DateTimeEntry", "DateEntry"):
+            v = str(rec.get(k) or "")
+            if len(v) >= 10 and v[4] == "-" and not v.startswith("0001"):
+                return v
+        return ""
 
     def set_birthdate_if_missing(self, pat_num, birthdate):
         """Fill in the birth date of a patient who has none (Open Dental shows 01/01/0001). A date that is

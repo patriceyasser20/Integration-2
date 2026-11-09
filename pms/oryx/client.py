@@ -123,13 +123,15 @@ def _part(v, *keys):
         return None
 
 
-def referral_text(row):
-    """Oryx's intake answer to "how did you hear about us", as one plain string: "Google search" or
-    "Google search, Instagram". It is a multi-select, so the value is a list of {"name": ...}.
+def patient_source_text(row):
+    """The PATIENT SOURCE: Oryx's intake answer to "how did you hear about us", as one plain string: "Google search"
+    or "Google search, Instagram". It is a multi-select, so the value is a list of {"name": ...}.
 
+    Oryx stores it in a field it happens to call "referral"; here it is always the patient source (a "referral" means
+    a dentist sending a patient to another dentist, which this is not).
     Each entry may also carry a free-text "text" ("Friend or family" -> "Dr. Mindi"), which holds the name of a
     person. That is NOT used: it would put one patient's details on another patient's card in GHL."""
-    v = row.get("referral")
+    v = row.get("referral")     # Oryx's own field name for the patient source
     if isinstance(v, dict):
         v = [v]
     if isinstance(v, str):
@@ -333,7 +335,8 @@ class OryxClient:
         self._ranges = {}     # (from, to) -> (read at, appointments): one long range kept for 2 minutes
         self._proc_index = None   # (read at, since "YYYY-MM-DD", {procedure id: row}): see _procedures_on
         self._fresh_done = set()  # (appointment, status, procedures) already read fresh after its checkout
-        self._directory = {}  # PatNum -> {"FName","LName","WirelessPhone","HmPhone","Email","Birthdate"}
+        self._directory = {}  # PatNum -> {"FName","LName","WirelessPhone","HmPhone","Email","Birthdate",
+                              #          "PatientSource","CreatedAt"}
         self._directory_at = [0.0, 0.0]   # last full read, last recent read
         self._chairs = {}     # "YYYY-MM-DD" -> (read at, {appointment id: chair id}): see _real_chair
         self._chairs_off_until = 0.0      # the chair list failed: the schedule guess is used until then
@@ -552,16 +555,24 @@ class OryxClient:
                 p.update({k: v for k, v in d.items() if v not in (None, "")})
         return p
 
-    def referral_of(self, pat_num):
-        """Where this patient said they heard about the clinic ("Google search", "Instagram", "Friend or family",
-        ...), or "" when the front desk didn't ask. Used as the Source on their GHL card, so the pipeline shows
-        the real channel instead of the name of this program. Nothing is fetched: it comes from the patient list
-        the pipeline already reads."""
+    def patient_source_of(self, pat_num):
+        """The PATIENT SOURCE: where this patient said they heard about the clinic ("Google search", "Instagram",
+        "Friend or family", ...), or "" when the front desk didn't ask. Used as the Source on their GHL card and
+        contact, so GHL shows the real channel instead of the name of this program. Nothing is fetched: it comes
+        from the patient list the pipeline already reads."""
         try:
             # _refresh_directory, not knows_patient: the pipeline has already looked this patient up by the time
-            # a card is made, and a patient who still isn't listed simply has no referral to read.
+            # a card is made, and a patient who still isn't listed simply has no patient source to read.
             self._refresh_directory()
-            return (self._directory.get(str(pat_num)) or {}).get("Referral", "") or ""
+            return (self._directory.get(str(pat_num)) or {}).get("PatientSource", "") or ""
+        except Exception:
+            return ""
+
+    def patient_created_at(self, pat_num):
+        """When the patient was created in Oryx, exactly as Oryx gives it ("2026-10-24T13:07:21Z"), or ""."""
+        try:
+            self._refresh_directory()
+            return (self._directory.get(str(pat_num)) or {}).get("CreatedAt", "") or ""
         except Exception:
             return ""
 
@@ -615,7 +626,8 @@ class OryxClient:
                 "HmPhone": str(r.get("homePhone") or "").strip(),
                 "Email": str(_pick(r, "email") or "").strip(),
                 "Birthdate": dob or "",
-                "Referral": referral_text(r),
+                "PatientSource": patient_source_text(r),
+                "CreatedAt": str(r.get("created") or ""),
             }
 
     def _procedures_on(self, day):

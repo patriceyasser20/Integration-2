@@ -255,7 +255,7 @@ def main():
     first = first_appointments(od, {p for _, p in todo})
     years = Counter((first.get(p) or "none")[:4] for _, p in todo)
     print("  first appointment, by year: " + ", ".join(f"{y}: {n}" for y, n in sorted(years.items())))
-    srcs = Counter((od.referral_of(p) or f"(none -> {LABEL} Sync)") for _, p in todo)
+    srcs = Counter((od.patient_source_of(p) or f"(none -> {LABEL} Sync)") for _, p in todo)
     print("  patient source, most common: " + ", ".join(f"{s} ({n})" for s, n in srcs.most_common(10)))
 
     if LIMIT:
@@ -270,7 +270,7 @@ def main():
         pat = d.get(p) or {}
         name = f"{pat.get('FName', '')} {pat.get('LName', '')}".strip() or \
             f"{c.get('firstName', '')} {c.get('lastName', '')}".strip() or c.get("contactName") or "Patient"
-        src = od.referral_of(p) or f"{LABEL} Sync"
+        src = od.patient_source_of(p) or f"{LABEL} Sync"
         fields = [{"id": fid, "field_value": first[p]}] if fid and first.get(p) else None
         if has_any_card(c["id"]) is not False:    # checked again right before: never a second card
             print(f"  skipped {c['id']}: has a card now (or couldn't check)"); continue

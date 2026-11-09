@@ -18,6 +18,13 @@ THE CLIENT answers in the shapes the shared code uses (they come from Open Denta
     get_patient(pat_num)                              -> {"FName", "LName", ...}
     get_procedures_for_appointment(apt_num)           -> [{"ProcCode", "descript", "ProcFee"}]  ([] if unknown)
     get_operatories()                                 optional: [{"OperatoryNum", "OpName"}] for chair names
+    patient_source_of(pat_num)                        optional: the PATIENT SOURCE, where the patient heard about
+                                                      the clinic ("Google search", "Instagram"), "" if not recorded.
+                                                      Goes to the GHL card's and contact's Source. Never a dentist's
+                                                      referral, and never called "referral" here: a referral is a
+                                                      dentist sending a patient to another dentist.
+    patient_created_at(pat_num)                       optional: when the patient was created in the PMS (ISO text),
+                                                      "" if unknown. Goes to the "Patient Created ..." contact fields.
 
   only when CAPABILITIES.writes_appointments (Open Dental: see pms/opendental/client.py for the full list)
     find_patient_by_phone_or_email, create_patient, create_appointment, update_appointment, attach_procedure,

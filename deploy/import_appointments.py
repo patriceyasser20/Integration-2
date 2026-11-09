@@ -5,16 +5,21 @@ Run on the Render Shell.
     python import_appointments.py mississauga --apply --limit 3     does it for 3 patients, to check in GHL
     python import_appointments.py mississauga --apply               does it for all
     options: --from 2026-01-01 --to 2026-10-31 (defaults)
-             --value-since 2026-01-01   count only the visits from that day in the value (default: from each
-                                        patient's first appointment)
+             --value-since 2015-01-01   count visits from that day in the value (default: --from, i.e. what the
+                                        patient spent in 2026; their first appointment if that is later)
 
 Only patients with a real appointment (not cancelled, no show, unscheduled or a treatment plan) in that window
 are touched; a contact without one gets no card. For each of them:
-  1. the patient's GHL contact: the sync's own link, else a contact with the SAME NAME and the same phone or email
-     (a family shares phones and emails). Not in GHL -> the contact is CREATED (name, phone, email, the patient
-     source as its source, tag "<system> import", and "Patient Created Date" when the clinic has that field).
-  2. the patient's VALUE: the total fees of every visit they came to (checked out / complete / arrived), from their
-     FIRST appointment up to TO.
+  1. the patient's GHL contact: the sync's own link, else a contact with the SAME NAME and the same phone or email.
+     Not in GHL -> the contact is CREATED, but only for a patient with a phone or an email (name, phone, email,
+     the patient source as its source, tag "<system> import", and the date AND time the patient was created in the
+     practice system in the "Patient Created ..." contact fields: a Date field gets the day, a text field
+     "YYYY-MM-DD HH:MM"). A phone / email already on another contact (a family member, or the same person typed
+     differently in GHL): this contact is made without it, tagged "phone number or email belongs to another
+     contact", with a note naming the first contact.
+     Every matched contact whose Source is empty or one of ours gets the PATIENT SOURCE as its Source.
+  2. the patient's VALUE: the total fees of every visit they came to (checked out / complete / arrived) from
+     --value-since (default FROM: what they spent in 2026) up to TO.
   3. the contact's card (opportunity), never a second one:
      * in Treatment Started            -> left as it is (its value too)
      * any other column, value > 0     -> moved to Treatment Started with the value
@@ -23,7 +28,8 @@ are touched; a contact without one gets no card. For each of them:
      * a card only in ANOTHER pipeline -> left alone and listed (a follow-up pipeline: check it by hand).
      * no card -> CREATED: value > 0 -> Treatment Started with the value; value 0 -> Existing Patient, $0. Named
        with the patient's name, the patient source as its source, and the "custom creation date" field (if the
-       clinic has it) = the patient's first appointment.
+       clinic has it) = the patient's first appointment. An EXISTING card the import moves gets that field too,
+       unless it is a lead's card (made in GHL before the first appointment: its own date is right).
        The contact gets the tag "sync existing patient".
 Nothing is ever deleted, and no card moves backwards. Only ids and counts are printed, no names.
 """
@@ -46,7 +52,7 @@ def arg(name, default):
 
 LIMIT = int(arg("--limit", "0") or 0)
 FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
-VALUE_SINCE = arg("--value-since", "")      # count visits only from this day (default: each patient's first visit)
+VALUE_SINCE = arg("--value-since", FROM)    # count visits from this day (default FROM: what they spent in 2026)
 WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}     # a contact source that would start the clinic's DM workflow
 SKIP_STATUS = ("Broken", "UnschedList", "Planned")
 
@@ -131,6 +137,31 @@ def field(model, *words):
     return None
 
 
+def fields_named(model, *words):
+    """[(id, dataType)] of every custom field (contact / opportunity) whose name holds all these words."""
+    r = call("GET", f"{g.base_url}/locations/{config.GHL_LOCATION_ID}/customFields", params={"model": model})
+    out = []
+    for f in (r.json().get("customFields") or []) if r is not None and r.status_code < 400 else []:
+        n = str(f.get("name", "")).lower()
+        if all(w in n for w in words):
+            out.append((f.get("id"), str(f.get("dataType") or "").upper()))
+    return out
+
+
+def clinic_time(raw):
+    """A creation time from the practice system -> "YYYY-MM-DD HH:MM" at the clinic ("" if unreadable)."""
+    t = str(raw or "").strip()
+    if not t:
+        return ""
+    try:
+        dt = datetime.fromisoformat(t.replace("Z", "+00:00"))
+    except ValueError:
+        return t[:10] if re.match(r"\d{4}-\d{2}-\d{2}", t) else ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(TZ)
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
 def day_of(iso):
     try:
         dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
@@ -181,23 +212,6 @@ def first_appointments(od, pats):
         v = str(rec.get("DateFirstVisit") or "")[:10]
         if v and not v.startswith("0001"):
             out[p] = v
-    return out
-
-
-def created_days(od):
-    """Patient -> the day they were created in the practice system (for "Patient Created Date")."""
-    out = {}
-    if ORYX:
-        from pms.oryx import client as oc
-        try:
-            for r in oc._rows(od._get(f"/api/dso/v1/report/patients/{getattr(config, 'ORYX_PATIENTS_SINCE', '2000-01-01')}",
-                                      {"json": "true"})):
-                r = oc._flatten(r) if isinstance(r, dict) else {}
-                pid = str(oc._pick(r, "patient") or oc._pick(r, "id") or "")
-                if pid and r.get("created"):
-                    out[pid] = day_of(r["created"])
-        except Exception as e:
-            print(f"  couldn't read Oryx's creation dates ({str(e)[:100]})")
     return out
 
 
@@ -331,9 +345,9 @@ def main():
         print("This clinic's Appointment Booked / Existing Patient stages aren't set. Stopped."); return 1
     order = list(g.get_pipeline_stage_ids(config.GHL_PIPELINE_ID) or [])
     f_card_date = field("opportunity", "creation date")
-    f_pat_created = field("contact", "patient created date")
+    f_pat_created = fields_named("contact", "patient created")
     print(f"Pipeline {config.GHL_PIPELINE_ID} ({len(order)} stages)   card date field {f_card_date or '-'}   "
-          f"Patient Created Date field {f_pat_created or '-'}")
+          f"Patient Created fields {', '.join(f'{i} ({t.lower()})' for i, t in f_pat_created) or '-'}")
 
     od = pms.make_client()
     if ORYX:
@@ -351,7 +365,6 @@ def main():
     except (OSError, ValueError):
         cm = {}
     linked = {str(v["pat_num"]): cid for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
-    created = created_days(od)
 
     plan, tally = [], Counter()
     for i, (pat, pa) in enumerate(sorted(by_pat.items()), 1):
@@ -377,9 +390,13 @@ def main():
         if not cid and not (first and last):
             tally["patient has no first/last name: skipped"] += 1
             continue
+        if not cid and not (phone or email):
+            tally["patient has no phone and no email: not imported"] += 1
+            continue
+        made_at = od.patient_created_at(pat) if hasattr(od, "patient_created_at") else ""
         step = {"pat": pat, "first": first, "last": last, "phone": phone, "email": email, "cid": cid,
                 "contact": contact or {}, "appts": pa, "came": any(came(a) for a in pa),
-                "created": created.get(pat) or od_created(rec)}
+                "created": clinic_time(made_at or od_created(rec))}
         if not cid:
             step["do"] = "new contact + card"
             plan.append(step); continue
@@ -405,8 +422,7 @@ def main():
         yrs = Counter(d[:4] for d in firsts.values())
         print("  first appointment, by year: " + ", ".join(f"{y}: {n}" for y, n in sorted(yrs.items())))
     start = {p: max(firsts.get(p) or FROM, VALUE_SINCE or "") for p in pats}
-    print(f"Reading their visits from " + (f"{VALUE_SINCE} (or their first appointment if later)" if VALUE_SINCE
-                                            else "their first appointment") + ", for the values ...")
+    print(f"Reading their visits from {VALUE_SINCE} (or their first appointment if later), for the values ...")
     hist = history(od, start) if pats else {}
     if ORYX:
         values = oryx_values(od, hist, min(start.values())) if pats else {}
@@ -430,6 +446,10 @@ def main():
                 st["do"] = "no value, card already in Existing Patient / Booked: left"
             else:
                 st["do"], st["target"] = "move card", S_BOOKED
+            # a card an import made (dated the import day) also gets the first appointment; a lead's card doesn't
+            made = day_of(st["card"].get("createdAt") or "")
+            fv = firsts.get(st["pat"])
+            st["card_date"] = fv if (f_card_date and fv and made and fv < made) else None
 
     for st in plan:
         tally[st["do"]] += 1
@@ -448,6 +468,9 @@ def main():
     if tv:
         print(f"  Treatment Started values: {len(tv)} card(s), total {sum(tv):,.2f}, "
               f"largest {max(tv):,.2f}, median {sorted(tv)[len(tv) // 2]:,.2f}")
+    cd = sum(1 for st in plan if st["do"] == "move card" and st.get("card_date"))
+    if cd:
+        print(f"  of the cards moving, {cd} get the custom creation date (first appointment); lead cards don't")
     other = [st["cid"] for st in plan if st["do"] == "card only in another pipeline: left"]
     if other:
         print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
@@ -461,7 +484,7 @@ def main():
 
     done = Counter()
     for i, s in enumerate(todo, 1):
-        src = od.referral_of(s["pat"]) if hasattr(od, "referral_of") else ""
+        src = od.patient_source_of(s["pat"]) if hasattr(od, "patient_source_of") else ""
         name = f"{s['first']} {s['last']}".strip() or "Patient"
         try:
             if s["do"] == "new contact + card":
@@ -469,7 +492,8 @@ def main():
                 if src and src.strip().lower() not in WORKFLOW_SOURCES:
                     extra["source"] = src
                 if f_pat_created and s["created"]:
-                    extra["customFields"] = [{"id": f_pat_created, "field_value": s["created"]}]
+                    extra["customFields"] = [{"id": fid, "field_value": s["created"][:10] if "DATE" in t else s["created"]}
+                                             for fid, t in f_pat_created]
                 res = g.upsert_contact(s["first"], s["last"], s["phone"], s["email"],
                                        tags=[f"{LABEL.lower()} import"], extra=extra or None)
                 s["cid"] = (res.get("contact") or {}).get("id") or res.get("id")
@@ -490,6 +514,8 @@ def main():
             elif s["do"] == "move card":
                 card = s["card"]
                 kw = {"stage_id": s["target"], "monetary_value": s["value"] if s["target"] == S_TREAT else 0}
+                if s.get("card_date"):
+                    kw["custom_fields"] = [{"id": f_card_date, "field_value": s["card_date"]}]
                 g.update_opportunity(card["id"], **kw)
                 done[f"cards moved to {names.get(s['target'])}"] += 1
         except Exception as e:
@@ -497,6 +523,19 @@ def main():
             print(f"  FAILED patient #{i} ({s['do']}): {str(e)[:200]}")
         if i % 50 == 0:
             print(f"  ... {i}/{len(todo)}")
+    # The patient source on every matched contact whose Source is empty or one of ours (rule: patient source on the
+    # contact). A lead's own attribution is never replaced.
+    for s in (todo if LIMIT else plan):
+        if s["do"] in ("new contact + card",) or not s.get("cid"):
+            continue
+        src = od.patient_source_of(s["pat"]) if hasattr(od, "patient_source_of") else ""
+        if not src or src.strip().lower() in WORKFLOW_SOURCES:
+            continue
+        try:
+            if g.set_contact_source(s["cid"], src, current=(s.get("contact") or {}).get("source")):
+                done["contact Source set to the patient source"] += 1
+        except Exception as e:
+            done["contact Source not set (error)"] += 1
     print()
     for k, n in done.most_common():
         print(f"  {n:5}  {k}")

@@ -81,7 +81,7 @@ CLOSED_OPP_STATUSES = {"lost", "abandoned"}
 
 
 def _pms_sync_label():
-    """What a card says when the clinic has no referral for the patient: "Open Dental Sync" or "Oryx Sync",
+    """What a card says when the clinic has no patient source for the patient: "Open Dental Sync" or "Oryx Sync",
     whichever system the card actually came from. (Every card used to say "Open Dental Sync", including an
     Oryx clinic's.)"""
     try:
@@ -91,24 +91,57 @@ def _pms_sync_label():
         return "Open Dental Sync"
 
 
+def _patient_source(od, pat_num):
+    """The PATIENT SOURCE the practice management system records for this patient ("Google search", "Instagram",
+    "Friend or family"), or "". Never raises: a missing source must never stop an appointment from syncing.
+    (Not "referral": a referral is a dentist sending a patient to another dentist.)"""
+    try:
+        fn = getattr(od, "patient_source_of", None)
+        return str(fn(pat_num) or "").strip()[:255] if callable(fn) else ""
+    except Exception as e:
+        log(f"WARNING: couldn't read the patient source of patient {pat_num}: {str(e)[:120]}")
+        return ""
+
+
 def _card_source(od, pat_num):
     """What goes in the card's Source in GHL -- what the clinic's own reporting attributes it to.
 
-    The patient's answer to "how did you hear about us" when the practice management system has one
-    ("Google search", "Instagram", "Friend or family"): then the pipeline shows real channels next to the
-    Phone Call and Website Form cards GHL makes itself, instead of every card naming this program.
-    Falls back to the PMS label when the clinic didn't ask, and never raises: a card with a dull source is
-    much better than an appointment that doesn't sync. Off with "CFG_CARD_SOURCE_FROM_PMS": false."""
+    The PATIENT SOURCE when the practice management system has one: then the pipeline shows real channels next to
+    the Phone Call and Website Form cards GHL makes itself, instead of every card naming this program.
+    Falls back to the PMS label when the clinic didn't ask. Off with "CFG_CARD_SOURCE_FROM_PMS": false."""
     if not bool(getattr(config, "CARD_SOURCE_FROM_PMS", True)):
         return _pms_sync_label()
-    try:
-        fn = getattr(od, "referral_of", None)
-        got = str(fn(pat_num) or "").strip() if callable(fn) else ""
-    except Exception as e:
-        log(f"WARNING: couldn't read the referral source of patient {pat_num}: {str(e)[:120]}")
-        got = ""
     # GHL's own reporting groups by this string, so it is kept exactly as the clinic typed it, only trimmed.
-    return got[:255] if got else _pms_sync_label()
+    return _patient_source(od, pat_num) or _pms_sync_label()
+
+
+# A contact source that would start a clinic's "Contact Created / Lead Source is ..." DM workflow: never written.
+WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}
+
+
+def _sync_contact_source(ghl, od, contact_id, pat_num):
+    """Put the PATIENT SOURCE on the GHL contact's Source too. Only when the contact's source is empty or one this
+    program wrote: a lead's own attribution (a form, an ad, a call) is never replaced. Remembered per contact, so
+    it costs GHL one look per contact, not one per appointment change. Never raises."""
+    if not bool(getattr(config, "CARD_SOURCE_FROM_PMS", True)) or not contact_id:
+        return
+    src = _patient_source(od, pat_num)
+    if not src or src.lower() in WORKFLOW_SOURCES:
+        return
+    contacts = load_contacts()
+    known = contacts.get(contact_id) or {}
+    if known.get("patient_source") == src:
+        return
+    try:
+        if ghl.set_contact_source(contact_id, src):
+            log(f"Contact {contact_id}: Source set to the patient source '{src}'.")
+    except Exception as e:
+        log(f"WARNING: couldn't set the patient source on contact {contact_id}: {str(e)[:120]}")
+        return
+    contacts = load_contacts()
+    if contact_id in contacts:      # remembered once the contact is linked (never a bare entry of its own)
+        contacts[contact_id]["patient_source"] = src
+        save_contacts(contacts)
 
 
 def log(msg):
@@ -893,6 +926,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             except requests.HTTPError as e:
                 contact_result = _contact_without_refused(ghl, od, e, first, last, phone, email)
             contact_id = (contact_result.get("contact") or {}).get("id") or contact_result.get("id")
+        _sync_contact_source(ghl, od, contact_id, pat_num)
 
         # One opportunity per contact: attach to theirs if they already have one.
         opp = _opportunity_for_contact(ghl, m, contact_id)

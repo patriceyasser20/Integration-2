@@ -1,8 +1,8 @@
-"""Find, and with --apply merge, patients the sync split into TWO GHL contacts. Run on the Render Shell.
+"""Find patients whose phone/email was already on ANOTHER GHL contact, and (with --apply) tag them. Render Shell.
 
     python find_split_contacts.py mississauga                      DRY RUN: lists them, nothing is changed
-    python find_split_contacts.py mississauga --apply --limit 1     merges ONE pair, to check it in GHL
-    python find_split_contacts.py mississauga --apply              merges every SAME PERSON pair
+    python find_split_contacts.py mississauga --apply --limit 1     handles ONE pair, to check it in GHL
+    python find_split_contacts.py mississauga --apply              handles them all
 
 How it happened: a lead came in as "asmisharma710" (their email name). When they became a patient as "Asmi Sharma"
 the names didn't match, so the sync took the lead for a family member sharing the phone/email and made the patient
@@ -10,9 +10,11 @@ a second contact WITHOUT phone and email (GHL allows each only once), with a sec
 
 For every contact the sync linked (contact_map.json) that has no phone and no email in GHL while the practice
 system has them, the contact holding them is looked up and the pair sorted with the same rule ghl_client.py now uses:
-  SAME PERSON   the other contact has the same name, or a placeholder name holding theirs ("asmisharma710")
-  FAMILY        it shares the email and/or phone under another name: left alone
-Merging a SAME PERSON pair (--apply):
+  SAME NAME     the other contact has exactly the same name: one person split in two -> MERGED (below)
+  OTHER NAME    a family member, or the same person typed differently in GHL ("asmisharma710"): the two stay
+                separate; the second contact (the one without phone/email) gets the tag
+                "phone number or email belongs to another contact" and a note naming the first contact
+Merging a SAME NAME pair (--apply):
   1. the duplicate's cards are DELETED (the original card, with the lead's source and value, stays),
   2. the sync's notes (contact_map.json, apt_map.json) point at the original contact from then on,
   3. the original contact gets the duplicate's sync status tag, and the duplicate contact is DELETED.
@@ -72,9 +74,24 @@ def call(fn, *a, **kw):
 
 
 def same_person(holder, first, last, phone, email):
-    """Same name, or a placeholder name holding theirs ("asmisharma710"). Sharing the email and the phone under
-    another name is a FAMILY (a parent's details on a child's file): never merged."""
-    return g._names_match(holder, first, last) or g._placeholder_match(holder, first, last)
+    """Exactly the same name. Anyone else (a family member, or the same person typed differently in GHL) stays a
+    separate contact and is tagged instead."""
+    return g._names_match(holder, first, last)
+
+
+def flag(dup, holder, field):
+    """Tag the second contact and leave a note naming the first one (as new contacts get it, see ghl_client)."""
+    tag = g._family_tag()
+    if not tag:
+        return "off"
+    d = call(g.get_contact, dup) or {}
+    if tag.lower() in [str(t).strip().lower() for t in (d.get("tags") or [])]:
+        return "already tagged"
+    other = f"{holder.get('firstName') or ''} {holder.get('lastName') or ''}".strip() or holder.get("contactName") or "?"
+    g.add_contact_note(dup, "Phone number or email belongs to another contact.\n"
+                            f"First contact: {other} (contact {holder.get('id')}) already has this {field}.")
+    g.add_contact_tags(dup, [tag])
+    return "tagged"
 
 
 def merge(dup, keep, cm, am):
@@ -118,7 +135,7 @@ def main():
     linked = [(cid, v) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")]
     print(f"{len(linked)} contact(s) linked to a patient. Checking them (a few minutes)...\n")
 
-    tally, pairs = Counter(), []
+    tally, pairs, others = Counter(), [], []
     for i, (cid, v) in enumerate(linked, 1):
         if i % 100 == 0:
             print(f"  ... {i}/{len(linked)}")
@@ -142,22 +159,37 @@ def main():
         if not holder:
             tally["nobody else holds them (sync just lacked them)"] += 1; continue
         if same_person(holder, p.get("FName", ""), p.get("LName", ""), phone, email):
-            tally["SAME PERSON: to merge"] += 1
+            tally["SAME NAME: to merge"] += 1
             pairs.append((cid, holder["id"]))
         else:
-            tally["FAMILY (shares email/phone, other name): left alone"] += 1
+            tally["OTHER NAME: stays separate, to tag"] += 1
+            others.append((cid, holder, via))
 
     for k, n in tally.most_common():
         print(f"  {n:5}  {k}")
     if pairs:
-        print("\nSAME PERSON pairs (duplicate made by the sync -> original contact), first 30:")
+        print("\nSAME NAME pairs (duplicate made by the sync -> original contact), first 30:")
         for a, b in pairs[:30]:
             print(f"    {a}  ->  {b}")
+    if others:
+        print("\nOTHER NAME pairs (contact to tag -> contact that has the phone/email), first 30:")
+        for a, h, via in others[:30]:
+            print(f"    {a}  ->  {h['id']}   ({via})")
     if LIMIT:
-        pairs = pairs[:LIMIT]
+        pairs, others = pairs[:LIMIT], others[:LIMIT]
     if not APPLY:
-        print(f"\nWould merge {len(pairs)} pair(s). Nothing was changed. Add --apply to merge.")
+        print(f"\nWould merge {len(pairs)} pair(s) and tag {len(others)} contact(s). Nothing was changed. "
+              f"Add --apply to do it.")
         return 0
+    t = Counter()
+    for dup, holder, via in others:
+        try:
+            t[flag(dup, holder, via)] += 1
+        except Exception as e:
+            t["failed"] += 1
+            print(f"  FAILED tagging {dup}: {str(e)[:150]}")
+    if others:
+        print("Tagged: " + ", ".join(f"{k} {n}" for k, n in t.items()))
 
     am_path = f"{DATA}/apt_map.json"
     am = json.load(open(am_path)) if os.path.exists(am_path) else {}
@@ -177,6 +209,8 @@ def main():
     if LIMIT and done:
         print(f"Search the patient in GHL: ONE contact ({pairs[0][1]}) with phone and email, ONE card. "
               f"Then run again without --limit.")
+    if LIMIT and others:
+        print(f"Open contact {others[0][0]} in GHL: it should have the tag and a note naming the first contact.")
     return 0
 
 

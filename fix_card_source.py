@@ -1,4 +1,4 @@
-"""Put the real source on the cards this program already made, on the Render Shell.
+"""Put the PATIENT SOURCE on the cards this program already made, and on their contacts. Run on the Render Shell.
 
     python fix_card_source.py mississauga                      DRY RUN, nothing is changed
     python fix_card_source.py mississauga --apply --limit 1    writes ONE card, to check GHL accepts it
@@ -6,13 +6,14 @@
 
 Every card we made says "Open Dental Sync" in GHL's Source -- even at an Oryx clinic, and even when the clinic
 knows perfectly well that the patient came from Google or Instagram. This reads each card's patient in the
-practice management system and writes what they answered to "how did you hear about us" instead, so GHL's own
-source reporting lines up with the Phone Call and Website Form cards GHL makes itself.
+practice management system and writes their PATIENT SOURCE (what they answered to "how did you hear about us";
+never a dentist's referral) instead, so GHL's own source reporting lines up with the Phone Call and Website Form
+cards GHL makes itself. The card's contact gets it in its Source too, when that is empty or one of ours.
 
 A card is only touched when BOTH are true:
   * its Source is still one of ours ("Open Dental Sync" / "Oryx Sync"), so real attribution GHL recorded on a
     lead's card is never overwritten,
-  * the clinic has a referral recorded for that patient.
+  * the clinic has a patient source recorded for that patient.
 A card whose patient was never asked keeps a plain label, corrected to the system it really came from.
 
 Run the matching code first: without the new handlers.py the sync will keep writing "Open Dental Sync" onto
@@ -80,10 +81,10 @@ def main():
     print(f"{len(m)} appointment(s) linked, on {len(cards)} card(s) with a patient recorded.")
 
     od = pms.make_client()
-    if not callable(getattr(od, "referral_of", None)):
-        print(f"{pms.capabilities().label} has no referral field in this build: nothing to read."); return 1
+    if not callable(getattr(od, "patient_source_of", None)):
+        print(f"{pms.capabilities().label} has no patient source in this build: nothing to read."); return 1
 
-    todo, skip, found = [], Counter(), Counter()
+    todo, skip, found, contacts = [], Counter(), Counter(), {}
     for i, (oid, pat_num) in enumerate(cards.items(), 1):
         r = call("GET", f"{config.GHL_BASE_URL}/opportunities/{oid}")
         if r.status_code == 404:
@@ -92,14 +93,17 @@ def main():
             skip[f"GHL answered {r.status_code}"] += 1; continue
         o = r.json().get("opportunity", r.json())
         now = str(o.get("source") or "").strip()
+        src_p = str(od.patient_source_of(pat_num) or "").strip()[:255]
+        if src_p and o.get("contactId"):
+            contacts[o["contactId"]] = src_p
         if now.lower() not in OURS:
             skip[f"left alone: real source ({now})"] += 1; continue
-        want = str(od.referral_of(pat_num) or "").strip()[:255]
+        want = src_p
         if not want:
             if RELABEL and now != LABEL:
-                todo.append((oid, LABEL)); found[f"(no referral) -> {LABEL}"] += 1
+                todo.append((oid, LABEL)); found[f"(no patient source) -> {LABEL}"] += 1
             else:
-                skip["the clinic recorded no referral"] += 1
+                skip["the clinic recorded no patient source"] += 1
             continue
         if want == now:
             skip["already right"] += 1; continue
@@ -108,7 +112,8 @@ def main():
         if i % 100 == 0:
             print(f"  ... {i}/{len(cards)} checked")
 
-    print(f"\n{len(todo)} card(s) to update.")
+    print(f"\n{len(todo)} card(s) to update; {len(contacts)} contact(s) whose Source gets the patient source "
+          f"if it is empty or one of ours.")
     for what, n in found.most_common(20):
         print(f"  {n:>5}  -> {what}")
     for why, n in skip.most_common():
@@ -132,7 +137,23 @@ def main():
         time.sleep(0.12)
         if i % 100 == 0:
             print(f"  ... {i}/{len(todo)} written")
-    print(f"\nDone: {ok} updated, {bad} failed. Only the Source changed; nothing else on the cards was touched.")
+    print(f"\nCards: {ok} updated, {bad} failed. Only the Source changed; nothing else on the cards was touched.")
+    WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}
+    c_ok = c_kept = c_bad = 0
+    for i, (cid, src) in enumerate(list(contacts.items())[:LIMIT or None], 1):
+        if src.lower() in WORKFLOW_SOURCES:
+            c_kept += 1; continue
+        try:
+            if g.set_contact_source(cid, src):
+                c_ok += 1
+            else:
+                c_kept += 1
+        except Exception as e:
+            c_bad += 1
+            if c_bad <= 5:
+                print(f"  contact {cid}: not updated ({str(e)[:110]})")
+        time.sleep(0.12)
+    print(f"Contacts: {c_ok} Source set, {c_kept} kept (already had a real source of their own), {c_bad} failed.")
     return 0
 
 

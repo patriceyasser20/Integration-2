@@ -84,11 +84,6 @@ class GHLClient:
 
         if existing and existing.get("contact"):
             contact_id = existing["contact"]["id"]
-            if existing.get("_keep_name"):
-                # matched on BOTH email and phone but under another name: it is this person, but their name in GHL
-                # is left as staff / the form wrote it (only a placeholder like "asmisharma710" is replaced)
-                payload.pop("firstName", None)
-                payload.pop("lastName", None)
             # GHL rejects "locationId" in an update body (422), and an update
             # REPLACES the tag list -- so drop locationId and merge in the
             # contact's current tags to avoid wiping e.g. "Sync to Open Dental".
@@ -104,8 +99,8 @@ class GHLClient:
                 timeout=30,
             )
         else:
-            # FAMILY_CHECK_TAG on: who else already has this phone / email (a family member), looked up before
-            # creating, so the front desk can be told whatever GHL then does with the duplicate
+            # Who else already has this phone / email (a family member, or the same person under another name in
+            # GHL), looked up before creating, so the second contact can be tagged and say who has them
             family = self._family_members(first_name, last_name, phone, email) if self._family_tag() else []
             dropped = ()
             resp = requests.post(
@@ -137,11 +132,17 @@ class GHLClient:
         return resp.json()
 
     # ── Family members sharing a phone / email (FAMILY_CHECK_TAG) ─────
+    SHARED_DETAILS_TAG = "phone number or email belongs to another contact"
+
     @staticmethod
     def _family_tag():
-        """The tag that tells the front desk to check a new contact (a GHL workflow on "tag added" emails them).
-        Empty (the default) = off."""
-        return str(getattr(config, "FAMILY_CHECK_TAG", "") or "").strip()
+        """The tag a SECOND contact gets when its phone number or email already belongs to another contact (a family
+        member, or the same person under another name in GHL). FAMILY_CHECK_TAG changes the wording; "off"
+        switches it off. Empty or unset = this default."""
+        v = str(getattr(config, "FAMILY_CHECK_TAG", "") or "").strip()
+        if v.lower() in ("off", "none", "false", "no"):
+            return ""
+        return v or GHLClient.SHARED_DETAILS_TAG
 
     def _family_members(self, first_name, last_name, phone, email):
         """[(field, value, contact)] of OTHER people's contacts that already hold this email or phone."""
@@ -165,22 +166,18 @@ class GHLClient:
             cid = (data.get("contact") or {}).get("id") or data.get("id")
             if not cid:
                 return
-            lines = [f"Possible family member: {first_name} {last_name} shares contact details with another contact."]
+            lines = ["Phone number or email belongs to another contact."]
             for field, value, c in family:
                 other = f"{c.get('firstName') or ''} {c.get('lastName') or ''}".strip() or c.get("contactName") or "?"
-                lines.append(f"- {field} {value} also belongs to {other} (contact {c.get('id')}).")
+                lines.append(f"First contact: {other} (contact {c.get('id')}) already has this {field}: {value}.")
             if not family:
-                lines.append(f"- their {' and '.join(dropped)} already belongs to another contact.")
+                lines.append(f"Their {' and '.join(dropped)} already belongs to another contact.")
             if dropped:
                 lines.append(f"GHL doesn't allow the same {' / '.join(dropped)} twice, so this contact was created "
                              f"WITHOUT it.")
-            else:
-                lines.append("Both contacts now have it.")
-            lines.append("Please check: if it is the same person, merge the two contacts. If it is a family member, "
-                         "add their own phone/email here if they have one.")
             self.add_contact_note(cid, "\n".join(lines))
             self.add_contact_tags(cid, [self._family_tag()])
-            print(f"  NOTE - {first_name} {last_name}: shares a phone/email with another contact -> tagged "
+            print(f"  NOTE - {first_name} {last_name}: phone/email already on another contact -> tagged "
                   f"'{self._family_tag()}' for the front desk.", flush=True)
         except Exception as e:   # the contact itself is made: a missing tag or note never undoes that
             print(f"  WARNING - couldn't tag {first_name} {last_name} for the family check: {e}", flush=True)
@@ -218,24 +215,11 @@ class GHLClient:
         whole = re.sub(r"[^a-z]", "", f"{first_name}{last_name}".lower())
         return len(whole) >= 4 and whole in re.sub(r"[^a-z]", "", cf)
 
-    def _details_match(self, contact, phone, email):
-        """The contact has BOTH this email and this phone. A family member may share one of them; sharing both,
-        under another name, is taken to be the same person written differently (a lead's form name, a nickname)."""
-        if not (phone and email) or str(contact.get("email") or "").strip().lower() != str(email).strip().lower():
-            return False
-        have = contact.get("phone")
-        if not have and contact.get("id"):
-            try:
-                have = (self.get_contact(contact["id"]) or {}).get("phone")
-            except Exception:
-                have = None
-        return bool(self._digits(have)) and self._digits(have) == self._digits(phone)
-
     def _same_person_contact(self, first_name, last_name, phone, email):
-        """The existing contact for THIS person, found by email, then by phone:
-          * the same name                                  -> this person
-          * a placeholder name holding theirs ("asmisharma710") -> this person (and it gets the real name)
-        Anyone else sharing the email and/or the phone is a family member: never picked, never renamed."""
+        """The existing contact for THIS person: found by email, then by phone, and only with the SAME NAME.
+        A contact with another name that has the email or phone (a family member, or the same person typed
+        differently in GHL, like "asmisharma710") is never picked and never renamed: this person gets a second
+        contact, tagged SHARED_DETAILS_TAG, with a note naming the first one."""
         for kw in ({"email": email} if email else None, {"phone": phone} if phone else None):
             if not kw:
                 continue
@@ -246,10 +230,8 @@ class GHLClient:
             c = (found or {}).get("contact")
             if not (c and c.get("id")):
                 continue
-            if self._names_match(c, first_name, last_name) or self._placeholder_match(c, first_name, last_name):
+            if self._names_match(c, first_name, last_name):
                 return found
-            # Sharing the email AND the phone under another name is NOT enough: families often share both
-            # (a parent's phone and email on their children's files). Those stay separate contacts.
         return None
 
     def get_opportunities(self, pipeline_id=None):
@@ -339,6 +321,27 @@ class GHLClient:
             print(f"  DEBUG - GHL response body: {resp.text}")
         resp.raise_for_status()
         return resp.json().get("contact", {})
+
+    # Contact sources this program (or an import) wrote: only these are ever replaced by the patient source.
+    # Anything else is GHL's own attribution of a lead (a form, an ad, a call) and is kept.
+    OUR_SOURCES = {"", "oryx import", "oryx sync", "open dental sync", "open dental import", "oryx patient",
+                   "open dental patient"}
+
+    def set_contact_source(self, contact_id, source, current=None):
+        """Put the PATIENT SOURCE in the contact's Source when it is empty or one of ours. Returns True if written."""
+        source = str(source or "").strip()[:255]
+        if not source:
+            return False
+        if current is None:
+            current = (self.get_contact(contact_id) or {}).get("source")
+        if str(current or "").strip().lower() not in self.OUR_SOURCES or str(current or "").strip() == source:
+            return False
+        resp = requests.put(f"{self.base_url}/contacts/{contact_id}", headers=self.headers,
+                            json={"source": source}, timeout=30)
+        if resp.status_code >= 400:
+            print(f"  DEBUG - GHL response body: {resp.text}")
+        resp.raise_for_status()
+        return True
 
     def update_contact_name(self, contact_id, first_name, last_name):
         """Rename a contact (Open Dental's spelling of a linked patient's name)."""

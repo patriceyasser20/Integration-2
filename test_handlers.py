@@ -169,6 +169,14 @@ class FakeGHL:
         self.contacts[cid].update(firstName=first, lastName=last)
         self.calls.append(("rename", cid, first, last))
 
+    def set_contact_source(self, cid, source, current=None):
+        c = self.contacts[cid]
+        if str(c.get("source") or "").strip().lower() not in ("", "oryx import", "oryx sync", "open dental sync"):
+            return False
+        c["source"] = source
+        self.calls.append(("contact_source", cid, source))
+        return True
+
     def add_contact_tags(self, cid, tags):
         c = self.contacts.get(cid)
         if c is not None:
@@ -755,10 +763,10 @@ handlers.ghl_opportunity_event("GW3", ghl, od)
 assert ghl.opps["GW3"]["pipelineStageId"] == "S_TREAT"
 config.CARDS_FOR_EXISTING_PATIENTS = True
 
-print("--- 35. the card's Source is where the patient says they heard about the clinic")
+print("--- 35. the card's Source is the PATIENT SOURCE (where the patient says they heard about the clinic)")
 od.patients[930] = {"PatNum": 930, "FName": "Gia", "LName": "Google", "WirelessPhone": "5559400", "Email": "gia@x.com"}
 od.appts[930] = {"AptNum": 930, "PatNum": 930, "AptDateTime": "2027-05-01 10:00:00", "AptStatus": "Scheduled"}
-od.referral_of = lambda n: {930: "Google search, Instagram"}.get(int(n), "")
+od.patient_source_of = lambda n: {930: "Google search, Instagram"}.get(int(n), "")
 handlers.od_appointment_event(930, od, ghl)
 _gia = handlers.load_map()["930"]["opp_id"]
 assert ghl.opps[_gia]["source"] == "Google search, Instagram", ghl.opps[_gia]["source"]
@@ -771,7 +779,7 @@ _una = handlers.load_map()["931"]["opp_id"]
 assert ghl.opps[_una]["source"].endswith(" Sync"), ghl.opps[_una]["source"]
 
 print("    ... a PMS that errors never stops the appointment syncing")
-od.referral_of = lambda n: (_ for _ in ()).throw(RuntimeError("boom"))
+od.patient_source_of = lambda n: (_ for _ in ()).throw(RuntimeError("boom"))
 od.patients[932] = {"PatNum": 932, "FName": "Bea", "LName": "Broken", "WirelessPhone": "5559402", "Email": "bea@x.com"}
 od.appts[932] = {"AptNum": 932, "PatNum": 932, "AptDateTime": "2027-05-03 10:00:00", "AptStatus": "Scheduled"}
 handlers.od_appointment_event(932, od, ghl)
@@ -780,23 +788,58 @@ assert ghl.opps[handlers.load_map()["932"]["opp_id"]]["source"].endswith(" Sync"
 
 print("    ... CARD_SOURCE_FROM_PMS off keeps the plain label")
 config.CARD_SOURCE_FROM_PMS = False
-od.referral_of = lambda n: "Instagram"
+od.patient_source_of = lambda n: "Instagram"
 od.patients[933] = {"PatNum": 933, "FName": "Ora", "LName": "Offswitch", "WirelessPhone": "5559403", "Email": "ora@x.com"}
 od.appts[933] = {"AptNum": 933, "PatNum": 933, "AptDateTime": "2027-05-04 10:00:00", "AptStatus": "Scheduled"}
 handlers.od_appointment_event(933, od, ghl)
 assert ghl.opps[handlers.load_map()["933"]["opp_id"]]["source"].endswith(" Sync")
 config.CARD_SOURCE_FROM_PMS = True
-del od.referral_of
+del od.patient_source_of
 
-print("--- 36. Oryx's referral field is read without the free text that holds people's names")
-from pms.oryx.client import referral_text
-assert referral_text({"referral": [{"name": "Google search"}]}) == "Google search"
-assert referral_text({"referral": [{"name": "Google search"}, {"name": "Instagram"}]}) == "Google search, Instagram"
-assert referral_text({"referral": [{"name": "Friend or family", "text": "Dr. Mindi"}]}) == "Friend or family"
-assert referral_text({"referral": []}) == ""
-assert referral_text({}) == ""
-assert referral_text({"referral": None}) == ""
-assert referral_text({"referral": {"name": "Instagram"}}) == "Instagram"
-assert referral_text({"referral": [{"name": "Instagram"}, {"name": "Instagram"}]}) == "Instagram"
+print("--- 36. Oryx's patient source (its field is called 'referral') is read without the free text that holds names")
+from pms.oryx.client import patient_source_text
+assert patient_source_text({"referral": [{"name": "Google search"}]}) == "Google search"
+assert patient_source_text({"referral": [{"name": "Google search"}, {"name": "Instagram"}]}) == "Google search, Instagram"
+assert patient_source_text({"referral": [{"name": "Friend or family", "text": "Dr. Mindi"}]}) == "Friend or family"
+assert patient_source_text({"referral": []}) == ""
+assert patient_source_text({}) == ""
+assert patient_source_text({"referral": None}) == ""
+assert patient_source_text({"referral": {"name": "Instagram"}}) == "Instagram"
+assert patient_source_text({"referral": [{"name": "Instagram"}, {"name": "Instagram"}]}) == "Instagram"
+
+print("--- 37. the PATIENT SOURCE goes on the contact's Source too, never over a lead's own attribution")
+od.patient_source_of = lambda n: {940: "Google search", 941: "Instagram"}.get(int(n), "")
+od.patients[940] = {"PatNum": 940, "FName": "Cora", "LName": "Contact", "WirelessPhone": "5559500", "Email": "cora@x.com"}
+od.appts[940] = {"AptNum": 940, "PatNum": 940, "AptDateTime": "2027-06-01 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(940, od, ghl)
+_cora = handlers.load_map()["940"]["contact_id"]
+assert ghl.contacts[_cora].get("source") == "Google search", ghl.contacts[_cora]
+add_contact(ghl, "CL7", "Lia", "Lead", "lia@x.com", "5559501")
+ghl.contacts["CL7"]["source"] = "Paid Search"                 # a lead GHL attributed itself
+od.patients[941] = {"PatNum": 941, "FName": "Lia", "LName": "Lead", "WirelessPhone": "5559501", "Email": "lia@x.com"}
+od.appts[941] = {"AptNum": 941, "PatNum": 941, "AptDateTime": "2027-06-02 10:00:00", "AptStatus": "Scheduled"}
+handlers.od_appointment_event(941, od, ghl)
+assert ghl.contacts["CL7"]["source"] == "Paid Search", "a lead's own source is kept"
+n_src = len([c for c in ghl.calls if c[0] == "contact_source"])
+handlers.od_appointment_event(940, od, ghl)
+assert len([c for c in ghl.calls if c[0] == "contact_source"]) == n_src, "written once, not on every change"
+del od.patient_source_of
+
+print("--- 38. Open Dental: a DENTIST in its referral list is not a patient source")
+import pms.opendental.client as odc
+_od = odc.OpenDentalClient.__new__(odc.OpenDentalClient)
+_od.base_url, _od.headers = "https://od", {}
+odc.OpenDentalClient._source_names = None
+class _R:
+    def __init__(self, data): self.status_code, self._d = 200, data
+    def json(self): return self._d
+_real_get = odc.requests.get
+odc.requests.get = lambda url, **kw: _R(
+    [{"ReferralNum": 1, "RefType": 1}, {"ReferralNum": 2, "RefType": 1}, {"ReferralNum": 3, "RefType": 0}]
+    if url.endswith("/referralattaches") else
+    [{"ReferralNum": 1, "LName": "Google", "IsDoctor": False}, {"ReferralNum": 2, "LName": "Smith", "FName": "Dr. Ann",
+      "IsDoctor": True}, {"ReferralNum": 3, "LName": "Ortho Clinic", "IsDoctor": False}])
+assert _od.patient_source_of(5) == "Google", _od.patient_source_of(5)
+odc.requests.get = _real_get
 
 print("\nALL TESTS PASSED")
