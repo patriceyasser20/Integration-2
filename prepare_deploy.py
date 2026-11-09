@@ -25,7 +25,7 @@ PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "ca
 # whole folders: the practice-system adapters (pms/opendental, pms/oryx, ...)
 PROGRAM_DIRS = ["pms"]
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
-OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "clinic_preflight.py", "fix_card_source.py","first_run_preview.py","oryx_dir_check.py","fill_creation_date.py","oryx_date_fields.py","import_cards.py","test_date_added.py","find_split_contacts.py","import_appointments.py","count_split_by_phone.py","oryx_no_details.py","fill_contact_source.py","restore_merged_cards.py",
+OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "clinic_preflight.py", "fix_card_source.py","first_run_preview.py","oryx_dir_check.py","fill_creation_date.py","oryx_date_fields.py","import_cards.py","test_date_added.py","find_split_contacts.py","import_appointments.py","count_split_by_phone.py","oryx_no_details.py","fill_contact_source.py","restore_merged_cards.py","cards_recent.py",
                   "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
                   "list_clinic_setup.py", "show_appointment.py", "inspect_appointments.py"]
 SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_TOKEN", "WEBHOOK_SECRET",
