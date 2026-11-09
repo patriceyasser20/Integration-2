@@ -290,7 +290,7 @@ def history(od, pats_first):
     return out
 
 
-def oryx_values(od, hist, since):
+def oryx_values(od, hist, since, cut=None):
     """Oryx: patient -> total fees of the visits they came to. The procedures report is read page by page and only
     the procedures of these visits are kept (the whole report since years back doesn't fit in memory)."""
     from pms.oryx import client as oc
@@ -299,7 +299,8 @@ def oryx_values(od, hist, since):
         for a in appts:
             if came(a):
                 for pid in a.get("ProcIds") or []:
-                    want[str(pid)] = (p, oc.checked_out(a.get("OryxStatus")), a["AptDateTime"][:10] >= FROM)
+                    want[str(pid)] = (p, oc.checked_out(a.get("OryxStatus")), a["AptDateTime"][:10] >= FROM,
+                                      bool((cut or {}).get(p)) and a["AptDateTime"][:10] >= (cut or {})[p])
     found, page = {}, 1
     while want:
         rows = None
@@ -323,24 +324,27 @@ def oryx_values(od, hist, since):
         page += 1
     out = {p: 0.0 for p in hist}
     recent = {p: 0.0 for p in hist}
-    for pid, (p, done, is_recent) in want.items():
+    lead = {p: 0.0 for p in hist}
+    for pid, (p, done, is_recent, after_lead) in want.items():
         st, total = found.get(pid, (None, None))
         if st is not None and oc._proc_counts(st, done):
             try:
                 out[p] += float(total or 0)
                 if is_recent:
                     recent[p] += float(total or 0)
+                if after_lead:
+                    lead[p] += float(total or 0)
             except (TypeError, ValueError):
                 pass
     missing = sum(1 for pid in want if pid not in found)
     if missing:
         print(f"    note: {missing} procedure(s) of these visits weren't in Oryx's procedures report (not counted)")
-    return {p: (round(v, 2), round(recent[p], 2)) for p, v in out.items()}
+    return {p: (round(v, 2), round(recent[p], 2), round(lead[p], 2)) for p, v in out.items()}
 
 
-def value_total(od, appts):
-    """(total fees of every appointment they came to, the part of it from FROM on)."""
-    total = recent = 0.0
+def value_total(od, appts, cut=""):
+    """(total fees of every appointment they came to, the part from FROM on, the part from `cut` (the lead) on)."""
+    total = recent = lead = 0.0
     for a in appts:
         if came(a):
             for pr in od.get_procedures_for_appointment(a["AptNum"]) or []:
@@ -351,7 +355,9 @@ def value_total(od, appts):
                 total += fee
                 if str(a.get("AptDateTime") or "")[:10] >= FROM:
                     recent += fee
-    return round(total, 2), round(recent, 2)
+                if cut and str(a.get("AptDateTime") or "")[:10] >= cut:
+                    lead += fee
+    return round(total, 2), round(recent, 2), round(lead, 2)
 
 
 # ── main ────────────────────────────────────────────────────────────
@@ -446,8 +452,28 @@ def main():
 
     def is_win(s):     # the sync's "new" patient (a GHL lead who became a patient): its card holds the sync's value
         return (cm.get(s.get("cid") or "") or {}).get("status") == "new"
-    need = [s for s in plan if s["do"] in ("new contact + card", "new card")
-            or (s["do"] == "has a card" and (s["card"].get("pipelineStageId") != S_TREAT or not is_win(s)))]
+    def lead_card(s):
+        """A MARKETING WIN's card: the card was made in GHL by a lead (a form, a call, an ad), not by the sync or an
+        import, whether or not the person was already the clinic's patient. Told apart by its Source: the sync and
+        the imports write the patient source or "Oryx Sync" / "Oryx import"; a lead's card has GHL's attribution
+        ("Website Form", "Phone Call", ...). The sync's own "new" patients are wins too."""
+        if s["do"] != "has a card":
+            return False
+        if is_win(s):
+            return True
+        if made_by_import(s):
+            return False
+        src = str(s["card"].get("source") or "").strip().lower()
+        mine = str(od.patient_source_of(s["pat"]) or "").strip().lower() if hasattr(od, "patient_source_of") else ""
+        return bool(src) and src not in g.OUR_SOURCES and src != mine and \
+            src not in (f"{LABEL.lower()} sync", f"{LABEL.lower()} import")
+
+    lead_since = {}
+    for s in plan:
+        if lead_card(s):
+            s["win"] = True
+            lead_since[s["pat"]] = day_of(s["card"].get("createdAt") or "") or FROM
+    need = [s for s in plan if s["do"] in ("new contact + card", "new card", "has a card")]
     pats = {s["pat"] for s in need}
     print(f"\nFinding the first appointment of {len(pats)} patient(s) ...")
     firsts = first_appointments(od, pats) if pats else {}
@@ -460,15 +486,39 @@ def main():
           + f" up to {TO}: the TOTAL goes on the card, what they spent from {FROM} picks the column ...")
     hist = history(od, start) if pats else {}
     if ORYX:
-        values = oryx_values(od, hist, min(start.values())) if pats else {}
+        values = oryx_values(od, hist, min(start.values()), lead_since) if pats else {}
     else:
-        values = {p: value_total(od, hist.get(p, [])) for p in pats}
+        values = {p: value_total(od, hist.get(p, []), lead_since.get(p, "")) for p in pats}
 
     # The rule (from the instructor): a value -> Treatment Started with it; no value -> Existing Patient for the
     # clinic's own patients, Appointment Booked ($0) for a lead's card. Never backwards, never a second card.
     for st in plan:
-        v_all, v = values.get(st["pat"], (0.0, 0.0))
+        v_all, v, v_lead = values.get(st["pat"], (0.0, 0.0, 0.0))
         st["value"], st["spent"] = v_all, v       # v: spent from FROM (decides the column); v_all goes on the card
+        if st.get("win"):
+            # A MARKETING WIN (the GHL lead came first): never Existing Patient, no box. Treatment Started with the
+            # value of the visits SINCE THE LEAD; else Appointment Booked if they had an appointment since the lead.
+            cur = st["card"].get("pipelineStageId")
+            since_lead = lead_since.get(st["pat"]) or FROM
+            st["value"] = v_lead
+            st["untick"] = bool(BOX) and bool(field_value(st["card"], f_box))
+            booked_since = any(a.get("AptDateTime", "")[:10] >= since_lead for a in st.get("appts") or [])
+            if cur == S_TREAT:
+                if v_lead > 0 and not float(st["card"].get("monetaryValue") or 0):
+                    st["do"] = "marketing win in Treatment Started: value since the lead written"
+                else:
+                    st["do"] = "marketing win in Treatment Started: left (value kept)"
+                    st["date_only"] = st["untick"]
+            elif v_lead > 0 and S_TREAT:
+                st["do"], st["target"] = "move card", S_TREAT
+            elif booked_since and cur != S_BOOKED:
+                st["do"], st["target"] = "move card", S_BOOKED
+            else:
+                st["do"] = "marketing win, " + ("already Booked" if booked_since else "no appointment since the lead") \
+                    + ": left"
+                st["date_only"] = st["untick"]
+            st["card_date"] = None             # a lead's card keeps its own date
+            continue
         if st["do"] in ("new contact + card", "new card"):
             st["stage"] = S_TREAT if (v > 0 and S_TREAT) else S_EXIST
             fv = firsts.get(st["pat"])
@@ -515,8 +565,16 @@ def main():
     moves = Counter(names.get(st.get("target"), "?") for st in plan if st["do"] == "move card")
     if moves:
         print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
-        ep = sum(1 for st in plan if st["do"] == "move card" and st["card"].get("pipelineStageId") == S_EXIST)
+        ep = sum(1 for st in plan if st["do"] == "move card" and not st.get("win")
+                 and st["card"].get("pipelineStageId") == S_EXIST)
         print(f"    of them {ep} from Existing Patient (cards our earlier import made, patient spent in 2026)")
+    wins = [st for st in plan if st.get("win")]
+    if wins:
+        wm = Counter(names.get(st.get("target"), "left") for st in wins)
+        wv = [st["value"] for st in wins if st.get("target") == S_TREAT]
+        print(f"  MARKETING WINS (the GHL lead came first): {len(wins)} card(s): "
+              + ", ".join(f"{k} {n}" for k, n in wm.items())
+              + (f"; Treatment Started values since the lead: total {sum(wv):,.2f}" if wv else ""))
     news = Counter(names.get(st.get("stage"), "?") for st in plan if st["do"] in ("new contact + card", "new card"))
     if news:
         print("  new cards in: " + ", ".join(f"{k} {n}" for k, n in news.items()))
@@ -547,7 +605,8 @@ def main():
         print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
 
     todo = [st for st in plan if st["do"] in ("new contact + card", "new card", "move card")
-            or st["do"].startswith("existing patient in Treatment Started") or st.get("date_only")]
+            or st["do"].startswith("existing patient in Treatment Started") or st.get("date_only")
+            or st["do"] == "marketing win in Treatment Started: value since the lead written"]
     if LIMIT:
         todo = todo[:LIMIT]
     if not APPLY:
@@ -587,6 +646,12 @@ def main():
                 except Exception:
                     pass
                 done[f"cards created ({names.get(s['stage'])})"] += 1
+            elif s["do"] == "marketing win in Treatment Started: value since the lead written":
+                kw = {"monetary_value": s["value"]}
+                if s.get("untick"):
+                    kw["custom_fields"] = [{"id": f_box, "field_value": []}]
+                g.update_opportunity(s["card"]["id"], **kw)
+                done["marketing wins' Treatment Started values written"] += 1
             elif s["do"].startswith("existing patient in Treatment Started"):
                 kw = {"monetary_value": s["value"]}
                 cf = ([{"id": f_card_date, "field_value": s["card_date"]}] if s.get("card_date") else []) \
@@ -597,14 +662,14 @@ def main():
                 done["existing patients' Treatment Started values updated"] += 1
             elif s.get("date_only"):
                 cf = ([{"id": f_card_date, "field_value": s["card_date"]}] if s.get("card_date") else []) \
-                    + (BOX if s.get("tick") else [])
+                    + (BOX if s.get("tick") else []) + ([{"id": f_box, "field_value": []}] if s.get("untick") else [])
                 g.update_opportunity(s["card"]["id"], custom_fields=cf)
                 done["card left in place: Existing Patient box / custom creation date written"] += 1
             elif s["do"] == "move card":
                 card = s["card"]
                 kw = {"stage_id": s["target"], "monetary_value": s["value"] if s["target"] == S_TREAT else 0}
                 cf = ([{"id": f_card_date, "field_value": s["card_date"]}] if s.get("card_date") else []) \
-                    + (BOX if s.get("tick") else [])
+                    + (BOX if s.get("tick") else []) + ([{"id": f_box, "field_value": []}] if s.get("untick") else [])
                 if cf:
                     kw["custom_fields"] = cf
                 g.update_opportunity(card["id"], **kw)
