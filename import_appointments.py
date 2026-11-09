@@ -11,17 +11,17 @@ are touched; a contact without one gets no card. For each of them:
   1. the patient's GHL contact: the sync's own link, else a contact with the SAME NAME and the same phone or email
      (a family shares phones and emails). Not in GHL -> the contact is CREATED (name, phone, email, the patient
      source as its source, tag "<system> import", and "Patient Created Date" when the clinic has that field).
-  2. the contact's card (opportunity):
-     * a card in this pipeline -> UPDATED, never a second one. It only moves FORWARD:
-         came to an appointment (checked out / complete / arrived)  -> Treatment Started, value = the total fees of
-                                                                       every appointment they came to, from their
-                                                                       FIRST appointment up to TO
-         only booked                                                -> Appointment Booked, value 0
-       A card already in Treatment Started or Existing Patient is left where it is; one in Appointment Booked only
-       moves on to Treatment Started.
+  2. the patient's VALUE: the total fees of every visit they came to (checked out / complete / arrived), from their
+     FIRST appointment up to TO.
+  3. the contact's card (opportunity), never a second one:
+     * in Treatment Started            -> left as it is (its value too)
+     * any other column, value > 0     -> moved to Treatment Started with the value
+     * value 0, in Existing Patient or Appointment Booked -> left
+     * value 0, in a lead column       -> Appointment Booked, value 0
      * a card only in ANOTHER pipeline -> left alone and listed (a follow-up pipeline: check it by hand).
-     * no card -> CREATED in Existing Patient: value 0, named with the patient's name, the patient source as its
-       source, and the "custom creation date" field (if the clinic has it) = the patient's first appointment.
+     * no card -> CREATED: value > 0 -> Treatment Started with the value; value 0 -> Existing Patient, $0. Named
+       with the patient's name, the patient source as its source, and the "custom creation date" field (if the
+       clinic has it) = the patient's first appointment.
        The contact gets the tag "sync existing patient".
 Nothing is ever deleted, and no card moves backwards. Only ids and counts are printed, no names.
 """
@@ -383,58 +383,72 @@ def main():
         cards = [o for o in (g.search_opportunities_by_contact(cid) or [])]
         mine = [o for o in cards if o.get("pipelineId") == config.GHL_PIPELINE_ID]
         if mine:
-            card = mine[0]
-            step["card"] = card
-            target = S_TREAT if (step["came"] and S_TREAT) else S_BOOKED
-            cur = card.get("pipelineStageId")
-            # Forward only. The board's left-to-right order isn't used: a clinic may keep lead columns (e.g.
-            # "Contacted (Interested for later)") to the right of Treatment Started.
-            if cur != target and cur not in (S_TREAT, S_EXIST) and not (target == S_BOOKED and cur == S_BOOKED):
-                step["do"] = "move card"
-                step["target"] = target
-            else:
-                step["do"] = "card already there or further: left"
+            step["card"] = mine[0]
+            step["do"] = "has a card"
         elif cards:
             step["do"] = "card only in another pipeline: left"
         else:
             step["do"] = "new card"
         plan.append(step)
 
-    for s in plan:
-        tally[s["do"]] += 1
-    names = {S_BOOKED: "Appointment Booked", S_TREAT: "Treatment Started"}
-    moves = Counter(names.get(s.get("target"), "?") for s in plan if s["do"] == "move card")
-    print()
-    for k, n in tally.most_common():
-        print(f"  {n:5}  {k}")
-    if moves:
-        print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
-    other = [s["cid"] for s in plan if s["do"] == "card only in another pipeline: left"]
-    if other:
-        print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
-
-    todo = [s for s in plan if s["do"] in ("new contact + card", "new card", "move card")]
-    treat = {s["pat"] for s in todo if s["do"] == "move card" and s.get("target") == S_TREAT}
-    need_first = {s["pat"] for s in todo if s["do"] != "move card" and f_card_date} | treat
-    print(f"\nFinding the first appointment of {len(need_first)} patient(s) ...")
-    firsts = first_appointments(od, need_first) if need_first else {}
+    # The value of every patient that matters for the decision: the fees of every visit they came to, from their
+    # first appointment up to TO. Cards already in Treatment Started keep theirs, so they aren't counted.
+    need = [s for s in plan if s["do"] in ("new contact + card", "new card")
+            or (s["do"] == "has a card" and s["card"].get("pipelineStageId") != S_TREAT)]
+    pats = {s["pat"] for s in need}
+    print(f"\nFinding the first appointment of {len(pats)} patient(s) ...")
+    firsts = first_appointments(od, pats) if pats else {}
     if firsts:
         yrs = Counter(d[:4] for d in firsts.values())
         print("  first appointment, by year: " + ", ".join(f"{y}: {n}" for y, n in sorted(yrs.items())))
-    if treat:
-        # value of a card moving to Treatment Started: every visit they came to, from their first appointment
-        start = {p: firsts.get(p) or FROM for p in treat}
-        print(f"Reading the visits of {len(treat)} patient(s) moving to Treatment Started, from their first appointment ...")
-        hist = history(od, start)
-        if ORYX:
-            values = oryx_values(od, hist, min(start.values()))
-        else:
-            values = {p: value_total(od, hist[p]) for p in treat}
-        print(f"  their values: total {sum(values.values()):,.2f}, "
-              f"{sum(1 for v in values.values() if v == 0)} at 0 (no fee recorded for their visits)")
+    start = {p: firsts.get(p) or FROM for p in pats}
+    print(f"Reading their visits from their first appointment, for the values ...")
+    hist = history(od, start) if pats else {}
+    if ORYX:
+        values = oryx_values(od, hist, min(start.values())) if pats else {}
     else:
-        values = {}
+        values = {p: value_total(od, hist.get(p, [])) for p in pats}
 
+    # The rule (from the instructor): a value -> Treatment Started with it; no value -> Existing Patient for the
+    # clinic's own patients, Appointment Booked ($0) for a lead's card. Never backwards, never a second card.
+    for st in plan:
+        v = values.get(st["pat"], 0.0)
+        st["value"] = v
+        if st["do"] in ("new contact + card", "new card"):
+            st["stage"] = S_TREAT if (v > 0 and S_TREAT) else S_EXIST
+        elif st["do"] == "has a card":
+            cur = st["card"].get("pipelineStageId")
+            if cur == S_TREAT:
+                st["do"] = "card in Treatment Started: left (value kept)"
+            elif v > 0 and S_TREAT:
+                st["do"], st["target"] = "move card", S_TREAT
+            elif cur in (S_EXIST, S_BOOKED):
+                st["do"] = "no value, card already in Existing Patient / Booked: left"
+            else:
+                st["do"], st["target"] = "move card", S_BOOKED
+
+    for st in plan:
+        tally[st["do"]] += 1
+    names = {S_BOOKED: "Appointment Booked", S_TREAT: "Treatment Started", S_EXIST: "Existing Patient"}
+    print()
+    for k, n in tally.most_common():
+        print(f"  {n:5}  {k}")
+    moves = Counter(names.get(st.get("target"), "?") for st in plan if st["do"] == "move card")
+    if moves:
+        print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
+    news = Counter(names.get(st.get("stage"), "?") for st in plan if st["do"] in ("new contact + card", "new card"))
+    if news:
+        print("  new cards in: " + ", ".join(f"{k} {n}" for k, n in news.items()))
+    tv = [st["value"] for st in plan if (st["do"] == "move card" and st.get("target") == S_TREAT)
+          or (st["do"] in ("new contact + card", "new card") and st.get("stage") == S_TREAT)]
+    if tv:
+        print(f"  Treatment Started values: {len(tv)} card(s), total {sum(tv):,.2f}, "
+              f"largest {max(tv):,.2f}, median {sorted(tv)[len(tv) // 2]:,.2f}")
+    other = [st["cid"] for st in plan if st["do"] == "card only in another pipeline: left"]
+    if other:
+        print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
+
+    todo = [st for st in plan if st["do"] in ("new contact + card", "new card", "move card")]
     if LIMIT:
         todo = todo[:LIMIT]
     if not APPLY:
@@ -461,17 +475,17 @@ def main():
                     done["skipped: has a card now"] += 1; continue
                 fields = [{"id": f_card_date, "field_value": firsts[s["pat"]]}] \
                     if f_card_date and firsts.get(s["pat"]) else None
-                g.create_opportunity(contact_id=s["cid"], name=name, monetary_value=0,
-                                     source=src or f"{LABEL} Sync", custom_fields=fields, stage_id=S_EXIST)
+                g.create_opportunity(contact_id=s["cid"], name=name,
+                                     monetary_value=s["value"] if s["stage"] == S_TREAT else 0,
+                                     source=src or f"{LABEL} Sync", custom_fields=fields, stage_id=s["stage"])
                 try:
                     g.add_contact_tags(s["cid"], ["sync existing patient"])
                 except Exception:
                     pass
-                done["cards created (Existing Patient)"] += 1
+                done[f"cards created ({names.get(s['stage'])})"] += 1
             elif s["do"] == "move card":
                 card = s["card"]
-                kw = {"stage_id": s["target"],
-                      "monetary_value": values.get(s["pat"], 0) if s["target"] == S_TREAT else 0}
+                kw = {"stage_id": s["target"], "monetary_value": s["value"] if s["target"] == S_TREAT else 0}
                 g.update_opportunity(card["id"], **kw)
                 done[f"cards moved to {names.get(s['target'])}"] += 1
         except Exception as e:
