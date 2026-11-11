@@ -271,9 +271,16 @@ def main():
     print(f"{len(contacts)} GHL contact(s).")
 
     todo, claim, fam, holder_names = [], [], Counter(), Counter()
+    try:
+        cm = json.load(open(f"/var/data/{CID}/contact_map.json"))
+    except (OSError, ValueError):
+        cm = {}
+    linked = {str(v.get("pat_num")) for v in cm.values() if isinstance(v, dict) and v.get("pat_num") is not None}
     for p in patients:
         if p["id"] in done:
             t["created by an earlier run of this script"] += 1; continue
+        if p["id"] in linked:
+            t["already linked by the sync to a contact (left as it is)"] += 1; continue
         holder = by_phone.get(digits(p["phone"])) if p["phone"] else None
         holder_e = by_email.get(p["email"]) if p["email"] else None
         same = next((h for h in (holder, holder_e) if h and g.same_person(h, p["first"], p["last"])), None)
