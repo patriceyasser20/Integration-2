@@ -75,14 +75,20 @@ def main():
     od._send = lambda method, path, **kw: oc.requests.request(method, od.base + path, timeout=300, **kw)
     rows = oc._rows(od._get(f"/api/dso/v1/report/patients/{getattr(config, 'ORYX_PATIENTS_SINCE', '2000-01-01')}",
                             {"json": "true"}))
-    bad = {}
+    bad, details = {}, {}
     for r in rows:
         if isinstance(r, dict):
             f = oc._flatten(r)
             pid = oc._pick(f, "patient") or oc._pick(f, "id")
+            if pid is None:
+                continue
             why = not_a_patient(f)
-            if pid is not None and why:
+            if why:
                 bad[str(pid)] = why
+            ph = "".join(ch for ch in str(f.get("mobilePhone") or f.get("cellPhone") or f.get("homePhone")
+                                           or f.get("workPhone") or "") if ch.isdigit())[-10:]
+            em = str(oc._pick(f, "email") or "").strip().lower()
+            details[str(pid)] = (ph, em)
     print(f"{len(bad)} Oryx record(s) that are not patients: " +
           ", ".join(f"{n} {k}" for k, n in Counter(bad.values()).most_common()))
     done = json.load(open(DONE_FILE))
@@ -128,6 +134,36 @@ def main():
     json.dump(done, open(tmp, "w"))
     os.replace(tmp, DONE_FILE)
     print(f"\nDeleted {ok} contact(s).")
+
+    # The deleted records' phone / email is free again: it goes to ONE real patient of the family who has it in
+    # Oryx and whose contact was made without it (GHL allows each phone / email once).
+    freed_ph = {details[p][0] for p, _ in todo if p not in done and details.get(p, ("", ""))[0]}
+    freed_em = {details[p][1] for p, _ in todo if p not in done and details.get(p, ("", ""))[1]}
+    given, moved = set(), 0
+    for pat, cid in sorted(done.items(), key=lambda kv: int(kv[0]) if kv[0].isdigit() else 0):
+        if pat in bad:
+            continue
+        ph, em = details.get(pat, ("", ""))
+        want = {}
+        if ph and ph in freed_ph and ph not in given:
+            want["phone"] = "+1" + ph
+        if em and em in freed_em and em not in given:
+            want["email"] = em
+        if not want:
+            continue
+        r = call("GET", f"{g.base_url}/contacts/{cid}")
+        c = (r.json().get("contact") or {}) if r is not None and r.status_code < 400 else {}
+        want = {k: v for k, v in want.items() if c and not c.get(k)}
+        if not want:
+            continue
+        r = call("PUT", f"{g.base_url}/contacts/{cid}", json=want)
+        if r is not None and r.status_code < 400:
+            given.update(v[-10:] if k == "phone" else v for k, v in want.items())
+            moved += 1
+            call("POST", f"{g.base_url}/contacts/{cid}/notes",
+                 json={"body": f"The {' and '.join(want)} was on a non-patient / duplicate record's contact, which "
+                               f"was removed; it is on this contact now."})
+    print(f"Gave the freed phone/email to {moved} family member contact(s) that were made without it.")
     if LIMIT and ok:
         print(f"Contact {todo[0][1]} (Oryx {todo[0][0]}) is gone.")
     return 0
