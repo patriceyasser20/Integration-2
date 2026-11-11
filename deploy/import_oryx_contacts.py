@@ -156,8 +156,7 @@ def not_a_patient(f):
     "(non-patient)": an insurance subscriber / payer entered only for billing (isSubscriber, and no birth date)."""
     if str(f.get("reason") or "").strip().lower() == "duplicate":
         return "deactivated in Oryx as a duplicate"
-    if f.get("isSubscriber") is True and not (f.get("dob") or f.get("age")):
-        return "a non-patient (insurance subscriber / payer only)"
+    # insurance subscribers / payers ("(non-patient)") ARE imported: the clinic keeps them as contacts
     return ""
 
 
