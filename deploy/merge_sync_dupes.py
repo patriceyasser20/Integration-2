@@ -40,6 +40,7 @@ import requests
 import config
 import envconfig
 envconfig.apply()
+import pms
 from ghl_client import GHLClient
 
 g = GHLClient()
@@ -106,6 +107,34 @@ def main():
     groups = {p: cs for p, cs in per_pat.items() if len(cs) > 1}
     print(f"{len(groups)} patient(s) linked to 2+ contacts.")
 
+    # 2. same name, no phone / email, made by the sync ("oryx patient"), but only one (or none) still linked: they
+    # belong together when Oryx has exactly ONE patient with that name (then it can only be that patient)
+    od = pms.make_client()
+    od._refresh_directory(force=True)
+    oryx_by_name = defaultdict(list)
+    for pid, r in od._directory.items():
+        nm = " ".join(f"{r.get('FName') or ''} {r.get('LName') or ''}".lower().split())
+        if nm:
+            oryx_by_name[nm].append(str(pid))
+    owner = {cid: str(v["pat_num"]) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num") is not None}
+    by_name = defaultdict(list)
+    for c in contacts.values():
+        nm = " ".join(f"{c.get('firstName') or ''} {c.get('lastName') or ''}".lower().split())
+        tags = {str(x).lower() for x in c.get("tags") or []}
+        if nm and not c.get("phone") and not c.get("email") and "oryx patient" in tags:
+            by_name[nm].append(c)
+    extra = 0
+    for nm, cs in by_name.items():
+        pats = oryx_by_name.get(nm, [])
+        if len(cs) < 2 or len(pats) != 1:
+            continue
+        pat = pats[0]
+        if any(owner.get(c["id"], pat) != pat for c in cs) or pat in groups:
+            continue                   # one is another patient's: not merged
+        groups[pat] = cs
+        extra += 1
+    print(f"{extra} more: same name, no phone/email, made by the sync, and Oryx has only ONE patient with that name.")
+
     todo, review, t = [], [], Counter()
     for pat, cs in groups.items():
         with_card = []
@@ -119,7 +148,9 @@ def main():
             t["couldn't read the cards: left"] += 1; continue
         if len(with_card) > 1:
             t["2+ of them have a card: check by hand"] += 1; review.append((pat, cs)); continue
-        keep = with_card[0] if with_card else min(cs, key=lambda c: str(c.get("dateAdded") or ""))
+        linked = [c for c in cs if c["id"] in cm]
+        keep = with_card[0] if with_card else (min(linked, key=lambda c: str(c.get("dateAdded") or "")) if linked
+                                               else min(cs, key=lambda c: str(c.get("dateAdded") or "")))
         drop = [c for c in cs if c["id"] != keep["id"]]
         t[f"merge: keep 1, delete {len(drop)}"] += 1
         todo.append((pat, keep, drop))
@@ -152,7 +183,7 @@ def main():
             for k in ("phone", "email"):
                 if c.get(k) and not keep.get(k) and k not in give:
                     give[k] = c[k]
-            entry = cm.pop(c["id"], None) or {}
+            entry = cm.pop(c["id"], None) or {"pat_num": pat}
             have = cm.get(keep["id"]) or {}
             merged = dict(entry, **{k: v for k, v in have.items() if v not in (None, "", [], {})})
             if "new" in (entry.get("status"), have.get("status")):
