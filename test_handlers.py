@@ -899,4 +899,21 @@ handlers.check_all_payments(od, ghl)
 assert ghl.opps["GWIN"]["pipelineStageId"] == "S_TREAT" and ghl.opps["GWIN"]["monetaryValue"] == 150.0
 config.LEAD_FIRST_IS_WIN = False
 
+print("--- 44. a patient with no phone/email of their own is renamed in the practice system while registering:")
+print("        the SAME contact is used (and renamed), never a second one")
+add_contact(ghl, "CBARE", "Olivia", "Simon", "", "", tagged=False)
+od.patients[440] = {"PatNum": 440, "FName": "Olivia", "LName": "Simon", "WirelessPhone": "", "Email": ""}
+cc = handlers.load_contacts(); cc["CBARE"] = {"status": "existing", "pat_num": 440, "name": ["Olivia", "Simon"]}
+handlers.save_contacts(cc)
+od.patients[440]["LName"] = "Simeon"                              # the front desk fixes the spelling
+od.appts[440] = {"AptNum": 440, "PatNum": 440, "AptDateTime": "2027-09-01 09:00:00", "AptStatus": "Scheduled"}
+n_before = len(ghl.contacts)
+handlers.od_appointment_event(440, od, ghl)
+assert len(ghl.contacts) == n_before, "no second contact"
+assert ghl.contacts["CBARE"]["lastName"] == "Simeon", ghl.contacts["CBARE"]
+# a family member took the contact over (a third name): not reused
+ghl.contacts["CBARE"].update(firstName="Liam", lastName="Simeon")
+od.patients[440]["FName"] = "Olivia-Rose"
+assert handlers._linked_contact(ghl, 440, "Olivia-Rose", "Simeon") is None
+
 print("\nALL TESTS PASSED")

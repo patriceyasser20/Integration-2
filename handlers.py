@@ -928,6 +928,10 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             # search by phone / email would never find it and would make a second contact.
             contact_id = _linked_contact(ghl, pat_num, first, last)
             if contact_id:
+                try:
+                    follow_od_name(od, ghl, contact_id, pat_num)     # a name the clinic changed: GHL follows
+                except Exception as e:
+                    log(f"WARNING: couldn't update contact {contact_id}'s name: {str(e)[:120]}")
                 _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last)
         if not contact_id and not phone and not email:
             # Only patients with a phone or an email go to GHL: without either they can't be matched to a lead, and
@@ -1553,14 +1557,20 @@ def _linked_contact(ghl, pat_num, first, last):
         if str(known.get("pat_num")) != str(pat_num):
             continue
         link = known.get("name")
-        if link and want and _norm_name(*link) != want:
-            continue   # linked under another name: a family member's contact, never reused
         try:
-            ghl.get_contact(cid)
+            cur = ghl.get_contact(cid) or {}
         except requests.HTTPError as e:
             if _is_404(e):
                 continue   # deleted in GHL since
             raise
+        if link and want and _norm_name(*link) != want:
+            # The practice system shows another name than when the link was made. If the GHL contact still has the
+            # linked name (or already the new one), the CLINIC changed the name (a spelling fix while registering, a
+            # new last name): same contact - otherwise every edit made a new contact for a patient with no phone /
+            # email of their own. If the contact carries a third name, a family member took it over: not reused.
+            now = _norm_name(cur.get("firstName", ""), cur.get("lastName", "")) if isinstance(cur, dict) else ""
+            if now not in (_norm_name(*link), want):
+                continue
         log(f"Open Dental patient {pat_num} ({first} {last}) is already linked to GHL contact {cid}; using it.")
         return cid
     return None
