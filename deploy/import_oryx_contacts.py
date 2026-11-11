@@ -276,6 +276,7 @@ def main():
     except (OSError, ValueError):
         cm = {}
     linked = {str(v.get("pat_num")) for v in cm.values() if isinstance(v, dict) and v.get("pat_num") is not None}
+    owner = {cid: str(v.get("pat_num")) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num") is not None}
     for p in patients:
         if p["id"] in done:
             t["created by an earlier run of this script"] += 1; continue
@@ -283,7 +284,8 @@ def main():
             t["already linked by the sync to a contact (left as it is)"] += 1; continue
         holder = by_phone.get(digits(p["phone"])) if p["phone"] else None
         holder_e = by_email.get(p["email"]) if p["email"] else None
-        same = next((h for h in (holder, holder_e) if h and g.same_person(h, p["first"], p["last"])), None)
+        same = next((h for h in (holder, holder_e) if h and g.same_person(h, p["first"], p["last"])
+                     and owner.get(h.get("id"), p["id"]) == p["id"]), None)   # not another patient's contact
         if same:
             if not same.get("id"):
                 t["same person as another Oryx patient of this import (entered twice in Oryx): skipped"] += 1

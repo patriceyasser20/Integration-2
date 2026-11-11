@@ -115,6 +115,10 @@ def main():
         if str(c.get("dateAdded") or c.get("createdAt") or "")[:19] < since:
             t["a call lead the import only NAMED (kept)"] += 1; continue
         others = linked.get(str(pat), set()) - {cid}
+        keep_c = contacts.get(sorted(others)[0]) if others else None
+        if others and keep_c and not g.same_person(keep_c, c.get("firstName", ""), c.get("lastName", "")):
+            t["CONFLICT: the sync's contact carries another name now (run fix_claim_conflicts.py first): kept"] += 1
+            continue
         if others:
             t["DUPLICATE: the patient already has the sync's contact -> delete the import's one"] += 1
             todo.append((pat, cid, sorted(others)[0]))
