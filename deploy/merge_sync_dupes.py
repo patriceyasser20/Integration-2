@@ -121,19 +121,23 @@ def main():
     for c in contacts.values():
         nm = " ".join(f"{c.get('firstName') or ''} {c.get('lastName') or ''}".lower().split())
         tags = {str(x).lower() for x in c.get("tags") or []}
-        if nm and not c.get("phone") and not c.get("email") and "oryx patient" in tags:
+        if nm and not c.get("phone") and not c.get("email"):
             by_name[nm].append(c)
     extra = 0
     for nm, cs in by_name.items():
         pats = oryx_by_name.get(nm, [])
         if len(cs) < 2 or len(pats) != 1:
             continue
+        tagsets = [{str(x).lower() for x in c.get("tags") or []} for c in cs]
+        if not any(("oryx patient" in ts) or ("oryx import" in ts) for ts in tagsets):
+            continue                   # none made by the sync or the import: not ours to merge
         pat = pats[0]
         if any(owner.get(c["id"], pat) != pat for c in cs) or pat in groups:
             continue                   # one is another patient's: not merged
         groups[pat] = cs
         extra += 1
-    print(f"{extra} more: same name, no phone/email, made by the sync, and Oryx has only ONE patient with that name.")
+    print(f"{extra} more: same name, no phone/email, made by the sync / the import, and Oryx has only ONE patient "
+          f"with that name.")
 
     todo, review, t = [], [], Counter()
     for pat, cs in groups.items():
