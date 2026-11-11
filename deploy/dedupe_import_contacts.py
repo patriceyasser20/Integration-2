@@ -149,10 +149,17 @@ def main():
         if card is not False:
             skipped += 1
             print(f"  {cid}: has a card (or couldn't check): kept, check it by hand"); continue
+        dup, kept = contacts.get(cid) or {}, contacts.get(keep) or {}
         r = call("DELETE", f"{g.base_url}/contacts/{cid}")
         if r is not None and r.status_code < 400:
             ok += 1
             done[pat] = keep                       # the patient's contact is the sync's
+            # the duplicate held a phone / email the sync's contact lacks: it moves over (free now)
+            give = {k: dup[k] for k in ("phone", "email") if dup.get(k) and not kept.get(k)}
+            if give:
+                r2 = call("PUT", f"{g.base_url}/contacts/{keep}", json=give)
+                moved = r2 is not None and r2.status_code < 400
+                print(f"  {keep}: got the duplicate's {' and '.join(give)}" + ("" if moved else " - FAILED, add by hand"))
         else:
             print(f"  {cid}: not deleted ({getattr(r, 'status_code', '?')})")
     tmp = DONE_FILE + ".tmp"
