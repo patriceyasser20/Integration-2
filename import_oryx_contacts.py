@@ -151,6 +151,16 @@ def all_contacts():
         after = rows[-1]["searchAfter"]
 
 
+def not_a_patient(f):
+    """Why an Oryx record is NOT a patient to import, or "": a record the clinic deactivated as a "Duplicate", or a
+    "(non-patient)": an insurance subscriber / payer entered only for billing (isSubscriber, and no birth date)."""
+    if str(f.get("reason") or "").strip().lower() == "duplicate":
+        return "deactivated in Oryx as a duplicate"
+    if f.get("isSubscriber") is True and not (f.get("dob") or f.get("age")):
+        return "a non-patient (insurance subscriber / payer only)"
+    return ""
+
+
 def oryx_patients(od):
     od._send = lambda method, path, **kw: oc.requests.request(method, od.base + path, timeout=300, **kw)
     rows = oc._rows(od._get(f"/api/dso/v1/report/patients/{getattr(config, 'ORYX_PATIENTS_SINCE', '2000-01-01')}",
@@ -164,6 +174,9 @@ def oryx_patients(od):
         if pid is None:
             continue
         t["Oryx patients"] += 1
+        why = not_a_patient(f)
+        if why:
+            t[f"skipped: {why}"] += 1; continue
         first, last = str(oc._pick(f, "first") or "").strip(), str(oc._pick(f, "last") or "").strip()
         phone = phone_of(f.get("mobilePhone") or f.get("cellPhone") or f.get("homePhone") or f.get("workPhone"))
         email = email_of(oc._pick(f, "email"))
