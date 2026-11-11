@@ -3,7 +3,8 @@
     python import_oryx_contacts.py mississauga                      DRY RUN: counts only, nothing is changed
     python import_oryx_contacts.py mississauga --apply --limit 5    creates 5 contacts, to check them in GHL
     python import_oryx_contacts.py mississauga --apply              creates all of them
-    options: --skip-inactive   leave out patients marked inactive in Oryx (default: they are imported too)
+    options: --shared-limit 10 a phone / email that 10+ patients share is the clinic's, not a family's: left off
+             --skip-inactive   leave out patients marked inactive in Oryx (default: they are imported too)
              --no-family-tag   don't tag family contacts (default: a family member's contact gets the tag
                                "phone number or email belongs to another contact" + a note naming the first contact)
 
@@ -39,6 +40,7 @@ APPLY = "--apply" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
 SKIP_INACTIVE = "--skip-inactive" in sys.argv
 FAMILY_TAG = "--no-family-tag" not in sys.argv
+SHARED_LIMIT = int(sys.argv[sys.argv.index("--shared-limit") + 1]) if "--shared-limit" in sys.argv else 10
 TAG = "oryx import"
 WORKFLOW_SOURCES = {"instagram dm", "facebook dm"}
 
@@ -208,6 +210,41 @@ def first_visits(od, pats):
     return out
 
 
+def mask(v):
+    v = str(v)
+    if "@" in v:
+        a, b = v.split("@", 1)
+        return f"{a[:1]}***@{b}"
+    return "***" + v[-4:]
+
+
+def drop_shared(patients, t):
+    """A phone / email that SHARED_LIMIT+ patients have isn't a family's: it's the clinic's or a staff member's,
+    typed in for patients who gave none. It is left off their contacts (no family tag naming a stranger); a patient
+    left with no phone and no email is skipped."""
+    n = Counter()
+    for p in patients:
+        for k in ("phone", "email"):
+            if p[k]:
+                n[p[k]] += 1
+    shared = {v for v, c in n.items() if c >= SHARED_LIMIT}
+    if shared:
+        print(f"  {len(shared)} phone(s)/email(s) used by {SHARED_LIMIT}+ patients, left off their contacts: "
+              + ", ".join(f"{mask(v)} ({n[v]})" for v in sorted(shared, key=lambda v: -n[v])[:8]))
+    keep = []
+    for p in patients:
+        hit = [k for k in ("phone", "email") if p[k] in shared]
+        for k in hit:
+            p[k] = None
+        if hit:
+            t[f"shared clinic phone/email ({SHARED_LIMIT}+ patients) left off"] += 1
+        if p["phone"] or p["email"]:
+            keep.append(p)
+        else:
+            t["skipped: their only phone/email is a shared one"] += 1
+    patients[:] = keep
+
+
 def main():
     print(f'Clinic "{CID}"   GHL location {config.GHL_LOCATION_ID}   {pms.capabilities().label}   '
           + ("WRITING" if APPLY else "DRY RUN") + ("   family tag ON" if FAMILY_TAG else "   family tag OFF"))
@@ -217,6 +254,7 @@ def main():
     print("Patient Created fields: " + (", ".join(f"{n} ({t.lower()})" for _, t, n in fields) or "none found"))
     od = pms.make_client()
     patients, t = oryx_patients(od)
+    drop_shared(patients, t)
     try:
         done = json.load(open(DONE_FILE))
     except (OSError, ValueError):
@@ -321,7 +359,16 @@ def main():
             extra["customFields"] = [{"id": fid, "field_value": p["created"][:10] if "DATE" in typ else p["created"]}
                                      for fid, typ, _ in fields]
         try:
-            res = g.upsert_contact(p["first"], p["last"], p["phone"], p["email"], tags=[TAG], extra=extra or None)
+            try:
+                res = g.upsert_contact(p["first"], p["last"], p["phone"], p["email"], tags=[TAG], extra=extra or None)
+            except Exception as e:
+                # GHL refuses some emails Oryx holds ("email must be an email": a typo like "name@gmail..com"):
+                # the contact is made with the phone only; the clinic fixes the email in Oryx
+                if not (p["email"] and p["phone"] and "email" in str(getattr(getattr(e, "response", None), "text", "")
+                                                                     or e).lower()):
+                    raise
+                print(f"  Oryx patient {p['id']}: GHL refused the email; created with the phone only")
+                res = g.upsert_contact(p["first"], p["last"], p["phone"], None, tags=[TAG], extra=extra or None)
             cid = (res.get("contact") or {}).get("id") or res.get("id")
             done[p["id"]] = cid or "created"
             ok += 1
