@@ -1,6 +1,11 @@
 """ONE-TIME: bring the clinic's appointments from FROM to TO into GHL. Works for Oryx and Open Dental clinics.
 Run on the Render Shell.
 
+DEFAULT NOW (Patrice, Nov 12): NEW CARDS ONLY. A card already in GHL is left exactly as it is. A patient with a 2026
+appointment and no card gets ONE card: came through us (a GHL lead first) -> Treatment Started with everything since
+the first appointment if they completed an appointment, else Appointment Booked; came to the clinic directly ->
+Existing Patient ($0, box ticked). The rules below (moving / updating existing cards) only run with --touch-existing.
+
     python import_appointments.py mississauga                       DRY RUN: what would happen, nothing changed
     python import_appointments.py mississauga --apply --limit 3     does it for 3 patients, to check in GHL
     python import_appointments.py mississauga --apply               does it for all
@@ -56,6 +61,9 @@ LIMIT = int(arg("--limit", "0") or 0)
 CHECK = [c for c in (arg("--check", "") or "").split(",") if c]     # contact ids: print what happens to each
 LIST_TS = "--list-ts" in sys.argv    # list the direct patients' cards that are in Treatment Started
 SHOW = "--show" in sys.argv          # with --list-ts: names too (keep the output inside the team)
+# Patrice, Nov 12: ONLY the imported appointments get cards; a card already in GHL is NOT touched (column, value,
+# fields, status). --touch-existing brings back the older rules that also moved / updated existing cards.
+TOUCH_EXISTING = "--touch-existing" in sys.argv
 FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
 VALUE_SINCE = arg("--value-since", "first")  # the card's VALUE counts visits from this day ("first" = the patient's
                                               # first appointment: their total since then)
@@ -510,6 +518,25 @@ def main():
             step["do"] = "new card"
         plan.append(step)
 
+    by_cid = {}
+    for st in plan:
+        if st.get("cid") and st["do"] in ("has a card", "new card"):
+            by_cid.setdefault(st["cid"], []).append(st)
+    shared_cid = 0
+    for cid_, sts in by_cid.items():
+        if len(sts) < 2:
+            continue
+        name = " ".join(f"{sts[0]['contact'].get('firstName') or ''} {sts[0]['contact'].get('lastName') or ''}"
+                        .lower().split())
+        keep = next((st for st in sts if " ".join(f"{st['first']} {st['last']}".lower().split()) == name),
+                    next((st for st in sts if linked.get(st["pat"]) == cid_), sts[0]))
+        for st in sts:
+            if st is not keep:
+                st["do"] = "contact is another patient's (a family sharing one contact): skipped, check by hand"
+                shared_cid += 1
+    if shared_cid:
+        print(f"  {shared_cid} patient(s) matched a contact that belongs to another patient: skipped, listed below")
+
     # The value of every patient that matters for the decision: the fees of every visit they came to, from their
     # first appointment up to TO. Cards already in Treatment Started keep theirs, so they aren't counted.
     def made_by_import(s):
@@ -559,20 +586,51 @@ def main():
     # Patrice's test for a marketing win: WAS THEY A LEAD BEFORE THEY WENT TO THE CLINIC? A lead card made AFTER the
     # patient's first appointment (an existing patient calling the clinic, a form they filled in later) is not a
     # marketing win: that patient is a direct patient (Existing Patient). The same day counts as a lead first.
-    was_patient_first = 0
+    def as_day(v):
+        """A custom date field's value as YYYY-MM-DD (GHL gives a date, an ISO time or milliseconds)."""
+        v = str(v or "").strip()
+        if v.isdigit() and len(v) >= 12:
+            return datetime.fromtimestamp(int(v) / 1000, timezone.utc).strftime("%Y-%m-%d")
+        return day_of(v) if "T" in v else (v[:10] if re.match(r"\d{4}-\d{2}-\d{2}", v) else "")
+
+    was_patient_first, by_custom = 0, 0
     for s in plan:
         if s.get("win"):
-            # the lead's day: the day its card was made (or the sync's lead day, if earlier)
-            ld = min(d for d in (day_of(s["card"].get("createdAt") or ""), lead_since.get(s["pat"]) or "") if d) \
-                if (s["card"].get("createdAt") or lead_since.get(s["pat"])) else ""
+            # The lead's day: the EARLIEST of the day its card was made, the card's "Opportunity Creation Date
+            # (Custom)" (the real date of a lead whose card was imported into GHL later, in bulk) and the sync's
+            # lead day.
+            made = day_of(s["card"].get("createdAt") or "")
             fv = firsts.get(s["pat"])
+            custom = as_day(field_value(s["card"], f_card_date)) if f_card_date else ""
+            if custom and fv and custom >= fv:
+                custom = ""     # fill_creation_date.py wrote the FIRST APPOINTMENT there: not a lead date
+            days = [d for d in (made, custom, lead_since.get(s["pat"]) or "") if d]
+            ld = min(days) if days else ""
             if fv and ld and fv < ld:
                 s["win"] = False
                 s["patient_before_lead"] = True
                 lead_since.pop(s["pat"], None)
                 was_patient_first += 1
-    print(f"  {was_patient_first} lead card(s) were made AFTER the patient's first appointment (already a patient): "
+            elif fv and made and fv < made:
+                by_custom += 1          # the card was made after the first visit, but its custom date is earlier
+    print(f"  {was_patient_first} lead card(s) came AFTER the patient's first appointment (already a patient): "
           f"treated as direct patients, not marketing wins")
+    # Lead cards made on a day when 20+ lead cards were made (a batch put into GHL at once): the card's date may not be
+    # the lead's date, so whether they were a lead first isn't known. Until the marketing team confirms, those that
+    # look like "already a patient" are LEFT EXACTLY AS THEY ARE (column, value, fields).
+    made_days = Counter(day_of(s["card"].get("createdAt") or "") for s in plan if s.get("win") or s.get("patient_before_lead"))
+    batch_days = {d for d, n in made_days.items() if d and n >= 20}
+    held = 0
+    for s in plan:
+        if s.get("patient_before_lead") and day_of(s["card"].get("createdAt") or "") in batch_days:
+            s["hold"] = True
+            held += 1
+    if batch_days:
+        print(f"  batch days (20+ lead cards made the same day): {', '.join(sorted(batch_days))}; {held} of the cards "
+              f"above were made on one of them: LEFT AS THEY ARE until the marketing team confirms")
+    if by_custom:
+        print(f"  {by_custom} lead card(s) were made in GHL after the first appointment, but their custom creation "
+              f"date is before it: marketing wins")
     since = "" if VALUE_SINCE == "first" else VALUE_SINCE
     start = {p: min(FROM, max(firsts.get(p) or FROM, since)) for p in pats}
     print("Reading their visits from their first appointment" + (f" (or {since} if later)" if since else "")
@@ -643,6 +701,13 @@ def main():
         st["kind"] = "D"
         st["value"] = 0.0
         why = " (lead card made after their first appointment)" if st.get("patient_before_lead") else ""
+        if st.get("hold") or (st["do"] == "has a card" and cur == S_TREAT):
+            # a batch-day lead card (not known whether a lead first), or a direct patient's card in Treatment
+            # Started: left exactly as it is (Patrice, Nov 12)
+            st["value"] = round(float(card.get("monetaryValue") or 0), 2)
+            st["do"] = ("lead card from a batch day, maybe a lead first: left as it is" if st.get("hold") else
+                        "direct patient: card left in Treatment Started" + why)
+            continue
         if st["do"] in ("new contact + card", "new card"):
             st["stage"] = S_EXIST                        # a direct patient: Existing Patient, upcoming or not
             st["created_from_first"] = bool(fv and st.get("created") and fv < st["created"][:10])
@@ -663,9 +728,52 @@ def main():
             st["card_date"] = None
         st["tick"] = bool(BOX) and cur != S_TREAT and not field_value(card, f_box)
 
+    # ── NEW CARDS ONLY (Patrice, Nov 12) ─────────────────────────────────────────────────────────────────────────
+    #   * a card already in GHL: left exactly as it is
+    #   * a patient with no card gets ONE card (all their 2026 appointments on it):
+    #       came through us (a GHL lead first: the sync's "new" patient, or a GHL contact that existed before their
+    #       first appointment and wasn't made by the sync)  -> completed an appointment: Treatment Started, value =
+    #                                                          everything since the first appointment
+    #                                                        -> otherwise: Appointment Booked
+    #       came to the clinic directly                      -> Existing Patient, $0, box ticked
+    sync_tags = {"oryx patient", "open dental patient", "sync existing patient"}
+    if not TOUCH_EXISTING:
+        for st in plan:
+            if st["do"] == "has a card" or st.get("card"):
+                for k in ("target", "write_value", "card_date", "tick", "untick", "kept_higher", "kind", "win"):
+                    st.pop(k, None)
+                st["do"] = "card already in GHL: left exactly as it is"
+                continue
+            if st["do"] not in ("new contact + card", "new card"):
+                continue
+            c = st.get("contact") or {}
+            tags = {str(t).strip().lower() for t in c.get("tags") or []}
+            fv = firsts.get(st["pat"]) or ""
+            added = day_of(c.get("dateAdded") or "")
+            through_us = st["do"] == "new card" and (
+                (cm.get(st.get("cid") or "") or {}).get("status") == "new"
+                or (not (tags & sync_tags) and added and fv and added <= fv))
+            st["through_us"] = through_us
+            st.pop("kind", None)
+            st["value"] = 0.0
+            if through_us and st["came"]:
+                st["stage"] = S_TREAT
+                st["value"] = round(values.get(st["pat"], (0.0, 0.0, 0.0))[0], 2)
+            elif through_us:
+                st["stage"] = S_BOOKED
+            else:
+                st["stage"] = S_EXIST
+            st["do"] = ("came through us" if through_us else "came to the clinic directly") + ": new card in " + \
+                {S_TREAT: "Treatment Started", S_BOOKED: "Appointment Booked", S_EXIST: "Existing Patient"}[st["stage"]]
+            if not st.get("cid"):
+                st["do"] = "new contact + card"
+
+    def is_new(st):
+        return st["do"] == "new contact + card" or "new card in" in st["do"] or st["do"] == "new card"
+
     def changes(st):
         """What will be written on an existing card (empty: nothing)."""
-        if st["do"] in ("new contact + card", "new card") or not st.get("card"):
+        if is_new(st) or not st.get("card"):
             return {}
         out = {}
         if st.get("target"):
@@ -735,13 +843,20 @@ def main():
     ep_val = [st for st in plan if st.get("target") == S_EXIST and float(st["card"].get("monetaryValue") or 0) > 0]
     if ep_val:
         print(f"  {len(ep_val)} card(s) moving to Existing Patient have a value: the value is left on them")
-    news = Counter(names.get(st.get("stage"), "?") for st in plan if st["do"] in ("new contact + card", "new card"))
+    news = Counter(names.get(st.get("stage"), "?") for st in plan if is_new(st))
     if news:
-        print("  new cards (direct patients, $0): " + ", ".join(f"{k} {n}" for k, n in news.items()))
+        print("  NEW cards: " + ", ".join(f"{k} {n}" for k, n in news.items()))
+        tsn = [st for st in plan if is_new(st) and st.get("stage") == S_TREAT]
+        if tsn:
+            print(f"    new Treatment Started cards (came through us, completed): {len(tsn)}, value since the first "
+                  f"appointment: total {sum(st['value'] for st in tsn):,.2f}")
+        thr = [st["cid"] for st in plan if is_new(st) and st.get("through_us")]
+        if thr:
+            print(f"    came through us (first 20 contacts, to check): {', '.join(thr[:20])}")
     cd = sum(1 for st in plan if changes(st).get("card date"))
     if cd:
         print(f"  {cd} existing card(s) get the custom creation date (first appointment); leads' cards don't")
-    tk = sum(1 for st in plan if st.get("tick")) + sum(1 for st in plan if st["do"] in ("new contact + card", "new card"))
+    tk = sum(1 for st in plan if st.get("tick")) + sum(1 for st in plan if is_new(st) and st.get("stage") == S_EXIST)
     print(f"  'Existing Patient' box: " + (f"ticked on {tk} direct patients' card(s); cleared on "
                                           f"{sum(1 for st in plan if st.get('untick'))} lead card(s)" if BOX
                                           else "NO such field on cards"))
@@ -749,14 +864,17 @@ def main():
     if nc:
         print(f"  of the {len(nc)} new contacts, {sum(1 for st in nc if st.get('created_from_first'))} get their first "
               f"appointment as Patient Created (Oryx's date is later: the day the records were moved into Oryx)")
+    fam = [st["cid"] for st in plan if st["do"].startswith("contact is another patient's")]
+    if fam:
+        print(f"  contacts matched by 2+ patients (first 20): {', '.join(fam[:20])}")
     other = [st["cid"] for st in plan if st["do"] == "card only in another pipeline: left"]
     if other:
         print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
 
     def describe(st):
         ch = changes(st)
-        if st["do"] in ("new contact + card", "new card"):
-            return f"NEW card in {names.get(st.get('stage'))}, $0"
+        if is_new(st):
+            return f"NEW card in {names.get(st.get('stage'))}, value {st.get('value') or 0:,.2f}"
         if not ch:
             return "nothing changes"
         return ", ".join(f"{k} -> {names.get(v, v) if k == 'column' else v}" if v is not True else k
@@ -781,7 +899,7 @@ def main():
         for st in sts:
             print(f"  --check {c}: [{st.get('kind', '-')}] {st['do']} | {describe(st)} | card source "
                   f"{(st.get('card') or {}).get('source') or '-'}")
-    todo = [st for st in plan if st["do"] in ("new contact + card", "new card") or changes(st)]
+    todo = [st for st in plan if is_new(st) or changes(st)]
     if LIMIT:
         todo = todo[:LIMIT]
         for st in todo:
@@ -809,15 +927,19 @@ def main():
                                        tags=[f"{LABEL.lower()} import"], extra=extra or None)
                 s["cid"] = (res.get("contact") or {}).get("id") or res.get("id")
                 done["contacts created"] += 1
-            if s["do"] in ("new contact + card", "new card"):
+            if is_new(s):
                 if retry(g.search_opportunities_by_contact, s["cid"]):
                     done["skipped: has a card now"] += 1; continue
                 fields = ([{"id": f_card_date, "field_value": firsts[s["pat"]]}]
-                          if f_card_date and firsts.get(s["pat"]) else []) + BOX or None
-                g.create_opportunity(contact_id=s["cid"], name=name, monetary_value=0,
+                          if f_card_date and firsts.get(s["pat"]) else []) \
+                    + (BOX if s["stage"] == S_EXIST else []) or None
+                g.create_opportunity(contact_id=s["cid"], name=name,
+                                     monetary_value=s.get("value") or 0 if s["stage"] == S_TREAT else 0,
                                      source=src or f"{LABEL} Sync", custom_fields=fields, stage_id=s["stage"])
+                tag = getattr(config, "GHL_TAG_NEW_PATIENT", "od new patient") if s.get("through_us") else \
+                    getattr(config, "GHL_TAG_EXISTING_PATIENT", "sync existing patient")
                 try:
-                    retry(g.add_contact_tags, s["cid"], ["sync existing patient"])
+                    retry(g.add_contact_tags, s["cid"], [tag])
                 except Exception:
                     pass
                 done[f"cards created ({names.get(s['stage'])})"] += 1
@@ -849,7 +971,7 @@ def main():
             print(f"  ... {i}/{len(todo)}")
     # The patient source on every matched contact whose Source is empty or one of ours (rule: patient source on the
     # contact). A lead's own attribution is never replaced.
-    for s in (todo if LIMIT else plan):
+    for s in todo:          # only the patients who got a NEW card (an existing card's contact isn't touched)
         if s["do"] in ("new contact + card",) or not s.get("cid"):
             continue
         src = od.patient_source_of(s["pat"]) if hasattr(od, "patient_source_of") else ""
