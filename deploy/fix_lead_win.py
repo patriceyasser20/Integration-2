@@ -5,8 +5,9 @@
 
 The merged contact then has TWO cards: the lead's own card (made by GHL: a form, a call, an ad - its source and
 creation date are the marketing attribution) and the sync's "Appointment - ..." card. This:
-  * keeps the LEAD's card and gives it the appointment card's name, appointment fields, column and value
-    (the "Existing Patient" box is NOT copied: a marketing win isn't an existing patient),
+  * keeps the LEAD's card with its OWN column, value, name and status (nothing of it is overwritten); it only
+    clears the "Existing Patient" box and fills appointment fields the lead's card doesn't have yet,
+  * refuses (changes nothing) if the sync's card has a value or isn't open,
   * points the sync's notes (apt_map.json) at the lead's card, so the appointment keeps updating it,
   * deletes the sync's "Appointment - ..." card,
   * marks the contact as a marketing win in the sync's notes (contact_map.json: status "new", lead_first, since =
@@ -136,11 +137,15 @@ def main():
     print(f"  keep the lead's card   {lead['id']}  (made {since}, source: {lead.get('source') or '-'}, "
           f"status {lead.get('status')})")
     print(f"  delete the sync's card {appt['id']}  (status {appt.get('status')}, value {appt.get('monetaryValue')})")
-    print(f"  the lead's card gets: the appointment's name, {len(fields) - (1 if f_box else 0)} appointment "
-          f"field(s), its column (Appointment Booked instead of Existing Patient), value {appt.get('monetaryValue') or 0}; 'Existing Patient' box cleared")
+    print(f"  the lead's card keeps its OWN column, value ({lead.get('monetaryValue') or 0}), name and status; only "
+          f"the 'Existing Patient' box is cleared and {len(fields) - (1 if f_box else 0)} empty appointment field(s) "
+          f"are filled")
     print(f"  sync's notes: {len(apts)} appointment(s) re-pointed to the lead's card; contact status "
           f"{entry.get('status') or '-'} -> new (marketing win since {since}); Oryx patient {entry.get('pat_num')}")
     print(f"  tags: + '{tag_new}', - '{tag_old}'")
+    if float(appt.get("monetaryValue") or 0) > 0 or str(appt.get("status") or "open") != "open":
+        print("The sync's card has a value or isn't open: NOT deleting it. Nothing changed - send me this.")
+        return 1
     if not entry.get("pat_num"):
         print("The sync doesn't have this contact linked to a patient (contact_map.json). Nothing changed - send me "
               "this.")
@@ -149,18 +154,14 @@ def main():
         print("\nNothing was changed. Add --apply to do it.")
         return 0
 
-    stage = appt.get("pipelineStageId")
-    if stage == getattr(config, "GHL_STAGE_ID_EXISTING_PATIENT", None):
-        stage = config.GHL_STAGE_ID_NEW_APPOINTMENT      # a marketing win is never in Existing Patient
-    body = {"name": appt.get("name"), "pipelineStageId": stage,
-            "monetaryValue": appt.get("monetaryValue") or 0, "customFields": fields}
+    # The lead's card keeps its own column, value, name and status: only fields it doesn't have yet are added.
+    have = {cf.get("id") for cf in lead.get("customFields") or [] if value_of(cf) is not None}
+    body = {"customFields": [f for f in fields if f["id"] not in have or f["id"] == f_box]}
     r = call("PUT", f"{g.base_url}/opportunities/{lead['id']}", json=body)
     if not ok(r):
         print(f"Couldn't update the lead's card (HTTP {getattr(r, 'status_code', '?')}): {getattr(r, 'text', '')}"
               f"\nNothing else was changed.")
         return 1
-    if appt.get("status") and appt.get("status") != lead.get("status"):
-        call("PUT", f"{g.base_url}/opportunities/{lead['id']}/status", json={"status": appt["status"]})
     print("  lead's card updated")
     for k in apts:
         am[k]["opp_id"] = lead["id"]
