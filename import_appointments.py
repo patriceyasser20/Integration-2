@@ -111,6 +111,23 @@ def call(method, url, **kw):
     return r
 
 
+def retry(fn, *a, **kw):
+    """A GHL call that tries again when GHL is briefly down (503 / 502 / 429 / connection refused), up to 6 times over
+    about 2 minutes, instead of stopping the whole run. Any other error is raised as before."""
+    for attempt in range(6):
+        try:
+            return fn(*a, **kw)
+        except requests.exceptions.HTTPError as e:
+            code = getattr(e.response, "status_code", 0) or 0
+            if code != 429 and code < 500 or attempt == 5:
+                raise
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            if attempt == 5:
+                raise
+        print(f"    GHL didn't answer, trying again in {10 * (attempt + 1)} s")
+        time.sleep(10 * (attempt + 1))
+
+
 def squash(v):
     return "".join(ch for ch in str(v or "").lower() if ch.isalpha())
 
@@ -449,14 +466,14 @@ def main():
         cid, contact = linked.get(pat), None
         if cid:
             try:
-                contact = g.get_contact(cid) or None
+                contact = retry(g.get_contact, cid) or None
             except Exception:
                 contact = None
             if not contact:
                 cid = None
         if not cid and imported.get(pat):
             try:
-                contact = g.get_contact(imported[pat]) or None
+                contact = retry(g.get_contact, imported[pat]) or None
             except Exception:
                 contact = None
             cid = (contact or {}).get("id")
@@ -464,7 +481,7 @@ def main():
                 tally_found["found through the contacts import's list (family member without the shared detail, "
                             "or a contact a search can't find)"] += 1
         if not cid and first and last and (phone or email):
-            found = g._same_person_contact(first, last, phone, email)
+            found = retry(g._same_person_contact, first, last, phone, email)
             contact = (found or {}).get("contact")
             cid = (contact or {}).get("id")
         if not cid and not (first and last):
@@ -480,7 +497,7 @@ def main():
         if not cid:
             step["do"] = "new contact + card"
             plan.append(step); continue
-        cards = [o for o in (g.search_opportunities_by_contact(cid) or [])]
+        cards = [o for o in (retry(g.search_opportunities_by_contact, cid) or [])]
         mine = [o for o in cards if o.get("pipelineId") == config.GHL_PIPELINE_ID]
         if mine:
             step["card"] = mine[0]
@@ -779,14 +796,14 @@ def main():
                 s["cid"] = (res.get("contact") or {}).get("id") or res.get("id")
                 done["contacts created"] += 1
             if s["do"] in ("new contact + card", "new card"):
-                if g.search_opportunities_by_contact(s["cid"]):
+                if retry(g.search_opportunities_by_contact, s["cid"]):
                     done["skipped: has a card now"] += 1; continue
                 fields = ([{"id": f_card_date, "field_value": firsts[s["pat"]]}]
                           if f_card_date and firsts.get(s["pat"]) else []) + BOX or None
                 g.create_opportunity(contact_id=s["cid"], name=name, monetary_value=0,
                                      source=src or f"{LABEL} Sync", custom_fields=fields, stage_id=s["stage"])
                 try:
-                    g.add_contact_tags(s["cid"], ["sync existing patient"])
+                    retry(g.add_contact_tags, s["cid"], ["sync existing patient"])
                 except Exception:
                     pass
                 done[f"cards created ({names.get(s['stage'])})"] += 1
@@ -803,11 +820,11 @@ def main():
                                                            else [])
             if cf:
                 kw["custom_fields"] = cf
-            g.update_opportunity(card["id"], **kw)
+            retry(g.update_opportunity, card["id"], **kw)
             if "column" in ch:
                 done[f"cards moved to {names.get(ch['column'])}"] += 1
                 if str(card.get("status") or "open").lower() in ("abandoned", "lost"):
-                    g.update_opportunity_status(card["id"], "open")
+                    retry(g.update_opportunity_status, card["id"], "open")
                     done["abandoned / lost cards opened again (the patient has 2026 visits)"] += 1
             else:
                 done["cards left in their column: " + ", ".join(k for k in ch) + " written"] += 1
