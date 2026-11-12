@@ -71,8 +71,8 @@ def call(fn, *a, **kw):
             code = e.response.status_code if e.response is not None else 0
             if code == 429 or code >= 500:
                 time.sleep(8 * (attempt + 1)); continue
-            if code == 404:
-                return None
+            if code == 404 or (code == 400 and "not found" in (getattr(e.response, "text", "") or "").lower()):
+                return None          # GHL answers 400 "Contact not found" for a deleted contact
             raise
     return None
 
