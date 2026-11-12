@@ -132,6 +132,50 @@ def cards_of(contact_id):
     return r.json().get("opportunities") or []
 
 
+def all_pipeline_cards():
+    """Every card of the pipeline, any status: {contact id: [card, ...]}."""
+    out, seen, page, extra = {}, set(), 1, {}
+    while True:
+        params = {"location_id": config.GHL_LOCATION_ID, "pipeline_id": config.GHL_PIPELINE_ID, "limit": 100,
+                  "status": "all"}
+        params.update(extra or {"page": page})
+        r = call("GET", f"{g.base_url}/opportunities/search", params=params)
+        if r is None or r.status_code >= 400:
+            raise SystemExit(f"Couldn't read the pipeline's cards (HTTP {getattr(r, 'status_code', '?')}). Stopped.")
+        data = r.json()
+        rows = [o for o in data.get("opportunities") or [] if o.get("id") not in seen]
+        seen.update(o.get("id") for o in rows)
+        for o in rows:
+            out.setdefault(o.get("contactId") or (o.get("contact") or {}).get("id"), []).append(o)
+        if len(data.get("opportunities") or []) < 100 or not rows:
+            return out
+        meta = data.get("meta") or {}
+        if meta.get("startAfterId"):
+            extra = {"startAfter": meta.get("startAfter"), "startAfterId": meta["startAfterId"]}
+        else:
+            page += 1
+
+
+def all_contacts_by_name():
+    """Every GHL contact: {"first last" (lower case): [contact id, ...]}."""
+    out, after = {}, None
+    while True:
+        body = {"locationId": config.GHL_LOCATION_ID, "pageLimit": 100}
+        if after:
+            body["searchAfter"] = after
+        r = call("POST", f"{g.base_url}/contacts/search", json=body)
+        if r is None or r.status_code >= 400:
+            raise SystemExit(f"Couldn't read the GHL contacts (HTTP {getattr(r, 'status_code', '?')}). Stopped.")
+        rows = r.json().get("contacts") or []
+        for c in rows:
+            nm = " ".join(f"{c.get('firstName') or ''} {c.get('lastName') or ''}".lower().split())
+            if nm:
+                out.setdefault(nm, []).append(c["id"])
+        if len(rows) < 100 or not rows[-1].get("searchAfter"):
+            return out
+        after = rows[-1]["searchAfter"]
+
+
 def retry(fn, *a, **kw):
     """A GHL call that tries again when GHL is briefly down (503 / 502 / 429 / connection refused), up to 6 times over
     about 2 minutes, instead of stopping the whole run. Any other error is raised as before."""
@@ -785,6 +829,29 @@ def main():
 
     def is_new(st):
         return st["do"] == "new contact + card" or "new card in" in st["do"] or st["do"] == "new card"
+
+    # A patient may have TWO GHL contacts (e.g. Taylor Trudeau: the import's contact with the phone, and an older one
+    # holding his card). Before making a new card: if ANOTHER contact with the same name already has a card in the
+    # pipeline, no card is made - listed to check / merge by hand.
+    if not TOUCH_EXISTING and any(is_new(st) for st in plan):
+        print("Checking for a card on ANOTHER contact with the same name (reading every card and contact) ...")
+        holders = all_pipeline_cards()
+        by_name = all_contacts_by_name()
+        twin = []
+        for st in plan:
+            if not is_new(st):
+                continue
+            nm = " ".join(f"{st['first']} {st['last']}".lower().split())
+            others = [c for c in by_name.get(nm, []) if c != st.get("cid") and holders.get(c)]
+            if others:
+                st["twin"] = others[0]
+                st["do"] = "another contact with the same name already has a card: no card made, check by hand"
+                twin.append((st.get("cid") or "(new)", others[0]))
+        if twin:
+            print(f"  {len(twin)} patient(s): another contact with the same name has a card (contact -> contact "
+                  f"with the card), first 30:")
+            for a, b in twin[:30]:
+                print(f"    {a}  ->  {b}")
 
     def changes(st):
         """What will be written on an existing card (empty: nothing)."""
