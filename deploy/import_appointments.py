@@ -395,8 +395,29 @@ def main():
     except (OSError, ValueError):
         cm = {}
     linked = {str(v["pat_num"]): cid for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
+    # The contacts import (import_oryx_contacts.py) noted which contact it made / named for each patient. A family
+    # member was created WITHOUT the shared phone / email, so a phone / email search can't find them: without this
+    # list, a new duplicate contact would be made for them.
+    try:
+        imported = {str(k): v for k, v in json.load(open(f"/var/data/{CID}/oryx_contacts_done.json")).items() if v}
+    except (OSError, ValueError):
+        imported = {}
+    print(f"{len(linked)} patient(s) linked by the sync, {len(imported)} by the contacts import.")
 
-    plan, tally = [], Counter()
+    # A phone / email that 10+ patients share is the clinic's or a staff member's (typed in when the patient gave
+    # none): never used to match or create a contact.
+    shared = set()
+    if hasattr(od, "_refresh_directory"):
+        od._refresh_directory(force=True)
+        n = Counter()
+        for r in od._directory.values():
+            for v in (phone_of(r.get("WirelessPhone") or r.get("HmPhone")), email_of(r.get("Email"))):
+                if v:
+                    n[v] += 1
+        shared = {v for v, c in n.items() if c >= 10}
+        if shared:
+            print(f"{len(shared)} phone(s)/email(s) shared by 10+ patients: not used (the clinic's, not the patient's).")
+    plan, tally, tally_found = [], Counter(), Counter()
     for i, (pat, pa) in enumerate(sorted(by_pat.items()), 1):
         if i % 250 == 0:
             print(f"    ... {i}/{len(by_pat)} patients looked at")
@@ -405,6 +426,8 @@ def main():
         first, last = str(rec.get("FName") or "").strip(), str(rec.get("LName") or "").strip()
         phone = phone_of(rec.get("WirelessPhone") or rec.get("HmPhone"))
         email = email_of(rec.get("Email"))
+        phone = None if phone in shared else phone     # the clinic's own phone / email, typed in for many patients
+        email = None if email in shared else email
         cid, contact = linked.get(pat), None
         if cid:
             try:
@@ -413,6 +436,15 @@ def main():
                 contact = None
             if not contact:
                 cid = None
+        if not cid and imported.get(pat):
+            try:
+                contact = g.get_contact(imported[pat]) or None
+            except Exception:
+                contact = None
+            cid = (contact or {}).get("id")
+            if cid:
+                tally_found["found through the contacts import's list (family member without the shared detail, "
+                            "or a contact a search can't find)"] += 1
         if not cid and first and last and (phone or email):
             found = g._same_person_contact(first, last, phone, email)
             contact = (found or {}).get("contact")
@@ -562,6 +594,12 @@ def main():
     print()
     for k, n in tally.most_common():
         print(f"  {n:5}  {k}")
+    for k, n in tally_found.items():
+        print(f"  ({n} of them: {k})")
+    to_ep = [st for st in plan if st["do"] == "move card" and st.get("target") == S_EXIST]
+    if to_ep:
+        print(f"  cards moving INTO Existing Patient (no 2026 value), contacts to check: "
+              + ", ".join(st["cid"] for st in to_ep[:20]))
     moves = Counter(names.get(st.get("target"), "?") for st in plan if st["do"] == "move card")
     if moves:
         print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
