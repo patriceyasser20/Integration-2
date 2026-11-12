@@ -35,6 +35,8 @@ CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else 
 APPLY = "--apply" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0
 MERGE_ONLY = "--merge-only" in sys.argv
+TAG_ONLY = "--tag-only" in sys.argv        # tag the family contacts, merge nothing (merges wait for a check)
+SHOW = "--show" in sys.argv                # print the names of the SAME PERSON pairs (keep it inside the team)
 STATUS_TAGS = ("sync lead", "sync new patient", "sync existing patient")
 
 if os.environ.get("SPLIT_CHILD") != "1":
@@ -160,7 +162,7 @@ def main():
     linked = [(cid, v) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")]
     print(f"{len(linked)} contact(s) linked to a patient. Checking them (a few minutes)...\n")
 
-    tally, pairs, others = Counter(), [], []
+    tally, pairs, others, review = Counter(), [], [], []
     for i, (cid, v) in enumerate(linked, 1):
         if i % 100 == 0:
             print(f"  ... {i}/{len(linked)}")
@@ -183,6 +185,13 @@ def main():
                 holder, via = h, "email"
         if not holder:
             tally["one contact (fine)"] += 1; continue
+        if same_person(holder, p.get("FName", ""), p.get("LName", ""), phone, email) and \
+                "oryx import" in {str(t).strip().lower() for t in (holder.get("tags") or [])}:
+            # the other contact was made by the contacts import for ANOTHER Oryx record of the same person (the
+            # patient is in Oryx twice): never merged this way round - the sync's contact has the card and history
+            tally["SAME PERSON, but the other contact is the import's (patient twice in Oryx): check by hand"] += 1
+            review.append((cid, holder["id"]))
+            continue
         if same_person(holder, p.get("FName", ""), p.get("LName", ""), phone, email):
             tally[f"SAME PERSON: to merge (matched by {via})"] += 1
             pairs.append((cid, holder["id"], dict(p, _pat=str(v["pat_num"]))))
@@ -212,11 +221,27 @@ def main():
     if pairs:
         print("\nSAME PERSON pairs (clinic's duplicate -> website contact that stays), first 30:")
         for a, b, _p in pairs[:30]:
-            print(f"    {a}  ->  {b}")
+            names = ""
+            if SHOW:
+                ca, cb = call(g.get_contact, a) or {}, call(g.get_contact, b) or {}
+                names = (f"   {ca.get('firstName', '')} {ca.get('lastName', '')} ({ca.get('dateAdded', '')[:10]})  ->  "
+                         f"{cb.get('firstName', '')} {cb.get('lastName', '')} ({cb.get('dateAdded', '')[:10]})")
+            print(f"    {a}  ->  {b}{names}")
     if others:
         print("\nFAMILY pairs (contact to tag -> contact that has the phone/email), first 30:")
         for a, h, via in others[:30]:
             print(f"    {a}  ->  {h['id']}   ({via})")
+    if review:
+        print("\nCHECK BY HAND (the sync's contact -> the import's contact for a second Oryx record), first 30:")
+        for a, b in review[:30]:
+            names = ""
+            if SHOW:
+                ca = call(g.get_contact, a) or {}
+                names = f"   {ca.get('firstName', '')} {ca.get('lastName', '')}"
+            print(f"    {a}  ->  {b}{names}")
+    if TAG_ONLY:
+        print(f"\n--tag-only: the {len(pairs)} SAME PERSON pair(s) are NOT merged this time.")
+        pairs = []
     if MERGE_ONLY:
         print(f"\n--merge-only: the {len(others)} FAMILY contact(s) are NOT tagged this time.")
         others = []
