@@ -137,7 +137,7 @@ def main():
           f"status {lead.get('status')})")
     print(f"  delete the sync's card {appt['id']}  (status {appt.get('status')}, value {appt.get('monetaryValue')})")
     print(f"  the lead's card gets: the appointment's name, {len(fields) - (1 if f_box else 0)} appointment "
-          f"field(s), its column, value {appt.get('monetaryValue') or 0}; 'Existing Patient' box cleared")
+          f"field(s), its column (Appointment Booked instead of Existing Patient), value {appt.get('monetaryValue') or 0}; 'Existing Patient' box cleared")
     print(f"  sync's notes: {len(apts)} appointment(s) re-pointed to the lead's card; contact status "
           f"{entry.get('status') or '-'} -> new (marketing win since {since}); Oryx patient {entry.get('pat_num')}")
     print(f"  tags: + '{tag_new}', - '{tag_old}'")
@@ -149,7 +149,10 @@ def main():
         print("\nNothing was changed. Add --apply to do it.")
         return 0
 
-    body = {"name": appt.get("name"), "pipelineStageId": appt.get("pipelineStageId"),
+    stage = appt.get("pipelineStageId")
+    if stage == getattr(config, "GHL_STAGE_ID_EXISTING_PATIENT", None):
+        stage = config.GHL_STAGE_ID_NEW_APPOINTMENT      # a marketing win is never in Existing Patient
+    body = {"name": appt.get("name"), "pipelineStageId": stage,
             "monetaryValue": appt.get("monetaryValue") or 0, "customFields": fields}
     r = call("PUT", f"{g.base_url}/opportunities/{lead['id']}", json=body)
     if not ok(r):
