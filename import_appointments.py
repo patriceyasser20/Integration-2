@@ -54,6 +54,8 @@ def arg(name, default):
 
 LIMIT = int(arg("--limit", "0") or 0)
 CHECK = [c for c in (arg("--check", "") or "").split(",") if c]     # contact ids: print what happens to each
+LIST_TS = "--list-ts" in sys.argv    # list the direct patients' cards that are in Treatment Started
+SHOW = "--show" in sys.argv          # with --list-ts: names too (keep the output inside the team)
 FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
 VALUE_SINCE = arg("--value-since", "first")  # the card's VALUE counts visits from this day ("first" = the patient's
                                               # first appointment: their total since then)
@@ -760,6 +762,18 @@ def main():
         return ", ".join(f"{k} -> {names.get(v, v) if k == 'column' else v}" if v is not True else k
                          for k, v in ch.items())
 
+    if LIST_TS:
+        ts_d = [st for st in plan if st.get("kind") == "D" and (st.get("card") or {}).get("pipelineStageId") == S_TREAT]
+        ts_d.sort(key=lambda st: -float(st["card"].get("monetaryValue") or 0))
+        print(f"\n  DIRECT PATIENTS' CARDS IN TREATMENT STARTED: {len(ts_d)} (biggest value first)")
+        print("    contact               first appt  card made   value        lead card?  source"
+              + ("   name" if SHOW else ""))
+        for st in ts_d:
+            card = st["card"]
+            src = " ".join(str(card.get("source") or "-").split())[:30]
+            print(f"    {st['cid']:<22}{firsts.get(st['pat'], '-'):<12}{day_of(card.get('createdAt') or '') or '-':<12}"
+                  f"{float(card.get('monetaryValue') or 0):>10,.2f}   {'yes' if st.get('patient_before_lead') else 'no ':<11} "
+                  f"{src}" + (f"   {st['first']} {st['last']}" if SHOW else ""))
     for c in CHECK:
         sts = [st for st in plan if st.get("cid") == c]
         if not sts:
