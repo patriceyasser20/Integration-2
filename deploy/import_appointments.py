@@ -55,6 +55,7 @@ def arg(name, default):
 
 
 LIMIT = int(arg("--limit", "0") or 0)
+CHECK = [c for c in (arg("--check", "") or "").split(",") if c]     # contact ids: print what happens to each
 FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
 VALUE_SINCE = arg("--value-since", "first")  # the card's VALUE counts visits from this day ("first" = the patient's
                                               # first appointment: their total since then)
@@ -476,11 +477,17 @@ def main():
     # The value of every patient that matters for the decision: the fees of every visit they came to, from their
     # first appointment up to TO. Cards already in Treatment Started keep theirs, so they aren't counted.
     def made_by_import(s):
-        """A card OUR earlier import (import_cards.py) put in Existing Patient: named after the patient (the sync names
-        its cards "Appointment - ..."), on a contact tagged "<system> import"."""
+        """A card OUR earlier import (import_cards.py) made: on a contact tagged "<system> import", named after the
+        patient (the sync names its cards "Appointment - ..."), and with OUR source - the patient source or
+        "<system> Sync". The contacts import also tagged call leads it named "<system> import": THEIR cards carry GHL's
+        attribution ("Phone Call", "Invisalign Lead Campaign", ...) and are leads' cards (marketing wins), not ours."""
         tags = {str(t).strip().lower() for t in (s.get("contact") or {}).get("tags") or []}
-        return f"{LABEL.lower()} import" in tags and \
-            not str((s.get("card") or {}).get("name") or "").lower().startswith("appointment -")
+        card = s.get("card") or {}
+        src = str(card.get("source") or "").strip().lower()
+        mine = str(od.patient_source_of(s["pat"]) or "").strip().lower() if hasattr(od, "patient_source_of") else ""
+        ours = src in g.OUR_SOURCES or src == mine or src in (f"{LABEL.lower()} sync", f"{LABEL.lower()} import")
+        return f"{LABEL.lower()} import" in tags and ours and \
+            not str(card.get("name") or "").lower().startswith("appointment -")
 
     def is_win(s):     # the sync's "new" patient (a GHL lead who became a patient): its card holds the sync's value
         return (cm.get(s.get("cid") or "") or {}).get("status") == "new"
@@ -642,11 +649,23 @@ def main():
     if other:
         print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
 
+    for c in CHECK:
+        sts = [st for st in plan if st.get("cid") == c]
+        if not sts:
+            print(f"  --check {c}: not acted on (no 2026 appointment, or not matched to a patient)")
+        for st in sts:
+            col = names.get(st.get("target") or st.get("stage"), "stays where it is")
+            print(f"  --check {c}: {'MARKETING WIN, ' if st.get('win') else ''}{st['do']} -> {col}, value "
+                  f"{st.get('value', 0):,.2f}, card source {(st.get('card') or {}).get('source') or '-'}")
     todo = [st for st in plan if st["do"] in ("new contact + card", "new card", "move card")
             or st["do"].startswith("existing patient in Treatment Started") or st.get("date_only")
             or st["do"] == "marketing win in Treatment Started: value since the lead written"]
     if LIMIT:
         todo = todo[:LIMIT]
+        for st in todo:
+            col = names.get(st.get("target") or st.get("stage"), "stays where it is")
+            print(f"  --limit: contact {st.get('cid') or '(new)'}: {st['do']} -> {col}, value "
+                  f"{st.get('value', 0):,.2f}")
     if not APPLY:
         print(f"\nWould act on {len(todo)} patient(s). Nothing was changed. Add --apply to do it.")
         return 0
