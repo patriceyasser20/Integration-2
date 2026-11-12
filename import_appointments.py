@@ -24,7 +24,8 @@ are touched; a contact without one gets no card. For each of them:
                             value = the visits SINCE THE LEAD
      B lead, then direct    a lead's card is in GHL (a form, a call, an ad) but they went to the clinic directly:
                             Treatment Started once they completed an appointment, value = SINCE THE FIRST APPOINTMENT
-     D direct               never a lead: Existing Patient, $0, "Existing Patient" box ticked
+     D direct               never a lead, or the lead card was made AFTER their first appointment (already a
+                            patient: a call to the clinic, a form filled in later): Existing Patient, box ticked
      A / B with no completed appointment but an UPCOMING one -> Appointment Booked (left if already in Appointment
      Booked, Virtual Consult Booked or Treatment Started). D: Existing Patient even with an upcoming appointment
      (a direct patient's card already in Treatment Started is left where it is).
@@ -506,7 +507,7 @@ def main():
             not str(card.get("name") or "").lower().startswith("appointment -")
 
     def is_win(s):     # the sync's "new" patient (a GHL lead who became a patient): its card holds the sync's value
-        return (cm.get(s.get("cid") or "") or {}).get("status") == "new"
+        return (cm.get(s.get("cid") or "") or {}).get("status") == "new" and not s.get("patient_before_lead")
     def lead_card(s):
         """A MARKETING WIN's card: the card was made in GHL by a lead (a form, a call, an ad), not by the sync or an
         import, whether or not the person was already the clinic's patient. Told apart by its Source: the sync and
@@ -536,6 +537,23 @@ def main():
     if firsts:
         yrs = Counter(d[:4] for d in firsts.values())
         print("  first appointment, by year: " + ", ".join(f"{y}: {n}" for y, n in sorted(yrs.items())))
+    # Patrice's test for a marketing win: WAS THEY A LEAD BEFORE THEY WENT TO THE CLINIC? A lead card made AFTER the
+    # patient's first appointment (an existing patient calling the clinic, a form they filled in later) is not a
+    # marketing win: that patient is a direct patient (Existing Patient). The same day counts as a lead first.
+    was_patient_first = 0
+    for s in plan:
+        if s.get("win"):
+            # the lead's day: the day its card was made (or the sync's lead day, if earlier)
+            ld = min(d for d in (day_of(s["card"].get("createdAt") or ""), lead_since.get(s["pat"]) or "") if d) \
+                if (s["card"].get("createdAt") or lead_since.get(s["pat"])) else ""
+            fv = firsts.get(s["pat"])
+            if fv and ld and fv < ld:
+                s["win"] = False
+                s["patient_before_lead"] = True
+                lead_since.pop(s["pat"], None)
+                was_patient_first += 1
+    print(f"  {was_patient_first} lead card(s) were made AFTER the patient's first appointment (already a patient): "
+          f"treated as direct patients, not marketing wins")
     since = "" if VALUE_SINCE == "first" else VALUE_SINCE
     start = {p: min(FROM, max(firsts.get(p) or FROM, since)) for p in pats}
     print("Reading their visits from their first appointment" + (f" (or {since} if later)" if since else "")
@@ -605,6 +623,7 @@ def main():
             continue
         st["kind"] = "D"
         st["value"] = 0.0
+        why = " (lead card made after their first appointment)" if st.get("patient_before_lead") else ""
         if st["do"] in ("new contact + card", "new card"):
             st["stage"] = S_EXIST                        # a direct patient: Existing Patient, upcoming or not
             st["created_from_first"] = bool(fv and st.get("created") and fv < st["created"][:10])
@@ -612,10 +631,11 @@ def main():
         cur_val = round(float(card.get("monetaryValue") or 0), 2)
         st["value"] = cur_val
         if cur in (S_TREAT, S_EXIST):
-            st["do"] = "direct patient: card left in " + ("Treatment Started" if cur == S_TREAT else "Existing Patient")
+            st["do"] = "direct patient: card left in " + ("Treatment Started" if cur == S_TREAT else "Existing Patient") \
+                + why
         else:
             st["target"] = S_EXIST
-            st["do"] = "direct patient: -> Existing Patient" + (" (has an upcoming appointment)" if up else "")
+            st["do"] = "direct patient: -> Existing Patient" + (" (has an upcoming appointment)" if up else "") + why
         # the first appointment as the card's custom creation date when the card was made after it (the field is only
         # filled when empty on a card that isn't moved); the box ticked on the clinic's own patient's card
         made = day_of(card.get("createdAt") or "")
