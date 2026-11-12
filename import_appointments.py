@@ -64,6 +64,8 @@ SHOW = "--show" in sys.argv          # with --list-ts: names too (keep the outpu
 # Patrice, Nov 12: ONLY the imported appointments get cards; a card already in GHL is NOT touched (column, value,
 # fields, status). --touch-existing brings back the older rules that also moved / updated existing cards.
 TOUCH_EXISTING = "--touch-existing" in sys.argv
+# contacts checked by hand: the same-name contact with a card is a DIFFERENT person -> they get their own card
+NOT_SAME = {c for c in (arg("--not-same", "") or "").split(",") if c}
 FROM, TO = arg("--from", "2026-01-01"), arg("--to", "2026-10-31")
 VALUE_SINCE = arg("--value-since", "first")  # the card's VALUE counts visits from this day ("first" = the patient's
                                               # first appointment: their total since then)
@@ -843,6 +845,10 @@ def main():
                 continue
             nm = " ".join(f"{st['first']} {st['last']}".lower().split())
             others = [c for c in by_name.get(nm, []) if c != st.get("cid") and holders.get(c)]
+            if others and st.get("cid") in NOT_SAME:
+                tally_found["checked by hand: a different person from the same-name contact with a card -> own "
+                            "card (--not-same)"] += 1
+                continue
             if others:
                 st["twin"] = others[0]
                 st["do"] = "another contact with the same name already has a card: no card made, check by hand"
