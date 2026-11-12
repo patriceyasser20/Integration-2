@@ -121,6 +121,17 @@ def call(method, url, **kw):
     return r
 
 
+def cards_of(contact_id):
+    """EVERY card of a contact, whatever its status (open, won, lost, abandoned). GHL's card search without
+    status=all leaves out won / lost / abandoned cards - such a contact would wrongly look like it has no card and
+    get a second one. Raises when GHL can't be read (the patient is then not given a card)."""
+    r = call("GET", f"{g.base_url}/opportunities/search",
+             params={"location_id": config.GHL_LOCATION_ID, "contact_id": contact_id, "status": "all", "limit": 100})
+    if r is None or r.status_code >= 400:
+        raise RuntimeError(f"couldn't read the cards of contact {contact_id} (HTTP {getattr(r, 'status_code', '?')})")
+    return r.json().get("opportunities") or []
+
+
 def retry(fn, *a, **kw):
     """A GHL call that tries again when GHL is briefly down (503 / 502 / 429 / connection refused), up to 6 times over
     about 2 minutes, instead of stopping the whole run. Any other error is raised as before."""
@@ -507,7 +518,11 @@ def main():
         if not cid:
             step["do"] = "new contact + card"
             plan.append(step); continue
-        cards = [o for o in (retry(g.search_opportunities_by_contact, cid) or [])]
+        try:
+            cards = cards_of(cid)
+        except RuntimeError:
+            tally["couldn't read the contact's cards: skipped (run again later)"] += 1
+            continue
         mine = [o for o in cards if o.get("pipelineId") == config.GHL_PIPELINE_ID]
         if mine:
             step["card"] = mine[0]
@@ -928,7 +943,7 @@ def main():
                 s["cid"] = (res.get("contact") or {}).get("id") or res.get("id")
                 done["contacts created"] += 1
             if is_new(s):
-                if retry(g.search_opportunities_by_contact, s["cid"]):
+                if cards_of(s["cid"]):
                     done["skipped: has a card now"] += 1; continue
                 fields = ([{"id": f_card_date, "field_value": firsts[s["pat"]]}]
                           if f_card_date and firsts.get(s["pat"]) else []) \
