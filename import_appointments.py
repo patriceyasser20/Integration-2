@@ -19,23 +19,20 @@ are touched; a contact without one gets no card. For each of them:
      contact", with a note naming the first contact.
      Every matched contact whose Source is empty or one of ours gets the PATIENT SOURCE as its Source.
   2. what the patient SPENT: the fees of every visit they came to (checked out / complete / arrived).
-     WHICH column is decided by what they spent from FROM to TO (2026); the VALUE written on a Treatment Started
-     card is their TOTAL since their first appointment (up to TO; --value-since changes the start).
-  3. the contact's card (opportunity), never a second one:
-     * in Treatment Started            -> left as it is; an EXISTING patient's card gets the total value (the
-                                          sync's own "new" patients, its marketing wins, keep the sync's value)
-     * in Existing Patient             -> left there (its value too), box ticked if empty; EXCEPT a card our earlier
-                                          import made (named after the patient, contact tagged "oryx import") whose
-                                          patient spent in 2026 -> Treatment Started with the total value
-     * any other column, spent in 2026 -> moved to Treatment Started with the total value
-     * nothing spent in 2026            -> Existing Patient, $0 (a marketing win's card is left to the sync)
-     * a card only in ANOTHER pipeline -> left alone and listed (a follow-up pipeline: check it by hand).
-     * no card -> CREATED: spent in 2026 -> Treatment Started with the total value; else Existing Patient, $0. Named
-       with the patient's name, the patient source as its source, and the "custom creation date" field (if the
-       clinic has it) = the patient's first appointment. An EXISTING card the import moves gets that field too,
-       unless it is a lead's card (made in GHL before the first appointment: its own date is right).
-       The contact gets the tag "sync existing patient".
-Nothing is ever deleted, and no card moves backwards. Only ids and counts are printed, no names.
+  3. the contact's card (opportunity), never a second one. Three kinds of patient:
+     A came through us      the sync's own marketing win: Treatment Started once they completed an appointment,
+                            value = the visits SINCE THE LEAD
+     B lead, then direct    a lead's card is in GHL (a form, a call, an ad) but they went to the clinic directly:
+                            Treatment Started once they completed an appointment, value = SINCE THE FIRST APPOINTMENT
+     D direct               never a lead: Existing Patient, $0, "Existing Patient" box ticked
+     A / B with no completed appointment but an UPCOMING one -> Appointment Booked (left if already in Appointment
+     Booked, Virtual Consult Booked or Treatment Started). D: Existing Patient even with an upcoming appointment
+     (a direct patient's card already in Treatment Started is left where it is).
+     No card -> CREATED ($0) in Existing Patient, with the patient
+     source as its source and the first appointment as its "custom creation date"; the contact gets the tag
+     "sync existing patient". A card in ANOTHER pipeline only -> left alone and listed.
+Nothing is ever deleted, a value is never lowered or cleared, and an abandoned / lost card that is moved is
+opened again. Only ids and counts are printed, no names. --check ID,ID shows what happens to those contacts.
 """
 import json
 import os
@@ -44,7 +41,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 CID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ""
 APPLY = "--apply" in sys.argv
@@ -291,6 +288,19 @@ def history(od, pats_first):
     return out
 
 
+def upcoming_patients(od, pats):
+    """The patients (of pats) with a real appointment from today on that isn't completed yet: booked / rescheduled."""
+    today = datetime.now(TZ).strftime("%Y-%m-%d")
+    end = (datetime.now(TZ) + timedelta(days=365)).strftime("%Y-%m-%d")
+    try:
+        rows = cs._all_appointments(od, today, end)
+    except Exception as e:
+        raise RuntimeError(f"couldn't read the upcoming appointments ({str(e)[:100]}): stopped, nothing written")
+    return {str(a.get("PatNum")) for a in rows
+            if str(a.get("PatNum")) in pats and a.get("AptStatus") not in SKIP_STATUS and not came(a)
+            and str(a.get("AptDateTime") or "")[:10] >= today}
+
+
 def oryx_values(od, hist, since, cut=None):
     """Oryx: patient -> total fees of the visits they came to. The procedures report is read page by page and only
     the procedures of these visits are kept (the whole report since years back doesn't fit in memory)."""
@@ -372,6 +382,12 @@ def main():
     if not (S_BOOKED and S_EXIST):
         print("This clinic's Appointment Booked / Existing Patient stages aren't set. Stopped."); return 1
     order = list(g.get_pipeline_stage_ids(config.GHL_PIPELINE_ID) or [])
+
+    def between_booked_and_treat(stage):
+        """A column AFTER Appointment Booked and BEFORE Treatment Started (e.g. "Virtual Consult Booked")."""
+        if stage not in order or S_BOOKED not in order or S_TREAT not in order:
+            return False
+        return order.index(S_BOOKED) < order.index(stage) < order.index(S_TREAT)
     f_card_date = field("opportunity", "creation date")
     f_box = field("opportunity", "existing patient")      # the "Existing Patient" checkbox
     BOX = [{"id": f_box, "field_value": [getattr(config, "GHL_EXISTING_PATIENT_LABEL", "Existing Patient")]}] \
@@ -511,7 +527,8 @@ def main():
     for s in plan:
         if lead_card(s):
             s["win"] = True
-            lead_since[s["pat"]] = day_of(s["card"].get("createdAt") or "") or FROM
+            lead_since[s["pat"]] = (str((cm.get(s.get("cid") or "") or {}).get("since") or "")[:10] if is_win(s)
+                                    else "") or day_of(s["card"].get("createdAt") or "") or FROM
     need = [s for s in plan if s["do"] in ("new contact + card", "new card", "has a card")]
     pats = {s["pat"] for s in need}
     print(f"\nFinding the first appointment of {len(pats)} patient(s) ...")
@@ -529,118 +546,143 @@ def main():
     else:
         values = {p: value_total(od, hist.get(p, []), lead_since.get(p, "")) for p in pats}
 
-    # The rule (from the instructor): a value -> Treatment Started with it; no value -> Existing Patient for the
-    # clinic's own patients, Appointment Booked ($0) for a lead's card. Never backwards, never a second card.
+    # ── THE RULES (Patrice, Nov 11) ────────────────────────────────────────────────────────────────────────────────
+    # Three kinds of patient:
+    #   A "came through us"   the sync's own marketing win (contact_map status "new"): a GHL lead the sync booked.
+    #                         Value = the visits SINCE THE LEAD.
+    #   B "lead, then direct" a lead's card is in GHL (GHL's attribution: a form, a call, an ad), but the patient went
+    #                         to the clinic directly. Value = everything SINCE THEIR FIRST APPOINTMENT.
+    #   D "direct"            the clinic's own patient, never a lead: Existing Patient, $0, box ticked.
+    # For A and B, by their appointments:
+    #   completed an appointment          -> Treatment Started with the value (a value already on the card that is
+    #                                        HIGHER is kept: a value is never lowered)
+    #   no completed one, an UPCOMING one -> Appointment Booked (a card already in Appointment Booked, a booked column
+    #                                        after it - Virtual Consult Booked - or Treatment Started is left)
+    #   neither                           -> left where it is
+    # For D: always Existing Patient, upcoming appointment or not (a new card is made there; a card in Treatment
+    # Started is left). The import never lowers or clears a value, never deletes, never makes a second card.
+    upcoming = upcoming_patients(od, pats)
+    print(f"  {len(upcoming)} of these patients have an UPCOMING appointment (from today on).")
     for st in plan:
-        v_all, v, v_lead = values.get(st["pat"], (0.0, 0.0, 0.0))
-        st["value"], st["spent"] = v_all, v       # v: spent from FROM (decides the column); v_all goes on the card
-        if st.get("win"):
-            # A MARKETING WIN (the GHL lead came first): never Existing Patient, no box. Treatment Started with the
-            # value of the visits SINCE THE LEAD; else Appointment Booked if they had an appointment since the lead.
-            cur = st["card"].get("pipelineStageId")
-            since_lead = lead_since.get(st["pat"]) or FROM
-            st["value"] = v_lead
-            st["untick"] = bool(BOX) and bool(field_value(st["card"], f_box))
-            booked_since = any(a.get("AptDateTime", "")[:10] >= since_lead for a in st.get("appts") or [])
-            if cur == S_TREAT:
-                if v_lead > 0 and not float(st["card"].get("monetaryValue") or 0):
-                    st["do"] = "marketing win in Treatment Started: value since the lead written"
-                else:
-                    st["do"] = "marketing win in Treatment Started: left (value kept)"
-                    st["date_only"] = st["untick"]
-            elif v_lead > 0 and S_TREAT:
-                st["do"], st["target"] = "move card", S_TREAT
-            elif booked_since and cur != S_BOOKED:
-                st["do"], st["target"] = "move card", S_BOOKED
-            else:
-                st["do"] = "marketing win, " + ("already Booked" if booked_since else "no appointment since the lead") \
-                    + ": left"
-                st["date_only"] = st["untick"]
-            st["card_date"] = None             # a lead's card keeps its own date
+        if st["do"] not in ("new contact + card", "new card", "has a card"):
             continue
-        if st["do"] in ("new contact + card", "new card"):
-            st["stage"] = S_TREAT if (v > 0 and S_TREAT) else S_EXIST
-            fv = firsts.get(st["pat"])
-            st["created_from_first"] = bool(fv and st.get("created") and fv < st["created"][:10])
-        elif st["do"] == "has a card":
-            cur = st["card"].get("pipelineStageId")
-            if cur == S_TREAT:
-                if is_win(st) or round(float(st["card"].get("monetaryValue") or 0), 2) == v_all or v_all <= 0:
-                    st["do"] = "card in Treatment Started: left (value kept)"
+        v_all, v, v_lead = values.get(st["pat"], (0.0, 0.0, 0.0))
+        st["spent"] = v
+        card = st.get("card") or {}
+        cur = card.get("pipelineStageId")
+        up = st["pat"] in upcoming
+        fv = firsts.get(st["pat"])
+        booked_col = cur == S_BOOKED or between_booked_and_treat(cur)
+        if st.get("win"):
+            kind = "A" if is_win(st) else "B"
+            st["kind"] = kind
+            since_lead = lead_since.get(st["pat"]) or FROM
+            done_appts = [a for a in st.get("appts") or [] if came(a)
+                          and (kind == "B" or str(a.get("AptDateTime") or "")[:10] >= since_lead)]
+            val = v_lead if kind == "A" else v_all
+            cur_val = round(float(card.get("monetaryValue") or 0), 2)
+            st["untick"] = bool(BOX) and bool(field_value(card, f_box))
+            st["card_date"] = None                       # a lead's card keeps its own date
+            label = "came through us (value since the lead)" if kind == "A" else \
+                "lead, then went to the clinic directly (value since the first appointment)"
+            if done_appts:
+                st["value"] = max(round(val, 2), cur_val)
+                st["write_value"] = st["value"] != cur_val
+                st["kept_higher"] = cur_val > round(val, 2)
+                if cur != S_TREAT:
+                    st["target"] = S_TREAT
+                    st["do"] = f"{label}: completed -> Treatment Started"
                 else:
-                    st["do"] = "existing patient in Treatment Started: value -> total since the first appointment"
-            elif cur == S_EXIST and not (v > 0 and S_TREAT and made_by_import(st)):
-                st["do"] = "card already in Existing Patient: left (stays there, value kept)"
-            elif v > 0 and S_TREAT:
-                st["do"], st["target"] = "move card", S_TREAT
-            elif is_win(st):
-                st["do"] = "no value, a marketing win's card (the sync handles it): left"
+                    st["do"] = f"{label}: completed, already in Treatment Started" + \
+                        (": value written" if st["write_value"] else ": value already right")
+            elif up and not (booked_col or cur == S_TREAT):
+                st["target"], st["value"] = S_BOOKED, cur_val
+                st["do"] = f"{label}: upcoming appointment -> Appointment Booked"
             else:
-                st["do"], st["target"] = "move card", S_EXIST
-            # a card an import / the sync made (dated after the first appointment) gets the first appointment as its
-            # custom creation date; a GHL lead's card (the sync's "new" patients, marketing wins) keeps its own date
-            made = day_of(st["card"].get("createdAt") or "")
-            fv = firsts.get(st["pat"])
-            st["card_date"] = fv if (f_card_date and fv and made and fv < made and not is_win(st)) else None
-            # the clinic's own patient (not a marketing win): the "Existing Patient" box is ticked
-            ends_in = st.get("target") or cur        # the column the card ends up in
-            st["tick"] = bool(BOX) and ends_in == S_EXIST and not is_win(st) and not field_value(st["card"], f_box)
-            if st["tick"] and st["do"] != "move card" and not st["do"].startswith("existing patient in Treatment"):
-                st["date_only"] = True       # a card left in place: written for the box (and the date if empty)
-            if st["card_date"] and st["do"] != "move card":
-                # a card left where it is still gets the date, but only when the field is empty (a date the team
-                # typed in by hand is kept)
-                if st["card_date"] and not field_value(st["card"], f_card_date):
-                    st["date_only"] = True
-                else:
-                    st["card_date"] = None   # the field already holds a date: kept
+                st["value"] = cur_val
+                st["do"] = f"{label}: " + ("upcoming appointment, already in a booked column / Treatment Started"
+                                           if up else "no completed or upcoming appointment") + ": left"
+            continue
+        st["kind"] = "D"
+        st["value"] = 0.0
+        if st["do"] in ("new contact + card", "new card"):
+            st["stage"] = S_EXIST                        # a direct patient: Existing Patient, upcoming or not
+            st["created_from_first"] = bool(fv and st.get("created") and fv < st["created"][:10])
+            continue
+        cur_val = round(float(card.get("monetaryValue") or 0), 2)
+        st["value"] = cur_val
+        if cur in (S_TREAT, S_EXIST):
+            st["do"] = "direct patient: card left in " + ("Treatment Started" if cur == S_TREAT else "Existing Patient")
+        else:
+            st["target"] = S_EXIST
+            st["do"] = "direct patient: -> Existing Patient" + (" (has an upcoming appointment)" if up else "")
+        # the first appointment as the card's custom creation date when the card was made after it (the field is only
+        # filled when empty on a card that isn't moved); the box ticked on the clinic's own patient's card
+        made = day_of(card.get("createdAt") or "")
+        st["card_date"] = fv if (f_card_date and fv and made and fv < made) else None
+        if st["card_date"] and not st.get("target") and field_value(card, f_card_date):
+            st["card_date"] = None
+        st["tick"] = bool(BOX) and cur != S_TREAT and not field_value(card, f_box)
+
+    def changes(st):
+        """What will be written on an existing card (empty: nothing)."""
+        if st["do"] in ("new contact + card", "new card") or not st.get("card"):
+            return {}
+        out = {}
+        if st.get("target"):
+            out["column"] = st["target"]
+        if st.get("write_value"):
+            out["value"] = st["value"]
+        if st.get("card_date"):
+            out["card date"] = st["card_date"]
+        if st.get("tick"):
+            out["box ticked"] = True
+        if st.get("untick"):
+            out["box cleared"] = True
+        return out
 
     for st in plan:
         tally[st["do"]] += 1
     names = {S_BOOKED: "Appointment Booked", S_TREAT: "Treatment Started", S_EXIST: "Existing Patient"}
     print()
-    for k, n in tally.most_common():
+    for k, n in sorted(tally.items(), key=lambda kv: (-kv[1], kv[0])):
         print(f"  {n:5}  {k}")
     for k, n in tally_found.items():
         print(f"  ({n} of them: {k})")
-    to_ep = [st for st in plan if st["do"] == "move card" and st.get("target") == S_EXIST]
-    if to_ep:
-        print(f"  cards moving INTO Existing Patient (no 2026 value), contacts to check: "
-              + ", ".join(st["cid"] for st in to_ep[:20]))
-    moves = Counter(names.get(st.get("target"), "?") for st in plan if st["do"] == "move card")
+    acted = [st for st in plan if st.get("kind")]
+    for kind, title in (("A", "CAME THROUGH US (sync's marketing wins)"),
+                        ("B", "LEAD, THEN DIRECT TO THE CLINIC"), ("D", "DIRECT PATIENTS")):
+        ks = [st for st in acted if st["kind"] == kind]
+        if not ks:
+            continue
+        ts = [st for st in ks if (st.get("target") or st.get("stage") or (st.get("card") or {}).get("pipelineStageId"))
+              == S_TREAT]
+        print(f"  {title}: {len(ks)}; ending in Treatment Started {len(ts)}, total value "
+              f"{sum(st.get('value') or 0 for st in ts):,.2f}")
+    moves = Counter(names.get(st["target"], "?") for st in plan if st.get("target"))
     if moves:
         print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
-        ep = sum(1 for st in plan if st["do"] == "move card" and not st.get("win")
-                 and st["card"].get("pipelineStageId") == S_EXIST)
-        print(f"    of them {ep} from Existing Patient (cards our earlier import made, patient spent in 2026)")
-    wins = [st for st in plan if st.get("win")]
-    if wins:
-        wm = Counter(names.get(st.get("target"), "left") for st in wins)
-        wv = [st["value"] for st in wins if st.get("target") == S_TREAT]
-        print(f"  MARKETING WINS (the GHL lead came first): {len(wins)} card(s): "
-              + ", ".join(f"{k} {n}" for k, n in wm.items())
-              + (f"; Treatment Started values since the lead: total {sum(wv):,.2f}" if wv else ""))
+    kept_hi = sum(1 for st in plan if st.get("kept_higher"))
+    if kept_hi:
+        print(f"  {kept_hi} card(s) already hold a HIGHER value than the visits add up to: kept (never lowered)")
+    reopen = Counter(str(st["card"].get("status")).lower() for st in plan if st.get("target")
+                     and str((st.get("card") or {}).get("status") or "open").lower() in ("abandoned", "lost"))
+    if reopen:
+        print("  of the cards moving, opened again (they are " + ", ".join(f"{n} {k}" for k, n in reopen.items())
+              + "; the patient has 2026 visits)")
+    ep_val = [st for st in plan if st.get("target") == S_EXIST and float(st["card"].get("monetaryValue") or 0) > 0]
+    if ep_val:
+        print(f"  {len(ep_val)} card(s) moving to Existing Patient have a value: the value is left on them")
     news = Counter(names.get(st.get("stage"), "?") for st in plan if st["do"] in ("new contact + card", "new card"))
     if news:
-        print("  new cards in: " + ", ".join(f"{k} {n}" for k, n in news.items()))
-    tv = [st["value"] for st in plan if (st["do"] == "move card" and st.get("target") == S_TREAT)
-          or (st["do"] in ("new contact + card", "new card") and st.get("stage") == S_TREAT)]
-    if tv:
-        print(f"  Treatment Started values (total since the first appointment): {len(tv)} card(s), "
-              f"total {sum(tv):,.2f}, largest {max(tv):,.2f}, median {sorted(tv)[len(tv) // 2]:,.2f}")
-        ts = [st["spent"] for st in plan if (st["do"] == "move card" and st.get("target") == S_TREAT)
-              or (st["do"] in ("new contact + card", "new card") and st.get("stage") == S_TREAT)]
-        print(f"    (of which spent from {FROM}: {sum(ts):,.2f})")
-    cd = sum(1 for st in plan if st["do"] == "move card" and st.get("card_date"))
+        print("  new cards (direct patients, $0): " + ", ".join(f"{k} {n}" for k, n in news.items()))
+    cd = sum(1 for st in plan if changes(st).get("card date"))
     if cd:
-        print(f"  of the cards moving, {cd} get the custom creation date (first appointment); lead cards don't")
-    dn = sum(1 for st in plan if st.get("date_only") and st.get("card_date"))
-    if dn:
-        print(f"  {dn} card(s) left where they are get the custom creation date (first appointment), field was empty")
-    tk = sum(1 for st in plan if st.get("tick")) + sum(1 for st in plan if st["do"] in ("new contact + card", "new card")
-                                                       and st.get("stage") == S_EXIST)
-    print(f"  'Existing Patient' box: " + (f"ticked on {tk} card(s) in the Existing Patient column (Treatment Started "
-                                          f"cards and marketing wins aren't)" if BOX else "NO such field on cards"))
+        print(f"  {cd} existing card(s) get the custom creation date (first appointment); leads' cards don't")
+    tk = sum(1 for st in plan if st.get("tick")) + sum(1 for st in plan if st["do"] in ("new contact + card", "new card"))
+    print(f"  'Existing Patient' box: " + (f"ticked on {tk} direct patients' card(s); cleared on "
+                                          f"{sum(1 for st in plan if st.get('untick'))} lead card(s)" if BOX
+                                          else "NO such field on cards"))
     nc = [st for st in plan if st["do"] == "new contact + card"]
     if nc:
         print(f"  of the {len(nc)} new contacts, {sum(1 for st in nc if st.get('created_from_first'))} get their first "
@@ -649,23 +691,27 @@ def main():
     if other:
         print(f"  contacts whose card is in another pipeline (first 10): {', '.join(other[:10])}")
 
+    def describe(st):
+        ch = changes(st)
+        if st["do"] in ("new contact + card", "new card"):
+            return f"NEW card in {names.get(st.get('stage'))}, $0"
+        if not ch:
+            return "nothing changes"
+        return ", ".join(f"{k} -> {names.get(v, v) if k == 'column' else v}" if v is not True else k
+                         for k, v in ch.items())
+
     for c in CHECK:
         sts = [st for st in plan if st.get("cid") == c]
         if not sts:
             print(f"  --check {c}: not acted on (no 2026 appointment, or not matched to a patient)")
         for st in sts:
-            col = names.get(st.get("target") or st.get("stage"), "stays where it is")
-            print(f"  --check {c}: {'MARKETING WIN, ' if st.get('win') else ''}{st['do']} -> {col}, value "
-                  f"{st.get('value', 0):,.2f}, card source {(st.get('card') or {}).get('source') or '-'}")
-    todo = [st for st in plan if st["do"] in ("new contact + card", "new card", "move card")
-            or st["do"].startswith("existing patient in Treatment Started") or st.get("date_only")
-            or st["do"] == "marketing win in Treatment Started: value since the lead written"]
+            print(f"  --check {c}: [{st.get('kind', '-')}] {st['do']} | {describe(st)} | card source "
+                  f"{(st.get('card') or {}).get('source') or '-'}")
+    todo = [st for st in plan if st["do"] in ("new contact + card", "new card") or changes(st)]
     if LIMIT:
         todo = todo[:LIMIT]
         for st in todo:
-            col = names.get(st.get("target") or st.get("stage"), "stays where it is")
-            print(f"  --limit: contact {st.get('cid') or '(new)'}: {st['do']} -> {col}, value "
-                  f"{st.get('value', 0):,.2f}")
+            print(f"  --limit: contact {st.get('cid') or '(new)'}: [{st.get('kind')}] {st['do']} | {describe(st)}")
     if not APPLY:
         print(f"\nWould act on {len(todo)} patient(s). Nothing was changed. Add --apply to do it.")
         return 0
@@ -693,44 +739,35 @@ def main():
                 if g.search_opportunities_by_contact(s["cid"]):
                     done["skipped: has a card now"] += 1; continue
                 fields = ([{"id": f_card_date, "field_value": firsts[s["pat"]]}]
-                          if f_card_date and firsts.get(s["pat"]) else []) \
-                    + (BOX if s["stage"] == S_EXIST else []) or None
-                g.create_opportunity(contact_id=s["cid"], name=name,
-                                     monetary_value=s["value"] if s["stage"] == S_TREAT else 0,
+                          if f_card_date and firsts.get(s["pat"]) else []) + BOX or None
+                g.create_opportunity(contact_id=s["cid"], name=name, monetary_value=0,
                                      source=src or f"{LABEL} Sync", custom_fields=fields, stage_id=s["stage"])
                 try:
                     g.add_contact_tags(s["cid"], ["sync existing patient"])
                 except Exception:
                     pass
                 done[f"cards created ({names.get(s['stage'])})"] += 1
-            elif s["do"] == "marketing win in Treatment Started: value since the lead written":
-                kw = {"monetary_value": s["value"]}
-                if s.get("untick"):
-                    kw["custom_fields"] = [{"id": f_box, "field_value": []}]
-                g.update_opportunity(s["card"]["id"], **kw)
-                done["marketing wins' Treatment Started values written"] += 1
-            elif s["do"].startswith("existing patient in Treatment Started"):
-                kw = {"monetary_value": s["value"]}
-                cf = ([{"id": f_card_date, "field_value": s["card_date"]}] if s.get("card_date") else []) \
-                    + (BOX if s.get("tick") else [])
-                if cf:
-                    kw["custom_fields"] = cf
-                g.update_opportunity(s["card"]["id"], **kw)
-                done["existing patients' Treatment Started values updated"] += 1
-            elif s.get("date_only"):
-                cf = ([{"id": f_card_date, "field_value": s["card_date"]}] if s.get("card_date") else []) \
-                    + (BOX if s.get("tick") else []) + ([{"id": f_box, "field_value": []}] if s.get("untick") else [])
-                g.update_opportunity(s["card"]["id"], custom_fields=cf)
-                done["card left in place: Existing Patient box / custom creation date written"] += 1
-            elif s["do"] == "move card":
-                card = s["card"]
-                kw = {"stage_id": s["target"], "monetary_value": s["value"] if s["target"] == S_TREAT else 0}
-                cf = ([{"id": f_card_date, "field_value": s["card_date"]}] if s.get("card_date") else []) \
-                    + (BOX if s.get("tick") else []) + ([{"id": f_box, "field_value": []}] if s.get("untick") else [])
-                if cf:
-                    kw["custom_fields"] = cf
-                g.update_opportunity(card["id"], **kw)
-                done[f"cards moved to {names.get(s['target'])}"] += 1
+                continue
+            ch = changes(s)
+            card = s["card"]
+            kw = {}
+            if "column" in ch:
+                kw["stage_id"] = ch["column"]
+            if "value" in ch:
+                kw["monetary_value"] = ch["value"]
+            cf = ([{"id": f_card_date, "field_value": ch["card date"]}] if "card date" in ch else []) \
+                + (BOX if ch.get("box ticked") else []) + ([{"id": f_box, "field_value": []}] if ch.get("box cleared")
+                                                           else [])
+            if cf:
+                kw["custom_fields"] = cf
+            g.update_opportunity(card["id"], **kw)
+            if "column" in ch:
+                done[f"cards moved to {names.get(ch['column'])}"] += 1
+                if str(card.get("status") or "open").lower() in ("abandoned", "lost"):
+                    g.update_opportunity_status(card["id"], "open")
+                    done["abandoned / lost cards opened again (the patient has 2026 visits)"] += 1
+            else:
+                done["cards left in their column: " + ", ".join(k for k in ch) + " written"] += 1
         except Exception as e:
             done["failed"] += 1
             print(f"  FAILED patient #{i} ({s['do']}): {str(e)[:200]}")
