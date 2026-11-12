@@ -659,6 +659,29 @@ def main():
               == S_TREAT]
         print(f"  {title}: {len(ks)}; ending in Treatment Started {len(ts)}, total value "
               f"{sum(st.get('value') or 0 for st in ts):,.2f}")
+    for kind, title in (("A", "came through us"), ("B", "lead, then direct")):
+        ks = [st for st in acted if st["kind"] == kind]
+        if not ks:
+            continue
+        by_src, val_src = Counter(), Counter()
+        before = 0
+        for st in ks:
+            src = str((st.get("card") or {}).get("source") or "-").strip()[:40]
+            by_src[src] += 1
+            if (st.get("target") or (st.get("card") or {}).get("pipelineStageId")) == S_TREAT:
+                val_src[src] += st.get("value") or 0
+            made = day_of((st.get("card") or {}).get("createdAt") or "")
+            if firsts.get(st["pat"]) and made and firsts[st["pat"]] < made:
+                before += 1
+        print(f"  {title}, by the card's source (cards, Treatment Started value):")
+        for src, n in by_src.most_common(15):
+            print(f"      {n:4}  {val_src[src]:>13,.2f}  {src}")
+        print(f"    {before} of the {len(ks)} were ALREADY the clinic's patients before their lead card was made "
+              f"(first appointment earlier)")
+    zero = [st for st in acted if st["kind"] in ("A", "B") and st.get("target") == S_TREAT and not st.get("value")]
+    if zero:
+        print(f"  {len(zero)} lead card(s) go to Treatment Started with $0 (they came, nothing was charged - e.g. a "
+              f"free consult), first 10: {', '.join(st['cid'] for st in zero[:10])}")
     moves = Counter(names.get(st["target"], "?") for st in plan if st.get("target"))
     if moves:
         print("  cards moving to: " + ", ".join(f"{k} {n}" for k, n in moves.items()))
