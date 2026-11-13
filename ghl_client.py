@@ -295,7 +295,9 @@ class GHLClient:
                 done.append(k)
                 continue
             holder = ((self.find_contact_by_phone_or_email(**{k: v}) or {}).get("contact") or {})
-            if holder.get("id") and holder["id"] != contact_id and self._family_tag() and \
+            tagged = self._family_tag() and self._family_tag().lower() in \
+                {str(t).strip().lower() for t in c.get("tags") or []}
+            if holder.get("id") and holder["id"] != contact_id and self._family_tag() and not tagged and \
                     not self.same_person(holder, first_name, last_name):
                 other = f"{holder.get('firstName') or ''} {holder.get('lastName') or ''}".strip() or "?"
                 try:

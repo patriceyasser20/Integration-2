@@ -740,7 +740,9 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
             known["pat_num"] = pat_num
             save_contacts(contacts)
         return known["status"]
-    status = "new" if (known or has_card) else "existing"
+    # a contact we only know by its link name (no status: e.g. the contacts import's contact, just linked) is not a
+    # lead: only a known LEAD or a GHL card makes them "new"
+    status = "new" if ((known and known.get("status") == "lead") or has_card) else "existing"
     c = contacts.setdefault(contact_id, {})
     c.update(status=status, pat_num=pat_num)
     if status == "new":
@@ -926,7 +928,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             # The contact already linked to this patient (a GHL booking created the patient and remembered the link)
             # comes first: a family member booked with a shared phone / email has a contact WITHOUT them, so a
             # search by phone / email would never find it and would make a second contact.
-            contact_id = _linked_contact(ghl, pat_num, first, last)
+            contact_id = _linked_contact(ghl, pat_num, first, last) or _imported_contact(ghl, pat_num, first, last)
             if contact_id:
                 try:
                     follow_od_name(od, ghl, contact_id, pat_num)     # a name the clinic changed: GHL follows
@@ -1574,6 +1576,39 @@ def _linked_contact(ghl, pat_num, first, last):
         log(f"Open Dental patient {pat_num} ({first} {last}) is already linked to GHL contact {cid}; using it.")
         return cid
     return None
+
+
+IMPORTED_CONTACTS_FILE = "oryx_contacts_done.json"   # the contacts import's list: patient -> the contact it made
+
+
+def _imported_contact(ghl, pat_num, first, last):
+    """The contact the one-time contacts import (import_oryx_contacts.py) made or named for this patient, if it still
+    exists in GHL with this patient's name. A family member whose phone / email belongs to another contact was made
+    WITHOUT them, so a search by phone / email can't find it: without this, their first appointment after the import
+    made a second contact (Prinson Dsouza, Nov 12). None when there is no such list (Open Dental clinics), the patient
+    isn't on it, the contact is gone, or it now carries another person's name."""
+    if pat_num in (None, ""):
+        return None
+    cid = (_load(IMPORTED_CONTACTS_FILE) or {}).get(str(pat_num))
+    if not cid:
+        return None
+    try:
+        cur = ghl.get_contact(cid) or {}
+    except requests.HTTPError as e:
+        r = getattr(e, "response", None)
+        if r is not None and (r.status_code == 404 or (r.status_code == 400 and "not found" in (r.text or "").lower())):
+            return None     # deleted / merged away in GHL since
+        raise
+    if not isinstance(cur, dict) or not cur:
+        return None
+    now = _norm_name(cur.get("firstName", ""), cur.get("lastName", ""))
+    if now and now != _norm_name(first, last):
+        return None         # carries another name now: not taken
+    owner = (load_contacts().get(cid) or {}).get("pat_num")
+    if owner not in (None, "") and str(owner) != str(pat_num):
+        return None         # the sync links it to another patient
+    log(f"{_pms_sync_label()[:-5]} patient {pat_num} ({first} {last}): using contact {cid} from the contacts import.")
+    return cid
 
 
 def _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last):

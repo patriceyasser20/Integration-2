@@ -916,4 +916,35 @@ ghl.contacts["CBARE"].update(firstName="Liam", lastName="Simeon")
 od.patients[440]["FName"] = "Olivia-Rose"
 assert handlers._linked_contact(ghl, 440, "Olivia-Rose", "Simeon") is None
 
+print("--- 45. a family member the contacts import made WITHOUT the shared phone / email books an appointment:")
+print("        the import's contact is used (from its list), never a second contact or the family member's")
+handlers.IMPORTED_CONTACTS_FILE = os.path.join(tmp, "oryx_contacts_done.json")
+add_contact(ghl, "CFAM", "Bilal", "Dsouza", "fam@example.com", "4165550450")    # holds the family's email / phone
+add_contact(ghl, "CIMP", "Prinson", "Dsouza", "", "", tagged=False)             # the import's, no details
+with open(handlers.IMPORTED_CONTACTS_FILE, "w") as f:
+    json.dump({"450": "CIMP"}, f)
+od.patients[450] = {"PatNum": 450, "FName": "Prinson", "LName": "Dsouza", "WirelessPhone": "4165550450",
+                    "Email": "fam@example.com"}
+od.appts[450] = {"AptNum": 450, "PatNum": 450, "AptDateTime": "2027-11-26 09:30:00", "AptStatus": "Scheduled"}
+n_before = len(ghl.contacts)
+handlers.od_appointment_event(450, od, ghl)
+assert len(ghl.contacts) == n_before, "no second contact"
+assert any(o.get("contactId") == "CIMP" for o in ghl.opps.values()), "the card is on the import's contact"
+assert not any(o.get("contactId") == "CFAM" for o in ghl.opps.values()), "not on the family member's"
+assert str(handlers.load_contacts()["CIMP"].get("pat_num")) == "450"
+assert handlers.load_contacts()["CIMP"].get("status") == "existing", "a direct patient, not a lead"
+# the import's contact now carries another name (a family member took it over): not used
+ghl.contacts["CIMP"].update(firstName="Ana")
+assert handlers._imported_contact(ghl, 450, "Prinson", "Dsouza") is None
+# deleted / merged away in GHL (GHL answers 400 "Contact not found"): not used, no crash
+real_get = ghl.get_contact
+def gone(cid):
+    r = requests.Response(); r.status_code = 400; r._content = b'{"message":"Contact not found for id:CIMP"}'
+    raise requests.HTTPError(response=r)
+ghl.get_contact = gone
+assert handlers._imported_contact(ghl, 450, "Prinson", "Dsouza") is None
+ghl.get_contact = real_get
+# another patient on the list -> nothing
+assert handlers._imported_contact(ghl, 999, "X", "Y") is None
+
 print("\nALL TESTS PASSED")
