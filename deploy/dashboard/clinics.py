@@ -136,8 +136,8 @@ def results(cid, value_mode="fees", today=None, start=None):
     visit's month; payments mode (Open Dental clinics set to payments) - what they paid after that, by payment month.
     Existing patients (came to the clinic directly) are never counted.
     start: the day the clinic's integration went live (its INTEGRATION_START setting). Only leads that came in on or
-    after it count (Patrice, Nov 15: leads from before the integration aren't shown at all, nor their value). A win
-    with no date of its own uses its lead date from win_dates.json (win_dates.py, read from GHL). Without the setting,
+    after it count (Patrice, Nov 15: leads from before the integration aren't shown at all, nor their value). A win's
+    date is its GHL lead date from win_dates.json (win_dates.py) when that is earlier than the day the sync linked it. Without the setting,
     the start is guessed from the sync's files (and can be too early)."""
     contacts = _load(cid, "contact_map.json")
     apts = _load(cid, "apt_map.json")
@@ -148,8 +148,9 @@ def results(cid, value_mode="fees", today=None, start=None):
     for k, v in contacts.items():
         if not isinstance(v, dict) or v.get("status") != "new":
             continue
-        if not _day(v.get("since")) and _day((lead_days.get(k) or {}).get("lead")):
-            v = dict(v, since=_day(lead_days[k]["lead"]))
+        lead = _day((lead_days.get(k) or {}).get("lead"))
+        if lead and (not _day(v.get("since")) or lead < _day(v.get("since"))):
+            v = dict(v, since=lead)     # the lead came in before the sync linked them: the GHL lead date counts
         if start_day and _day(v.get("since")) and _day(v.get("since")) < start_day:
             continue            # a lead from before the integration started: not counted
         wins[k] = v
