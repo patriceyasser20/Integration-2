@@ -6,7 +6,7 @@
   <div class="tile"><div class="k">Marketing wins</div><div class="v">{{ '{:,}'.format(r.total_wins) }}</div><div class="small muted">GHL leads who became patients</div></div>
   <div class="tile"><div class="k">Treatment value</div><div class="v">C${{ '{:,.0f}'.format(r.total_value) }}</div><div class="small muted">{{ 'payments collected' if r.value_mode=='payments' else 'fees of completed visits' }} since the lead</div></div>
   <div class="tile"><div class="k">Value per win</div><div class="v">C${{ '{:,.0f}'.format(r.per_win) }}</div></div>
-  <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div></div>
+  <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div>{% if not r.start_set %}<div class="small muted">guessed: set INTEGRATION_START for this clinic</div>{% endif %}</div>
 </div>
 {% if r.months %}
 <div class="card">

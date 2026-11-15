@@ -223,7 +223,7 @@ def section(system):
     if system not in clinics.SYSTEMS and system != "unknown":
         abort(404)
     cs = clinics.by_system(system)
-    rows = [{"c": c, "r": clinics.results(c["id"], c.get("value_mode", "fees"))} for c in cs]
+    rows = [{"c": c, "r": clinics.results(c["id"], c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))} for c in cs]
     return render_template("section.html", system=system, label=clinics.SYSTEMS.get(system, "Not recognised"),
                            rows=rows)
 
@@ -232,7 +232,7 @@ def section(system):
 @needs("results")
 def clinic(system, cid):
     c = _clinic_or_404(system, cid)
-    r = clinics.results(cid, c.get("value_mode", "fees"))
+    r = clinics.results(cid, c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))
     store.audit(current_user()["email"], "opened results", cid)
     return render_template("results.html", c=c, r=r, tab="results")
 

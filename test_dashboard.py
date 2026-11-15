@@ -70,7 +70,33 @@ assert months["2026-09"]["value"] == 200.0 and months["2026-09"]["wins"] == 1
 assert months["2026-10"]["value"] == 1150.0 and months["2026-10"]["wins"] == 1 and months["2026-10"]["lead_first"] == 1
 assert months["2026-11"]["value"] == 0.0
 assert r["total_value"] == 1350.0 and r["per_win"] == 450.0, r
+write("aroma", "contact_map.json", {
+    "A1": {"status": "existing", "pat_num": 1, "since": "2026-06-02"},                   # the sync started in June
+    "A2": {"status": "new", "pat_num": 2, "since": "2026-09-10", "lead_first": True}})   # a patient, then a lead
+write("aroma", "apt_map.json", {
+    "1": {"contact_id": "A2", "datetime": "2026-08-01 09:00:00", "arrived": True, "fee": 500.0},   # before the lead
+    "2": {"contact_id": "A2", "datetime": "2026-09-20 09:00:00", "arrived": True, "fee": 120.0}})
+a = clinics.results("aroma", "fees", today=date(2026, 11, 14))
+assert a["total_value"] == 120.0 and a["started"] == "Jun 2026" and len(a["months"]) == 6, a
+assert {m["month"]: m["value"] for m in a["months"]}["2026-08"] == 0.0
+write("aroma", "contact_map.json", {}); write("aroma", "apt_map.json", {})
 print("ok  fees: only completed visits of marketing wins; existing / cancelled / not-counted visits left out")
+write("aroma", "contact_map.json", {
+    "A1": {"status": "new", "pat_num": 1, "since": "2026-01-29", "lead_first": True},   # a January lead card
+    "A2": {"status": "new", "pat_num": 2, "since": "2026-10-20"}})
+write("aroma", "apt_map.json", {
+    "1": {"contact_id": "A1", "datetime": "2026-03-01 09:00:00", "arrived": True, "fee": 900.0},   # before the start
+    "2": {"contact_id": "A1", "datetime": "2026-10-05 09:00:00", "arrived": True, "fee": 100.0},
+    "3": {"contact_id": "A2", "datetime": "2026-11-02 09:00:00", "arrived": True, "fee": 50.0}})
+b = clinics.results("aroma", "fees", today=date(2026, 11, 14), start="2026-10-01")
+bm = {m["month"]: m for m in b["months"]}
+assert b["started"] == "Oct 2026" and b["start_set"] and list(bm) == ["2026-10", "2026-11"], b
+assert bm["2026-10"]["wins"] == 2 and bm["2026-10"]["value"] == 100.0 and bm["2026-11"]["value"] == 50.0
+assert b["total_value"] == 150.0
+assert not clinics.results("aroma", "fees", today=date(2026, 11, 14))["start_set"]       # no setting: a guess
+write("aroma", "contact_map.json", {}); write("aroma", "apt_map.json", {})
+print("ok  only visits from the lead on count; with INTEGRATION_START the months start there and earlier leads "
+      "count from the start")
 
 w = clinics.results("welland", "payments", today=date(2026, 11, 14))
 wm = {m["month"]: m for m in w["months"]}

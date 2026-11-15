@@ -37,6 +37,7 @@ def probe(cid):
          "GHL_STAGE_ID_NEW_APPOINTMENT": {"secret": False, "value": "SAMPLE-BOOKED"},
          "GHL_STAGE_ID_TREATMENT_STARTED": {"secret": False, "value": "SAMPLE-TREATMENT"},
          "GHL_STAGE_ID_EXISTING_PATIENT": {"secret": False, "value": "SAMPLE-EXISTING"},
+         "INTEGRATION_START": {"secret": False, "value": "2026-10-01" if cid == "mississauga" else None},
          "VALUE_MODE": {"secret": False, "value": "fees"},
          "LEAD_FIRST_IS_WIN": {"secret": False, "value": True}}
     if key == "oryx":

@@ -112,7 +112,21 @@ def _months_between(first, last):
     return out
 
 
-def results(cid, value_mode="fees", today=None):
+def setting(c, name):
+    """A clinic's (non-secret) setting value, or None."""
+    v = (c.get("settings") or {}).get(name) or {}
+    return None if v.get("secret") else v.get("value")
+
+
+def _day(v):
+    s = str(v or "")[:10]
+    try:
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        return ""
+
+
+def results(cid, value_mode="fees", today=None, start=None):
     """Marketing wins and their treatment value, by month, since the integration started.
 
     Marketing win: a contact the sync marked "new" - a GHL lead (form, call, ad) who became a patient, including a lead
@@ -120,15 +134,23 @@ def results(cid, value_mode="fees", today=None):
     them ("since").
     Treatment value: fees mode (default) - the fees of the visits the patient COMPLETED (arrived) after that, by the
     visit's month; payments mode (Open Dental clinics set to payments) - what they paid after that, by payment month.
-    Existing patients (came to the clinic directly) are never counted."""
+    Existing patients (came to the clinic directly) are never counted.
+    start: the day the clinic's integration went live (its INTEGRATION_START setting). A lead who came in before that
+    (a lead card from January for a clinic that started in October) counts as a win from the start, and only visits
+    from then on count. Without it, the start is guessed from the sync's files (and can be too early)."""
     contacts = _load(cid, "contact_map.json")
     apts = _load(cid, "apt_map.json")
     today = today or date.today()
     wins = {k: v for k, v in contacts.items() if isinstance(v, dict) and v.get("status") == "new"}
+    start_day = _day(start)
+
+    def from_day(c):
+        """The first day this win's visits count: the lead's day, never before the integration started."""
+        return max(_day(c.get("since")), start_day) if (_day(c.get("since")) or start_day) else ""
     by_m = defaultdict(lambda: {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0})
     undated_wins = 0
     for c in wins.values():
-        m = _month(c.get("since"))
+        m = _month(from_day(c))
         if not m:
             undated_wins += 1
             continue
@@ -140,6 +162,8 @@ def results(cid, value_mode="fees", today=None):
         for c in wins.values():
             dates = c.get("payment_dates") or {}
             for pay, amt in (c.get("counted_payments") or {}).items():
+                if start_day and _day(dates.get(pay)) and _day(dates.get(pay)) < start_day:
+                    continue
                 m = _month(dates.get(pay))
                 if m:
                     by_m[m]["value"] += float(amt or 0)
@@ -151,17 +175,27 @@ def results(cid, value_mode="fees", today=None):
                 continue
             if e.get("contact_id") not in wins or e.get("count_value") is False:
                 continue
+            when = str(e.get("datetime") or e.get("ghl_dt") or "")[:10]
+            since = from_day(wins[e["contact_id"]])
+            if since and when and when < since:
+                continue        # before the lead (or before the integration started): not the win's
             fee = float(e.get("counted_fee") if e.get("counted_fee") is not None else e.get("fee") or 0)
-            m = _month(e.get("datetime") or e.get("ghl_dt"))
+            m = _month(when)
             if m:
                 by_m[m]["value"] += fee
                 by_m[m]["visits"] += 1
             else:
                 undated_value += fee
     now_m = f"{today.year:04d}-{today.month:02d}"
+    # the months run from the integration's start: the INTEGRATION_START setting, else a guess from the files
+    if start_day:
+        start = start_day[:7]
+    else:
+        start = min([m for m in (_month(v.get("since")) for v in contacts.values() if isinstance(v, dict)) if m]
+                    + list(by_m), default="")
     months = []
-    if by_m:
-        for m in _months_between(min(by_m), max(max(by_m), now_m)):
+    if start:
+        for m in _months_between(start, max(list(by_m) + [now_m])):
             row = by_m.get(m) or {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0}
             months.append(dict(row, month=m, value=round(row["value"], 2),
                                label=datetime.strptime(m, "%Y-%m").strftime("%b %Y")))
@@ -175,6 +209,7 @@ def results(cid, value_mode="fees", today=None):
         "undated_wins": undated_wins,
         "undated_value": round(undated_value, 2),
         "started": months[0]["label"] if months else None,
+        "start_set": bool(start_day),
         "value_mode": value_mode,
         "max_value": max([r["value"] for r in months] or [0]),
     }
@@ -311,7 +346,7 @@ def problems(cid, names=False):
 
 # ── the Configuration tab ────────────────────────────────────────────────────────────────────────────────────────
 
-RULES = ("VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
+RULES = ("INTEGRATION_START", "VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
          "PAYMENT_CHECK_MINUTES", "POLL_INTERVAL_SECONDS", "NON_BLOCKING_APT_STATUSES", "FAMILY_CHECK_TAG")
 SYSTEM_PREFIX = {"oryx": ("ORYX_",), "opendental": ("OPENDENTAL_", "TREATMENT_CONFIRMED_")}
 
