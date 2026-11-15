@@ -5,6 +5,8 @@ Run on the Render Shell. It NEVER changes GHL, Oryx / Open Dental or the sync's 
     python win_dates.py mississauga --save          also saves the dates to /var/data/<clinic>/win_dates.json
     options: --start 2026-10-30   the integration's start day, to count wins before / after it (default 2026-10-01)
              --check ID,ID        print what was found for these contacts only
+             --all                ALSO the wins that already have a date (the day the sync linked them, which can
+                                  be later than the lead): lists every one whose GHL lead date is earlier
 
 The lead date is the EARLIEST of: the day the GHL contact was added, and the day each of its cards was created
 (any pipeline, any status). The dashboard reads win_dates.json only for wins that have no date of their own;
@@ -28,6 +30,7 @@ def arg(name, default):
 
 START = arg("--start", "2026-10-01")
 CHECK = [c for c in (arg("--check", "") or "").split(",") if c]
+ALL = "--all" in sys.argv
 
 if os.environ.get("WINDATES_CHILD") != "1":
     if not CID:
@@ -97,12 +100,13 @@ def lead_date(cid):
 
 def main():
     cm = json.load(open(f"{DIR}/contact_map.json"))
-    todo = [k for k, v in cm.items() if isinstance(v, dict) and v.get("status") == "new" and not v.get("since")]
+    todo = [k for k, v in cm.items() if isinstance(v, dict) and v.get("status") == "new" and (ALL or not v.get("since"))]
+    linked = {k: str(cm[k].get("since") or "")[:10] for k in todo}
     if CHECK:
         todo = [k for k in todo if k in CHECK] + [k for k in CHECK if k not in todo and print(f"{k}: not an undated win")]
-    print(f"{CID}: {len(todo)} marketing win(s) with no date. Integration start: {START}. "
+    print(f"{CID}: {len(todo)} marketing win(s){'' if ALL else ' with no date'}. Integration start: {START}. "
           f"{'Saving to win_dates.json.' if SAVE else 'DRY RUN: nothing is saved.'}\n")
-    found, failed, months, src = {}, [], Counter(), Counter()
+    found, failed, months, src, earlier = {}, [], Counter(), Counter(), []
     for i, k in enumerate(todo, 1):
         try:
             d, where, added, cards = lead_date(k)
@@ -113,6 +117,8 @@ def main():
             failed.append(f"{k}: no date in GHL")
             continue
         found[k] = {"lead": d, "from": where}
+        if ALL and linked[k] and d < linked[k]:
+            earlier.append((d, linked[k], k))
         months[d[:7]] += 1
         src[where] += 1
         if CHECK:
@@ -125,6 +131,14 @@ def main():
     print("  by month of the lead:")
     for m in sorted(months):
         print(f"    {m}: {months[m]}")
+    if ALL:
+        print(f"\nWins whose GHL lead came BEFORE the day the sync linked them: {len(earlier)}")
+        print(f"  of them, the lead came before {START} while the sync linked them on or after it: "
+              f"{sum(1 for d, l, _ in earlier if d < START <= l)}")
+        print(f"  linked in November but the lead was Oct 30-31: "
+              f"{sum(1 for d, l, _ in earlier if '2026-10-30' <= d <= '2026-10-31' and l >= '2026-11-01')}")
+        for d, l, k in sorted(earlier)[:40]:
+            print(f"  {k}  lead {d}  linked {l}")
     if failed:
         print(f"\nNot found ({len(failed)}):")
         for line in failed[:20]:
