@@ -1,0 +1,24 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Pipeline{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+{% if not p.ready %}
+<div class="card"><b>No pipeline count yet.</b> <span class="muted">The sync counts the cards once a day; the first count appears a few minutes after the sync starts.</span></div>
+{% else %}
+<div class="tiles">
+  <div class="tile"><div class="k">Cards in the pipeline</div><div class="v">{{ '{:,}'.format(p.total) }}</div><div class="small muted">on {{ p.day }}</div></div>
+  <div class="tile"><div class="k">Total value</div><div class="v">C${{ '{:,.0f}'.format(p.value) }}</div></div>
+  <div class="tile"><div class="k">New cards</div><div class="v">{{ p.new7 }} <span class="small muted">/ {{ p.new30 }}</span></div><div class="small muted">last 7 / 30 days</div></div>
+  <div class="tile"><div class="k">Cards moved</div><div class="v">{{ p.moves7 }} <span class="small muted">/ {{ p.moves30 }}</span></div><div class="small muted">last 7 / 30 days</div></div>
+</div>
+<div class="card">
+<table>
+<tr><th>Column</th><th class="n">Cards</th><th class="n">Open</th><th class="n">Won</th><th class="n">Lost / abandoned</th><th class="n">Value</th><th class="n">Moved in · 7 d</th><th class="n">Moved out · 7 d</th><th class="n">Moved in · 30 d</th><th class="n">Moved out · 30 d</th></tr>
+{% for r in p.rows %}
+<tr><td>{{ r.name }}</td><td class="n">{{ '{:,}'.format(r.cards) }}</td><td class="n">{{ r.open }}</td><td class="n">{{ r.won }}</td><td class="n">{{ r.lost }}</td>
+<td class="n">C${{ '{:,.0f}'.format(r.value) }}</td><td class="n">{{ r.in7 }}</td><td class="n">{{ r.out7 }}</td><td class="n">{{ r.in30 }}</td><td class="n">{{ r.out30 }}</td></tr>
+{% endfor %}
+</table>
+</div>
+<p class="small muted">Counted once a day by the sync ({{ p.tracked_days }} day(s) so far, since {{ p.first }}). A move is a card found in another column than the day before; moves only start counting from the second day.</p>
+{% endif %}
+{% endblock %}

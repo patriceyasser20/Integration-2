@@ -153,6 +153,24 @@ assert "C1" not in res and "pat_num" not in res                              # n
 assert c.post("/dashboard/users", data={"action": "add", "email": "x@y.com", "role": "profound_staff"}).status_code == 400
 print("ok  admin: forced password change, every screen, CSRF required on forms")
 
+# ── "View as a clinic" (admin preview) ──
+tok = csrf_of(c.get("/dashboard/users"))
+c.post("/dashboard/preview", data={"clinic": "welland", "role": "clinic_viewer", "csrf": tok})
+ov = c.get("/dashboard/overview").get_data(as_text=True)
+assert "Welland" in ov and "Mississauga" not in ov and "Viewing as" in ov, "only their own clinic"
+assert c.get("/dashboard/opendental/welland").status_code == 403                 # no Results for clinics
+assert c.get("/dashboard/oryx/").status_code == 403
+assert c.get("/dashboard/opendental/welland/config").status_code == 403          # viewer: no settings
+assert c.get("/dashboard/users").status_code == 403
+tok = csrf_of(c.get("/dashboard/overview"))
+c.post("/dashboard/preview/stop", data={"csrf": tok})
+c.post("/dashboard/preview", data={"clinic": "welland", "role": "clinic_admin", "csrf": csrf_of(c.get("/dashboard/users"))})
+assert c.get("/dashboard/opendental/welland/config").status_code == 200          # clinic admin: own settings
+assert c.get("/dashboard/oryx/mississauga/config").status_code == 404           # never another clinic's
+c.post("/dashboard/preview/stop", data={"csrf": csrf_of(c.get("/dashboard/overview"))})
+assert "Mississauga" in c.get("/dashboard/overview").get_data(as_text=True)      # back to the admin's own view
+print("ok  View as a clinic: own clinic only, no Results, settings only for a clinic admin; stop returns")
+
 s = app.test_client()
 login(s, "staff@profoundmarketing.com", staff_pw)
 tok = csrf_of(s.get("/dashboard/password"))
@@ -162,6 +180,8 @@ assert s.get("/dashboard/overview").status_code == 200                      # Pr
 assert s.get("/dashboard/oryx/mississauga").status_code == 200
 assert s.get("/dashboard/oryx/mississauga/config").status_code == 403       # no settings for staff
 assert s.get("/dashboard/users").status_code == 403
+assert s.post("/dashboard/preview", data={"clinic": "welland", "role": "clinic_admin",
+                                          "csrf": csrf_of(s.get("/dashboard/overview"))}).status_code == 403
 assert "configuration" not in s.get("/dashboard/oryx/mississauga").get_data(as_text=True).lower().split("tabs")[1][:400]
 from dashboard import app as dapp  # noqa: E402
 assert dapp.SCREENS["results"] == store.PROFOUND, "the clinic numbers are Profound-only"
@@ -188,5 +208,42 @@ assert not any("password-123" in json.dumps(e) or admin_pw in json.dumps(e) for 
 users_raw = open(os.path.join(ROOT, "dashboard", "users.json")).read()
 assert admin_pw not in users_raw and "a-long-new-password" not in users_raw
 print("ok  audit log written; no password stored or logged")
+
+# ── Pipeline and Problems ──
+write("mississauga", "pipeline_daily.json", {"stages": [{"id": "L", "name": "Lead"}, {"id": "B", "name": "Booked"}],
+      "days": {"2026-11-13": {"L": {"cards": 5, "value": 0, "open": 5}}, "2026-11-14": {"L": {"cards": 3, "value": 0, "open": 3},
+               "B": {"cards": 2, "value": 500.0, "open": 2}, "GONE": {"cards": 1, "value": 0}}},
+      "moves": {"2026-11-13": {}, "2026-11-14": {"L>B": 2}, "2026-09-01": {"L>B": 9}}, "new": {"2026-11-14": 1}})
+pp = clinics.pipeline("mississauga", today=date(2026, 11, 14))
+rows = {r["name"]: r for r in pp["rows"]}
+assert pp["day"] == "2026-11-14" and pp["total"] == 6 and rows["Booked"]["in7"] == 2 and rows["Lead"]["out7"] == 2
+assert rows["Booked"]["in30"] == 2 and pp["moves30"] == 2                      # the September move is outside 30 days
+assert "Not in the pipeline any more" in rows and pp["new7"] == 1
+assert clinics.pipeline("aroma") == {"ready": False}
+write("mississauga", "problems.json", {
+    "no_details:9": {"kind": "no_details", "text": "No phone and no email", "first": "2026-11-10 09:00:00",
+                     "last": "2026-11-14 09:00:00", "count": 2, "patient": {"pat_num": 9, "name": "Zed Secretname"}},
+    "failed:x": {"kind": "failed", "text": "od_apt 1: boom", "first": "2026-11-12 09:00:00", "last": "2026-11-12 09:00:00",
+                 "count": 1}})
+assert clinics.problems("mississauga", names=False)[0]["patient"] == "hidden"
+assert clinics.problems("mississauga", names=True)[0]["patient"] == "Zed Secretname"
+pg = c.get("/dashboard/oryx/mississauga/pipeline")                           # admin client
+assert pg.status_code == 200 and b"Booked" in pg.data
+pr = c.get("/dashboard/oryx/mississauga/problems")
+assert pr.status_code == 200 and b"Zed Secretname" in pr.data                  # admin: names
+s2 = app.test_client(); login(s2, "staff@profoundmarketing.com", "staff-password-123")
+# (staff got locked above by the wrong-password test: unlock it)
+import time as _t  # noqa: E402
+u = json.load(open(os.path.join(ROOT, "dashboard", "users.json")))
+u["staff@profoundmarketing.com"]["locked_until"] = None
+json.dump(u, open(os.path.join(ROOT, "dashboard", "users.json"), "w"))
+s2 = app.test_client(); login(s2, "staff@profoundmarketing.com", "staff-password-123")
+sp = s2.get("/dashboard/oryx/mississauga/problems")
+assert sp.status_code == 200 and b"Zed Secretname" not in sp.data and b"No phone and no email" in sp.data
+assert dapp.can("problems", {"role": "clinic_admin"}) and not dapp.can("problems", {"role": "clinic_viewer"})
+assert dapp.can("names", {"role": "clinic_admin"}) and not dapp.can("names", {"role": "profound_staff"})
+acts = [e["action"] for e in store.read_audit()]
+assert "opened problems (names shown)" in acts and "opened problems" in acts
+print("ok  Pipeline (cards per column, moves in 7 / 30 days) and Problems (names only for admins, every look logged)")
 
 print("\nALL DASHBOARD TESTS PASSED")

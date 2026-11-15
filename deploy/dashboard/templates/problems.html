@@ -1,0 +1,21 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Problems{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<p class="sub">What the sync couldn't do, from the last 30 days. Fixed ones disappear by themselves.{% if names %} Patient names are shown to your role; opening this page is recorded in the audit log.{% else %} Patient names are hidden for your role.{% endif %}</p>
+{% if rows %}
+<div class="tiles">
+{% for k, label in kinds.items() %}<div class="tile"><div class="k">{{ label }}</div><div class="v">{{ rows|selectattr('kind','equalto',k)|list|length }}</div></div>{% endfor %}
+</div>
+<div class="card">
+<table>
+<tr><th>Problem</th>{% if names %}<th>Patient</th>{% endif %}<th>What to do / detail</th><th>First seen</th><th>Last seen</th><th class="n">Times</th></tr>
+{% for r in rows %}
+<tr><td class="small">{{ kinds.get(r.kind, r.kind) }}</td>{% if names %}<td>{{ r.patient or '-' }}{% if r.pat_num %} <span class="small muted">#{{ r.pat_num }}</span>{% endif %}</td>{% endif %}
+<td class="small">{{ r.text }}</td><td class="small">{{ r.first }}</td><td class="small">{{ r.last }}</td><td class="n">{{ r.count }}</td></tr>
+{% endfor %}
+</table>
+</div>
+{% else %}
+<div class="card">No open problems. <span class="muted">The sync records them from this release on.</span></div>
+{% endif %}
+{% endblock %}

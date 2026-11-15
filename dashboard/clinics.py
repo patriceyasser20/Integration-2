@@ -225,8 +225,73 @@ def overview(cid):
         "last_change": local_time(last) if last else None,
         "health": health,
         "health_note": health_note,
+        "waiting": hb.get("queued") if isinstance(beat, (int, float)) else None,
         "has_data": os.path.isdir(data_dir(cid)),
     }
+
+
+# ── Pipeline and Problems (files the sync writes: snapshots.py, problems.py) ─────────────────────────────────────
+
+def _day_sum(d, days, today):
+    from datetime import timedelta
+    keys = {(today - timedelta(days=i)).isoformat() for i in range(days)}
+    return {k: v for k, v in d.items() if k in keys}
+
+
+def pipeline(cid, today=None):
+    """Cards per column on the latest snapshot day, and how many moved INTO each column in the last 7 / 30 days."""
+    d = _load(cid, "pipeline_daily.json")
+    days = d.get("days") or {}
+    if not days:
+        return {"ready": False}
+    latest = max(days)
+    today = today or date.fromisoformat(latest)
+    names = {s["id"]: s["name"] for s in d.get("stages") or []}
+    order = [s["id"] for s in d.get("stages") or []]
+    snap = days[latest]
+    moved_in = {7: defaultdict(int), 30: defaultdict(int)}
+    moved_out = {7: defaultdict(int), 30: defaultdict(int)}
+    for n in (7, 30):
+        for _day, mv in _day_sum(d.get("moves") or {}, n, today).items():
+            for k, cnt in (mv or {}).items():
+                a, _, b = k.partition(">")
+                moved_in[n][b] += cnt
+                moved_out[n][a] += cnt
+    rows = []
+    for sid in order + [s for s in snap if s not in order]:
+        c = snap.get(sid) or {}
+        rows.append({"name": names.get(sid, "Not in the pipeline any more" if sid != "?" else "No column"),
+                     "cards": c.get("cards", 0), "value": c.get("value", 0.0), "open": c.get("open", 0),
+                     "won": c.get("won", 0), "lost": c.get("lost", 0) + c.get("abandoned", 0),
+                     "in7": moved_in[7].get(sid, 0), "out7": moved_out[7].get(sid, 0),
+                     "in30": moved_in[30].get(sid, 0), "out30": moved_out[30].get(sid, 0)})
+    new = d.get("new") or {}
+    first = min(days)
+    return {"ready": True, "day": latest, "first": first, "rows": rows,
+            "total": sum(r["cards"] for r in rows), "value": round(sum(r["value"] for r in rows), 2),
+            "new7": sum(_day_sum(new, 7, today).values()), "new30": sum(_day_sum(new, 30, today).values()),
+            "moves7": sum(r["in7"] for r in rows), "moves30": sum(r["in30"] for r in rows),
+            "tracked_days": len(days)}
+
+
+PROBLEM_KINDS = {"no_details": "Not imported: no phone and no email",
+                 "refused_detail": "GHL refused a phone or email",
+                 "failed": "A change failed after every retry"}
+
+
+def problems(cid, names=False):
+    """The sync's open problems, newest first. Patient names only when names=True (the caller checks the role)."""
+    rows = []
+    for key, e in _load(cid, "problems.json").items():
+        if not isinstance(e, dict):
+            continue
+        p = e.get("patient") or {}
+        rows.append({"kind": e.get("kind", ""), "text": e.get("text", ""), "first": e.get("first", ""),
+                     "last": e.get("last", ""), "count": e.get("count", 1),
+                     "patient": (p.get("name") or "") if names else ("hidden" if p else ""),
+                     "pat_num": p.get("pat_num") if names else None})
+    rows.sort(key=lambda r: r["last"], reverse=True)
+    return rows
 
 
 # ── the Configuration tab ────────────────────────────────────────────────────────────────────────────────────────

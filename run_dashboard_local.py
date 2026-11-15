@@ -71,10 +71,29 @@ def sample_data():
         for name, data in (("contact_map.json", cm), ("apt_map.json", am)):
             with open(os.path.join(ROOT, cid, name), "w") as f:
                 json.dump(data, f)
+        stages = [("L1", "All Marketing Calls"), ("L2", "Urgent - Website Form Submissions"), ("B", "Appointment Booked"),
+                  ("T", "Treatment Started"), ("E", "Existing Patient"), ("N", "No Show/Missed Appt")]
+        from datetime import date, timedelta
+        days, moves, new = {}, {}, {}
+        for back in range(40, -1, -1):
+            d = (date.today() - timedelta(days=back)).isoformat()
+            days[d] = {sid: {"cards": random.randint(5, 120), "value": float(random.randint(0, 40) * 250),
+                             "open": random.randint(5, 90), "won": random.randint(0, 20), "lost": random.randint(0, 5),
+                             "abandoned": random.randint(0, 5)} for sid, _ in stages}
+            moves[d] = {"L1>B": random.randint(0, 4), "B>T": random.randint(0, 3), "B>N": random.randint(0, 1)}
+            new[d] = random.randint(0, 6)
+        with open(os.path.join(ROOT, cid, "pipeline_daily.json"), "w") as f:
+            json.dump({"stages": [{"id": s, "name": nm} for s, nm in stages], "days": days, "moves": moves, "new": new}, f)
+        with open(os.path.join(ROOT, cid, "problems.json"), "w") as f:
+            json.dump({"no_details:9001": {"kind": "no_details", "text": "No phone and no email in Oryx: no contact or card in GHL until the clinic adds one",
+                                           "first": "2026-11-10 09:12:00", "last": "2026-11-14 16:40:00", "count": 3,
+                                           "patient": {"pat_num": 9001, "name": "Sample Patient"}},
+                       "failed:od_apt:77": {"kind": "failed", "text": "od_apt 77: 502 Bad Gateway from GHL",
+                                            "first": "2026-11-13 11:00:00", "last": "2026-11-13 11:01:00", "count": 1}}, f)
         if cid != "aroma":     # aroma shows the "no heartbeat" state
             import time
             with open(os.path.join(ROOT, cid, "heartbeat.json"), "w") as f:
-                json.dump({"at": time.time() - (0 if cid == "mississauga" else 30 * 60)}, f)
+                json.dump({"at": time.time() - (0 if cid == "mississauga" else 30 * 60), "queued": 0}, f)
 
 
 def main():

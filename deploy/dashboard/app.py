@@ -28,6 +28,9 @@ bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="
 SCREENS = {
     "overview": set(store.ROLES),                                 # clinic users: their own clinic only (phase 2)
     "results": store.PROFOUND,                                    # instructor: the clinic numbers are Profound-only
+    "pipeline": set(store.ROLES),                                 # proposal: everyone (their own clinic)
+    "problems": store.PROFOUND | {"clinic_admin"},                # proposal: Profound + clinic admin
+    "names": {"profound_admin", "clinic_admin"},                  # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
     "users": {"profound_admin"},
 }
@@ -232,6 +235,25 @@ def clinic(system, cid):
     r = clinics.results(cid, c.get("value_mode", "fees"))
     store.audit(current_user()["email"], "opened results", cid)
     return render_template("results.html", c=c, r=r, tab="results")
+
+
+@bp.route("/<system>/<cid>/pipeline")
+@needs("pipeline")
+def pipeline(system, cid):
+    c = _clinic_or_404(system, cid)
+    return render_template("pipeline.html", c=c, p=clinics.pipeline(cid), tab="pipeline")
+
+
+@bp.route("/<system>/<cid>/problems")
+@needs("problems")
+def problems(system, cid):
+    c = _clinic_or_404(system, cid)
+    names = can("names")
+    rows = clinics.problems(cid, names=names)
+    # every look at patient-level data is recorded (proposal: privacy)
+    store.audit(current_user()["email"], "opened problems" + (" (names shown)" if names else ""), cid)
+    return render_template("problems.html", c=c, rows=rows, names=names, kinds=clinics.PROBLEM_KINDS,
+                           tab="problems")
 
 
 @bp.route("/<system>/<cid>/config")

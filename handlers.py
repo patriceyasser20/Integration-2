@@ -59,6 +59,7 @@ from datetime import datetime, timedelta
 import requests
 
 import config
+import problems
 import reverse_sync as rs
 
 MAP_FILE = "apt_map.json"
@@ -794,6 +795,11 @@ def _contact_without_refused(ghl, od, err, first, last, phone, email):
         gone = " and ".join(f"{k} '{phone if k == 'phone' else email}'" for k in drop)
         log(f"GHL refused {first} {last}'s {gone}; created the contact without it. "
             f"Please correct it in Open Dental.")
+        problems.record("refused_detail", "GHL refused the patient's " + " and ".join(drop) + " (not valid, or on "
+                        "another contact): the contact was made without it. Correct it in the practice system.",
+                        key=f"refused_detail:{first} {last}".lower(),
+                        patient={"name": f"{first} {last}".strip(), "detail": " / ".join(
+                            (phone if k == "phone" else email) for k in drop)})
         return res
     raise last_err
 
@@ -941,6 +947,9 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             # a phone or email, the next change to this appointment brings the patient in.
             log(f"Appointment {apt_num}: {first} {last} has no phone and no email in {_pms_sync_label()[:-5]} -> "
                 f"no contact or card yet.")
+            problems.record("no_details", f"No phone and no email in {_pms_sync_label()[:-5]}: no contact or card in "
+                            f"GHL until the clinic adds one", key=f"no_details:{pat_num}",
+                            patient={"pat_num": pat_num, "name": f"{first} {last}".strip()})
             return
         if not contact_id:
             try:
@@ -951,6 +960,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
             except requests.HTTPError as e:
                 contact_result = _contact_without_refused(ghl, od, e, first, last, phone, email)
             contact_id = (contact_result.get("contact") or {}).get("id") or contact_result.get("id")
+        problems.resolve(f"no_details:{pat_num}")   # the clinic added a phone / email since: fixed
         _sync_contact_source(ghl, od, contact_id, pat_num)
 
         # One opportunity per contact: attach to theirs if they already have one.

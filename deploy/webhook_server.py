@@ -55,6 +55,8 @@ import envconfig
 envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
 import calendar_sync
 import handlers
+import problems
+import snapshots
 import scheduler
 import pms
 from ghl_client import GHLClient
@@ -143,6 +145,7 @@ def worker(q):
                 ).start()
             else:
                 log(f"GAVE UP on {kind} {key}: {e}")
+                problems.record("failed", f"{kind} {key}: {str(e)[:200]}", key=f"failed:{kind}:{key}")
         finally:
             q.task_done()
 
@@ -516,6 +519,7 @@ def main():
                 f"there? Using the TEMPORARY folder {fallback} instead: saved files are lost at every deploy until "
                 f"this is fixed.")
     start_heartbeat()   # after the chdir: heartbeat.json goes in the clinic's own folder
+    snapshots.start(GHLClient)   # once a day: cards per column, for the dashboard's Pipeline screen
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()

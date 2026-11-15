@@ -6,14 +6,14 @@
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.label }} clinics</h3>
 <table>
-<tr><th>Clinic</th><th>Sync</th><th class="n">Contacts linked</th><th class="n">Leads</th><th class="n">New patients</th><th class="n">Existing</th><th class="n">Appointments</th><th>Last saved change</th></tr>
+<tr><th>Clinic</th><th>Sync</th><th class="n">Contacts linked</th><th class="n">Leads</th><th class="n">New patients</th><th class="n">Existing</th><th class="n">Appointments</th><th class="n">Changes waiting</th><th>Last sync change</th></tr>
 {% for r in g.rows %}
 <tr>
 <td>{% if can('results') %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>
 <td><span class="dot {{ r.o.health }}"></span><span class="small">{{ r.o.health_note }}</span></td>
 <td class="n">{{ '{:,}'.format(r.o.contacts) }}</td><td class="n">{{ '{:,}'.format(r.o.leads) }}</td>
 <td class="n">{{ '{:,}'.format(r.o.new) }}</td><td class="n">{{ '{:,}'.format(r.o.existing) }}</td>
-<td class="n">{{ '{:,}'.format(r.o.appointments) }}</td>
+<td class="n">{{ '{:,}'.format(r.o.appointments) }}</td><td class="n">{{ r.o.waiting if r.o.waiting is not none else '-' }}</td>
 <td class="small">{{ r.o.last_change or ('no data folder' if not r.o.has_data else '-') }}</td>
 </tr>
 {% endfor %}

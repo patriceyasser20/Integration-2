@@ -75,7 +75,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
     {% if can('results') %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">All {{ systems[key] }} clinics</a>{% endif %}
-    {% for c in cs %}{% if can('results') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% elif can('config') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.config', system=key, cid=c.id) }}">{{ c.name }} · {{ c.system }} configuration</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
+    {% for c in cs %}{% if can('results') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">Accounts &amp; audit log</a>{% endif %}
   {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}">Change password</a>{% endif %}
