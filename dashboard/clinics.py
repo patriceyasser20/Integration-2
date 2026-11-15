@@ -1,0 +1,250 @@
+"""What the dashboard knows about each clinic. It only READS what the sync already saves on the disk
+(<DATA_ROOT>/<clinic>/contact_map.json, apt_map.json, ...) and each clinic's settings (through probe.py, run in that
+clinic's environment). It never calls Open Dental, Oryx or GHL.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections import defaultdict
+from datetime import date, datetime
+
+from .store import DATA_ROOT
+
+SYSTEMS = {"oryx": "Oryx", "opendental": "Open Dental"}
+PROBE_TTL = 300          # seconds a clinic's settings are cached
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the program folder (config.py, pms/, ...)
+_cache, _cache_lock = {}, threading.Lock()
+
+# ── which clinics exist, and their settings ──────────────────────────────────────────────────────────────────────
+
+
+def clinic_ids():
+    """The clinics this server runs (the same list the launcher uses). DASHBOARD_CLINICS overrides it (tests)."""
+    if os.environ.get("DASHBOARD_CLINICS"):
+        return [c.strip() for c in os.environ["DASHBOARD_CLINICS"].split(",") if c.strip()]
+    try:
+        import launcher
+        return list(launcher.clinic_ids(os.environ))
+    except Exception:
+        return [c.strip() for c in os.environ.get("CLINICS", "").split(",") if c.strip()]
+
+
+def _probe(cid):
+    """The clinic's system and settings, read by probe.py in that clinic's own environment."""
+    try:
+        import launcher
+        ids = list(dict.fromkeys(launcher.clinic_ids(os.environ) + [cid]))
+        env = launcher.child_environment(cid, ids, os.environ, 0, "/tmp/dashboard_probe")
+    except Exception as e:
+        return {"error": f"couldn't build the clinic's environment: {e}"}
+    env["PYTHONPATH"] = PROJECT
+    try:
+        r = subprocess.run([sys.executable, "-m", "dashboard.probe"], env=env, cwd=PROJECT,
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return {"error": "reading the clinic's settings took too long"}
+    lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("{")]
+    if not lines:
+        return {"error": f"couldn't read the clinic's settings (exit {r.returncode})"}
+    try:
+        return json.loads(lines[-1])
+    except ValueError:
+        return {"error": "the clinic's settings came back unreadable"}
+
+
+PROBE = _probe           # tests replace this
+
+
+def info(cid, fresh=False):
+    with _cache_lock:
+        hit = _cache.get(cid)
+        if hit and not fresh and time.time() - hit[0] < PROBE_TTL:
+            return hit[1]
+    data = PROBE(cid) or {}
+    data.setdefault("system_key", "unknown")
+    data.setdefault("system", SYSTEMS.get(data["system_key"], "Unknown"))
+    data.setdefault("settings", {})
+    data["id"] = cid
+    data["name"] = cid.replace("_", " ").replace("-", " ").title()
+    with _cache_lock:
+        _cache[cid] = (time.time(), data)
+    return data
+
+
+def all_clinics():
+    return [info(c) for c in clinic_ids()]
+
+
+def by_system(key):
+    return [c for c in all_clinics() if c["system_key"] == key]
+
+
+# ── the sync's files ─────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def data_dir(cid):
+    return os.path.join(DATA_ROOT, cid)
+
+
+def _load(cid, name):
+    try:
+        with open(os.path.join(data_dir(cid), name)) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _month(v):
+    s = str(v or "")[:7]
+    return s if len(s) == 7 and s[4] == "-" and s[:4].isdigit() and s[5:].isdigit() else ""
+
+
+def _months_between(first, last):
+    y, m = int(first[:4]), int(first[5:])
+    out = []
+    while (y, m) <= (int(last[:4]), int(last[5:])) and len(out) < 60:
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def results(cid, value_mode="fees", today=None):
+    """Marketing wins and their treatment value, by month, since the integration started.
+
+    Marketing win: a contact the sync marked "new" - a GHL lead (form, call, ad) who became a patient, including a lead
+    who was already a patient when they came in (the sync's lead-first rule). Its month is the day the sync linked
+    them ("since").
+    Treatment value: fees mode (default) - the fees of the visits the patient COMPLETED (arrived) after that, by the
+    visit's month; payments mode (Open Dental clinics set to payments) - what they paid after that, by payment month.
+    Existing patients (came to the clinic directly) are never counted."""
+    contacts = _load(cid, "contact_map.json")
+    apts = _load(cid, "apt_map.json")
+    today = today or date.today()
+    wins = {k: v for k, v in contacts.items() if isinstance(v, dict) and v.get("status") == "new"}
+    by_m = defaultdict(lambda: {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0})
+    undated_wins = 0
+    for c in wins.values():
+        m = _month(c.get("since"))
+        if not m:
+            undated_wins += 1
+            continue
+        by_m[m]["wins"] += 1
+        if c.get("lead_first"):
+            by_m[m]["lead_first"] += 1
+    undated_value = 0.0
+    if value_mode == "payments":
+        for c in wins.values():
+            dates = c.get("payment_dates") or {}
+            for pay, amt in (c.get("counted_payments") or {}).items():
+                m = _month(dates.get(pay))
+                if m:
+                    by_m[m]["value"] += float(amt or 0)
+                else:
+                    undated_value += float(amt or 0)
+    else:
+        for e in apts.values():
+            if not isinstance(e, dict) or e.get("cancelled") or not e.get("arrived"):
+                continue
+            if e.get("contact_id") not in wins or e.get("count_value") is False:
+                continue
+            fee = float(e.get("counted_fee") if e.get("counted_fee") is not None else e.get("fee") or 0)
+            m = _month(e.get("datetime") or e.get("ghl_dt"))
+            if m:
+                by_m[m]["value"] += fee
+                by_m[m]["visits"] += 1
+            else:
+                undated_value += fee
+    now_m = f"{today.year:04d}-{today.month:02d}"
+    months = []
+    if by_m:
+        for m in _months_between(min(by_m), max(max(by_m), now_m)):
+            row = by_m.get(m) or {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0}
+            months.append(dict(row, month=m, value=round(row["value"], 2),
+                               label=datetime.strptime(m, "%Y-%m").strftime("%b %Y")))
+    total_value = round(sum(r["value"] for r in months) + undated_value, 2)
+    total_wins = len(wins)
+    return {
+        "months": months,
+        "total_wins": total_wins,
+        "total_value": total_value,
+        "per_win": round(total_value / total_wins, 2) if total_wins else 0.0,
+        "undated_wins": undated_wins,
+        "undated_value": round(undated_value, 2),
+        "started": months[0]["label"] if months else None,
+        "value_mode": value_mode,
+        "max_value": max([r["value"] for r in months] or [0]),
+    }
+
+
+def overview(cid):
+    """Counts and freshness from the sync's files (no patient details)."""
+    contacts = _load(cid, "contact_map.json")
+    apts = _load(cid, "apt_map.json")
+    st = defaultdict(int)
+    for v in contacts.values():
+        if isinstance(v, dict):
+            st[v.get("status") or "linked"] += 1
+    last = 0.0
+    for name in ("contact_map.json", "apt_map.json", "sync_state.json", "heartbeat.json"):
+        try:
+            last = max(last, os.path.getmtime(os.path.join(data_dir(cid), name)))
+        except OSError:
+            pass
+    hb = _load(cid, "heartbeat.json")
+    beat = hb.get("at")
+    health, health_note = "unknown", "No heartbeat yet (the sync doesn't write one so far)"
+    if isinstance(beat, (int, float)):
+        age = time.time() - beat
+        if age < 10 * 60:
+            health, health_note = "green", "Running"
+        elif age < 60 * 60:
+            health, health_note = "amber", f"No sign of life for {int(age // 60)} min"
+        else:
+            health, health_note = "red", f"No sign of life for {int(age // 3600)} h"
+    return {
+        "contacts": sum(st.values()),
+        "leads": st.get("lead", 0),
+        "new": st.get("new", 0),
+        "existing": st.get("existing", 0),
+        "appointments": sum(1 for e in apts.values() if isinstance(e, dict) and not e.get("cancelled")),
+        "last_change": datetime.fromtimestamp(last).strftime("%Y-%m-%d %H:%M") if last else None,
+        "health": health,
+        "health_note": health_note,
+        "has_data": os.path.isdir(data_dir(cid)),
+    }
+
+
+# ── the Configuration tab ────────────────────────────────────────────────────────────────────────────────────────
+
+RULES = ("VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
+         "PAYMENT_CHECK_MINUTES", "POLL_INTERVAL_SECONDS", "NON_BLOCKING_APT_STATUSES", "FAMILY_CHECK_TAG")
+SYSTEM_PREFIX = {"oryx": ("ORYX_",), "opendental": ("OPENDENTAL_", "TREATMENT_CONFIRMED_")}
+
+
+def config_groups(c):
+    """The clinic's settings in the groups its system's Configuration tab shows. Each system gets its own first
+    group (Oryx connection / Open Dental connection); then GHL, pipeline stages, sync rules."""
+    s = c.get("settings") or {}
+    sysname = c.get("system") or "Practice system"
+    prefixes = SYSTEM_PREFIX.get(c.get("system_key"), ())
+    groups = [
+        (f"{sysname} connection", [n for n in s if n.startswith(prefixes)] if prefixes else []),
+        ("GoHighLevel connection", [n for n in s if n.startswith("GHL_") and not n.startswith("GHL_STAGE_ID_")
+                                    and not n.startswith(("GHL_CUSTOM_FIELD_", "GHL_TAG"))]),
+        ("Pipeline stages", [n for n in s if n.startswith("GHL_STAGE_ID_")]),
+        ("Sync rules", [n for n in RULES if n in s]),
+        ("Tags and custom fields", [n for n in s if n.startswith(("GHL_TAG", "GHL_CUSTOM_FIELD_"))]),
+    ]
+    out = []
+    for title, names in groups:
+        rows = []
+        for n in sorted(names):
+            v = s[n]
+            rows.append({"name": n, "secret": v.get("secret"), "set": v.get("set"), "value": v.get("value")})
+        if rows:
+            out.append({"title": title, "rows": rows})
+    return out

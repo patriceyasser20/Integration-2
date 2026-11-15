@@ -23,7 +23,7 @@ OUT = os.path.join(HERE, "deploy")
 PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
                  "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "launcher.py", "config.py"]
 # whole folders: the practice-system adapters (pms/opendental, pms/oryx, ...)
-PROGRAM_DIRS = ["pms"]
+PROGRAM_DIRS = ["pms", "dashboard"]   # dashboard/: the Profound dashboard (pages + templates)
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
 OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "clinic_preflight.py", "fix_card_source.py","first_run_preview.py","oryx_dir_check.py","fill_creation_date.py","oryx_date_fields.py","import_cards.py","test_date_added.py","find_split_contacts.py","import_appointments.py","count_split_by_phone.py","oryx_no_details.py","fill_contact_source.py","restore_merged_cards.py","cards_recent.py","import_oryx_contacts.py","fill_patient_created.py","backup_cards.py","shared_details_check.py","dedupe_import_contacts.py","fix_claim_conflicts.py","merge_sync_dupes.py","same_name_report.py","cleanup_nonpatients.py","fix_lead_win.py","cards_check.py","sync_dupes_since.py",
                   "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
@@ -114,4 +114,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()

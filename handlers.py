@@ -2086,14 +2086,20 @@ def check_payments_for_contact(contact_id, od, ghl):
         c = contacts.get(contact_id)
         if not c or c.get("status") != "new" or not c.get("pat_num"):
             return
-        paid = {}
+        paid, paid_on = {}, {}
         since = c.get("since") or ""
         for p in od.get_payments(c["pat_num"]) or []:
             if since and str(p.get("PayDate") or "")[:10] and str(p.get("PayDate"))[:10] < since:
                 continue   # a patient who was already the clinic's: what they paid before the lead isn't the win's
             paid[str(p.get("PayNum"))] = float(p.get("PayAmt") or 0)
+            paid_on[str(p.get("PayNum"))] = str(p.get("PayDate") or "")[:10]   # the dashboard's month-by-month
+        dates_new = paid_on != c.get("payment_dates")
+        if dates_new:
+            c["payment_dates"] = paid_on
         total = round(sum(paid.values()), 2)
         if paid == c.get("counted_payments", {}) and c.get("paid_total") is not None:
+            if dates_new:
+                save_contacts(contacts)   # first time the dates are kept (the dashboard's months)
             return  # nothing new
         m = load_map()
         opp = _opportunity_for_contact(ghl, m, contact_id)

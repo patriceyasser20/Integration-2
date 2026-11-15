@@ -1,0 +1,41 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Results{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<p class="small muted" style="margin-top:-8px">Profound team only: clinics don't see these numbers.</p>
+<div class="tiles">
+  <div class="tile"><div class="k">Marketing wins</div><div class="v">{{ '{:,}'.format(r.total_wins) }}</div><div class="small muted">GHL leads who became patients</div></div>
+  <div class="tile"><div class="k">Treatment value</div><div class="v">C${{ '{:,.0f}'.format(r.total_value) }}</div><div class="small muted">{{ 'payments collected' if r.value_mode=='payments' else 'fees of completed visits' }} since the lead</div></div>
+  <div class="tile"><div class="k">Value per win</div><div class="v">C${{ '{:,.0f}'.format(r.per_win) }}</div></div>
+  <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div></div>
+</div>
+{% if r.months %}
+<div class="card">
+<h3 style="margin:0 0 4px">Treatment value by month</h3>
+<p class="small muted" style="margin:0 0 6px">Highest month: C${{ '{:,.0f}'.format(r.max_value) }}</p>
+<div class="bars" role="img" aria-label="Treatment value by month">
+{% for m in r.months %}
+  <div class="col" title="{{ m.label }}: C${{ '{:,.2f}'.format(m.value) }}, {{ m.wins }} win(s)">
+    <div class="bar" style="height:{{ (m.value / r.max_value * 100) if r.max_value else 0 }}%"></div>
+  </div>
+{% endfor %}
+</div>
+<div class="xlbl">{% for m in r.months %}<span>{{ m.label[:3] }}</span>{% endfor %}</div>
+</div>
+<div class="card">
+<table>
+<tr><th>Month</th><th class="n">Marketing wins</th><th class="n">of them already patients</th><th class="n">{{ 'Payments' if r.value_mode=='payments' else 'Completed visits' }}</th><th class="n">Treatment value</th></tr>
+{% for m in r.months|reverse %}
+<tr><td>{{ m.label }}</td><td class="n">{{ m.wins }}</td><td class="n">{{ m.lead_first }}</td>
+<td class="n">{{ m.visits if r.value_mode != 'payments' else '' }}</td><td class="n">C${{ '{:,.2f}'.format(m.value) }}</td></tr>
+{% endfor %}
+{% if r.undated_wins or r.undated_value %}
+<tr><td class="muted">No date recorded</td><td class="n">{{ r.undated_wins }}</td><td></td><td></td><td class="n">C${{ '{:,.2f}'.format(r.undated_value) }}</td></tr>
+{% endif %}
+<tr><th>Total</th><th class="n">{{ r.total_wins }}</th><th></th><th></th><th class="n">C${{ '{:,.2f}'.format(r.total_value) }}</th></tr>
+</table>
+</div>
+{% else %}
+<div class="card muted">No marketing wins recorded by the sync yet.</div>
+{% endif %}
+<p class="small muted"><b>Marketing win:</b> a person who came to GHL as a lead (form, call, ad) and became a patient; "already patients" were patients when the lead came in. Counted from the day the sync linked them. <b>Treatment value:</b> {{ 'payments they made after the lead' if r.value_mode=='payments' else 'fees of the visits they completed after the lead, not money collected' }}. Patients who came to the clinic directly aren't counted.</p>
+{% endblock %}

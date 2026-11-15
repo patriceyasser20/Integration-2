@@ -1,0 +1,100 @@
+"""Run the dashboard on YOUR computer with made-up sample clinics (no real patients, no keys, no GHL / Oryx calls).
+
+    python run_dashboard_local.py
+
+Then open  http://127.0.0.1:8765/dashboard  and sign in with the demo admin printed below.
+Stop it with Ctrl+C. The sample data lives in local_data/dashboard_demo/ and is made fresh every time.
+"""
+import json
+import os
+import random
+import shutil
+import webbrowser
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "local_data", "dashboard_demo")
+shutil.rmtree(ROOT, ignore_errors=True)
+os.makedirs(ROOT)
+os.environ.update(DATA_ROOT=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"),
+                  DASHBOARD_SECRET_KEY=os.urandom(32).hex(), DASHBOARD_INSECURE_COOKIES="1",
+                  DASHBOARD_CLINICS="mississauga,aroma,welland")
+
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from dashboard import clinics, create_app, store  # noqa: E402
+
+DEMO_EMAIL, DEMO_PASSWORD = "demo@profound.local", "demo-password-123"
+SAMPLE = {"mississauga": ("Oryx", "oryx", 7, 60), "aroma": ("Oryx", "oryx", 10, 15),
+          "welland": ("Open Dental", "opendental", 5, 35)}
+
+
+def probe(cid):
+    """Made-up settings, in the same shape the real probe reads from a clinic."""
+    label, key, _, _ = SAMPLE[cid]
+    s = {"GHL_PRIVATE_TOKEN": {"secret": True, "set": True},
+         "GHL_LOCATION_ID": {"secret": False, "value": f"SAMPLE-{cid.upper()}"},
+         "GHL_PIPELINE_ID": {"secret": False, "value": "SAMPLE-PIPELINE"},
+         "GHL_STAGE_ID_NEW_APPOINTMENT": {"secret": False, "value": "SAMPLE-BOOKED"},
+         "GHL_STAGE_ID_TREATMENT_STARTED": {"secret": False, "value": "SAMPLE-TREATMENT"},
+         "GHL_STAGE_ID_EXISTING_PATIENT": {"secret": False, "value": "SAMPLE-EXISTING"},
+         "VALUE_MODE": {"secret": False, "value": "fees"},
+         "LEAD_FIRST_IS_WIN": {"secret": False, "value": True}}
+    if key == "oryx":
+        s.update({"ORYX_OFFICE": {"secret": False, "value": f"{cid}-office"},
+                  "ORYX_USERNAME": {"secret": True, "set": True}, "ORYX_PASSWORD": {"secret": True, "set": True},
+                  "ORYX_PATIENTS_SINCE": {"secret": False, "value": "2000-01-01"}})
+    else:
+        s.update({"OPENDENTAL_CUSTOMER_KEY": {"secret": True, "set": True},
+                  "OPENDENTAL_DEVELOPER_KEY": {"secret": True, "set": True},
+                  "OPENDENTAL_DEFAULT_PROV_NUM": {"secret": False, "value": 1},
+                  "OPENDENTAL_DEFAULT_OPERATORY": {"secret": False, "value": 3}})
+    return {"system": label, "system_key": key, "value_mode": "fees", "settings": s}
+
+
+def sample_data():
+    random.seed(4)
+    for cid, (_, _, start, n) in SAMPLE.items():
+        os.makedirs(os.path.join(ROOT, cid))
+        cm, am, k = {}, {}, 0
+        for i in range(n):
+            mo = random.randint(start, 11)
+            cm[f"C{i}"] = {"status": "new", "since": f"2026-{mo:02d}-{random.randint(1, 27):02d}",
+                           "lead_first": random.random() < .3}
+            for j in range(random.randint(0, 3)):
+                m2 = min(11, mo + j)
+                am[str(k)] = {"contact_id": f"C{i}", "datetime": f"2026-{m2:02d}-{random.randint(1, 27):02d} 10:00:00",
+                              "arrived": m2 < 11 or random.random() < .4,
+                              "fee": random.choice([120, 180, 250, 900, 1800, 3200])}
+                k += 1
+        for i in range(n * 3):
+            cm[f"E{i}"] = {"status": random.choice(["existing", "existing", "lead"])}
+        for name, data in (("contact_map.json", cm), ("apt_map.json", am)):
+            with open(os.path.join(ROOT, cid, name), "w") as f:
+                json.dump(data, f)
+        if cid != "aroma":     # aroma shows the "no heartbeat" state
+            import time
+            with open(os.path.join(ROOT, cid, "heartbeat.json"), "w") as f:
+                json.dump({"at": time.time() - (0 if cid == "mississauga" else 30 * 60)}, f)
+
+
+def main():
+    clinics.PROBE = probe
+    sample_data()
+    store.add_user(DEMO_EMAIL, "profound_admin")
+    users = json.load(open(os.path.join(ROOT, "dashboard", "users.json")))
+    users[DEMO_EMAIL].update(hash=generate_password_hash(DEMO_PASSWORD), must_change=False)
+    json.dump(users, open(os.path.join(ROOT, "dashboard", "users.json"), "w"))
+    store.add_user("staff@profound.local", "profound_staff")
+    url = "http://127.0.0.1:8765/dashboard"
+    print("\n  Dashboard (sample data only):  " + url)
+    print(f"  Sign in:  {DEMO_EMAIL}  /  {DEMO_PASSWORD}")
+    print("  Stop:     Ctrl+C\n")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    create_app().run(host="127.0.0.1", port=8765, debug=False)
+
+
+if __name__ == "__main__":
+    main()

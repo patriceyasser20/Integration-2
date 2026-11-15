@@ -1,0 +1,22 @@
+{% extends "dash_base.html" %}{% block title %}{{ label }} clinics{% endblock %}
+{% block body %}
+<h1>{{ label }} clinics</h1>
+<p class="sub">Marketing wins and their treatment value since each clinic's integration started.</p>
+<div class="card">
+<table>
+<tr><th>Clinic</th><th>Since</th><th class="n">Marketing wins</th><th class="n">Treatment value</th><th class="n">Per win</th><th>Value counted as</th></tr>
+{% for row in rows %}
+<tr>
+<td><a href="{{ url_for('dashboard.clinic', system=system, cid=row.c.id) }}">{{ row.c.name }}</a></td>
+<td>{{ row.r.started or '-' }}</td>
+<td class="n">{{ '{:,}'.format(row.r.total_wins) }}</td>
+<td class="n">C${{ '{:,.2f}'.format(row.r.total_value) }}</td>
+<td class="n">C${{ '{:,.0f}'.format(row.r.per_win) }}</td>
+<td class="small">{{ 'payments collected' if row.r.value_mode == 'payments' else 'fees of completed visits' }}</td>
+</tr>
+{% else %}
+<tr><td colspan="6" class="muted">No {{ label }} clinic on this server.</td></tr>
+{% endfor %}
+</table>
+</div>
+{% endblock %}

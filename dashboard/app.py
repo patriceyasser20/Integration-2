@@ -1,0 +1,303 @@
+"""The dashboard's pages (phase 1: Profound logins only, read-only).
+
+    /dashboard/                         -> Overview (Profound only) or the first clinic
+    /dashboard/overview                 every clinic's status            everyone (a clinic: its own only)
+    /dashboard/<system>/                one system's clinics             oryx | opendental     Profound only
+    /dashboard/<system>/<clinic>        Results: marketing wins + treatment value by month    Profound only
+    /dashboard/<system>/<clinic>/config the clinic's settings for that system (read-only)   Profound admin
+    /dashboard/users                    accounts + audit log             Profound admin
+    /dashboard/login, /logout, /password
+
+Mount it on any Flask app:  from dashboard import register; register(app)
+"""
+import os
+import secrets
+import time
+from functools import wraps
+
+from flask import (Blueprint, Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
+                   url_for)
+
+from . import clinics, store
+
+IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
+bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
+               static_folder="static", static_url_path="/static")
+
+# who may open which screen (phase 1: only Profound roles can sign in at all)
+SCREENS = {
+    "overview": set(store.ROLES),                                 # clinic users: their own clinic only (phase 2)
+    "results": store.PROFOUND,                                    # instructor: the clinic numbers are Profound-only
+    "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
+    "users": {"profound_admin"},
+}
+PHASE1_ROLES = store.PROFOUND
+
+
+def current_user():
+    email = session.get("email")
+    if not email:
+        return None
+    u = store.get_user(email)
+    if not u or u.get("disabled"):
+        session.clear()
+        return None
+    return dict(u, email=email)
+
+
+def can(screen, user=None):
+    user = user or current_user()
+    return bool(user) and user["role"] in SCREENS.get(screen, set())
+
+
+def needs(screen=None):
+    def deco(fn):
+        @wraps(fn)
+        def inner(*a, **kw):
+            u = current_user()
+            if not u:
+                return redirect(url_for("dashboard.login", next=request.path))
+            if u.get("must_change") and request.endpoint != "dashboard.password":
+                return redirect(url_for("dashboard.password"))
+            if u["role"] not in PHASE1_ROLES:
+                return render_template("message.html", title="Not open yet",
+                                       text="Clinic access opens in phase 2. Nothing to see here yet."), 403
+            if screen and not can(screen, u):
+                abort(403)
+            return fn(*a, **kw)
+        return inner
+    return deco
+
+
+@bp.before_request
+def _session_rules():
+    # sign out after inactivity; one CSRF token per session
+    if session.get("email"):
+        last = session.get("last", 0)
+        if time.time() - last > IDLE_MINUTES * 60:
+            store.audit(session.get("email"), "signed out (inactive)")
+            session.clear()
+            flash("You were signed out after a while without activity.")
+        else:
+            session["last"] = time.time()
+    session.setdefault("csrf", secrets.token_urlsafe(24))
+    if request.method == "POST" and request.form.get("csrf") != session.get("csrf"):
+        abort(400)
+
+
+@bp.after_request
+def _headers(resp):
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                               "img-src 'self' data:; frame-ancestors 'none'")
+    return resp
+
+
+@bp.app_context_processor
+def _ctx():
+    if not request.blueprint == "dashboard":
+        return {}
+    u = current_user()
+    nav = {}
+    if u and u["role"] in PHASE1_ROLES and not u.get("must_change"):
+        for key in clinics.SYSTEMS:
+            nav[key] = clinics.by_system(key)
+        other = [c for c in clinics.all_clinics() if c["system_key"] not in clinics.SYSTEMS]
+        if other:
+            nav["unknown"] = other
+    return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav,
+            "systems": dict(clinics.SYSTEMS, unknown="Not recognised"), "csrf": session.get("csrf", "")}
+
+
+# ── sign in / out ───────────────────────────────────────────────────────────────────────────────────────────────
+
+@bp.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        email = request.form.get("email", "")
+        u, why = store.check_login(email, request.form.get("password", ""))
+        if not u:
+            store.audit(store.norm_email(email), "sign-in failed", why)
+            msg = ("Too many wrong passwords. Try again in a few minutes." if why == "locked"
+                   else "Wrong email or password.")
+            return render_template("login.html", error=msg, email=email), 401
+        csrf = session.get("csrf")
+        session.clear()
+        session.update(email=u["email"], last=time.time(), csrf=csrf or secrets.token_urlsafe(24))
+        store.audit(u["email"], "signed in")
+        nxt = request.args.get("next") or ""
+        if not nxt.startswith("/dashboard") or nxt.startswith("//"):
+            nxt = url_for("dashboard.home")
+        return redirect(url_for("dashboard.password") if u.get("must_change") else nxt)
+    return render_template("login.html")
+
+
+@bp.route("/logout", methods=["POST"])
+def logout():
+    store.audit(session.get("email"), "signed out")
+    session.clear()
+    return redirect(url_for("dashboard.login"))
+
+
+@bp.route("/password", methods=["GET", "POST"])
+@needs()
+def password():
+    u = current_user()
+    error = None
+    if request.method == "POST":
+        new, again = request.form.get("new", ""), request.form.get("again", "")
+        try:
+            if new != again:
+                raise ValueError("the two new passwords don't match")
+            store.change_password(u["email"], request.form.get("old", ""), new)
+            store.audit(u["email"], "changed their password")
+            flash("Password changed.")
+            return redirect(url_for("dashboard.home"))
+        except ValueError as e:
+            error = str(e)[:1].upper() + str(e)[1:] + "."
+    return render_template("password.html", error=error, first=u.get("must_change"), minimum=store.MIN_PASSWORD)
+
+
+# ── screens ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+@bp.route("/")
+@needs()
+def home():
+    if can("overview"):
+        return redirect(url_for("dashboard.overview"))
+    for c in visible(current_user(), clinics.all_clinics()):
+        return redirect(url_for("dashboard.clinic", system=c["system_key"], cid=c["id"]))
+    return render_template("message.html", title="No clinics", text="No clinic is set up on this server yet.")
+
+
+@bp.route("/overview")
+@needs("overview")
+def overview():
+    rows = []
+    for c in visible(current_user(), clinics.all_clinics()):
+        rows.append({"c": c, "o": clinics.overview(c["id"])})
+    groups = []
+    for key, label in list(clinics.SYSTEMS.items()) + [("unknown", "Not recognised")]:
+        g = [r for r in rows if r["c"]["system_key"] == key]
+        if g:
+            groups.append({"key": key, "label": label, "rows": g})
+    return render_template("overview.html", groups=groups)
+
+
+def visible(user, cs):
+    """A clinic user only ever sees their own clinic (phase 2); Profound sees every clinic."""
+    if user["role"] in store.PROFOUND:
+        return cs
+    return [c for c in cs if c["id"] == user.get("clinic")]
+
+
+def _clinic_or_404(system, cid):
+    u = current_user()
+    if cid not in clinics.clinic_ids() or (u["role"] not in store.PROFOUND and u.get("clinic") != cid):
+        abort(404)
+    c = clinics.info(cid)
+    if c["system_key"] != system:
+        abort(404)
+    return c
+
+
+@bp.route("/<system>/")
+@needs("results")   # every clinic of one system side by side: Profound only
+def section(system):
+    if system not in clinics.SYSTEMS and system != "unknown":
+        abort(404)
+    cs = clinics.by_system(system)
+    rows = [{"c": c, "r": clinics.results(c["id"], c.get("value_mode", "fees"))} for c in cs]
+    return render_template("section.html", system=system, label=clinics.SYSTEMS.get(system, "Not recognised"),
+                           rows=rows)
+
+
+@bp.route("/<system>/<cid>")
+@needs("results")
+def clinic(system, cid):
+    c = _clinic_or_404(system, cid)
+    r = clinics.results(cid, c.get("value_mode", "fees"))
+    store.audit(current_user()["email"], "opened results", cid)
+    return render_template("results.html", c=c, r=r, tab="results")
+
+
+@bp.route("/<system>/<cid>/config")
+@needs("config")
+def config(system, cid):
+    c = _clinic_or_404(system, cid)
+    if request.args.get("refresh"):
+        c = clinics.info(cid, fresh=True)
+    store.audit(current_user()["email"], "opened configuration", cid)
+    return render_template("config.html", c=c, groups=clinics.config_groups(c), tab="config")
+
+
+@bp.route("/users", methods=["GET", "POST"])
+@needs("users")
+def users():
+    me = current_user()
+    new_pw, error = None, None
+    if request.method == "POST":
+        action, email = request.form.get("action"), request.form.get("email", "")
+        try:
+            if action == "add":
+                role = request.form.get("role", "")
+                if role not in PHASE1_ROLES:
+                    raise ValueError("phase 1 has Profound accounts only")
+                new_pw = (store.norm_email(email), store.add_user(email, role))
+                store.audit(me["email"], "added account", f"{store.norm_email(email)} ({role})")
+            elif action == "reset":
+                new_pw = (store.norm_email(email), store.reset_password(email))
+                store.audit(me["email"], "reset password", store.norm_email(email))
+            elif action in ("disable", "enable"):
+                if store.norm_email(email) == me["email"]:
+                    raise ValueError("you can't disable your own account")
+                store.set_disabled(email, action == "disable")
+                store.audit(me["email"], f"{action}d account", store.norm_email(email))
+        except ValueError as e:
+            error = str(e)[:1].upper() + str(e)[1:] + "."
+    return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error,
+                           log=store.read_audit(100), phase1=sorted(PHASE1_ROLES))
+
+
+@bp.errorhandler(403)
+def _forbidden(e):
+    return render_template("message.html", title="Not for your account",
+                           text="Your role can't open this screen."), 403
+
+
+# ── mounting ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def register(app):
+    """Adds /dashboard to an existing Flask app. Without DASHBOARD_SECRET_KEY the dashboard stays off (and the rest
+    of the app is untouched)."""
+    key = os.environ.get("DASHBOARD_SECRET_KEY", "")
+    if len(key) < 32:
+        print("Dashboard is OFF: set DASHBOARD_SECRET_KEY (a random string of 32+ characters).", flush=True)
+        return False
+    app.secret_key = key
+    app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                      SESSION_COOKIE_SECURE=os.environ.get("DASHBOARD_INSECURE_COOKIES") != "1",
+                      SESSION_COOKIE_NAME="profound_dash")
+    app.register_blueprint(bp)
+
+    # browsers also ask the site root for /favicon.ico (otherwise the tab shows a blank globe)
+    def _favicon():
+        return send_from_directory(os.path.join(os.path.dirname(__file__), "static"), "favicon.ico",
+                                   mimetype="image/vnd.microsoft.icon", max_age=86400)
+    app.add_url_rule("/favicon.ico", "dashboard_favicon", _favicon)
+    return True
+
+
+def create_app():
+    """A stand-alone app with only the dashboard (local testing, or its own process)."""
+    app = Flask(__name__)
+    if not register(app):
+        raise SystemExit("Set DASHBOARD_SECRET_KEY first.")
+
+    @app.route("/")
+    def _root():
+        return redirect(url_for("dashboard.home"))
+    return app

@@ -17,6 +17,7 @@ HOW IT WORKS
         https://YOUR-SERVER/c/<id>/ghl?secret=...    GHL workflow webhook  ->  server
         https://YOUR-SERVER/c/<id>/scheduler/widget.js    the booking widget for that clinic
         https://YOUR-SERVER/health                   everything is up?
+        https://YOUR-SERVER/dashboard                the Profound dashboard (dashboard/; needs DASHBOARD_SECRET_KEY)
 
     An address WITHOUT /c/<id> goes to the default clinic (DEFAULT_CLINIC, otherwise the first one), so a
     clinic that was set up before this existed keeps working.
@@ -355,6 +356,23 @@ def default_route(rest):
     return forward(DEFAULT[0], "/" + rest)
 
 
+# ── The dashboard (dashboard/): served by the front door, never by a clinic ──
+
+def start_dashboard(environ, data_root):
+    """Adds /dashboard to the front door. It only READS the clinics' saved files, so a problem in it can never stop
+    a clinic: if it fails to load, the clinics run on and the log says why."""
+    try:
+        os.environ.setdefault("DATA_ROOT", data_root)
+        import dashboard
+        if dashboard.register(app):
+            base = str(environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+            log(f"Dashboard: {base}/dashboard")
+            return True
+    except Exception as e:
+        log(f"Dashboard NOT started ({e.__class__.__name__}: {e}); the clinics are not affected.")
+    return False
+
+
 # ── Keep-alive (once, for everybody) ────────────────────────────────
 
 def _keepalive_loop(url, minutes):
@@ -424,6 +442,7 @@ def main(environ=None):
     except ValueError:
         pass   # not the main thread (tests)
     start_keepalive(environ)
+    start_dashboard(environ, environ.get("DATA_DIR") or os.path.abspath("clinic_data"))
     port = int(environ.get("PORT", "8080"))
     log(f"Listening on port {port}. Waiting for changes...")
     try:

@@ -1,0 +1,6 @@
+<h1>{{ c.name }}</h1>
+<p class="sub">{{ c.system }} clinic{% if c.error %} · <span style="color:var(--red)">{{ c.error }}</span>{% endif %}</p>
+<div class="tabs">
+  {% if can('results') %}<a class="{{ 'on' if tab=='results' }}" href="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}">Results</a>{% endif %}
+  {% if can('config') %}<a class="{{ 'on' if tab=='config' }}" href="{{ url_for('dashboard.config', system=c.system_key, cid=c.id) }}">{{ c.system }} configuration</a>{% endif %}
+</div>

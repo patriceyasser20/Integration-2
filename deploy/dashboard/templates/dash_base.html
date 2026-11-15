@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Dashboard{% endblock %} · Profound Connector</title>
+<link rel="icon" href="{{ url_for('dashboard.static', filename='favicon.ico') }}" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('dashboard.static', filename='favicon-32.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('dashboard.static', filename='apple-touch-icon.png') }}">
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e2dc;--accent:#1f5eff;--accent-soft:#e8eeff;
+--green:#12805c;--amber:#b25e09;--red:#c0322b;--grey:#98a2b3;--bar:#1f5eff;--bar2:#9db6ff}
+@media (prefers-color-scheme:dark){:root{--bg:#14161b;--panel:#1c1f26;--ink:#e8eaee;--muted:#9aa3b2;--line:#2c313b;
+--accent:#7ea2ff;--accent-soft:#232c45;--bar:#7ea2ff;--bar2:#3c5296}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.top{display:flex;align-items:center;gap:16px;padding:12px 24px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{font-weight:650;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}.brand img{height:34px;width:34px}
+.solo-mark{display:block;height:72px;width:72px;margin:0 auto 16px}.brand small{color:var(--muted);font-weight:500;margin-left:6px}
+.top .who{margin-left:auto;color:var(--muted);font-size:13px;display:flex;gap:12px;align-items:center}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
+.layout{display:grid;grid-template-columns:240px 1fr;min-height:calc(100vh - 53px)}
+nav.side{border-right:1px solid var(--line);padding:18px 14px;background:var(--panel)}
+nav.side h4{margin:18px 10px 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+nav.side a{display:block;padding:6px 10px;border-radius:8px;color:var(--ink)}
+nav.side a.on,nav.side a:hover{background:var(--accent-soft);text-decoration:none}
+nav.side .sys{font-weight:600}
+main{padding:28px 32px;max-width:1100px}
+h1{font-size:24px;margin:0 0 4px;letter-spacing:-.02em}.sub{color:var(--muted);margin:0 0 22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:18px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:18px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.tile .k{color:var(--muted);font-size:13px}.tile .v{font-size:26px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+td.n,th.n{text-align:right}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 20px}
+.tabs a{padding:8px 14px;border-bottom:2px solid transparent;color:var(--muted);font-weight:600}
+.tabs a.on{color:var(--ink);border-color:var(--accent)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.dot.green{background:var(--green)}.dot.amber{background:var(--amber)}.dot.red{background:var(--red)}.dot.unknown{background:var(--grey)}
+.muted{color:var(--muted)}.small{font-size:13px}
+.flash{background:var(--accent-soft);border-radius:10px;padding:10px 14px;margin-bottom:16px}
+.err{background:#fde8e7;color:#8a1f1a;border-radius:10px;padding:10px 14px;margin-bottom:16px}
+form.inline{display:inline}
+input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:180px;padding:8px 0 0;border-bottom:1px solid var(--line)}
+.bars .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:18px;height:100%}
+.bars .bar{width:100%;max-width:42px;background:var(--bar);border-radius:6px 6px 0 0;min-height:2px}
+.bars .lbl{font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap}
+.xlbl{display:flex;gap:6px}.xlbl span{flex:1;text-align:center;font-size:11px;color:var(--muted);min-width:18px}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+@media (max-width:760px){.layout{grid-template-columns:1fr}nav.side{border-right:0;border-bottom:1px solid var(--line)}main{padding:20px 16px}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand"><img src="{{ url_for('dashboard.static', filename='profound-tile.png') }}" alt="">Profound Connector<small>Dashboard</small></div>
+  {% if user %}
+  <div class="who"><span>{{ user.email }}</span><span class="pill">{{ roles[user.role] }}</span>
+    <form class="inline" method="post" action="{{ url_for('dashboard.logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="ghost" type="submit">Sign out</button></form></div>
+  {% endif %}
+</div>
+{% if user and nav is defined and nav %}
+<div class="layout">
+<nav class="side">
+  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">Overview</a>{% endif %}
+  {% for key, cs in nav.items() %}
+    <h4>{{ systems[key] }} clinics</h4>
+    <a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">All {{ systems[key] }} clinics</a>
+    {% for c in cs %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% endfor %}
+  {% endfor %}
+  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">Accounts &amp; audit log</a>{% endif %}
+  <h4>You</h4><a href="{{ url_for('dashboard.password') }}">Change password</a>
+</nav>
+<main>
+{% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+{% block body %}{% endblock %}
+</main>
+</div>
+{% else %}
+<main style="max-width:440px;margin:40px auto">
+<img class="solo-mark" src="{{ url_for('dashboard.static', filename='profound-tile.png') }}" alt="Profound">
+{% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+{% block solo %}{% endblock %}
+</main>
+{% endif %}
+</body>
+</html>

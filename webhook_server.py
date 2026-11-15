@@ -477,6 +477,23 @@ def watch_parent():
     threading.Thread(target=loop, name="watch-parent", daemon=True).start()
 
 
+def start_heartbeat():
+    """Every minute: heartbeat.json in the clinic's folder says this copy of the sync is alive. The dashboard's
+    Overview shows green / amber / red from it. No patient data in it."""
+    import json
+
+    def loop():
+        while True:
+            try:
+                with open("heartbeat.json.tmp", "w") as f:
+                    json.dump({"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize()}, f)
+                os.replace("heartbeat.json.tmp", "heartbeat.json")
+            except Exception:
+                pass
+            time.sleep(60)
+    threading.Thread(target=loop, name="heartbeat", daemon=True).start()
+
+
 def main():
     watch_parent()
     data_dir = os.environ.get("DATA_DIR", "")
@@ -498,6 +515,7 @@ def main():
             log(f"WARNING: can't write to DATA_DIR {data_dir} ({e.strerror or e}). Is the disk added and mounted "
                 f"there? Using the TEMPORARY folder {fallback} instead: saved files are lost at every deploy until "
                 f"this is fixed.")
+    start_heartbeat()   # after the chdir: heartbeat.json goes in the clinic's own folder
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
@@ -529,4 +547,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()

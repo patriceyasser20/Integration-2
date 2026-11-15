@@ -1,0 +1,192 @@
+"""Tests for the dashboard (no network, no real clinic): python test_dashboard.py"""
+import json
+import os
+import re
+import tempfile
+from datetime import date
+
+ROOT = tempfile.mkdtemp()
+os.environ.update(DATA_ROOT=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"),
+                  DASHBOARD_SECRET_KEY="t" * 40, DASHBOARD_INSECURE_COOKIES="1",
+                  DASHBOARD_CLINICS="mississauga,welland,aroma")
+
+from dashboard import clinics, create_app, store  # noqa: E402
+
+# ── sample clinics: two Oryx, one Open Dental (payments) ──
+PROBES = {
+    "mississauga": {"system": "Oryx", "system_key": "oryx", "value_mode": "fees", "settings": {
+        "ORYX_BASE_URL": {"secret": False, "value": "https://msd.oryx.example"},
+        "ORYX_PASSWORD": {"secret": True, "set": True},
+        "ORYX_PATIENTS_SINCE": {"secret": False, "value": "2000-01-01"},
+        "GHL_PRIVATE_TOKEN": {"secret": True, "set": True},
+        "GHL_LOCATION_ID": {"secret": False, "value": "LOC1"},
+        "GHL_STAGE_ID_TREATMENT_STARTED": {"secret": False, "value": "S_TREAT"},
+        "LEAD_FIRST_IS_WIN": {"secret": False, "value": True},
+        "OPENDENTAL_CUSTOMER_KEY": {"secret": True, "set": False}}},
+    "aroma": {"system": "Oryx", "system_key": "oryx", "value_mode": "fees", "settings": {}},
+    "welland": {"system": "Open Dental", "system_key": "opendental", "value_mode": "payments", "settings": {
+        "OPENDENTAL_CUSTOMER_KEY": {"secret": True, "set": True},
+        "OPENDENTAL_DEFAULT_PROV_NUM": {"secret": False, "value": 1},
+        "ORYX_BASE_URL": {"secret": False, "value": "should-not-show"},
+        "VALUE_MODE": {"secret": False, "value": "payments"}}},
+}
+clinics.PROBE = lambda cid: json.loads(json.dumps(PROBES[cid]))
+
+
+def write(cid, name, data):
+    os.makedirs(os.path.join(ROOT, cid), exist_ok=True)
+    with open(os.path.join(ROOT, cid, name), "w") as f:
+        json.dump(data, f)
+
+
+write("mississauga", "contact_map.json", {
+    "C1": {"status": "new", "pat_num": 1, "since": "2026-09-03"},
+    "C2": {"status": "new", "pat_num": 2, "since": "2026-10-20", "lead_first": True},
+    "C3": {"status": "existing", "pat_num": 3},
+    "C4": {"status": "lead", "pat_num": None},
+    "C5": {"status": "new", "pat_num": 5},                     # no date
+})
+write("mississauga", "apt_map.json", {
+    "10": {"contact_id": "C1", "datetime": "2026-09-10 09:00:00", "arrived": True, "fee": 200.0, "counted_fee": 200.0},
+    "11": {"contact_id": "C1", "datetime": "2026-10-02 09:00:00", "arrived": True, "fee": 150.0},
+    "12": {"contact_id": "C2", "datetime": "2026-10-25 09:00:00", "arrived": True, "fee": 1000.0},
+    "13": {"contact_id": "C2", "datetime": "2026-11-25 09:00:00", "arrived": False, "fee": 500.0},   # not done yet
+    "14": {"contact_id": "C3", "datetime": "2026-10-05 09:00:00", "arrived": True, "fee": 999.0},   # existing
+    "15": {"contact_id": "C1", "datetime": "2026-10-06 09:00:00", "arrived": True, "fee": 70.0, "cancelled": True},
+    "16": {"contact_id": "C2", "datetime": "2026-10-26 09:00:00", "arrived": True, "fee": 30.0, "count_value": False},
+})
+write("welland", "contact_map.json", {
+    "W1": {"status": "new", "pat_num": 7, "since": "2026-08-15", "counted_payments": {"1": 100.0, "2": 50.0},
+           "payment_dates": {"1": "2026-08-20", "2": "2026-09-01"}},
+    "W2": {"status": "new", "pat_num": 8, "since": "2026-09-15", "counted_payments": {"3": 25.0}},   # old: no dates
+})
+
+# ── numbers ──
+r = clinics.results("mississauga", "fees", today=date(2026, 11, 14))
+assert r["total_wins"] == 3 and r["undated_wins"] == 1, r
+months = {m["month"]: m for m in r["months"]}
+assert list(months) == ["2026-09", "2026-10", "2026-11"], list(months)
+assert months["2026-09"]["value"] == 200.0 and months["2026-09"]["wins"] == 1
+assert months["2026-10"]["value"] == 1150.0 and months["2026-10"]["wins"] == 1 and months["2026-10"]["lead_first"] == 1
+assert months["2026-11"]["value"] == 0.0
+assert r["total_value"] == 1350.0 and r["per_win"] == 450.0, r
+print("ok  fees: only completed visits of marketing wins; existing / cancelled / not-counted visits left out")
+
+w = clinics.results("welland", "payments", today=date(2026, 11, 14))
+wm = {m["month"]: m for m in w["months"]}
+assert wm["2026-08"]["value"] == 100.0 and wm["2026-09"]["value"] == 50.0 and w["undated_value"] == 25.0
+assert w["total_value"] == 175.0 and w["total_wins"] == 2
+print("ok  payments: by payment month; payments without a date shown apart")
+
+e = clinics.results("aroma", "fees")
+assert e["months"] == [] and e["total_wins"] == 0
+print("ok  a clinic with no data")
+
+o = clinics.overview("mississauga")
+assert (o["contacts"], o["new"], o["existing"], o["leads"], o["appointments"]) == (5, 3, 1, 1, 6), o
+assert o["health"] == "unknown"
+print("ok  overview counts")
+
+g = {x["title"]: [r["name"] for r in x["rows"]] for x in clinics.config_groups(clinics.info("welland"))}
+assert "Open Dental connection" in g and "ORYX_BASE_URL" not in sum(g.values(), []), g
+g2 = {x["title"]: [r["name"] for r in x["rows"]] for x in clinics.config_groups(clinics.info("mississauga"))}
+assert "Oryx connection" in g2 and "OPENDENTAL_CUSTOMER_KEY" not in sum(g2.values(), []), g2
+print("ok  each system's Configuration tab shows only its own system's settings")
+
+# ── the probe never prints a secret ──
+import sys, types  # noqa: E401,E402
+fake = types.ModuleType("config")
+fake.GHL_PRIVATE_TOKEN, fake.ORYX_PASSWORD, fake.ORYX_USERNAME = "pit-SECRET", "pw-SECRET", "user-SECRET"
+fake.GHL_LOCATION_ID, fake.GHL_STAGE_ID_NO_SHOW, fake.VALUE_MODE = "LOC", "S1", "fees"
+sys.modules["config"] = fake
+sys.modules["envconfig"] = types.SimpleNamespace(apply=lambda: None)
+sys.modules["pms"] = types.SimpleNamespace(capabilities=lambda: types.SimpleNamespace(label="Oryx"))
+import io, contextlib  # noqa: E401,E402
+from dashboard import probe  # noqa: E402
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    probe.main()
+out = buf.getvalue()
+assert "SECRET" not in out, out
+p = json.loads(out)
+assert p["system_key"] == "oryx" and p["settings"]["GHL_PRIVATE_TOKEN"] == {"secret": True, "set": True}
+assert p["settings"]["GHL_LOCATION_ID"]["value"] == "LOC" and p["settings"]["ORYX_USERNAME"]["secret"]
+print("ok  the probe reports secrets as set / not set only")
+
+# ── logins and roles ──
+app = create_app()
+c = app.test_client()
+
+
+def csrf_of(resp):
+    m = re.search(r'name="csrf" value="([^"]+)"', resp.get_data(as_text=True))
+    return m.group(1) if m else ""
+
+
+def login(client, email, pw):
+    tok = csrf_of(client.get("/dashboard/login"))
+    return client.post("/dashboard/login", data={"email": email, "password": pw, "csrf": tok})
+
+
+assert c.get("/dashboard/overview").status_code == 302                      # not signed in -> login
+admin_pw = store.add_user("fadi@profoundmarketing.com", "profound_admin")
+staff_pw = store.add_user("staff@profoundmarketing.com", "profound_staff")
+clinic_pw = store.add_user("office@clinic.ca", "clinic_viewer", clinic="mississauga")
+
+assert login(c, "fadi@profoundmarketing.com", "wrong").status_code == 401
+r1 = login(c, "fadi@profoundmarketing.com", admin_pw)
+assert r1.status_code == 302 and "/password" in r1.headers["Location"]       # must change first
+assert c.get("/dashboard/overview").status_code == 302                      # still forced to change
+tok = csrf_of(c.get("/dashboard/password"))
+assert c.post("/dashboard/password", data={"old": admin_pw, "new": "short", "again": "short", "csrf": tok}).status_code == 200
+c.post("/dashboard/password", data={"old": admin_pw, "new": "a-long-new-password", "again": "a-long-new-password",
+                                    "csrf": tok})
+ov = c.get("/dashboard/overview")
+assert ov.status_code == 200 and "Mississauga" in ov.get_data(as_text=True)
+assert c.get("/dashboard/oryx/mississauga/config").status_code == 200
+assert "should-not-show" not in c.get("/dashboard/opendental/welland/config").get_data(as_text=True)
+assert c.get("/dashboard/oryx/welland").status_code == 404                  # wrong system for the clinic
+assert c.get("/dashboard/oryx/nope").status_code == 404
+res = c.get("/dashboard/oryx/mississauga").get_data(as_text=True)
+assert "1,350" in res and "Marketing wins" in res
+assert "C1" not in res and "pat_num" not in res                              # no ids / patient details
+assert c.post("/dashboard/users", data={"action": "add", "email": "x@y.com", "role": "profound_staff"}).status_code == 400
+print("ok  admin: forced password change, every screen, CSRF required on forms")
+
+s = app.test_client()
+login(s, "staff@profoundmarketing.com", staff_pw)
+tok = csrf_of(s.get("/dashboard/password"))
+s.post("/dashboard/password", data={"old": staff_pw, "new": "staff-password-123", "again": "staff-password-123",
+                                    "csrf": tok})
+assert s.get("/dashboard/overview").status_code == 200                      # Profound staff: Overview yes
+assert s.get("/dashboard/oryx/mississauga").status_code == 200
+assert s.get("/dashboard/oryx/mississauga/config").status_code == 403       # no settings for staff
+assert s.get("/dashboard/users").status_code == 403
+assert "configuration" not in s.get("/dashboard/oryx/mississauga").get_data(as_text=True).lower().split("tabs")[1][:400]
+from dashboard import app as dapp  # noqa: E402
+assert dapp.SCREENS["results"] == store.PROFOUND, "the clinic numbers are Profound-only"
+assert not dapp.can("results", {"role": "clinic_admin"}) and not dapp.can("results", {"role": "clinic_viewer"})
+assert dapp.visible({"role": "clinic_admin", "clinic": "welland"}, clinics.all_clinics())[0]["id"] == "welland"
+assert len(dapp.visible({"role": "clinic_admin", "clinic": "welland"}, clinics.all_clinics())) == 1
+print("ok  Profound staff: Overview and Results, no Configuration, no accounts; clinics never get Results")
+
+v = app.test_client()
+login(v, "office@clinic.ca", clinic_pw)
+assert v.get("/dashboard/oryx/mississauga").status_code in (302, 403)        # phase 1: clinics can't get in
+tok = csrf_of(v.get("/dashboard/login"))
+print("ok  clinic accounts are kept out in phase 1")
+
+for _ in range(store.MAX_FAILED):
+    login(app.test_client(), "staff@profoundmarketing.com", "nope")
+assert login(app.test_client(), "staff@profoundmarketing.com", "staff-password-123").status_code == 401
+print("ok  an account locks after repeated wrong passwords")
+
+log = store.read_audit()
+actions = {e["action"] for e in log}
+assert {"signed in", "sign-in failed", "changed their password", "opened configuration", "opened results"} <= actions
+assert not any("password-123" in json.dumps(e) or admin_pw in json.dumps(e) for e in log)
+users_raw = open(os.path.join(ROOT, "dashboard", "users.json")).read()
+assert admin_pw not in users_raw and "a-long-new-password" not in users_raw
+print("ok  audit log written; no password stored or logged")
+
+print("\nALL DASHBOARD TESTS PASSED")
