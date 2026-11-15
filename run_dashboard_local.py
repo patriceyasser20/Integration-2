@@ -77,9 +77,12 @@ def sample_data():
         days, moves, new = {}, {}, {}
         for back in range(40, -1, -1):
             d = (date.today() - timedelta(days=back)).isoformat()
-            days[d] = {sid: {"cards": random.randint(5, 120), "value": float(random.randint(0, 40) * 250),
-                             "open": random.randint(5, 90), "won": random.randint(0, 20), "lost": random.randint(0, 5),
-                             "abandoned": random.randint(0, 5)} for sid, _ in stages}
+            days[d] = {}
+            for sid, _ in stages:
+                st = {"open": random.randint(5, 90), "won": random.randint(0, 20), "lost": random.randint(0, 5),
+                      "abandoned": random.randint(0, 5)}
+                vals = {f"value_{k}": float(n * random.choice([0, 0, 250, 900])) for k, n in st.items()}
+                days[d][sid] = dict(st, cards=sum(st.values()), value=sum(vals.values()), **vals)
             moves[d] = {"L1>B": random.randint(0, 4), "B>T": random.randint(0, 3), "B>N": random.randint(0, 1)}
             new[d] = random.randint(0, 6)
         with open(os.path.join(ROOT, cid, "pipeline_daily.json"), "w") as f:

@@ -238,8 +238,13 @@ def _day_sum(d, days, today):
     return {k: v for k, v in d.items() if k in keys}
 
 
-def pipeline(cid, today=None):
-    """Cards per column on the latest snapshot day, and how many moved INTO each column in the last 7 / 30 days."""
+PIPELINE_STATUSES = {"all": "All cards", "open": "Open", "won": "Won", "lost": "Lost", "abandoned": "Abandoned"}
+
+
+def pipeline(cid, today=None, status="all", hide_empty=False):
+    """Cards per column on the latest count, and how many moved INTO / OUT OF each column in the last 7 / 30 days.
+    status: only cards with that GHL status (open / won / lost / abandoned) in the Cards and Value columns."""
+    status = status if status in PIPELINE_STATUSES else "all"
     d = _load(cid, "pipeline_daily.json")
     days = d.get("days") or {}
     if not days:
@@ -260,15 +265,25 @@ def pipeline(cid, today=None):
     rows = []
     for sid in order + [s for s in snap if s not in order]:
         c = snap.get(sid) or {}
+        if status == "all":
+            n_cards, val = c.get("cards", 0), c.get("value", 0.0)
+        else:
+            n_cards, val = c.get(status, 0), c.get(f"value_{status}")      # None: an older count without it
+        if hide_empty and not n_cards:
+            continue
         rows.append({"name": names.get(sid, "Not in the pipeline any more" if sid != "?" else "No column"),
-                     "cards": c.get("cards", 0), "value": c.get("value", 0.0), "open": c.get("open", 0),
-                     "won": c.get("won", 0), "lost": c.get("lost", 0) + c.get("abandoned", 0),
+                     "cards": n_cards, "value": val, "all_cards": c.get("cards", 0), "open": c.get("open", 0),
+                     "won": c.get("won", 0), "lost": c.get("lost", 0), "abandoned": c.get("abandoned", 0),
                      "in7": moved_in[7].get(sid, 0), "out7": moved_out[7].get(sid, 0),
                      "in30": moved_in[30].get(sid, 0), "out30": moved_out[30].get(sid, 0)})
     new = d.get("new") or {}
     first = min(days)
-    return {"ready": True, "day": latest, "first": first, "rows": rows,
-            "total": sum(r["cards"] for r in rows), "value": round(sum(r["value"] for r in rows), 2),
+    taken = (d.get("taken") or {}).get(latest) or {}
+    return {"ready": True, "day": latest, "first": first, "rows": rows, "at": taken.get("at"),
+            "ghl_total": taken.get("ghl_total"), "read": taken.get("cards"),
+            "status": status, "hide_empty": hide_empty, "statuses": PIPELINE_STATUSES,
+            "value_known": all(r["value"] is not None for r in rows),
+            "total": sum(r["cards"] for r in rows), "value": round(sum(r["value"] or 0 for r in rows), 2),
             "new7": sum(_day_sum(new, 7, today).values()), "new30": sum(_day_sum(new, 30, today).values()),
             "moves7": sum(r["in7"] for r in rows), "moves30": sum(r["in30"] for r in rows),
             "tracked_days": len(days)}

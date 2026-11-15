@@ -9,6 +9,8 @@ work happens only when one of the systems tells us something changed.
   POST /ghl          GHL workflow "Webhook" action (appointment_id for a calendar
                      booking, or opportunity_id / contact_id)
   GET  /health       liveness check
+  POST /pipeline-changed   a GHL workflow says a card was created / moved / changed: the dashboard's pipeline
+                     count is refreshed (needs ?secret=WEBHOOK_SECRET, like /ghl)
 
 Every incoming request is logged ("Incoming POST /ghl ..."), so you can
 see at a glance whether Open Dental / GHL are reaching this server.
@@ -347,6 +349,8 @@ def ghl_webhook(extra=""):
     )
     if DEBUG_PAYLOADS:
         log(f"  raw payload: {str(data)[:2000]}")
+    if opp_id or contact_id:
+        snapshots.changed("ghl webhook")   # a card may have changed: the dashboard's count follows
 
     if not TWO_WAY:
         # A read-only PMS (Oryx) can't be written to, so there is nothing to book or move there: just refresh the
@@ -371,6 +375,17 @@ def ghl_webhook(extra=""):
     else:
         log(f"GHL event had no appointment_id, opportunity_id or contact_id. Fields received: {list(data)[:25]}")
         return jsonify(error="send appointment_id, opportunity_id or contact_id"), 400
+    return "", 200
+
+
+@app.post("/pipeline-changed", strict_slashes=False)
+def pipeline_changed():
+    """For a GHL workflow (triggers: Opportunity Created, Pipeline Stage Changed, Opportunity Status Changed; action:
+    Webhook to this address with ?secret=WEBHOOK_SECRET). Only refreshes the dashboard's pipeline count; it never
+    changes anything in the practice system or GHL."""
+    if not ghl_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    snapshots.changed("ghl workflow")
     return "", 200
 
 
@@ -519,7 +534,8 @@ def main():
                 f"there? Using the TEMPORARY folder {fallback} instead: saved files are lost at every deploy until "
                 f"this is fixed.")
     start_heartbeat()   # after the chdir: heartbeat.json goes in the clinic's own folder
-    snapshots.start(GHLClient)   # once a day: cards per column, for the dashboard's Pipeline screen
+    snapshots.watch(GHLClient)   # every card the sync creates / moves / changes triggers a pipeline count
+    snapshots.start(GHLClient)   # the dashboard's Pipeline count: at start, after each change, and each night
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()

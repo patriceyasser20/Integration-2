@@ -244,6 +244,22 @@ assert dapp.can("problems", {"role": "clinic_admin"}) and not dapp.can("problems
 assert dapp.can("names", {"role": "clinic_admin"}) and not dapp.can("names", {"role": "profound_staff"})
 acts = [e["action"] for e in store.read_audit()]
 assert "opened problems (names shown)" in acts and "opened problems" in acts
-print("ok  Pipeline (cards per column, moves in 7 / 30 days) and Problems (names only for admins, every look logged)")
+write("welland", "pipeline_daily.json", {"stages": [{"id": "T", "name": "Treatment Started"}, {"id": "E", "name": "Existing"}],
+      "days": {"2026-11-15": {"T": {"cards": 3, "value": 900.0, "open": 1, "won": 2, "lost": 0, "abandoned": 0,
+                                    "value_open": 100.0, "value_won": 800.0, "value_lost": 0.0, "value_abandoned": 0.0},
+                              "E": {"cards": 2, "value": 0.0, "open": 2, "won": 0, "lost": 0, "abandoned": 0,
+                                    "value_open": 0.0, "value_won": 0.0, "value_lost": 0.0, "value_abandoned": 0.0}}},
+      "taken": {"2026-11-15": {"at": "11:42", "cards": 5, "ghl_total": 5}}})
+won = clinics.pipeline("welland", status="won")
+assert won["total"] == 2 and won["value"] == 800.0 and won["value_known"] and won["at"] == "11:42"
+assert [r["name"] for r in clinics.pipeline("welland", status="won", hide_empty=True)["rows"]] == ["Treatment Started"]
+assert clinics.pipeline("welland", status="open")["value"] == 100.0
+assert clinics.pipeline("welland", status="nonsense")["status"] == "all"
+old_snap = clinics.pipeline("mississauga", status="won", today=date(2026, 11, 14))     # an older count: no value by status
+assert not old_snap["value_known"]
+pg = c.get("/dashboard/opendental/welland/pipeline?status=won&hide=1")
+assert pg.status_code == 200 and b"800.00" in pg.data and b"Existing" not in pg.data.split(b"<table>")[1]
+print("ok  Pipeline (cards per column, moves in 7 / 30 days; filters by status, hide empty columns) and Problems "
+      "(names only for admins, every look logged)")
 
 print("\nALL DASHBOARD TESTS PASSED")

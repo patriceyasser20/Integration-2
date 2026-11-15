@@ -241,7 +241,8 @@ def clinic(system, cid):
 @needs("pipeline")
 def pipeline(system, cid):
     c = _clinic_or_404(system, cid)
-    return render_template("pipeline.html", c=c, p=clinics.pipeline(cid), tab="pipeline")
+    p = clinics.pipeline(cid, status=request.args.get("status", "all"), hide_empty=request.args.get("hide") == "1")
+    return render_template("pipeline.html", c=c, p=p, tab="pipeline")
 
 
 @bp.route("/<system>/<cid>/problems")
