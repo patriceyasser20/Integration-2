@@ -180,6 +180,17 @@ def results(cid, value_mode="fees", today=None):
     }
 
 
+def local_time(ts):
+    """A file time in the clinics' time zone (the server itself runs in UTC). DASHBOARD_TIMEZONE, else GHL_TIMEZONE,
+    else America/Toronto."""
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(os.environ.get("DASHBOARD_TIMEZONE") or os.environ.get("GHL_TIMEZONE") or "America/Toronto")
+        return datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
 def overview(cid):
     """Counts and freshness from the sync's files (no patient details)."""
     contacts = _load(cid, "contact_map.json")
@@ -211,7 +222,7 @@ def overview(cid):
         "new": st.get("new", 0),
         "existing": st.get("existing", 0),
         "appointments": sum(1 for e in apts.values() if isinstance(e, dict) and not e.get("cancelled")),
-        "last_change": datetime.fromtimestamp(last).strftime("%Y-%m-%d %H:%M") if last else None,
+        "last_change": local_time(last) if last else None,
         "health": health,
         "health_note": health_note,
         "has_data": os.path.isdir(data_dir(cid)),
