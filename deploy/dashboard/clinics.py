@@ -151,6 +151,9 @@ def results(cid, value_mode="fees", today=None, start=None):
         lead = _day((lead_days.get(k) or {}).get("lead"))
         if lead and (not _day(v.get("since")) or lead < _day(v.get("since"))):
             v = dict(v, since=lead)     # the lead came in before the sync linked them: the GHL lead date counts
+        made = _day((lead_days.get(k) or {}).get("patient_created"))
+        if made and _day(v.get("since")) and made < _day(v.get("since")) and not v.get("lead_first"):
+            v = dict(v, lead_first=True)    # the patient was created before the lead: already a patient
         if start_day and _day(v.get("since")) and _day(v.get("since")) < start_day:
             continue            # a lead from before the integration started: not counted
         wins[k] = v

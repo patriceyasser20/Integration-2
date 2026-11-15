@@ -57,6 +57,9 @@ def main():
             lead = day((lead_days.get(k) or {}).get("lead"))
             if lead and (not day(v.get("since")) or lead < day(v.get("since"))):
                 v = dict(v, since=lead)
+            made = day((lead_days.get(k) or {}).get("patient_created"))
+            if made and day(v.get("since")) and made < day(v.get("since")):
+                v = dict(v, lead_first=True)
             all_wins[k] = v
     earlier = {k for k, v in all_wins.items() if day(v.get("since")) and day(v.get("since")) < start}
     wins = {k: v for k, v in all_wins.items() if k not in earlier}

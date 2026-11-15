@@ -9,7 +9,8 @@ Run on the Render Shell. It NEVER changes GHL, Oryx / Open Dental or the sync's 
                                   be later than the lead): lists every one whose GHL lead date is earlier
 
 The lead date is the EARLIEST of: the day the GHL contact was added, and the day each of its cards was created
-(any pipeline, any status). The dashboard reads win_dates.json only for wins that have no date of their own;
+(any pipeline, any status). It also reads the contact's "Patient Created" field (the day the patient was made in
+Oryx / Open Dental): a patient created BEFORE the lead was already a patient when the lead came in. The dashboard reads win_dates.json only for wins that have no date of their own;
 contact_map.json is not touched, so the live sync works exactly as before. Only ids, dates and counts are printed.
 """
 import json
@@ -80,12 +81,38 @@ def day(v):
         return str(v)[:10]
 
 
+def patient_created_fields():
+    """[(id, dataType)] of the contact fields named "Patient Created ...", Date fields first."""
+    r = call("GET", f"{g.base_url}/locations/{config.GHL_LOCATION_ID}/customFields", params={"model": "contact"})
+    out = []
+    for f in (r.json().get("customFields") or []) if r is not None and r.status_code < 400 else []:
+        if "patient created" in str(f.get("name", "")).lower():
+            out.append((f.get("id"), str(f.get("dataType") or "").upper()))
+    return sorted(out, key=lambda x: "DATE" not in x[1])
+
+
+PC_FIELDS = []
+
+
+def patient_created(contact):
+    """The contact's Patient Created day ("" if empty)."""
+    vals = {f.get("id"): f.get("value", f.get("fieldValue")) for f in contact.get("customFields") or []}
+    for fid, _ in PC_FIELDS:
+        d = day(vals.get(fid))
+        if d:
+            return d
+    return ""
+
+
 def lead_date(cid):
-    """(earliest date, where it came from, contact added, [card dates]) or raises when GHL can't be read."""
+    """(earliest date, where it came from, contact added, [card dates], patient created) or raises when GHL can't
+    be read."""
     r = call("GET", f"{g.base_url}/contacts/{cid}")
     if r is None or r.status_code >= 400:
         raise RuntimeError(f"contact not readable (HTTP {getattr(r, 'status_code', '?')})")
-    added = day((r.json().get("contact") or {}).get("dateAdded"))
+    contact = r.json().get("contact") or {}
+    added = day(contact.get("dateAdded"))
+    pc = patient_created(contact)
     r = call("GET", f"{g.base_url}/opportunities/search",
              params={"location_id": config.GHL_LOCATION_ID, "contact_id": cid, "status": "all", "limit": 100})
     if r is None or r.status_code >= 400:
@@ -93,23 +120,25 @@ def lead_date(cid):
     cards = sorted(d for d in (day(o.get("createdAt")) for o in r.json().get("opportunities") or []) if d)
     options = [(d, "card") for d in cards[:1]] + [(added, "contact")] * bool(added)
     if not options:
-        return "", "", added, cards
+        return "", "", added, cards, pc
     best = min(options)
-    return best[0], best[1], added, cards
+    return best[0], best[1], added, cards, pc
 
 
 def main():
     cm = json.load(open(f"{DIR}/contact_map.json"))
+    PC_FIELDS[:] = patient_created_fields()
+    print(f"Patient Created field(s) in GHL: {', '.join(f'{i} ({t.lower()})' for i, t in PC_FIELDS) or 'NONE'}")
     todo = [k for k, v in cm.items() if isinstance(v, dict) and v.get("status") == "new" and (ALL or not v.get("since"))]
     linked = {k: str(cm[k].get("since") or "")[:10] for k in todo}
     if CHECK:
         todo = [k for k in todo if k in CHECK] + [k for k in CHECK if k not in todo and print(f"{k}: not an undated win")]
     print(f"{CID}: {len(todo)} marketing win(s){'' if ALL else ' with no date'}. Integration start: {START}. "
           f"{'Saving to win_dates.json.' if SAVE else 'DRY RUN: nothing is saved.'}\n")
-    found, failed, months, src, earlier = {}, [], Counter(), Counter(), []
+    found, failed, months, src, earlier, pcs = {}, [], Counter(), Counter(), [], []
     for i, k in enumerate(todo, 1):
         try:
-            d, where, added, cards = lead_date(k)
+            d, where, added, cards, pc = lead_date(k)
         except RuntimeError as e:
             failed.append(f"{k}: {e}")
             continue
@@ -117,12 +146,16 @@ def main():
             failed.append(f"{k}: no date in GHL")
             continue
         found[k] = {"lead": d, "from": where}
+        if pc:
+            found[k]["patient_created"] = pc
+            pcs.append((pc, d, k))
         if ALL and linked[k] and d < linked[k]:
             earlier.append((d, linked[k], k))
         months[d[:7]] += 1
         src[where] += 1
         if CHECK:
-            print(f"{k}: lead {d} (from the {where})   contact added {added or '?'}   cards created {', '.join(cards) or 'none'}")
+            print(f"{k}: lead {d} (from the {where})   contact added {added or '?'}   cards created {', '.join(cards) or 'none'}"
+                  f"   patient created {pc or '-'}")
         elif i % 25 == 0:
             print(f"  ... {i} / {len(todo)}")
     before = sum(1 for v in found.values() if v["lead"] < START)
@@ -131,6 +164,10 @@ def main():
     print("  by month of the lead:")
     for m in sorted(months):
         print(f"    {m}: {months[m]}")
+    already = [x for x in pcs if x[0] < x[1]]
+    print(f"\nPatient Created filled on {len(pcs)} of {len(found)}. Already a patient when the lead came in "
+          f"(patient created before the lead): {len(already)}"
+          f"   of them with a lead on or after {START}: {sum(1 for _, d, _ in already if d >= START)}")
     if ALL:
         print(f"\nWins whose GHL lead came BEFORE the day the sync linked them: {len(earlier)}")
         print(f"  of them, the lead came before {START} while the sync linked them on or after it: "

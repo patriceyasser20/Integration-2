@@ -112,6 +112,10 @@ write("aroma", "apt_map.json", {"8": {"contact_id": "D1", "datetime": "2026-11-1
                                 "9": {"contact_id": "D2", "datetime": "2026-11-11 15:00:00", "arrived": True, "fee": 40.0}})
 b = clinics.results("aroma", "fees", today=date(2026, 11, 14), start="2026-10-30")
 assert b["total_wins"] == 1 and b["total_value"] == 40.0, b       # the GHL lead date wins when it is earlier
+write("aroma", "win_dates.json", {"D1": {"lead": "2026-01-10"}, "D2": {"lead": "2026-11-11", "patient_created": "2019-04-02"}})
+b = clinics.results("aroma", "fees", today=date(2026, 11, 14), start="2026-10-30")
+assert sum(m["lead_first"] for m in b["months"]) == 1, b          # created in 2019, lead in 2026: already a patient
+write("aroma", "win_dates.json", {})
 write("aroma", "win_dates.json", {})
 assert not clinics.results("aroma", "fees", today=date(2026, 11, 14))["start_set"]       # no setting: a guess
 write("aroma", "contact_map.json", {}); write("aroma", "apt_map.json", {})
