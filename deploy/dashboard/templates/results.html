@@ -37,5 +37,5 @@
 {% else %}
 <div class="card muted">No marketing wins recorded by the sync yet.</div>
 {% endif %}
-<p class="small muted"><b>Marketing win:</b> a person who came to GHL as a lead (form, call, ad) and became a patient; "already patients" were patients when the lead came in. Counted from the day the sync linked them. <b>Treatment value:</b> {{ 'payments they made after the lead' if r.value_mode=='payments' else 'fees of the visits they completed after the lead, not money collected' }}. Patients who came to the clinic directly aren't counted.</p>
+<p class="small muted"><b>Marketing win:</b> a person who came to GHL as a lead (form, call, ad) and became a patient; "already patients" were patients when the lead came in. Counted from the day the lead came in; leads from before the integration started aren't counted. <b>Treatment value:</b> {{ 'payments they made after the lead' if r.value_mode=='payments' else 'fees of the visits they completed after the lead, not money collected' }}. Patients who came to the clinic directly aren't counted.</p>
 {% endblock %}

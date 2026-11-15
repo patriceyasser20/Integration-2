@@ -135,14 +135,24 @@ def results(cid, value_mode="fees", today=None, start=None):
     Treatment value: fees mode (default) - the fees of the visits the patient COMPLETED (arrived) after that, by the
     visit's month; payments mode (Open Dental clinics set to payments) - what they paid after that, by payment month.
     Existing patients (came to the clinic directly) are never counted.
-    start: the day the clinic's integration went live (its INTEGRATION_START setting). A lead who came in before that
-    (a lead card from January for a clinic that started in October) counts as a win from the start, and only visits
-    from then on count. Without it, the start is guessed from the sync's files (and can be too early)."""
+    start: the day the clinic's integration went live (its INTEGRATION_START setting). Only leads that came in on or
+    after it count (Patrice, Nov 15: leads from before the integration aren't shown at all, nor their value). A win
+    with no date of its own uses its lead date from win_dates.json (win_dates.py, read from GHL). Without the setting,
+    the start is guessed from the sync's files (and can be too early)."""
     contacts = _load(cid, "contact_map.json")
     apts = _load(cid, "apt_map.json")
+    lead_days = _load(cid, "win_dates.json")
     today = today or date.today()
-    wins = {k: v for k, v in contacts.items() if isinstance(v, dict) and v.get("status") == "new"}
     start_day = _day(start)
+    wins = {}
+    for k, v in contacts.items():
+        if not isinstance(v, dict) or v.get("status") != "new":
+            continue
+        if not _day(v.get("since")) and _day((lead_days.get(k) or {}).get("lead")):
+            v = dict(v, since=_day(lead_days[k]["lead"]))
+        if start_day and _day(v.get("since")) and _day(v.get("since")) < start_day:
+            continue            # a lead from before the integration started: not counted
+        wins[k] = v
 
     def from_day(c):
         """The first day this win's visits count: the lead's day, never before the integration started."""
@@ -150,7 +160,7 @@ def results(cid, value_mode="fees", today=None, start=None):
     by_m = defaultdict(lambda: {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0})
     undated_wins = 0
     for c in wins.values():
-        m = _month(from_day(c))
+        m = _month(c.get("since"))
         if not m:
             undated_wins += 1
             continue

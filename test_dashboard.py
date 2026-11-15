@@ -91,8 +91,21 @@ write("aroma", "apt_map.json", {
 b = clinics.results("aroma", "fees", today=date(2026, 11, 14), start="2026-10-01")
 bm = {m["month"]: m for m in b["months"]}
 assert b["started"] == "Oct 2026" and b["start_set"] and list(bm) == ["2026-10", "2026-11"], b
-assert bm["2026-10"]["wins"] == 2 and bm["2026-10"]["value"] == 100.0 and bm["2026-11"]["value"] == 50.0
-assert b["total_value"] == 150.0
+assert bm["2026-10"]["wins"] == 1 and bm["2026-10"]["value"] == 0.0 and bm["2026-11"]["value"] == 50.0, bm
+assert b["total_wins"] == 1 and b["total_value"] == 50.0          # the January lead and its visits: not counted
+write("aroma", "contact_map.json", {
+    "U1": {"status": "new", "pat_num": 3},                         # no date: win_dates.json says May -> left out
+    "U2": {"status": "new", "pat_num": 4},                         # no date: win_dates.json says Nov 3 -> counted
+    "U3": {"status": "new", "pat_num": 5}})                        # no date anywhere -> "No date recorded"
+write("aroma", "win_dates.json", {"U1": {"lead": "2026-05-10"}, "U2": {"lead": "2026-11-03"}})
+write("aroma", "apt_map.json", {
+    "4": {"contact_id": "U1", "datetime": "2026-11-04 09:00:00", "arrived": True, "fee": 700.0},
+    "5": {"contact_id": "U2", "datetime": "2026-11-02 09:00:00", "arrived": True, "fee": 80.0},    # before its lead
+    "6": {"contact_id": "U2", "datetime": "2026-11-05 09:00:00", "arrived": True, "fee": 60.0},
+    "7": {"contact_id": "U3", "datetime": "2026-11-06 09:00:00", "arrived": True, "fee": 10.0}})
+b = clinics.results("aroma", "fees", today=date(2026, 11, 14), start="2026-10-30")
+assert b["total_wins"] == 2 and b["undated_wins"] == 1 and b["total_value"] == 70.0, b
+write("aroma", "win_dates.json", {})
 assert not clinics.results("aroma", "fees", today=date(2026, 11, 14))["start_set"]       # no setting: a guess
 write("aroma", "contact_map.json", {}); write("aroma", "apt_map.json", {})
 print("ok  only visits from the lead on count; with INTEGRATION_START the months start there and earlier leads "

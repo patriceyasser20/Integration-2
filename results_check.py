@@ -7,7 +7,7 @@ Read-only: changes nothing in GHL, Oryx / Open Dental or the sync's files.
 It prints:
   1. Totals and months, counted again here: they should match the Results screen.
   2. How the sync's files are spread over time (to see whether a month is low because nothing was recorded then).
-  3. Wins moved into the start month (their lead came before the start date).
+  3. How many leads came before the start date (they are not counted).
   4. The biggest wins and visits: check a few of these by hand in GHL and in Oryx.
   5. Things that look odd (visits with no fee, visits dated in the future, wins with no date).
 The CSV has contact IDs and patient numbers (no names) and stays in /var/data: never put it in git or chat.
@@ -50,23 +50,30 @@ def main():
         return 1
     today = date.today().isoformat()
     contacts, apts = load(cid, "contact_map.json"), load(cid, "apt_map.json")
-    wins = {k: v for k, v in contacts.items() if isinstance(v, dict) and v.get("status") == "new"}
-    print(f"\n{cid}: {len(contacts)} contacts in the sync's list, {len(wins)} marketing wins (status new), "
-          f"{len(apts)} appointments recorded. Start {start}, today {today}.\n")
+    lead_days = load(cid, "win_dates.json")
+    all_wins = {}
+    for k, v in contacts.items():
+        if isinstance(v, dict) and v.get("status") == "new":
+            if not day(v.get("since")) and day((lead_days.get(k) or {}).get("lead")):
+                v = dict(v, since=day(lead_days[k]["lead"]))
+            all_wins[k] = v
+    earlier = {k for k, v in all_wins.items() if day(v.get("since")) and day(v.get("since")) < start}
+    wins = {k: v for k, v in all_wins.items() if k not in earlier}
+    print(f"\n{cid}: {len(contacts)} contacts in the sync's list, {len(all_wins)} marked as marketing wins, "
+          f"{len(earlier)} of them leads from before {start} (not counted), {len(wins)} counted. "
+          f"{len(apts)} appointments recorded. Today {today}.\n")
 
     # 1. recount
     months = defaultdict(lambda: {"wins": 0, "already": 0, "visits": 0, "value": 0.0})
-    counted, moved, no_date, odd = [], [], [], []
+    counted, no_date, odd = [], [], []
     per_win = defaultdict(float)
     for k, c in wins.items():
         since = day(c.get("since"))
         if not since:
             no_date.append(k)
-        frm = max(since, start)
-        if since and since < start:
-            moved.append((since, k))
-        months[frm[:7]]["wins"] += 1
-        months[frm[:7]]["already"] += 1 if c.get("lead_first") else 0
+            continue
+        months[since[:7]]["wins"] += 1
+        months[since[:7]]["already"] += 1 if c.get("lead_first") else 0
     for aid, e in apts.items():
         if not isinstance(e, dict) or e.get("contact_id") not in wins:
             continue
@@ -106,6 +113,9 @@ def main():
         tw += r["wins"]
         tv += r["value"]
         print(f"   {m:<9}{r['wins']:>6}{r['already']:>18}{r['visits']:>8}{'C$' + format(r['value'], ',.2f'):>14}")
+    if no_date:
+        print(f"   {'No date':<9}{len(no_date):>6}")
+    tw += len(no_date)
     print(f"   {'Total':<9}{tw:>6}{'':>18}{len(counted):>8}{'C$' + format(tv, ',.2f'):>14}\n")
 
     print("2. WHAT THE SYNC'S FILES HOLD, BY MONTH (all patients, not only wins)")
@@ -118,11 +128,7 @@ def main():
     first_apt = min((day(e.get('datetime')) for e in apts.values() if isinstance(e, dict) and day(e.get('datetime'))), default="none")
     print(f"   Earliest appointment the sync recorded: {first_apt}\n")
 
-    print(f"3. WINS WHOSE LEAD CAME BEFORE {start}: {len(moved)} (counted in the start month)")
-    for since, k in sorted(moved)[:10]:
-        print(f"   {k}  lead {since}  pat {wins[k].get('pat_num')}")
-    if len(moved) > 10:
-        print(f"   ... and {len(moved) - 10} more")
+    print(f"3. LEADS FROM BEFORE {start}, NOT COUNTED: {len(earlier)}  (dates from the sync, else win_dates.json)")
     print()
 
     print("4. TO CHECK BY HAND: the 10 wins with the most value (open each in GHL and in Oryx)")
