@@ -43,6 +43,8 @@ td.n,th.n{text-align:right}
 .dot.green{background:var(--green)}.dot.amber{background:var(--amber)}.dot.red{background:var(--red)}.dot.unknown{background:var(--grey)}
 .muted{color:var(--muted)}.small{font-size:13px}
 .flash{background:var(--accent-soft);border-radius:10px;padding:10px 14px;margin-bottom:16px}
+.preview{background:#fff4d6;color:#5c3d00;border:1px solid #f0c75e;border-radius:10px;padding:10px 14px;margin-bottom:18px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+@media (prefers-color-scheme:dark){.preview{background:#3a2d0b;color:#f6dfa0;border-color:#7a5a12}}
 .err{background:#fde8e7;color:#8a1f1a;border-radius:10px;padding:10px 14px;margin-bottom:16px}
 form.inline{display:inline}
 input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
@@ -61,7 +63,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 <div class="top">
   <div class="brand"><img src="{{ url_for('dashboard.static', filename='profound-tile.png') }}" alt="">Profound Connector<small>Dashboard</small></div>
   {% if user %}
-  <div class="who"><span>{{ user.email }}</span><span class="pill">{{ roles[user.role] }}</span>
+  <div class="who"><span>{{ user.email }}</span><span class="pill">{{ roles[user.role] }}{{ ' (preview)' if user.preview }}</span>
     <form class="inline" method="post" action="{{ url_for('dashboard.logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="ghost" type="submit">Sign out</button></form></div>
   {% endif %}
@@ -72,13 +74,15 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
   {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">Overview</a>{% endif %}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
-    <a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">All {{ systems[key] }} clinics</a>
-    {% for c in cs %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% endfor %}
+    {% if can('results') %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">All {{ systems[key] }} clinics</a>{% endif %}
+    {% for c in cs %}{% if can('results') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% elif can('config') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.config', system=key, cid=c.id) }}">{{ c.name }} · {{ c.system }} configuration</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">Accounts &amp; audit log</a>{% endif %}
-  <h4>You</h4><a href="{{ url_for('dashboard.password') }}">Change password</a>
+  {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}">Change password</a>{% endif %}
 </nav>
 <main>
+{% if user.preview %}<div class="preview"><span>Viewing as a <b>{{ roles[user.role] }}</b> of <b>{{ user.clinic|replace('_',' ')|replace('-',' ')|title }}</b>: this is exactly what that clinic's account would see. Nothing here changes anything.</span>
+<form class="inline" method="post" action="{{ url_for('dashboard.preview_stop') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Stop viewing as the clinic</button></form></div>{% endif %}
 {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
 {% block body %}{% endblock %}
 </main>

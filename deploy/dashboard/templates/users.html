@@ -14,6 +14,16 @@
 </form>
 </div>
 <div class="card">
+<h3 style="margin:0 0 6px">View as a clinic</h3>
+<p class="small muted" style="margin:0 0 10px">See the dashboard exactly as a clinic's account would (phase 2). No account is made and nothing changes; a banner lets you stop.</p>
+<form method="post" action="{{ url_for('dashboard.preview') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<select name="clinic">{% for c in clinic_list %}<option value="{{ c.id }}">{{ c.name }} ({{ c.system }})</option>{% endfor %}</select>
+<select name="role">{% for r in clinic_roles %}<option value="{{ r }}">{{ roles[r] }}</option>{% endfor %}</select>
+<button type="submit">View as this clinic</button>
+</form>
+</div>
+<div class="card">
 <table>
 <tr><th>Email</th><th>Role</th><th>State</th><th>Last sign-in</th><th></th></tr>
 {% for email, u in accounts %}

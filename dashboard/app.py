@@ -42,7 +42,15 @@ def current_user():
     if not u or u.get("disabled"):
         session.clear()
         return None
-    return dict(u, email=email)
+    u = dict(u, email=email)
+    va = session.get("view_as")
+    if va and u["role"] == "profound_admin" and va.get("role") in CLINIC_ROLES:
+        # "View as a clinic": a Profound admin sees exactly what that clinic account would see (nothing is changed)
+        return dict(u, role=va["role"], clinic=va.get("clinic"), preview=True, real_role=u["role"])
+    return u
+
+
+CLINIC_ROLES = ("clinic_admin", "clinic_viewer")
 
 
 def can(screen, user=None):
@@ -59,7 +67,7 @@ def needs(screen=None):
                 return redirect(url_for("dashboard.login", next=request.path))
             if u.get("must_change") and request.endpoint != "dashboard.password":
                 return redirect(url_for("dashboard.password"))
-            if u["role"] not in PHASE1_ROLES:
+            if u["role"] not in PHASE1_ROLES and not u.get("preview"):
                 return render_template("message.html", title="Not open yet",
                                        text="Clinic access opens in phase 2. Nothing to see here yet."), 403
             if screen and not can(screen, u):
@@ -102,10 +110,12 @@ def _ctx():
         return {}
     u = current_user()
     nav = {}
-    if u and u["role"] in PHASE1_ROLES and not u.get("must_change"):
+    if u and (u["role"] in PHASE1_ROLES or u.get("preview")) and not u.get("must_change"):
         for key in clinics.SYSTEMS:
-            nav[key] = clinics.by_system(key)
-        other = [c for c in clinics.all_clinics() if c["system_key"] not in clinics.SYSTEMS]
+            cs = visible(u, clinics.by_system(key))
+            if cs:
+                nav[key] = cs
+        other = visible(u, [c for c in clinics.all_clinics() if c["system_key"] not in clinics.SYSTEMS])
         if other:
             nav["unknown"] = other
     return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav,
@@ -259,7 +269,27 @@ def users():
         except ValueError as e:
             error = str(e)[:1].upper() + str(e)[1:] + "."
     return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error,
-                           log=store.read_audit(100), phase1=sorted(PHASE1_ROLES))
+                           log=store.read_audit(100), phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
+                           clinic_roles=CLINIC_ROLES)
+
+
+@bp.route("/preview", methods=["POST"])
+@needs("users")
+def preview():
+    """A Profound admin looks at the dashboard as a clinic account would (no clinic account is made or changed)."""
+    cid, role = request.form.get("clinic", ""), request.form.get("role", "")
+    if cid not in clinics.clinic_ids() or role not in CLINIC_ROLES:
+        abort(400)
+    session["view_as"] = {"clinic": cid, "role": role}
+    store.audit(session.get("email"), "started viewing as a clinic", f"{cid} ({store.ROLES[role]})")
+    return redirect(url_for("dashboard.home"))
+
+
+@bp.route("/preview/stop", methods=["POST"])
+def preview_stop():
+    if session.pop("view_as", None):
+        store.audit(session.get("email"), "stopped viewing as a clinic")
+    return redirect(url_for("dashboard.users") if session.get("email") else url_for("dashboard.login"))
 
 
 @bp.errorhandler(403)
