@@ -305,6 +305,13 @@ assert won["total"] == 2 and won["value"] == 800.0 and won["value_known"] and wo
 assert [r["name"] for r in clinics.pipeline("welland", status="won", hide_empty=True)["rows"]] == ["Treatment Started"]
 assert clinics.pipeline("welland", status="open")["value"] == 100.0
 assert clinics.pipeline("welland", status="nonsense")["status"] == "all"
+ow = clinics.pipeline("welland", status="won,open")
+assert ow["status"] == "open,won" and ow["picked"] == ["open", "won"] and ow["label"] == "Open + Won", ow["status"]
+assert ow["total"] == clinics.pipeline("welland", status="open")["total"] + won["total"]
+assert ow["value"] == round(clinics.pipeline("welland", status="open")["value"] + won["value"], 2)
+assert clinics.pipeline("welland", status="open,won,lost,abandoned")["status"] == "all"
+hrefs = {c["label"]: c["href"] for c in ow["chips"]}
+assert hrefs["Won"] == "?status=open" and hrefs["Lost"] == "?status=open,won,lost" and hrefs["All cards"] == "?status=all"
 old_snap = clinics.pipeline("mississauga", status="won", today=date(2026, 11, 14))     # an older count: no value by status
 assert not old_snap["value_known"]
 pg = c.get("/dashboard/opendental/welland/pipeline?status=won&hide=1")

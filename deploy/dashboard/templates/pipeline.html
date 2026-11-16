@@ -6,14 +6,15 @@
 {% else %}
 <div class="filters">
   <span class="small muted">Show:</span>
-  {% for k, label in p.statuses.items() %}
-  <a class="chip {{ 'on' if p.status == k }}" href="?status={{ k }}{{ '&hide=1' if p.hide_empty }}">{{ label }}</a>
+  {% for ch in p.chips %}
+  <a class="chip {{ 'on' if ch.on }}" href="{{ ch.href }}" aria-pressed="{{ 'true' if ch.on else 'false' }}">{{ ch.label }}</a>
   {% endfor %}
+  <span class="small muted">(pick several)</span>
   <span class="small muted" style="margin-left:8px">Columns:</span>
   <a class="chip {{ 'on' if p.hide_empty }}" href="?status={{ p.status }}{{ '' if p.hide_empty else '&hide=1' }}">{{ 'Showing only columns with cards' if p.hide_empty else 'Hide empty columns' }}</a>
 </div>
 <div class="tiles">
-  <div class="tile"><div class="k">{{ 'Cards in the pipeline' if p.status == 'all' else p.statuses[p.status] + ' cards' }}</div><div class="v">{{ '{:,}'.format(p.total) }}</div><div class="small muted">counted {{ p.day }}{% if p.at %} at {{ p.at }}{% endif %}</div></div>
+  <div class="tile"><div class="k">{{ 'Cards in the pipeline' if not p.picked else p.label + ' cards' }}</div><div class="v">{{ '{:,}'.format(p.total) }}</div><div class="small muted">counted {{ p.day }}{% if p.at %} at {{ p.at }}{% endif %}</div></div>
   <div class="tile"><div class="k">Total value</div><div class="v">{% if p.value_known %}C${{ '{:,.2f}'.format(p.value) }}{% else %}—{% endif %}</div>{% if not p.value_known %}<div class="small muted">by status from the next count</div>{% endif %}</div>
   <div class="tile"><div class="k">New cards</div><div class="v">{{ p.new7 }} <span class="small muted">/ {{ p.new30 }}</span></div><div class="small muted">last 7 / 30 days</div></div>
   <div class="tile"><div class="k">Cards moved</div><div class="v">{{ p.moves7 }} <span class="small muted">/ {{ p.moves30 }}</span></div><div class="small muted">last 7 / 30 days</div></div>
@@ -23,15 +24,15 @@
 {% endif %}
 <div class="card">
 <table>
-<tr><th>Column</th><th class="n">{{ 'Cards' if p.status == 'all' else p.statuses[p.status] }}</th>
-{% if p.status == 'all' %}<th class="n">Open</th><th class="n">Won</th><th class="n">Lost</th><th class="n">Abandoned</th>{% endif %}
+<tr><th>Column</th><th class="n">{{ 'Cards' if not p.picked else p.label }}</th>
+{% if not p.picked or p.picked|length > 1 %}{% for s in (p.picked or ['open','won','lost','abandoned']) %}<th class="n">{{ p.statuses[s] }}</th>{% endfor %}{% endif %}
 <th class="n">Value</th><th class="n">Moved in · 7 d</th><th class="n">Moved out · 7 d</th><th class="n">Moved in · 30 d</th><th class="n">Moved out · 30 d</th></tr>
 {% for r in p.rows %}
 <tr><td>{{ r.name }}</td><td class="n">{{ '{:,}'.format(r.cards) }}</td>
-{% if p.status == 'all' %}<td class="n">{{ '{:,}'.format(r.open) }}</td><td class="n">{{ r.won }}</td><td class="n">{{ r.lost }}</td><td class="n">{{ r.abandoned }}</td>{% endif %}
+{% if not p.picked or p.picked|length > 1 %}{% for s in (p.picked or ['open','won','lost','abandoned']) %}<td class="n">{{ '{:,}'.format(r[s]) }}</td>{% endfor %}{% endif %}
 <td class="n">{% if r.value is none %}—{% else %}C${{ '{:,.2f}'.format(r.value) }}{% endif %}</td><td class="n">{{ r.in7 }}</td><td class="n">{{ r.out7 }}</td><td class="n">{{ r.in30 }}</td><td class="n">{{ r.out30 }}</td></tr>
 {% else %}
-<tr><td colspan="11" class="muted">No {{ p.statuses[p.status]|lower }} cards.</td></tr>
+<tr><td colspan="11" class="muted">No {{ p.label|lower }} cards.</td></tr>
 {% endfor %}
 </table>
 </div>

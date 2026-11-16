@@ -290,10 +290,21 @@ def _day_sum(d, days, today):
 PIPELINE_STATUSES = {"all": "All cards", "open": "Open", "won": "Won", "lost": "Lost", "abandoned": "Abandoned"}
 
 
+CARD_STATUSES = ("open", "won", "lost", "abandoned")
+
+
+def _pick_statuses(status):
+    """"open,won" -> ["open", "won"] (in the usual order); nothing, "all", unknown words or all four -> []."""
+    picked = {s.strip().lower() for s in str(status or "").split(",")} & set(CARD_STATUSES)
+    return [] if len(picked) == len(CARD_STATUSES) else [s for s in CARD_STATUSES if s in picked]
+
+
 def pipeline(cid, today=None, status="all", hide_empty=False):
     """Cards per column on the latest count, and how many moved INTO / OUT OF each column in the last 7 / 30 days.
-    status: only cards with that GHL status (open / won / lost / abandoned) in the Cards and Value columns."""
-    status = status if status in PIPELINE_STATUSES else "all"
+    status: one or more GHL statuses, comma separated ("open,won"): only those cards in the Cards and Value columns.
+    "all" (or nothing) = every card."""
+    picked = _pick_statuses(status)
+    status = ",".join(picked) or "all"
     d = _load(cid, "pipeline_daily.json")
     days = d.get("days") or {}
     if not days:
@@ -314,10 +325,12 @@ def pipeline(cid, today=None, status="all", hide_empty=False):
     rows = []
     for sid in order + [s for s in snap if s not in order]:
         c = snap.get(sid) or {}
-        if status == "all":
+        if not picked:
             n_cards, val = c.get("cards", 0), c.get("value", 0.0)
         else:
-            n_cards, val = c.get(status, 0), c.get(f"value_{status}")      # None: an older count without it
+            n_cards = sum(c.get(s, 0) for s in picked)
+            vals = [c.get(f"value_{s}") for s in picked]
+            val = None if any(v is None for v in vals) else round(sum(vals), 2)   # None: an older count without it
         if hide_empty and not n_cards:
             continue
         rows.append({"name": names.get(sid, "Not in the pipeline any more" if sid != "?" else "No column"),
@@ -330,12 +343,25 @@ def pipeline(cid, today=None, status="all", hide_empty=False):
     taken = (d.get("taken") or {}).get(latest) or {}
     return {"ready": True, "day": latest, "first": first, "rows": rows, "at": taken.get("at"),
             "ghl_total": taken.get("ghl_total"), "read": taken.get("cards"),
-            "status": status, "hide_empty": hide_empty, "statuses": PIPELINE_STATUSES,
+            "status": status, "picked": picked, "hide_empty": hide_empty, "statuses": PIPELINE_STATUSES,
+            "label": " + ".join(PIPELINE_STATUSES[s] for s in picked) if picked else "All cards",
+            "chips": _chips(picked, hide_empty),
             "value_known": all(r["value"] is not None for r in rows),
             "total": sum(r["cards"] for r in rows), "value": round(sum(r["value"] or 0 for r in rows), 2),
             "new7": sum(_day_sum(new, 7, today).values()), "new30": sum(_day_sum(new, 30, today).values()),
             "moves7": sum(r["in7"] for r in rows), "moves30": sum(r["in30"] for r in rows),
             "tracked_days": len(days)}
+
+
+def _chips(picked, hide_empty):
+    """The Show: buttons. Each status button adds itself to the selection or takes itself out; All cards clears it."""
+    hide = "&hide=1" if hide_empty else ""
+    out = [{"label": PIPELINE_STATUSES["all"], "on": not picked, "href": "?status=all" + hide}]
+    for s in CARD_STATUSES:
+        nxt = [x for x in picked if x != s] if s in picked else [x for x in CARD_STATUSES if x in picked or x == s]
+        out.append({"label": PIPELINE_STATUSES[s], "on": s in picked,
+                    "href": "?status=" + (",".join(_pick_statuses(",".join(nxt))) or "all") + hide})
+    return out
 
 
 PROBLEM_KINDS = {"no_details": "Not imported: no phone and no email",
