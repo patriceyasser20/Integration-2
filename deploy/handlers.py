@@ -297,6 +297,8 @@ def contact_status(ghl, contact_id, tags=None):
     merged = _merge_status(local, _tagged_statuses(tags))
     if merged and merged != local:
         known["status"] = merged
+        if merged == "new":
+            known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))   # the day we learned it's a win
         contacts[contact_id] = known
         save_contacts(contacts)
         log(f"Contact {contact_id}: status restored from GHL -> {merged} (the server's notes said {local or 'nothing'}).")
@@ -1782,6 +1784,7 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
         extra = {k: v for k, v in (("birthdate", birthdate), ("gender", known.get("gender"))) if v}
         patient = od.create_patient(first, last, phone, email, **extra)
         pat_num, status, created = patient.get("PatNum"), "new", True
+        known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))       # a lead booked: a new patient today
     if found:
         _fill_birthdate(od, pat_num, birthdate)
     known.update(status=status, pat_num=pat_num, name=[str(first or "").strip(), str(last or "").strip()])
