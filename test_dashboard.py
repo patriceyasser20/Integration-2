@@ -310,6 +310,8 @@ assert ow["status"] == "open,won" and ow["picked"] == ["open", "won"] and ow["la
 assert ow["total"] == clinics.pipeline("welland", status="open")["total"] + won["total"]
 assert ow["value"] == round(clinics.pipeline("welland", status="open")["value"] + won["value"], 2)
 assert clinics.pipeline("welland", status="open,won,lost,abandoned")["status"] == "all"
+for st in ("open", "won", "open,won", "lost,abandoned"):                # an empty column doesn't hide the total
+    assert clinics.pipeline("welland", status=st)["value_known"], st
 hrefs = {c["label"]: c["href"] for c in ow["chips"]}
 assert hrefs["Won"] == "?status=open" and hrefs["Lost"] == "?status=open,won,lost" and hrefs["All cards"] == "?status=all"
 old_snap = clinics.pipeline("mississauga", status="won", today=date(2026, 11, 14))     # an older count: no value by status

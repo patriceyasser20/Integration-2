@@ -329,7 +329,10 @@ def pipeline(cid, today=None, status="all", hide_empty=False):
             n_cards, val = c.get("cards", 0), c.get("value", 0.0)
         else:
             n_cards = sum(c.get(s, 0) for s in picked)
-            vals = [c.get(f"value_{s}") for s in picked]
+            # a column with no card of that status has nothing to add (C$0); only a column that HAS such cards but
+            # comes from an older count without values by status is unknown
+            vals = [0.0 if c.get(f"value_{s}") is None and (not c.get("cards") or (s in c and not c[s]))
+                    else c.get(f"value_{s}") for s in picked]
             val = None if any(v is None for v in vals) else round(sum(vals), 2)   # None: an older count without it
         if hide_empty and not n_cards:
             continue
