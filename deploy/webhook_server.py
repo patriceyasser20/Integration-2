@@ -536,6 +536,11 @@ def main():
     start_heartbeat()   # after the chdir: heartbeat.json goes in the clinic's own folder
     snapshots.watch(GHLClient)   # every card the sync creates / moves / changes triggers a pipeline count
     snapshots.start(GHLClient)   # the dashboard's Pipeline count: at start, after each change, and each night
+    try:
+        import win_dates_job
+        win_dates_job.start()    # the dashboard's win dates: new wins every night, all wins every 30 days
+    except Exception as e:       # never stops the sync
+        log(f"WARNING: the nightly win dates check didn't start ({str(e)[:150]}).")
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
@@ -567,4 +572,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()
