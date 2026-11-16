@@ -10,7 +10,8 @@ Run on the Render Shell. It NEVER changes GHL, Oryx / Open Dental or the sync's 
 
 The lead date is the EARLIEST of: the day the GHL contact was added, and the day each of its cards was created
 (any pipeline, any status). It also reads the contact's "Patient Created" field (the day the patient was made in
-Oryx / Open Dental): a patient created BEFORE the lead was already a patient when the lead came in. The dashboard reads win_dates.json only for wins that have no date of their own;
+Oryx / Open Dental): a patient created BEFORE the lead was already a patient when the lead came in. When that field
+is empty, the practice system itself is asked (read-only) when the patient was created. The dashboard reads win_dates.json only for wins that have no date of their own;
 contact_map.json is not touched, so the live sync works exactly as before. Only ids, dates and counts are printed.
 """
 import json
@@ -52,6 +53,21 @@ envconfig.apply()
 from ghl_client import GHLClient
 
 g = GHLClient()
+_PMS = []
+
+
+def pms_created(pat_num):
+    """When the patient was created in Oryx / Open Dental (read-only), "" if it can't say."""
+    if not pat_num:
+        return ""
+    try:
+        if not _PMS:
+            import pms
+            _PMS.append(pms.make_client())
+        c = _PMS[0]
+        return day(c.patient_created_at(pat_num)) if hasattr(c, "patient_created_at") else ""
+    except Exception:
+        return ""
 DIR = f"/var/data/{CID}"
 
 
@@ -136,9 +152,13 @@ def main():
     print(f"{CID}: {len(todo)} marketing win(s){'' if ALL else ' with no date'}. Integration start: {START}. "
           f"{'Saving to win_dates.json.' if SAVE else 'DRY RUN: nothing is saved.'}\n")
     found, failed, months, src, earlier, pcs = {}, [], Counter(), Counter(), [], []
+    pms_used = [0]
     for i, k in enumerate(todo, 1):
         try:
             d, where, added, cards, pc = lead_date(k)
+            if not pc:
+                pc = pms_created(cm.get(k, {}).get("pat_num"))
+                pms_used[0] += bool(pc)
         except RuntimeError as e:
             failed.append(f"{k}: {e}")
             continue
@@ -165,7 +185,8 @@ def main():
     for m in sorted(months):
         print(f"    {m}: {months[m]}")
     already = [x for x in pcs if x[0] < x[1]]
-    print(f"\nPatient Created filled on {len(pcs)} of {len(found)}. Already a patient when the lead came in "
+    print(f"\nPatient created date known for {len(pcs)} of {len(found)} "
+          f"(from GHL's field: {len(pcs) - pms_used[0]}, asked the practice system: {pms_used[0]}). Already a patient when the lead came in "
           f"(patient created before the lead): {len(already)}"
           f"   of them with a lead on or after {START}: {sum(1 for _, d, _ in already if d >= START)}")
     if ALL:
