@@ -29,12 +29,22 @@ SCREENS = {
     "overview": set(store.ROLES),                                 # clinic users: their own clinic only (phase 2)
     "results": store.PROFOUND,                                    # instructor: the clinic numbers are Profound-only
     "pipeline": set(store.ROLES),                                 # proposal: everyone (their own clinic)
-    "problems": store.PROFOUND | {"clinic_admin"},                # proposal: Profound + clinic admin
-    "names": {"profound_admin", "clinic_admin"},                  # patient names on the Problems screen
+    "problems": store.PROFOUND | {"clinic_admin", "clinic_viewer"},   # the front desk (viewer) fixes them (Nov 16)
+    "names": {"profound_admin", "clinic_admin", "clinic_viewer"},     # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
     "users": {"profound_admin"},
 }
 PHASE1_ROLES = store.PROFOUND
+
+
+def clinic_access_open():
+    """Phase 2: clinic accounts may sign in once DASHBOARD_CLINIC_ACCESS=1 is set on the server (after the clinics'
+    privacy approval). Until then only Profound accounts sign in (and Profound can still preview a clinic)."""
+    return os.environ.get("DASHBOARD_CLINIC_ACCESS", "").strip() == "1"
+
+
+def signin_roles():
+    return PHASE1_ROLES | (set(CLINIC_ROLES) if clinic_access_open() else set())
 
 
 def current_user():
@@ -70,9 +80,9 @@ def needs(screen=None):
                 return redirect(url_for("dashboard.login", next=request.path))
             if u.get("must_change") and request.endpoint != "dashboard.password":
                 return redirect(url_for("dashboard.password"))
-            if u["role"] not in PHASE1_ROLES and not u.get("preview"):
+            if u["role"] not in signin_roles() and not u.get("preview"):
                 return render_template("message.html", title="Not open yet",
-                                       text="Clinic access opens in phase 2. Nothing to see here yet."), 403
+                                       text="Clinic access isn't open yet. Profound will tell you when it is."), 403
             if screen and not can(screen, u):
                 abort(403)
             return fn(*a, **kw)
@@ -113,7 +123,7 @@ def _ctx():
         return {}
     u = current_user()
     nav = {}
-    if u and (u["role"] in PHASE1_ROLES or u.get("preview")) and not u.get("must_change"):
+    if u and (u["role"] in signin_roles() or u.get("preview")) and not u.get("must_change"):
         for key in clinics.SYSTEMS:
             cs = visible(u, clinics.by_system(key))
             if cs:
@@ -277,10 +287,16 @@ def users():
         try:
             if action == "add":
                 role = request.form.get("role", "")
-                if role not in PHASE1_ROLES:
-                    raise ValueError("phase 1 has Profound accounts only")
-                new_pw = (store.norm_email(email), store.add_user(email, role))
-                store.audit(me["email"], "added account", f"{store.norm_email(email)} ({role})")
+                clinic = None
+                if role in CLINIC_ROLES:
+                    clinic = request.form.get("clinic", "")
+                    if clinic not in {c["id"] for c in clinics.all_clinics()}:
+                        raise ValueError("pick the clinic this account belongs to")
+                elif role not in PHASE1_ROLES:
+                    raise ValueError("unknown role")
+                new_pw = (store.norm_email(email), store.add_user(email, role, clinic=clinic))
+                store.audit(me["email"], "added account",
+                            f"{store.norm_email(email)} ({role}{', ' + clinic if clinic else ''})")
             elif action == "reset":
                 new_pw = (store.norm_email(email), store.reset_password(email))
                 store.audit(me["email"], "reset password", store.norm_email(email))
@@ -293,7 +309,7 @@ def users():
             error = str(e)[:1].upper() + str(e)[1:] + "."
     return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error,
                            log=store.read_audit(100), phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
-                           clinic_roles=CLINIC_ROLES)
+                           clinic_roles=CLINIC_ROLES, clinic_open=clinic_access_open())
 
 
 @bp.route("/preview", methods=["POST"])

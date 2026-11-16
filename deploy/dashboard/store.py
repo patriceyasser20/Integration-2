@@ -23,7 +23,7 @@ ROLES = {
     "profound_admin": "Profound admin",
     "profound_staff": "Profound staff",
     "clinic_admin": "Clinic admin",
-    "clinic_viewer": "Clinic viewer",
+    "clinic_viewer": "Clinic viewer (front desk)",
 }
 PROFOUND = {"profound_admin", "profound_staff"}
 MIN_PASSWORD = 12

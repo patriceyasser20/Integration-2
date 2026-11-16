@@ -290,7 +290,8 @@ json.dump(u, open(os.path.join(ROOT, "dashboard", "users.json"), "w"))
 s2 = app.test_client(); login(s2, "staff@profoundmarketing.com", "staff-password-123")
 sp = s2.get("/dashboard/oryx/mississauga/problems")
 assert sp.status_code == 200 and b"Zed Secretname" not in sp.data and b"No phone and no email" in sp.data
-assert dapp.can("problems", {"role": "clinic_admin"}) and not dapp.can("problems", {"role": "clinic_viewer"})
+assert dapp.can("problems", {"role": "clinic_admin"}) and dapp.can("problems", {"role": "clinic_viewer"})
+assert dapp.can("names", {"role": "clinic_viewer"}) and not dapp.can("config", {"role": "clinic_viewer"})
 assert dapp.can("names", {"role": "clinic_admin"}) and not dapp.can("names", {"role": "profound_staff"})
 acts = [e["action"] for e in store.read_audit()]
 assert "opened problems (names shown)" in acts and "opened problems" in acts
@@ -320,5 +321,36 @@ pg = c.get("/dashboard/opendental/welland/pipeline?status=won&hide=1")
 assert pg.status_code == 200 and b"800.00" in pg.data and b"Existing" not in pg.data.split(b"<table>")[1]
 print("ok  Pipeline (cards per column, moves in 7 / 30 days; filters by status, hide empty columns) and Problems "
       "(names only for admins, every look logged)")
+
+# phase 2: clinic sign-in, once DASHBOARD_CLINIC_ACCESS=1
+os.environ["DASHBOARD_CLINIC_ACCESS"] = "1"
+write("mississauga", "problems.json", {"no_details:9": {"kind": "no_details", "text": "No phone and no email",
+      "first": "2026-11-15 13:00:00", "last": "2026-11-16 14:00:00", "count": 3,
+      "patient": {"pat_num": 9, "name": "Front Desk Fixme"}}})
+fd = app.test_client()
+login(fd, "office@clinic.ca", clinic_pw)
+tok = csrf_of(fd.get("/dashboard/password"))
+fd.post("/dashboard/password", data={"old": clinic_pw, "new": "front-desk-password-1", "again": "front-desk-password-1",
+                                     "csrf": tok})
+fp = fd.get("/dashboard/oryx/mississauga/problems")
+assert fp.status_code == 200 and b"Front Desk Fixme" in fp.data                  # the front desk sees names to fix
+assert fd.get("/dashboard/oryx/mississauga/pipeline").status_code == 200
+assert fd.get("/dashboard/oryx/mississauga").status_code == 403                  # Results: Profound only
+assert fd.get("/dashboard/oryx/mississauga/config").status_code == 403           # settings: not for the front desk
+assert fd.get("/dashboard/opendental/welland/problems").status_code == 404       # never another clinic
+assert "Welland" not in fd.get("/dashboard/overview").get_data(as_text=True)
+assert any(e["action"] == "opened problems (names shown)" and e["who"] == "office@clinic.ca" for e in store.read_audit())
+tok = csrf_of(c.get("/dashboard/users"))
+r = c.post("/dashboard/users", data={"action": "add", "email": "admin@welland.ca", "role": "clinic_admin",
+                                     "clinic": "welland", "csrf": tok})
+assert r.status_code == 200 and b"First password for admin@welland.ca" in r.data
+assert json.load(open(os.path.join(ROOT, "dashboard", "users.json")))["admin@welland.ca"]["clinic"] == "welland"
+tok = csrf_of(c.get("/dashboard/users"))
+assert b"Pick the clinic" in c.post("/dashboard/users", data={"action": "add", "email": "x@y.ca", "role": "clinic_viewer",
+                                                              "clinic": "", "csrf": tok}).data
+del os.environ["DASHBOARD_CLINIC_ACCESS"]
+assert fd.get("/dashboard/oryx/mississauga/problems").status_code == 403         # switched off again: kept out
+print("ok  phase 2: the front desk signs in (when switched on), sees its own clinic's Problems with names, "
+      "Pipeline, never Results, settings or another clinic; Profound makes clinic accounts")
 
 print("\nALL DASHBOARD TESTS PASSED")
