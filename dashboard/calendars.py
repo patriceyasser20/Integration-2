@@ -62,14 +62,27 @@ def create_calendar(cid, location_id, name, user_id):
     return cal["id"]
 
 
-def current_map(c):
-    v = ((c.get("settings") or {}).get("CALENDAR_MAP") or {}).get("value")
+def own_map(cid):
+    """The clinic's OWN calendar list, as saved by the dashboard (None when it has none yet: the sync then still
+    uses config.py's built-in list, which is Demo Dental's, never this clinic's)."""
+    import clinic_registry
+    raw = ((clinic_registry.get(cid) or {}).get("settings") or {}).get("CFG_CALENDAR_MAP")
+    if raw in (None, ""):
+        return None
+    try:
+        v = json.loads(raw)
+    except ValueError:
+        return None
     return [dict(x) for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
 
-def rows(c, chairs):
+def current_map(cid):
+    return own_map(cid) or []
+
+
+def rows(cid, chairs):
     """One row per (visible) Open Dental chair: linked calendar, online or not, provider."""
-    by_op = {str(x.get("op")): x for x in current_map(c) if "op" in x}
+    by_op = {str(x.get("op")): x for x in current_map(cid) if "op" in x}
     out = []
     for ch in chairs.get("chairs") or []:
         e = by_op.get(ch["num"])
@@ -84,12 +97,12 @@ def rows(c, chairs):
 def save(cid, c, chairs, form, location_id, who):
     """Applies the ticks. Returns (new map, [names of calendars made], error or "")."""
     with _LOCK:
-        cmap = current_map(c)
+        cmap = current_map(cid)
         by_op = {str(x.get("op")): x for x in cmap if "op" in x}
         made, error = [], ""
         user = form.get("ghl_user", "").strip()
         provs = {p["num"] for p in chairs.get("providers") or []}
-        for r in rows(c, chairs):
+        for r in rows(cid, chairs):
             on = bool(form.get(f"online_{r['num']}"))
             prov = form.get(f"prov_{r['num']}", "").strip()
             if prov and provs and prov not in provs:

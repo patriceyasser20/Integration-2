@@ -29,6 +29,7 @@
 <div class="card"><h3 style="margin:0 0 6px">Chairs for online booking</h3>
 <p class="small muted" style="margin:0 0 10px">Tick the chairs people can book from the website. A ticked chair without a GHL calendar gets one, made in this clinic's GHL and linked to the chair.
 Unticking a chair only stops online booking in it: its GHL calendar is kept and still shows the chair's appointments as busy. Nothing is deleted in GHL.</p>
+{% if cal.inherited and not cal.blocked %}<p class="small" style="color:var(--amber)">This clinic has no calendar list of its own yet, so the sync still uses the built-in one from config.py (Demo Dental's calendars). Saving the chairs below gives it its own.</p>{% endif %}
 {% if cal_error %}<div class="err">{{ cal_error }}</div>{% endif %}
 {% if cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
 {% if cal.blocked %}<p class="small" style="color:var(--amber)">{{ cal.blocked }}</p>

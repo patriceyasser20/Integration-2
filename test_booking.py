@@ -187,9 +187,17 @@ def fake_post(url, json=None, headers=None, timeout=None):
     return R(201, {"calendar": {"id": f"CAL-{len(made)}"}})
 
 
+st0 = clinic_registry.get("newsmile")["settings"]
+assert st0["CFG_CALENDAR_MAP"] == "[]" and st0["CFG_GHL_EVENTS"] == "app"          # a new clinic starts with its own
+# a dashboard clinic added before that (no list of its own): config.py's built-in list is never shown as its own
+vault.update(*clinic_registry.REG, lambda r: dict(r, newsmile=dict(r["newsmile"], settings={
+    k: v for k, v in r["newsmile"]["settings"].items() if k != "CFG_CALENDAR_MAP"})))
+os.environ["NEWSMILE__CFG_CALENDAR_MAP"] = json.dumps(CAL)                         # e.g. config.py's (Demo's) list
 calendars.requests = type("Rq", (), {"get": staticmethod(fake_get), "post": staticmethod(fake_post)})
 calendars._token = lambda cid: ("https://ghl.test", "TOK")
 page = n.get(N).get_data(as_text=True)
+assert "no calendar list of its own yet" in page and 'dot green"></span>linked' not in page
+os.environ.pop("NEWSMILE__CFG_CALENDAR_MAP")
 assert "Hygiene 1" in page and "Doctor 2" in page and "Old room" not in page and "Front Desk" in page
 assert ">Old<" not in page and 'value="2" selected' in page                    # chair 3's own provider preselected
 tok = csrf_of(n.get(N))

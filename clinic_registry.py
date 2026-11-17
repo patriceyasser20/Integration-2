@@ -77,7 +77,10 @@ def add(cid, name, pms, plain, secret, who):
     for k in PMS_PLAIN[pms]:
         if not str(plain.get(k) or "").strip():
             raise ValueError(f"{k} is needed for Oryx")
-    settings = {"CFG_PMS": pms, "CFG_GHL_AUTH": "app", "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d")}
+    # its own (empty) calendar list, so config.py's built-in one (Demo Dental's) is never used for it, and GHL's
+    # app events passed on to it (a new clinic has no sync workflows in GHL)
+    settings = {"CFG_PMS": pms, "CFG_GHL_AUTH": "app", "CFG_GHL_EVENTS": "app", "CFG_CALENDAR_MAP": "[]",
+                "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d")}
     settings.update({k: str(v).strip() for k, v in plain.items() if str(v or "").strip()})
     vault.put(cid, SECRET, dict({k: str(v).strip() for k, v in secret.items() if str(v or "").strip()},
                                 WEBHOOK_SECRET=secrets.token_urlsafe(32)))

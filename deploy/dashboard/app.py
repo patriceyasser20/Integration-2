@@ -337,7 +337,8 @@ def _calendar_card(cid, c, ch, registered):
     """The "Chairs for online booking" card: only for clinics added from the dashboard."""
     if not registered:
         return None
-    card = {"rows": calendars.rows(c, ch), "users": [], "error": None, "blocked": None, "providers": ch.get("providers") or []}
+    card = {"rows": calendars.rows(cid, ch), "users": [], "error": None, "blocked": None,
+            "providers": ch.get("providers") or [], "inherited": calendars.own_map(cid) is None}
     if booking.overridden(cid, ("CALENDAR_MAP",)):
         card["blocked"] = "This clinic's CALENDAR_MAP is set on Render or in its Secret File, so it's managed there."
         return card
