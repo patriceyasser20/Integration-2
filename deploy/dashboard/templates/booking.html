@@ -8,7 +8,7 @@
 .bk .scroll{overflow-x:auto}
 </style>
 <p class="sub">What the booking form on the clinic's website offers: when the clinic is open, which visits people can book and how long each takes.
-{% if registered %}Saving changes the clinic's settings; the form uses them after the next restart.
+{% if registered %}Saving changes the clinic's settings and applies them right away.
 {% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).
 {% else %}Saving sends your changes to Profound, who put them live.{% endif %}</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}

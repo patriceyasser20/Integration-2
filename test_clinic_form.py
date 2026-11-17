@@ -208,6 +208,14 @@ fresh = {"CLINICS": "demo"}
 assert clinic_registry.merge_into(fresh) == ["newsmile"] and fresh["CLINICS"] == "demo,newsmile"
 assert fresh["NEWSMILE__CFG_GHL_PIPELINE_ID"] == "PIPE-MAIN"
 launcher.stop_all()
+# a save while it runs restarts ONLY that clinic, with the new settings
+before = launcher.CLINICS["newsmile"].proc
+r = a.post("/dashboard/clinics/newsmile/new-secret", data={"csrf": tok}).get_data(as_text=True)
+assert "Applied: the clinic restarted" in r
+time.sleep(0.5)
+assert before.poll() is not None and launcher.CLINICS["newsmile"].running()
+assert launcher.CLINICS["newsmile"].env["WEBHOOK_SECRET"] == clinic_registry.effective("newsmile", "WEBHOOK_SECRET")
+assert "restarted clinic for new settings" in [e["action"] for e in store.read_audit()]
 # a running dashboard clinic: stopped (type its id), removed, added again and started, all without a deploy
 proc = launcher.CLINICS["newsmile"].proc
 assert "type its id" in a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "x"}).get_data(as_text=True)

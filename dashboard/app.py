@@ -316,7 +316,7 @@ def booking_page(system, cid):
                 reg.update_settings(cid, booking.as_settings(values))
                 clinics._cache.pop(cid, None)
                 store.audit(me["email"], "saved online booking settings", cid)
-                note = ("Saved. The booking form uses them after the next restart (Manual Deploy on Render)."
+                note = ("Saved. " + _apply(cid)
                         + (f" Note: {', '.join(over)} is also set on Render or in the clinic's Secret File, and that "
                            f"one wins until it's removed there." if over else ""))
                 c = clinics.info(cid, fresh=True)
@@ -395,10 +395,9 @@ def booking_chairs(system, cid):
     chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
     note = None
     if not err:
-        note = ("Saved." + (f" New GHL calendar(s): {', '.join(made)}." if made else "")
-                + " The sync and the booking form use them after the next restart (Manual Deploy).")
+        note = "Saved." + (f" New GHL calendar(s): {', '.join(made)}." if made else "") + " " + _apply(cid)
     elif made:
-        note = f"Made and saved before the error: {', '.join(made)}."
+        note = f"Made and saved before the error: {', '.join(made)}. " + _apply(cid)
     return _booking_render(c, cid, me, cur, ch, chairs, True, cal_note=note, cal_error=err)
 
 
@@ -518,6 +517,21 @@ STAGE_GUESS = {"GHL_STAGE_ID_NEW_APPOINTMENT": "appointment booked", "GHL_STAGE_
                "GHL_STAGE_ID_EXISTING_PATIENT": "existing patient", "GHL_STAGE_ID_NO_SHOW": "no show"}
 
 
+def _apply(cid):
+    """Restarts a dashboard clinic after a save (only that clinic). Returns the sentence for the page."""
+    try:
+        done, why = _registry().apply(cid)
+    except Exception as ex:
+        done, why = False, str(ex)[:150]
+    clinics._cache.pop(cid, None)
+    if done:
+        store.audit(current_user()["email"], "restarted clinic for new settings", cid)
+        return "Applied: the clinic restarted with the new settings (the other clinics weren't touched)."
+    if why:
+        return f"NOT applied yet: the clinic couldn't restart ({why}). Tell Profound."
+    return "It's used when the clinic is started."
+
+
 def _registry():
     _program()
     import clinic_registry
@@ -631,8 +645,7 @@ def clinic_pipeline(cid):
     reg.update_settings(cid, plain)
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")
-    return _setup_page(cid, note=f"Saved: pipeline \"{p.get('name')}\" and its columns."
-                                 + (" The clinic runs already: restart it (Manual Deploy) to use them." if reg.running(cid) else ""))
+    return _setup_page(cid, note=f"Saved: pipeline \"{p.get('name')}\" and its columns. " + _apply(cid))
 
 
 @bp.route("/clinics/<cid>/start", methods=["POST"])
@@ -687,8 +700,8 @@ def clinic_new_secret(cid):
     store.audit(current_user()["email"], "new webhook secret", cid)
     used = "the dashboard's" if reg.effective(cid, "WEBHOOK_SECRET") == reg.settings_of(cid).get("WEBHOOK_SECRET") \
         else "the one on Render (a variable or the Secret File), which wins"
-    return _setup_page(cid, note=f"A new webhook secret was made. This clinic uses {used}. A change takes effect after a "
-                                 f"restart (Manual Deploy); then put the new addresses in GHL / Open Dental.")
+    return _setup_page(cid, note=f"A new webhook secret was made. This clinic uses {used}. {_apply(cid)} Now put the "
+                                 f"new addresses in Open Dental (Show the addresses).")
 
 
 @bp.route("/clinics/<cid>/addresses", methods=["POST"])

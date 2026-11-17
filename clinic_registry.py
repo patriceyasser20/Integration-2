@@ -21,6 +21,7 @@ REG = ("_registry", "clinics")
 SECRET = "settings_secret"
 _FROM_REGISTRY = set()          # variable names this module put in (so a later change can replace them)
 _LOCK = threading.Lock()
+_APPLY_LOCK = threading.Lock()
 
 PMS_SECRETS = {"opendental": ["OPENDENTAL_CUSTOMER_KEY"], "oryx": ["ORYX_USERNAME", "ORYX_PASSWORD"]}
 PMS_PLAIN = {"opendental": [], "oryx": ["ORYX_OFFICE"]}
@@ -264,3 +265,22 @@ def start(cid):
     clinic.start()
     log(f"[{cid}] started from the dashboard.")
     return ""
+
+
+def apply(cid):
+    """After a save: restarts ONLY this clinic's program so it reads its new settings now (no deploy). The other
+    clinics and the dashboard keep running. A clinic that isn't running isn't started by this.
+    Returns (True, "") when it was restarted, (False, "") when it wasn't running, (False, why) on a problem."""
+    import launcher
+    with _APPLY_LOCK:
+        if cid not in launcher.CLINICS or not get(cid):
+            return False, ""
+        why = stop(cid)
+        if why:
+            return False, why
+        why = start(cid)
+        if why:
+            log(f"[{cid}] WARNING: not started again after a settings change: {why}")
+            return False, why
+        log(f"[{cid}] restarted from the dashboard to use its new settings.")
+        return True, ""

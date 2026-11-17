@@ -42,7 +42,7 @@ Each step can be done again later.</p>
 
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if is_running else 'red' }}"></span>4. Start</h3>
 {% if is_running %}
-<p class="small" style="margin:0 0 8px">Running. Settings changed from now on take effect after a restart (Manual Deploy on Render).</p>
+<p class="small" style="margin:0 0 8px">Running. Settings saved here are applied right away (only this clinic restarts, for a few seconds).</p>
 {% if addresses %}
 <table><tr><th>Where</th><th>Address</th></tr>
 {% for where, url in addresses %}<tr><td>{{ where }}</td><td><code>{{ url }}</code></td></tr>{% endfor %}</table>
