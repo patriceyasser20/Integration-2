@@ -263,6 +263,10 @@ def start(cid):
     clinic = launcher.Clinic(cid, port, launcher.child_environment(cid, ids, os.environ, port, data_root))
     launcher.CLINICS[cid] = clinic
     clinic.start()
+    for _ in range(100):                     # its program is started in the background: wait (up to 10 s) until it
+        if clinic.running() or clinic.problem:   # runs, so the page right after shows it running
+            break
+        time.sleep(0.1)
     log(f"[{cid}] started from the dashboard.")
     return ""
 

@@ -172,8 +172,9 @@ assert secret not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text
 page = a.post("/dashboard/clinics/newsmile/addresses", data={"csrf": tok}).get_data(as_text=True)
 assert f"/c/newsmile/ghl?secret={secret}" in page and "/c/newsmile/opendental" in page
 old = secret
-a.post("/dashboard/clinics/newsmile/new-secret", data={"csrf": tok})
+r = a.post("/dashboard/clinics/newsmile/new-secret", data={"csrf": tok}).get_data(as_text=True)
 assert clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"] != old
+assert "Applied" in r and launcher.CLINICS["newsmile"].running()      # running again when the page comes back
 # a Secret File (clinic_<id>.json) wins over the dashboard, like a Render variable
 os.environ["CLINIC_SETTINGS_DIR"] = ROOT
 json.dump({"WEBHOOK_SECRET": "FROM-THE-FILE"}, open(os.path.join(ROOT, "clinic_newsmile.json"), "w"))
