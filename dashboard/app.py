@@ -331,7 +331,7 @@ def connect_ghl(system, cid):
     return redirect(oauth.install_url(_callback_url(), state))
 
 
-@bp.route("/connect/ghl/callback")
+@bp.route("/connect/crm/callback")
 @needs("connect")
 def ghl_callback():
     pend = session.pop("ghl_connect", None) or {}
