@@ -1,10 +1,15 @@
-"""Events from Profound's GHL app (OBSERVE MODE): GHL sends every subscribed event (a card created / moved, a contact
+"""Events from Profound's GHL app: GHL sends every subscribed event (a card created / moved, a contact
 or an appointment changed) for EVERY sub-account that installed the app to ONE address:
 
     POST /events/crm          (GHL refuses addresses with "ghl" / "highlevel" in them)
 
-For now nothing is passed on to the clinics (their GHL workflows still do that). This only checks and counts what
-arrives, so we can see the real events before relying on them:
+Every event is checked and counted (below). A clinic with GHL_EVENTS = app (<CLINIC>__CFG_GHL_EVENTS=app) also gets
+it passed on to its own /ghl address, exactly as its GHL workflows did, with the same filters (forward()):
+  card created / changed / status / stage / value     -> opportunity_id (+ contact_id)   (was: no filter)
+  contact created / changed WITH the sync tag          -> contact_id   (was: "Contact Tag added Sync to Open Dental")
+  appointment created / changed WITH a patient          -> appointment_id   (a "Busy" block has no patient)
+  deleted cards and appointments are not passed on (the workflows didn't either).
+Only events with a valid signature are passed on.
   * the signature: X-GHL-Signature (Ed25519) checked with GHL's public key, GHL_WEBHOOK_PUBLIC_KEY on the server
     (copied from GHL's webhook documentation). Without the key, events are counted as "not checked".
   * which clinic: the event's locationId compared with each clinic's GHL_LOCATION_ID.
@@ -60,10 +65,22 @@ def verify(raw, signature):
         if "BEGIN" not in pem:
             pem = "-----BEGIN PUBLIC KEY-----\n" + pem + "\n-----END PUBLIC KEY-----"
         key = load_pem_public_key(pem.replace("\\n", "\n").encode())
-        key.verify(base64.b64decode(signature), raw)
-        return True
+        sig = base64.b64decode(signature)
     except Exception:
         return False
+    # GHL's guide signs the body as JSON.stringify() writes it: usually the very bytes sent, else the compact form
+    tries = [raw]
+    try:
+        tries.append(json.dumps(json.loads(raw), separators=(",", ":"), ensure_ascii=False).encode())
+    except ValueError:
+        pass
+    for body in tries:
+        try:
+            key.verify(sig, body)
+            return True
+        except Exception:
+            continue
+    return False
 
 
 def clinic_for(location_id):
@@ -80,6 +97,57 @@ def clinic_for(location_id):
     except Exception:
         pass
     return ""
+
+
+def clinic_settings(cid):
+    import launcher
+    _s, own = launcher.split_environment(cid, launcher.clinic_ids(os.environ), os.environ)
+    return own
+
+
+def _get(own, name, default=""):
+    return str(own.get("CFG_" + name) or own.get(name) or default).strip().strip('"')
+
+
+def forward_payload(ev, own):
+    """What the clinic's /ghl gets for this event, or None (not passed on, like the workflows' filters)."""
+    kind = str(ev.get("type") or "")
+    if kind.startswith("Opportunity") and kind != "OpportunityDelete" and ev.get("id"):
+        out = {"opportunity_id": ev["id"]}
+        if ev.get("contactId"):
+            out["contact_id"] = ev["contactId"]
+        return out
+    if kind in ("ContactCreate", "ContactUpdate", "ContactTagUpdate") and ev.get("id"):
+        tag = _get(own, "GHL_SYNC_TAG", "Sync to Open Dental").lower()
+        tags = {str(t).strip().lower() for t in ev.get("tags") or []}
+        return {"contact_id": ev["id"]} if tag in tags else None
+    if kind in ("AppointmentCreate", "AppointmentUpdate"):
+        a = ev.get("appointment") if isinstance(ev.get("appointment"), dict) else {}
+        if a.get("id") and a.get("contactId"):
+            return {"appointment_id": a["id"], "contact_id": a["contactId"]}
+    return None
+
+
+def _send(cid, payload):
+    """Passes one event to the clinic's own /ghl (in the background, so GHL gets its answer at once)."""
+    import requests
+    import launcher
+    ok = False
+    try:
+        own = clinic_settings(cid)
+        clinic = launcher.CLINICS.get(cid)
+        if clinic is not None and _get(own, "WEBHOOK_SECRET"):
+            r = requests.post(f"http://127.0.0.1:{clinic.port}/ghl", params={"secret": _get(own, "WEBHOOK_SECRET")},
+                              json=payload, timeout=30)
+            ok = r.status_code < 300
+    except Exception:
+        ok = False
+    with _LOCK:
+        data = load()
+        c = data.setdefault(cid, {"counts": {}, "fields": {}, "last": []})
+        key = "forwarded" if ok else "forward_failed"
+        c[key] = c.get(key, 0) + 1
+        _save(data)
 
 
 def _field_names(obj, prefix="", out=None, depth=0):
@@ -126,4 +194,21 @@ def receive():
                      + c["last"])[:KEEP_LAST]
         data["_total"] = data.get("_total", 0) + 1
         _save(data)
+    if ok is True and cid in _clinic_ids():
+        try:
+            own = clinic_settings(cid)
+            if _get(own, "GHL_EVENTS").lower() == "app":
+                payload = forward_payload(ev, own)
+                if payload:
+                    threading.Thread(target=_send, args=(cid, payload), daemon=True).start()
+        except Exception:
+            pass                               # never fails GHL's delivery: it would only send it again
     return jsonify(ok=True), 200
+
+
+def _clinic_ids():
+    try:
+        import launcher
+        return launcher.clinic_ids(os.environ)
+    except Exception:
+        return []

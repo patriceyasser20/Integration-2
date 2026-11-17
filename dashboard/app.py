@@ -315,6 +315,11 @@ def _ghl_status(cid):
     from .events import load as load_events
     ev = load_events()
     st["events"] = ev.get(cid) or {}
+    try:
+        from .events import clinic_settings, _get
+        st["events_on"] = _get(clinic_settings(cid), "GHL_EVENTS").lower() == "app"
+    except Exception:
+        st["events_on"] = False
     st["events_unknown"] = sum((ev.get("(unknown location)") or {}).get("counts", {}).values())
     return st
 

@@ -402,7 +402,7 @@ def problems(cid, names=False):
 
 # ── the Configuration tab ────────────────────────────────────────────────────────────────────────────────────────
 
-RULES = ("GHL_AUTH", "INTEGRATION_START", "VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
+RULES = ("GHL_EVENTS", "GHL_AUTH", "INTEGRATION_START", "VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
          "PAYMENT_CHECK_MINUTES", "POLL_INTERVAL_SECONDS", "NON_BLOCKING_APT_STATUSES", "FAMILY_CHECK_TAG")
 SYSTEM_PREFIX = {"oryx": ("ORYX_",), "opendental": ("OPENDENTAL_", "TREATMENT_CONFIRMED_")}
 
