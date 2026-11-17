@@ -1,5 +1,5 @@
-"""Run INSIDE one clinic's environment (like probe.py): prints the clinic's chairs (Open Dental operatories) as JSON,
-for the "Online booking" tab's chair lists. Only numbers and names: no patient data.
+"""Run INSIDE one clinic's environment (like probe.py): prints the clinic's chairs (Open Dental operatories) and its
+providers as JSON, for the "Online booking" tab. Only numbers and names: no patient data.
 
     python -m dashboard.chairs
 """
@@ -29,9 +29,22 @@ def main():
         if num in (None, ""):
             continue
         hidden = str(o.get("IsHidden", "")).strip().lower() in ("true", "1")
+        prov = o.get("ProvDentist")
         out.append({"num": str(num), "name": str(o.get("OpName") or o.get("Abbrev") or f"Operatory {num}").strip(),
-                    "hidden": hidden})
-    print(json.dumps({"chairs": out}))
+                    "hidden": hidden, "prov": str(prov) if prov not in (None, "", 0, "0") else ""})
+    provs = []
+    try:                                       # GET /providers: the dentists / hygienists (for each chair's default)
+        import requests
+        r = requests.get(f"{od.base_url}/providers", headers=od.headers, timeout=30)
+        if r.status_code < 300:
+            for p in r.json() or []:
+                if str(p.get("IsHidden", "")).strip().lower() in ("true", "1") or not p.get("ProvNum"):
+                    continue
+                name = " ".join(str(p.get(k) or "").strip() for k in ("FName", "LName")).strip() or p.get("Abbr") or ""
+                provs.append({"num": str(p["ProvNum"]), "name": str(name or f"Provider {p['ProvNum']}")})
+    except Exception:
+        provs = []
+    print(json.dumps({"chairs": out, "providers": provs}))
     return 0
 
 

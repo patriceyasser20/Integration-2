@@ -64,14 +64,14 @@ def chairs_cached(cid, fresh=False):
     return out
 
 
-def overridden(cid):
-    """For a clinic added from the dashboard: which booking settings are ALSO set on Render or in its Secret File
+def overridden(cid, names=NAMES):
+    """For a clinic added from the dashboard: which of these settings are ALSO set on Render or in its Secret File
     (those win, so a save here wouldn't change them)."""
     import clinic_registry as reg
     prefix = reg._prefix(cid)
     in_file = reg._file_names(cid, os.environ)
     out = []
-    for n in NAMES:
+    for n in names:
         for k in ("CFG_" + n, n):
             if k in in_file or (prefix + k in os.environ and prefix + k not in reg._FROM_REGISTRY):
                 out.append(n)

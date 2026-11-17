@@ -21,9 +21,40 @@
 {% endif %}
 {% if req and not paste %}
 <div class="card" style="border-color:var(--amber)"><b>{{ req.by }}</b> sent booking changes on {{ req.at }} UTC.
-<a href="?use=request">Show the settings to put on Render</a></div>
+<a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, use='request') }}">Show the settings to put on Render</a></div>
 {% endif %}
-<form method="post" class="bk">
+{% if cal %}
+<form method="post" action="{{ url_for('dashboard.booking_chairs', system=c.system_key, cid=c.id) }}" class="bk">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="card"><h3 style="margin:0 0 6px">Chairs for online booking</h3>
+<p class="small muted" style="margin:0 0 10px">Tick the chairs people can book from the website. A ticked chair without a GHL calendar gets one, made in this clinic's GHL and linked to the chair.
+Unticking a chair only stops online booking in it: its GHL calendar is kept and still shows the chair's appointments as busy. Nothing is deleted in GHL.</p>
+{% if cal_error %}<div class="err">{{ cal_error }}</div>{% endif %}
+{% if cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
+{% if cal.blocked %}<p class="small" style="color:var(--amber)">{{ cal.blocked }}</p>
+{% elif not cal.rows %}<p class="small muted">No chairs could be read from Open Dental{% if chairs_error %} ({{ chairs_error }}){% endif %}. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>
+{% else %}
+<div class="scroll"><table>
+<tr><th>Bookable online</th><th>Provider for its appointments</th><th>GHL calendar</th></tr>
+{% for r in cal.rows %}
+<tr><td><label><input type="checkbox" name="online_{{ r.num }}" value="1" {{ 'checked' if r.online }}> {{ r.name }}</label></td>
+<td>{% if cal.providers %}<select name="prov_{{ r.num }}"><option value="">The clinic's default provider</option>
+{% for p in cal.providers %}<option value="{{ p.num }}" {{ 'selected' if r.prov == p.num }}>{{ p.name }}</option>{% endfor %}</select>
+{% else %}<span class="small muted">The clinic's default provider</span>{% endif %}</td>
+<td class="small">{% if r.linked %}<span class="dot green"></span>linked{% else %}<span class="muted">none yet: made when ticked and saved</span>{% endif %}</td></tr>
+{% endfor %}
+</table></div>
+{% if cal.rows|rejectattr('linked')|list %}
+<label class="small" style="display:block;margin-top:12px">New calendars belong to this GHL user (the person whose calendar the bookings appear in)<br>
+{% if cal.users %}<select name="ghl_user"><option value="">Pick a user…</option>{% for u in cal.users %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select>
+{% else %}<span style="color:var(--amber)">{{ cal.error or 'No users found in this GHL sub-account.' }}</span>{% endif %}</label>
+{% endif %}
+<p style="margin:14px 0 0"><button>Save chairs</button></p>
+{% endif %}
+</div>
+</form>
+{% endif %}
+<form method="post" class="bk" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 
 <div class="card"><h3 style="margin:0 0 10px">Opening hours</h3>
@@ -50,7 +81,7 @@
 <b>Preferred chair</b>: the form tries that chair first, then any other free chair.
 <b>Procedure codes</b> (optional, separated by commas) are added to the Open Dental appointment.
 {% if v.types_default %}These are the form's built-in visit types; saving makes them this clinic's own.{% endif %}</p>
-{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="?refresh=1">Try again</a></p>{% endif %}
+{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
 {% if not chairs %}<p class="small muted">No chairs are set up for online booking yet (CALENDAR_MAP), so every type uses any free chair.</p>{% endif %}
 <div class="scroll"><table>
 <tr><th>Name</th><th>Minutes</th><th>Preferred chair</th><th>Procedure codes</th><th>Icon</th></tr>

@@ -20,7 +20,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, clinics, store
+from . import booking, calendars, clinics, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -330,13 +330,75 @@ def booking_page(system, cid):
                 booking.save_request(cid, values, me["email"])
                 store.audit(me["email"], "sent online booking changes to Profound", cid)
                 note = "Sent to Profound. They'll put it live and tell you when the booking form uses it."
+    return _booking_render(c, cid, me, cur, ch, chairs, registered, error, note, paste)
+
+
+def _calendar_card(cid, c, ch, registered):
+    """The "Chairs for online booking" card: only for clinics added from the dashboard."""
+    if not registered:
+        return None
+    card = {"rows": calendars.rows(c, ch), "users": [], "error": None, "blocked": None, "providers": ch.get("providers") or []}
+    if booking.overridden(cid, ("CALENDAR_MAP",)):
+        card["blocked"] = "This clinic's CALENDAR_MAP is set on Render or in its Secret File, so it's managed there."
+        return card
+    ghl = _ghl_status(cid)
+    if not ghl.get("connected"):
+        card["blocked"] = "Connect GHL first (Add a clinic → this clinic → Connect GHL)."
+        return card
+    card["location_id"] = ghl.get("location_id")
+    if any(not r["linked"] for r in card["rows"]):
+        try:
+            card["users"] = calendars.ghl_users(cid, ghl["location_id"])
+        except Exception as ex:
+            card["error"] = f"Couldn't read the GHL users: {str(ex)[:150]}"
+    return card
+
+
+def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=None, paste=None, cal_note=None,
+                    cal_error=None):
     req = booking.load_request(cid) if me["role"] == "profound_admin" and not registered else None
     if req and request.args.get("use") == "request":
         paste = booking.paste_lines(cid, req["values"])
     return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
-                           note=note, paste=paste, req=req, session_role=me["role"])
+                           note=note, paste=paste, req=req, session_role=me["role"],
+                           cal=_calendar_card(cid, c, ch, registered), cal_note=cal_note, cal_error=cal_error)
+
+
+@bp.route("/<system>/<cid>/booking/chairs", methods=["POST"])
+@needs("booking")
+def booking_chairs(system, cid):
+    c = _clinic_or_404(system, cid)
+    me = current_user()
+    reg = _registry()
+    if c.get("system_key") != "opendental" or not (reg.available() and reg.get(cid)):
+        abort(404)                                     # the clinics set up on Render keep their calendars as they are
+    ch = booking.chairs_cached(cid, fresh=True)
+    card = _calendar_card(cid, c, ch, True)
+    made, err = [], None
+    if me.get("preview"):
+        err = "This is a preview of a clinic account: nothing is saved or made."
+    elif "error" in ch:
+        err = f"Couldn't read the chairs from Open Dental: {ch['error']}"
+    elif card.get("blocked"):
+        err = card["blocked"]
+    else:
+        _map, made, err = calendars.save(cid, c, ch, request.form, card["location_id"], me["email"])
+        clinics._cache.pop(cid, None)
+        store.audit(me["email"], "saved chairs for online booking",
+                    f"{cid}: {len(made)} GHL calendar(s) made" + (" (stopped: GHL error)" if err else ""))
+        c = clinics.info(cid, fresh=True)
+    cur = booking.current(c)
+    names = {x["num"]: x["name"] for x in ch.get("chairs") or []}
+    chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
+    note = None
+    if not err:
+        note = ("Saved." + (f" New GHL calendar(s): {', '.join(made)}." if made else "")
+                + " The sync and the booking form use them after the next restart (Manual Deploy).")
+    elif made:
+        note = f"Made and saved before the error: {', '.join(made)}."
+    return _booking_render(c, cid, me, cur, ch, chairs, True, cal_note=note, cal_error=err)
 
 
 # ── phase 3: connect a clinic's GHL sub-account through Profound's GHL app ─────────────────────────────────────

@@ -1,0 +1,124 @@
+"""Chairs for online booking, for clinics ADDED FROM THE DASHBOARD only (the clinics set up on Render keep their
+calendars as they are). The clinic ticks which Open Dental chairs people can book online; for each ticked chair
+that has no GHL calendar yet, the dashboard creates one in the clinic's GHL sub-account (through Profound's GHL app)
+and links it to the chair in the clinic's CALENDAR_MAP:
+
+    {"op": <chair>, "name": <chair name>, "prov": <provider>, "ghl_calendar_id": <new>, "ghl_user_id": <member>}
+
+Unticking a linked chair only sets "online": false (its appointments still show as busy in GHL); nothing is ever
+deleted in GHL. The sync uses the new map after its next restart (Manual Deploy).
+"""
+import json
+import threading
+
+import requests
+
+_LOCK = threading.Lock()
+GHL_VERSION = "2021-04-15"          # GHL's calendars API version
+
+
+def _token(cid):
+    from .app import _program
+    oauth, _ = _program()
+    return oauth.API, oauth.access_token(cid)
+
+
+def ghl_users(cid, location_id):
+    """[{id, name}] of the sub-account's users (the calendar's team member)."""
+    api, tok = _token(cid)
+    r = requests.get(f"{api}/users/", params={"locationId": location_id}, timeout=30,
+                     headers={"Authorization": f"Bearer {tok}", "Version": "2021-07-28", "Accept": "application/json"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"GHL answered HTTP {r.status_code} for the users")
+    out = []
+    for u in (r.json() or {}).get("users") or []:
+        if u.get("deleted"):
+            continue
+        name = u.get("name") or " ".join(x for x in (u.get("firstName"), u.get("lastName")) if x) or u.get("email") or u["id"]
+        out.append({"id": u["id"], "name": str(name)})
+    return sorted(out, key=lambda x: x["name"].lower())
+
+
+def create_calendar(cid, location_id, name, user_id):
+    """Makes one GHL calendar with the clinic's team member; returns its id."""
+    api, tok = _token(cid)
+    body = {"locationId": location_id, "name": name[:100], "calendarType": "round_robin",
+            "description": "Made by the Profound dashboard for online booking. The sync keeps it in step with "
+                           "this chair in Open Dental.",
+            "teamMembers": [{"userId": user_id, "priority": 0.5, "isPrimary": True}],
+            "slotDuration": 30, "slotDurationUnit": "mins", "autoConfirm": True}
+    r = requests.post(f"{api}/calendars/", json=body, timeout=30,
+                      headers={"Authorization": f"Bearer {tok}", "Version": GHL_VERSION, "Accept": "application/json"})
+    if r.status_code >= 400:
+        try:
+            why = (r.json() or {}).get("message") or ""
+        except ValueError:
+            why = ""
+        raise RuntimeError(f"GHL didn't create the calendar \"{name}\" (HTTP {r.status_code}{': ' + str(why)[:150] if why else ''})")
+    data = r.json() or {}
+    cal = data.get("calendar") or data
+    if not cal.get("id"):
+        raise RuntimeError(f"GHL didn't return an id for the calendar \"{name}\"")
+    return cal["id"]
+
+
+def current_map(c):
+    v = ((c.get("settings") or {}).get("CALENDAR_MAP") or {}).get("value")
+    return [dict(x) for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def rows(c, chairs):
+    """One row per (visible) Open Dental chair: linked calendar, online or not, provider."""
+    by_op = {str(x.get("op")): x for x in current_map(c) if "op" in x}
+    out = []
+    for ch in chairs.get("chairs") or []:
+        e = by_op.get(ch["num"])
+        if ch.get("hidden") and not e:
+            continue
+        out.append({"num": ch["num"], "name": ch["name"], "linked": bool(e and e.get("ghl_calendar_id")),
+                    "online": bool(e) and e.get("online") is not False,
+                    "prov": str(e.get("prov")) if e and e.get("prov") not in (None, "") else ch.get("prov", "")})
+    return out
+
+
+def save(cid, c, chairs, form, location_id, who):
+    """Applies the ticks. Returns (new map, [names of calendars made], error or "")."""
+    with _LOCK:
+        cmap = current_map(c)
+        by_op = {str(x.get("op")): x for x in cmap if "op" in x}
+        made, error = [], ""
+        user = form.get("ghl_user", "").strip()
+        provs = {p["num"] for p in chairs.get("providers") or []}
+        for r in rows(c, chairs):
+            on = bool(form.get(f"online_{r['num']}"))
+            prov = form.get(f"prov_{r['num']}", "").strip()
+            if prov and provs and prov not in provs:
+                return cmap, made, f"{r['name']}: unknown provider"
+            e = by_op.get(r["num"])
+            if e:
+                if on:
+                    e.pop("online", None)
+                else:
+                    e["online"] = False
+                if prov:
+                    e["prov"] = int(prov) if prov.isdigit() else prov
+                continue
+            if not on:
+                continue
+            if not user:
+                return cmap, made, "pick the GHL user the new calendars belong to"
+            try:
+                cal_id = create_calendar(cid, location_id, r["name"], user)
+            except Exception as ex:
+                error = str(ex)[:250]
+                break                                   # what was already made is still saved below
+            entry = {"op": int(r["num"]) if r["num"].isdigit() else r["num"], "name": r["name"],
+                     "ghl_calendar_id": cal_id, "ghl_user_id": user}
+            if prov:
+                entry["prov"] = int(prov) if prov.isdigit() else prov
+            cmap.append(entry)
+            by_op[r["num"]] = entry
+            made.append(r["name"])
+        import clinic_registry
+        clinic_registry.update_settings(cid, {"CFG_CALENDAR_MAP": json.dumps(cmap, separators=(",", ":"))})
+        return cmap, made, error
