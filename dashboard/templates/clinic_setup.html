@@ -1,0 +1,61 @@
+{% extends "dash_base.html" %}{% block title %}Set up {{ e.name }}{% endblock %}
+{% block body %}
+<h1>Set up {{ e.name }}</h1>
+<p class="sub">Clinic id <code>{{ cid }}</code> · {{ 'Oryx' if e.pms == 'oryx' else 'Open Dental' }} · added by {{ e.created_by }}.
+Each step can be done again later.</p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
+
+<div class="card"><h3 style="margin:0 0 6px"><span class="dot green"></span>1. Practice system</h3>
+<p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p></div>
+
+<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if ghl.connected else 'red' }}"></span>2. GHL sub-account</h3>
+{% if ghl.connected %}
+<p class="small" style="margin:0 0 8px">Connected to <code>{{ ghl.location_id }}</code>{% if location_name %} ("{{ location_name }}"){% endif %}.</p>
+{% else %}<p class="small muted" style="margin:0 0 8px">Opens GHL: choose this clinic's sub-account and approve.</p>{% endif %}
+<form method="post" action="{{ url_for('dashboard.connect_ghl', system=e.pms, cid=cid) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="connect" class="{{ 'ghost' if ghl.connected }}">{{ 'Connect again' if ghl.connected else 'Connect GHL' }}</button></form>
+</div>
+
+<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT else 'red' }}"></span>3. Pipeline and columns</h3>
+{% if not ghl.connected %}<p class="small muted" style="margin:0">After step 2: the lists are read from the clinic's GHL.</p>
+{% elif pipelines_error %}<div class="err">Couldn't read the pipelines from GHL: {{ pipelines_error }}</div>
+{% else %}
+<form method="post" action="{{ url_for('dashboard.clinic_pipeline', cid=cid) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><label>Pipeline<br><select name="pipeline" required>
+{% for p in pipelines %}<option value="{{ p.id }}" {{ 'selected' if p.id == s.CFG_GHL_PIPELINE_ID or (not s.CFG_GHL_PIPELINE_ID and loop.first) }}>{{ p.name }}</option>{% endfor %}
+</select></label></p>
+{% for key, label, req in stage_fields %}
+<p><label>{{ label }}{% if not req %} <span class="small muted">(optional)</span>{% endif %}<br><select name="{{ key }}" {{ 'required' if req }}>
+{% if not req %}<option value="">— none —</option>{% endif %}
+{% for p in pipelines %}<optgroup label="{{ p.name }}">{% for st in p.stages %}
+<option value="{{ st.id }}" {{ 'selected' if st.id == s['CFG_' ~ key] or (not s['CFG_' ~ key] and st.id == guess[key]) }}>{{ st.name }}</option>{% endfor %}</optgroup>{% endfor %}
+</select></label></p>
+{% endfor %}
+<p><label>Integration start (Results count leads from this day)<br><input type="date" name="INTEGRATION_START" value="{{ s.CFG_INTEGRATION_START }}"></label></p>
+<p class="small muted">The columns must be in the pipeline chosen above.</p>
+<button type="submit">Save</button>
+</form>
+{% endif %}
+</div>
+
+<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if is_running else 'red' }}"></span>4. Start</h3>
+{% if is_running %}
+<p class="small" style="margin:0 0 8px">Running. Settings changed from now on take effect after a restart (Manual Deploy on Render).</p>
+{% if addresses %}
+<table><tr><th>Where</th><th>Address</th></tr>
+{% for where, url in addresses %}<tr><td>{{ where }}</td><td><code>{{ url }}</code></td></tr>{% endfor %}</table>
+<p class="small muted">These hold the clinic's webhook secret: type them into Open Dental / GHL yourself, don't send them by email or chat.</p>
+{% else %}
+<form method="post" action="{{ url_for('dashboard.clinic_addresses', cid=cid) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Show the addresses for Open Dental / GHL</button></form>
+<span class="small muted">(they include the clinic's secret; showing them is recorded)</span>
+{% endif %}
+{% else %}
+{% if missing %}<p class="small muted" style="margin:0 0 8px">Still missing: {{ missing|join(', ') }}.</p>{% endif %}
+<form method="post" action="{{ url_for('dashboard.clinic_start', cid=cid) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if missing }}>Start the clinic</button></form>
+{% endif %}
+</div>
+{% endblock %}

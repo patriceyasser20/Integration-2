@@ -67,5 +67,11 @@ assert ghl_auth.current() == ("PRIVATE-TOKEN", "private") and "WARNING" in logs[
 assert ghl_auth.has_credentials()
 config.GHL_PRIVATE_TOKEN = ""
 assert not ghl_auth.has_credentials()                          # nothing at all: GHLClient refuses to start, as before
+config.GHL_PRIVATE_TOKEN = "SOMEONE-ELSES-DEFAULT"                # config.py's default, another clinic's
+os.environ["CLINIC_CHILD"] = "1"
+assert ghl_auth._private() == ""                                       # a clinic with no token of its own: none
+os.environ["GHL_PRIVATE_TOKEN"] = "OWN"
+assert ghl_auth._private() == "OWN"
+del os.environ["CLINIC_CHILD"], os.environ["GHL_PRIVATE_TOKEN"]
 print("ok  GHL sign-in: private by default; app when connected; back to private (with one warning) when it fails")
 print("\nALL GHL SIGN-IN TESTS PASSED")

@@ -1,0 +1,31 @@
+{% extends "dash_base.html" %}{% block title %}Add a clinic{% endblock %}
+{% block body %}
+<h1>Add a clinic</h1>
+<p class="sub">Step 1 of 4: the clinic and its practice system. Keys and passwords are saved encrypted and never shown again.
+Next: connect its GHL sub-account, pick its pipeline, start it.</p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if added %}<div class="card"><b>Added from here:</b>
+{% for cid, e in added.items() %}<a href="{{ url_for('dashboard.clinic_setup', cid=cid) }}">{{ e.name }}</a>{{ ', ' if not loop.last }}{% endfor %}
+<span class="small muted">(open one to finish or change its setup)</span></div>{% endif %}
+{% if not ready %}<div class="err">Not available yet: {{ ready_why }}.</div>{% else %}
+<form method="post" class="card" autocomplete="off">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><label>Clinic id<br><input name="cid" value="{{ f.cid or '' }}" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" placeholder="smiles-oakville"></label>
+<br><span class="small muted">Used in its addresses (/c/<b>id</b>/...) and in Render settings (<b>ID</b>__NAME). Letters, digits, - and _. Can't be changed later.</span></p>
+<p><label>Clinic name<br><input name="name" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label></p>
+<p><label>Practice system<br><select name="pms">
+<option value="opendental" {{ 'selected' if f.pms != 'oryx' }}>Open Dental</option>
+<option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option></select></label></p>
+<fieldset class="card"><legend><b>Open Dental</b> (only if the clinic uses Open Dental)</legend>
+<p><label>Customer key<br><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"></label>
+<br><span class="small muted">This office's Open Dental API customer key (the same key that would otherwise go on Render as <b>ID</b>__OPENDENTAL_CUSTOMER_KEY).</span></p>
+</fieldset>
+<fieldset class="card"><legend><b>Oryx</b> (only if the clinic uses Oryx)</legend>
+<p><label>Office<br><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}"></label></p>
+<p><label>API user name<br><input name="ORYX_USERNAME" autocomplete="off"></label></p>
+<p><label>API password<br><input name="ORYX_PASSWORD" type="password" autocomplete="new-password"></label></p>
+</fieldset>
+<button type="submit">Save and continue</button>
+</form>
+{% endif %}
+{% endblock %}

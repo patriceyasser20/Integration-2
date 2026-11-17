@@ -69,6 +69,13 @@ def info(cid, fresh=False):
     data.setdefault("settings", {})
     data["id"] = cid
     data["name"] = cid.replace("_", " ").replace("-", " ").title()
+    try:                                       # a clinic added from the dashboard has its own name
+        import clinic_registry
+        e = clinic_registry.get(cid) if clinic_registry.available() else None
+        if e and e.get("name"):
+            data["name"] = e["name"]
+    except Exception:
+        pass
     with _cache_lock:
         _cache[cid] = (time.time(), data)
     return data

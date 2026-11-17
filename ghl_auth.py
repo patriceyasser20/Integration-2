@@ -39,6 +39,10 @@ def clinic():
 
 
 def _private():
+    """The private token set FOR THIS CLINIC. With several clinics on one server only the clinic's own setting
+    counts: config.py's default belongs to another clinic and must never be used as a fallback."""
+    if os.environ.get("CLINIC_CHILD"):
+        return str(os.environ.get("GHL_PRIVATE_TOKEN") or os.environ.get("CFG_GHL_PRIVATE_TOKEN") or "")
     return str(getattr(config, "GHL_PRIVATE_TOKEN", "") or "")
 
 

@@ -364,10 +364,173 @@ def ghl_callback():
     except Exception as e:
         return fail(str(e)[:300])
     store.audit(who, "connected GHL", f"{cid}: {rec['location_id']}")
+    try:
+        reg = _registry()
+        if reg.get(cid):
+            reg.update_settings(cid, {"CFG_GHL_LOCATION_ID": rec["location_id"]})
+            clinics._cache.pop(cid, None)
+            return redirect(url_for("dashboard.clinic_setup", cid=cid))
+    except Exception:
+        pass
     return render_template("message.html", title="GHL connected",
                            text=f"{c['name']} is connected to the GHL sub-account \"{name}\". The token is saved "
                                 f"encrypted and refreshes itself.",
                            back=url_for("dashboard.config", system=pend.get("system"), cid=cid))
+
+
+# ── phase 3: the connection form (add a clinic from the dashboard) ─────────────────────────────────────────────
+
+STAGE_FIELDS = [("GHL_STAGE_ID_NEW_APPOINTMENT", "Column for a booked appointment", True),
+                ("GHL_STAGE_ID_TREATMENT_STARTED", "Column for treatment started", False),
+                ("GHL_STAGE_ID_EXISTING_PATIENT", "Column for an existing patient", False),
+                ("GHL_STAGE_ID_NO_SHOW", "Column for a no-show", False)]
+STAGE_GUESS = {"GHL_STAGE_ID_NEW_APPOINTMENT": "appointment booked", "GHL_STAGE_ID_TREATMENT_STARTED": "treatment started",
+               "GHL_STAGE_ID_EXISTING_PATIENT": "existing patient", "GHL_STAGE_ID_NO_SHOW": "no show"}
+
+
+def _registry():
+    _program()
+    import clinic_registry
+    return clinic_registry
+
+
+def _ghl_get(cid, path, params=None):
+    import requests
+    oauth, _ = _program()
+    r = requests.get(oauth.API + path, params=params or {}, timeout=30,
+                     headers={"Authorization": f"Bearer {oauth.access_token(cid)}", "Version": "2021-07-28",
+                              "Accept": "application/json"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"GHL answered HTTP {r.status_code}")
+    return r.json() or {}
+
+
+@bp.route("/clinics/new", methods=["GET", "POST"])
+@needs("connect")
+def clinic_new():
+    st = _ghl_status("_new")
+    ready, why = st.get("ready"), st.get("why")
+    error, f = None, {}
+    if request.method == "POST" and ready:
+        f = request.form
+        pms = f.get("pms", "")
+        reg = _registry()
+        secret = {k: f.get(k, "") for k in reg.PMS_SECRETS.get(pms, [])}
+        plain = {k: f.get(k, "") for k in reg.PMS_PLAIN.get(pms, [])}
+        try:
+            cid = reg.add(f.get("cid", ""), f.get("name", ""), pms, plain, secret, current_user()["email"])
+        except ValueError as e:
+            error = str(e)[:300]
+        else:
+            store.audit(current_user()["email"], "added clinic", f"{cid} ({pms})")
+            clinics._cache.pop(cid, None)
+            return redirect(url_for("dashboard.clinic_setup", cid=cid))
+    try:
+        added = _registry().clinics() if ready else {}
+    except Exception:
+        added = {}
+    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f, added=added)
+
+
+def _setup_page(cid, error=None, note=None, addresses=None):
+    reg = _registry()
+    e = reg.get(cid)
+    if not e:
+        abort(404)
+    s = dict(e.get("settings") or {})
+    ghl = _ghl_status(cid)
+    pipelines, perr, location_name = [], None, None
+    if ghl.get("connected"):
+        try:
+            data = _ghl_get(cid, "/opportunities/pipelines", {"locationId": ghl["location_id"]})
+            pipelines = [{"id": p.get("id"), "name": p.get("name"),
+                          "stages": sorted(p.get("stages") or [], key=lambda x: x.get("position", 0))}
+                         for p in data.get("pipelines") or []]
+        except Exception as ex:
+            perr = str(ex)[:200]
+    guess = {}
+    for key, word in STAGE_GUESS.items():
+        guess[key] = next((st["id"] for p in pipelines if p["id"] == (s.get("CFG_GHL_PIPELINE_ID") or
+                           (pipelines[0]["id"] if pipelines else "")) for st in p["stages"]
+                           if word in str(st.get("name", "")).lower()), "")
+    import launcher
+    try:
+        _shared, own = launcher.split_environment(cid, launcher.clinic_ids(os.environ), os.environ)
+        missing = launcher.missing_settings(own)
+    except Exception as ex:
+        missing = [str(ex)[:120]]
+    if not ghl.get("connected") and "Connect GHL" not in missing:
+        missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
+    return render_template("clinic_setup.html", cid=cid, e=e, s=s, ghl=ghl, pipelines=pipelines, pipelines_error=perr,
+                           stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
+                           location_name=location_name, error=error, note=note, addresses=addresses)
+
+
+@bp.route("/clinics/<cid>/setup")
+@needs("connect")
+def clinic_setup(cid):
+    return _setup_page(cid)
+
+
+@bp.route("/clinics/<cid>/pipeline", methods=["POST"])
+@needs("connect")
+def clinic_pipeline(cid):
+    reg = _registry()
+    e = reg.get(cid) or abort(404)
+    pipe = request.form.get("pipeline", "")
+    try:
+        data = _ghl_get(cid, "/opportunities/pipelines", {"locationId": _ghl_status(cid).get("location_id")})
+    except Exception as ex:
+        return _setup_page(cid, error=f"Couldn't read the pipelines from GHL: {str(ex)[:200]}")
+    p = next((p for p in data.get("pipelines") or [] if p.get("id") == pipe), None)
+    if not p:
+        return _setup_page(cid, error="That pipeline isn't in this clinic's GHL.")
+    in_pipe = {st.get("id") for st in p.get("stages") or []}
+    plain = {"CFG_GHL_PIPELINE_ID": pipe}
+    for key, label, req in STAGE_FIELDS:
+        v = request.form.get(key, "")
+        if v and v not in in_pipe:
+            return _setup_page(cid, error=f"\"{label}\" must be a column of the pipeline \"{p.get('name')}\".")
+        if req and not v:
+            return _setup_page(cid, error=f"\"{label}\" is needed.")
+        plain["CFG_" + key] = v
+    if request.form.get("INTEGRATION_START"):
+        plain["CFG_INTEGRATION_START"] = request.form["INTEGRATION_START"][:10]
+    reg.update_settings(cid, plain)
+    clinics._cache.pop(cid, None)
+    store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")
+    return _setup_page(cid, note=f"Saved: pipeline \"{p.get('name')}\" and its columns."
+                                 + (" The clinic runs already: restart it (Manual Deploy) to use them." if reg.running(cid) else ""))
+
+
+@bp.route("/clinics/<cid>/start", methods=["POST"])
+@needs("connect")
+def clinic_start(cid):
+    reg = _registry()
+    reg.get(cid) or abort(404)
+    why = reg.start(cid)
+    store.audit(current_user()["email"], "started clinic" if not why else "clinic didn't start", f"{cid} {why}"[:200])
+    return _setup_page(cid, error=f"Not started: {why}." if why else None,
+                       note=None if why else "Started. Next: show the addresses below and enter them in "
+                                             "Open Dental / GHL, then make a test change.")
+
+
+@bp.route("/clinics/<cid>/addresses", methods=["POST"])
+@needs("connect")
+def clinic_addresses(cid):
+    reg = _registry()
+    e = reg.get(cid) or abort(404)
+    secret = reg.settings_of(cid).get("WEBHOOK_SECRET", "")
+    base = f"https://{request.host}/c/{cid}"
+    rows = [("GHL workflows: appointment / card / contact changes", f"{base}/ghl?secret={secret}"),
+            ("GHL workflow: pipeline count (Opportunity created / stage / status changed)",
+             f"{base}/pipeline-changed?secret={secret}")]
+    if e.get("pms") == "oryx":
+        rows.insert(0, ("Oryx (if it can call an address on changes)", f"{base}/oryx?secret={secret}"))
+    else:
+        rows.insert(0, ("Open Dental API events (AptNum events)", f"{base}/opendental"))
+    store.audit(current_user()["email"], "showed clinic addresses", cid)
+    return _setup_page(cid, addresses=rows)
 
 
 @bp.route("/users", methods=["GET", "POST"])

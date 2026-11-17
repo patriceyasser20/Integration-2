@@ -417,6 +417,11 @@ def stop_all():
 def main(environ=None):
     environ = dict(os.environ if environ is None else environ)
     try:
+        import clinic_registry
+        clinic_registry.install(sys.modules[__name__], environ)   # clinics added from the dashboard (phase 3)
+    except Exception as e:
+        log(f"WARNING: clinics added from the dashboard weren't loaded ({e}); the others start as usual.")
+    try:
         clinics = build_clinics(environ)
     except ValueError as e:
         log(f"STOPPED: {e}")

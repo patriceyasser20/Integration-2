@@ -82,6 +82,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
     {% for c in cs %}{% if can('results') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">Accounts &amp; audit log</a>{% endif %}
+  {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint in ('dashboard.clinic_new', 'dashboard.clinic_setup') }}">Add a clinic</a>{% endif %}
   {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}">Change password</a>{% endif %}
 </nav>
 <main>

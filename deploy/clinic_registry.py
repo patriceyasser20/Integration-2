@@ -1,0 +1,180 @@
+"""Clinics added from the dashboard's connection form (phase 3), kept in the vault instead of Render settings.
+
+    in the vault:  ("_registry", "clinics")      {cid: {"name", "pms", "created_by", "created_at", "settings": {...}}}
+                   (cid, "settings_secret")       {"OPENDENTAL_CUSTOMER_KEY": ..., "WEBHOOK_SECRET": ..., ...}
+
+At start the launcher calls install(launcher, environ): every registered clinic is added to CLINICS and its settings
+are put in as <ID>__NAME variables, exactly as if they had been typed on Render. A variable that really is on Render
+always wins (so a clinic can still be fixed from Render). start(cid) starts a newly added clinic without a deploy.
+
+Names are the usual setting names: CFG_<NAME> for config.<NAME> (CFG_PMS, CFG_GHL_LOCATION_ID, ...), plus
+WEBHOOK_SECRET and the practice system's keys, which the program reads under their own names.
+"""
+import os
+import secrets
+import threading
+import time
+
+import vault
+
+REG = ("_registry", "clinics")
+SECRET = "settings_secret"
+_FROM_REGISTRY = set()          # variable names this module put in (so a later change can replace them)
+_LOCK = threading.Lock()
+
+PMS_SECRETS = {"opendental": ["OPENDENTAL_CUSTOMER_KEY"], "oryx": ["ORYX_USERNAME", "ORYX_PASSWORD"]}
+PMS_PLAIN = {"opendental": [], "oryx": ["ORYX_OFFICE"]}
+
+
+def log(msg):
+    from datetime import datetime
+    print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
+
+
+def _prefix(cid):
+    import re
+    return re.sub(r"[^A-Z0-9]", "_", cid.upper()) + "__"
+
+
+def available():
+    return vault.configured()
+
+
+def clinics():
+    """{cid: entry} of the registered clinics (no secrets)."""
+    if not available():
+        return {}
+    return vault.get(*REG) or {}
+
+
+def get(cid):
+    return clinics().get(cid)
+
+
+def settings_of(cid):
+    """All of a registered clinic's settings, secrets included (for the clinic's own process only)."""
+    e = get(cid) or {}
+    out = dict(e.get("settings") or {})
+    out.update(vault.get(cid, SECRET) or {})
+    return out
+
+
+def add(cid, name, pms, plain, secret, who):
+    """A new clinic: its name, practice system and first settings. Raises ValueError when it can't be added."""
+    import launcher
+    cid = str(cid or "").strip().lower()
+    if not launcher.ID_RE.match(cid):
+        raise ValueError("the clinic id may only use letters, digits, - and _ (e.g. smiles-oakville)")
+    if pms not in PMS_SECRETS:
+        raise ValueError("pick Open Dental or Oryx")
+    existing = set(launcher.clinic_ids(os.environ)) | set(clinics())
+    if cid in existing:
+        raise ValueError(f"there is already a clinic '{cid}'")
+    launcher.clinic_ids({"CLINICS": ",".join(sorted(existing | {cid}))})   # checks the settings prefixes don't clash
+    for k in PMS_SECRETS[pms]:
+        if not str(secret.get(k) or "").strip():
+            raise ValueError(f"{k} is needed for {'Oryx' if pms == 'oryx' else 'Open Dental'}")
+    for k in PMS_PLAIN[pms]:
+        if not str(plain.get(k) or "").strip():
+            raise ValueError(f"{k} is needed for Oryx")
+    settings = {"CFG_PMS": pms, "CFG_GHL_AUTH": "app", "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d")}
+    settings.update({k: str(v).strip() for k, v in plain.items() if str(v or "").strip()})
+    vault.put(cid, SECRET, dict({k: str(v).strip() for k, v in secret.items() if str(v or "").strip()},
+                                WEBHOOK_SECRET=secrets.token_urlsafe(32)))
+
+    def put(reg):
+        reg = dict(reg or {})
+        if cid in reg:
+            raise ValueError(f"there is already a clinic '{cid}'")
+        reg[cid] = {"name": str(name or cid).strip()[:80], "pms": pms, "created_by": who,
+                    "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "settings": settings}
+        return reg
+    vault.update(*REG, put)
+    merge_into(os.environ)
+    return cid
+
+
+def update_settings(cid, plain):
+    """Adds / changes a registered clinic's (non-secret) settings."""
+    def put(reg):
+        reg = dict(reg or {})
+        if cid not in reg:
+            raise ValueError(f"'{cid}' wasn't added from the dashboard")
+        reg[cid] = dict(reg[cid], settings=dict(reg[cid].get("settings") or {},
+                                                **{k: str(v) for k, v in plain.items() if v not in (None, "")}))
+        return reg
+    vault.update(*REG, put)
+    merge_into(os.environ)
+
+
+def merge_into(environ):
+    """Puts the registered clinics into environ (CLINICS and <ID>__NAME). A real variable always wins."""
+    try:
+        reg = clinics()
+    except Exception as e:
+        log(f"WARNING: the clinics added from the dashboard couldn't be read ({str(e)[:150]}); only the clinics "
+            f"set on Render start.")
+        return []
+    added = []
+    with _LOCK:
+        ids = [c.strip().lower() for c in str(environ.get("CLINICS", "")).replace(";", ",").replace(" ", ",").split(",")
+               if c.strip()]
+        for cid in reg:
+            try:
+                values = settings_of(cid)
+            except Exception as e:
+                log(f"WARNING: [{cid}] its settings couldn't be read ({str(e)[:150]}); not started.")
+                continue
+            if cid not in ids:
+                ids.append(cid)
+                added.append(cid)
+            for k, v in values.items():
+                key = _prefix(cid) + k
+                if key not in environ or key in _FROM_REGISTRY:
+                    environ[key] = str(v)
+                    _FROM_REGISTRY.add(key)
+        environ["CLINICS"] = ",".join(ids)
+    return added
+
+
+def install(launcher, environ):
+    """Called by the launcher before it builds the clinics."""
+    added = merge_into(environ)
+    if environ is not os.environ:
+        merge_into(os.environ)
+    if added:
+        log(f"Clinics added from the dashboard: {', '.join(added)}.")
+    original = launcher.missing_settings
+
+    def missing_settings(own):
+        miss = original(own)
+        app_auth = str(own.get("CFG_GHL_AUTH") or own.get("GHL_AUTH") or "").strip().lower() == "app"
+        return [m for m in miss if not (app_auth and m == "GHL_PRIVATE_TOKEN")]   # signs in with Connect GHL
+    launcher.missing_settings = missing_settings
+    return added
+
+
+def running(cid):
+    import launcher
+    c = launcher.CLINICS.get(cid)
+    return bool(c and c.running())
+
+
+def start(cid):
+    """Starts a registered clinic now (no deploy). Returns "" or why it can't start."""
+    import launcher
+    if cid in launcher.CLINICS:
+        return "it's already running: settings changes need a restart (Manual Deploy on Render)"
+    merge_into(os.environ)
+    ids = launcher.clinic_ids(os.environ)
+    _shared, own = launcher.split_environment(cid, ids, os.environ)
+    miss = launcher.missing_settings(own)
+    if miss:
+        return "still missing: " + ", ".join(miss)
+    data_root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or os.path.abspath("clinic_data")
+    port = launcher.free_port()
+    clinic = launcher.Clinic(cid, port, launcher.child_environment(cid, ids, os.environ, port, data_root))
+    launcher.CLINICS[cid] = clinic
+    clinic.start()
+    log(f"[{cid}] started from the dashboard.")
+    return ""
