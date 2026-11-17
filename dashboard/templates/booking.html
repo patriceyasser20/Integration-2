@@ -1,0 +1,80 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Online booking{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<style>
+.bk input[type=text],.bk input[type=number],.bk input[type=time],.bk select,.bk textarea{font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)}
+.bk input[type=number]{width:74px}.bk td{vertical-align:middle;padding:5px 6px}.bk .wide{width:100%;box-sizing:border-box}
+.bk .rules{display:flex;gap:22px;flex-wrap:wrap}.bk .rules label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.bk .scroll{overflow-x:auto}
+</style>
+<p class="sub">What the booking form on the clinic's website offers: when the clinic is open, which visits people can book and how long each takes.
+{% if registered %}Saving changes the clinic's settings; the form uses them after the next restart.
+{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).
+{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
+{% if paste %}
+<div class="card"><h3 style="margin:0 0 8px">Settings to put on Render</h3>
+<p class="small muted" style="margin:0 0 8px">Render → Profound-Connector → Environment: add or change each name with its value (copy the whole value), Save, then Manual Deploy.</p>
+<table>{% for k, val in paste %}<tr><td style="width:36%"><code>{{ k }}</code></td><td><textarea class="wide" rows="{{ 3 if val|length > 120 else 1 }}" readonly onclick="this.select()" style="font-family:ui-monospace,monospace;font-size:12px;width:100%">{{ val }}</textarea></td></tr>{% endfor %}</table>
+</div>
+{% endif %}
+{% if req and not paste %}
+<div class="card" style="border-color:var(--amber)"><b>{{ req.by }}</b> sent booking changes on {{ req.at }} UTC.
+<a href="?use=request">Show the settings to put on Render</a></div>
+{% endif %}
+<form method="post" class="bk">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+
+<div class="card"><h3 style="margin:0 0 10px">Opening hours</h3>
+{% if v.od_days %}<p class="small muted">Some days take their hours from the Open Dental schedule instead ({{ v.od_days }}); the hours below don't apply to those days.</p>{% endif %}
+<table>
+{% for d in range(7) %}{% set h = v.hours[d] %}
+{% set is_open = (f.get('open_' ~ d) if f else h.open) %}
+<tr><td style="width:120px"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if is_open }}> {{ days[d] }}</label></td>
+<td><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d, h.from) if f else h.from }}" step="300"> to
+<input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d, h.to) if f else h.to }}" step="300">
+{% if h.more %}<span class="small muted">and {% for m in h.more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</td></tr>
+{% endfor %}
+</table>
+<p class="small muted" style="margin:8px 0 0">Unticked = closed online that day.</p>
+<label class="small" style="display:block;margin-top:12px">Closed dates (holidays), separated by commas, like 2026-12-25, 2026-12-26<br>
+<input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
+</div>
+
+<div class="card"><h3 style="margin:0 0 6px">Visit types</h3>
+<p class="small muted" style="margin:0 0 10px">One row per visit people can choose. Empty the name to remove a row.
+<b>Preferred chair</b>: the form tries that chair first, then any other free chair.
+<b>Procedure codes</b> (optional, separated by commas) are added to the Open Dental appointment.
+{% if v.types_default %}These are the form's built-in visit types; saving makes them this clinic's own.{% endif %}</p>
+{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="?refresh=1">Try again</a></p>{% endif %}
+{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet (CALENDAR_MAP), so every type uses any free chair.</p>{% endif %}
+<div class="scroll"><table>
+<tr><th>Name</th><th>Minutes</th><th>Preferred chair</th><th>Procedure codes</th><th>Icon</th></tr>
+{% for i in range(max_types) %}{% set t = v.types[i] if i < v.types|length else {} %}
+{% set op = (f.get('t_op_' ~ i) if f else (t.op|string if t.op is defined and t.op is not none else '')) %}
+<tr>
+<td><input type="hidden" name="t_id_{{ i }}" value="{{ t.id or '' }}"><input type="text" name="t_name_{{ i }}" maxlength="60" style="width:260px" value="{{ f.get('t_name_' ~ i) if f else (t.name or '') }}"></td>
+<td><input type="number" name="t_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('t_min_' ~ i) if f else (t.minutes or 30) }}"></td>
+<td><select name="t_op_{{ i }}"><option value="">Any free chair</option>
+{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
+<td><input type="text" name="t_codes_{{ i }}" style="width:150px" placeholder="e.g. 01202" value="{{ f.get('t_codes_' ~ i) if f else (t.codes or [])|join(', ') }}"></td>
+{% set ic = (f.get('t_icon_' ~ i) if f else (t.icon or 'tooth')) %}
+<td><select name="t_icon_{{ i }}">{% for k, lbl in icons %}<option value="{{ k }}" {{ 'selected' if ic == k }}>{{ lbl }}</option>{% endfor %}</select></td>
+</tr>
+{% endfor %}
+</table></div>
+</div>
+
+<div class="card"><h3 style="margin:0 0 10px">Booking rules</h3>
+<div class="rules">
+<label>Start times every (minutes)<input type="number" name="step" min="5" max="120" step="5" value="{{ f.get('step') if f else v.step }}"></label>
+<label>Minimum notice (hours)<input type="number" name="notice" min="0" max="168" value="{{ f.get('notice') if f else v.notice }}"></label>
+<label>How far ahead (days)<input type="number" name="window" min="1" max="365" value="{{ f.get('window') if f else v.window }}"></label>
+</div>
+<p class="small muted" style="margin:10px 0 0">Example: every 30 minutes offers 9:00, 9:30, 10:00…; a notice of 4 hours means nobody can book a time less than 4 hours away.</p>
+</div>
+
+<button>{% if registered %}Save{% elif session_role == 'profound_admin' %}Make the settings to paste{% else %}Send to Profound{% endif %}</button>
+</form>
+{% endblock %}

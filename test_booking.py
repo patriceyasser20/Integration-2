@@ -1,0 +1,172 @@
+"""Tests for the Online booking tab: python test_booking.py   (needs launcher.py next to it, or in ../la_fix)
+No Open Dental, no GHL: the clinics' settings and chairs are stand-ins; the database is a local SQLite file."""
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+if not os.path.exists(os.path.join(HERE, "launcher.py")):
+    sys.path.insert(1, os.path.join(os.path.dirname(HERE), "la_fix"))
+ROOT = tempfile.mkdtemp()
+os.environ.update(VAULT_SQLITE=os.path.join(ROOT, "vault.db"), DATABASE_URL="", DATA_ROOT=ROOT, DATA_DIR=ROOT,
+                  DASHBOARD_DIR=os.path.join(ROOT, "dashboard"), DASHBOARD_SECRET_KEY="x" * 40,
+                  DASHBOARD_INSECURE_COOKIES="1", DASHBOARD_CLINIC_ACCESS="1", CLINICS="welland",
+                  WELLAND__GHL_LOCATION_ID="LOC-W", NEWSMILE__CFG_SCHEDULER_WINDOW_DAYS="30")   # on Render: wins
+os.environ.pop("DASHBOARD_CLINICS", None)
+import vault  # noqa: E402
+
+os.environ["VAULT_KEY"] = vault.make_key()
+import launcher  # noqa: E402
+import clinic_registry  # noqa: E402
+
+clinic_registry.install(launcher, os.environ)
+clinic_registry.add("newsmile", "New Smile", "opendental", {"CFG_GHL_LOCATION_ID": "LOC-N"},
+                    {"OPENDENTAL_CUSTOMER_KEY": "k", "WEBHOOK_SECRET": "w" * 32}, "test")
+
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from dashboard import booking, clinics, create_app, store  # noqa: E402
+
+CAL = [{"ghl_calendar_id": "G1", "op": 3, "name": "Chair 3"}, {"ghl_calendar_id": "G2", "op": 5},
+       {"ghl_calendar_id": "G9", "op": 9, "online": False}]
+WELLAND_TYPES = [{"id": "np", "name": "New patient exam", "minutes": 60, "icon": "user-plus", "op": 3,
+                  "codes": ["01202"], "extra": "kept"}]
+
+
+def probe(cid):
+    pre = launcher.env_prefix(cid)
+    s = {"CALENDAR_MAP": {"secret": False, "value": CAL}}
+    if cid == "welland":
+        s.update(SCHEDULER_TYPES={"secret": False, "value": WELLAND_TYPES},
+                 SCHEDULER_HOURS={"secret": False, "value": {"0": [["09:00", "12:00"], ["13:00", "17:00"]],
+                                                              "5": [["09:00", "13:00"]]}})
+    for n in booking.NAMES:
+        raw = os.environ.get(pre + "CFG_" + n)
+        if raw:
+            s[n] = {"secret": False, "value": json.loads(raw)}
+    return {"system": "Open Dental", "system_key": "opendental", "settings": s}
+
+
+clinics.PROBE, clinics.PROBE_TTL = probe, 0
+booking.CHAIRS = lambda cid: {"chairs": [{"num": "3", "name": "Hygiene 1", "hidden": False},
+                                         {"num": "5", "name": "Doctor 2", "hidden": False}]}
+for email, role, cl in [("boss@profoundmarketing.com", "profound_admin", None),
+                        ("staff@profoundmarketing.com", "profound_staff", None),
+                        ("admin@welland.ca", "clinic_admin", "welland"), ("desk@welland.ca", "clinic_viewer", "welland"),
+                        ("admin@newsmile.ca", "clinic_admin", "newsmile")]:
+    store.add_user(email, role, cl)
+users = json.load(open(os.path.join(ROOT, "dashboard", "users.json")))
+for e in users:
+    users[e].update(hash=generate_password_hash("pw-123456789"), must_change=False)
+json.dump(users, open(os.path.join(ROOT, "dashboard", "users.json"), "w"))
+app = create_app()
+
+
+def csrf_of(resp):
+    m = re.search(r'name="csrf" value="([^"]+)"', resp.get_data(as_text=True))
+    return m.group(1) if m else ""
+
+
+def client(email):
+    c = app.test_client()
+    c.post("/dashboard/login", data={"email": email, "password": "pw-123456789", "csrf": csrf_of(c.get("/dashboard/login"))})
+    return c
+
+
+def form_of(page):
+    """The form's current values, as a browser would send them."""
+    out = {}
+    for m in re.finditer(r'<input type="(?:hidden|text|number|time)" name="([^"]+)"[^>]*?value="([^"]*)"', page):
+        out[m.group(1)] = m.group(2).replace("&#39;", "'").replace("&amp;", "&")
+    for m in re.finditer(r'<input type="checkbox" name="([^"]+)" value="1" checked', page):
+        out[m.group(1)] = "1"
+    for m in re.finditer(r'<select name="([^"]+)">(.*?)</select>', page, re.S):
+        sel = re.search(r'<option value="([^"]*)" selected', m.group(2))
+        out[m.group(1)] = sel.group(1) if sel else ""
+    return out
+
+
+W = "/dashboard/opendental/welland/booking"
+N = "/dashboard/opendental/newsmile/booking"
+assert client("desk@welland.ca").get(W).status_code == 403                  # front desk: no
+assert client("staff@profoundmarketing.com").get(W).status_code == 403      # Profound staff: no
+assert client("admin@welland.ca").get(N).status_code in (403, 404)          # another clinic: no
+
+# ── a Render clinic, Profound admin: current values shown; saving changes nothing, shows what to paste ──
+b = client("boss@profoundmarketing.com")
+page = b.get(W).get_data(as_text=True)
+assert "Online booking" in page and "Hygiene 1" in page and "Doctor 2" in page and "New patient exam" in page
+assert "13:00–17:00" in page and "kept as is" in page                       # Monday's 2nd part is kept
+assert ">Chair 9<" not in page                                              # not bookable online: not offered
+f = form_of(page)
+assert f["open_0"] == "1" and f.get("open_5") == "1" and "open_6" not in f and f["t_op_0"] == "3"
+r = b.post(W, data=f).get_data(as_text=True)
+assert "Settings to put on Render" in r and "WELLAND__CFG_SCHEDULER_TYPES" in r
+vals = {k: json.loads(v.replace("&#34;", '"').replace("&quot;", '"')) for k, v in
+        re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r)}
+assert vals["WELLAND__CFG_SCHEDULER_HOURS"] == {"0": [["09:00", "12:00"], ["13:00", "17:00"]], "5": [["09:00", "13:00"]]}
+assert vals["WELLAND__CFG_SCHEDULER_TYPES"] == WELLAND_TYPES                # nothing lost on the first save
+assert vals["WELLAND__CFG_SCHEDULER_STEP_MINUTES"] == 30 and vals["WELLAND__CFG_SCHEDULER_CLOSED_DATES"] == []
+assert "WELLAND__CFG_SCHEDULER_TYPES" not in os.environ
+
+# what scheduler.py gets back after envconfig's fix: numbers for days, (open, close) pairs
+def fix(v):          # the same rules as envconfig._fix
+    if isinstance(v, dict):
+        return {int(k) if str(k).isdigit() else k: fix(x) for k, x in v.items()}
+    if isinstance(v, list):
+        if len(v) == 2 and all(isinstance(x, str) for x in v):
+            return tuple(v)
+        return [fix(x) for x in v]
+    return v
+assert fix(vals["WELLAND__CFG_SCHEDULER_HOURS"])[0] == [("09:00", "12:00"), ("13:00", "17:00")]
+
+# mistakes are explained, and what was typed stays in the boxes
+bad = dict(f, from_1="18:00", to_1="09:00", open_1="1", t_name_1="Cleaning", t_min_1="45")
+r = b.post(W, data=bad).get_data(as_text=True)
+assert "Tuesday: opening must be before closing" in r and 'value="Cleaning"' in r
+for change, msg in [({"t_min_0": "47"}, "steps of 5"), ({"t_op_0": "9"}, "isn't one the booking form"),
+                    ({"t_codes_0": "D0120; DROP"}, "isn't a procedure code"), ({"closed": "Dec 25"}, "must look like"),
+                    ({"step": "0"}, "between 5 and 120"), ({"t_name_0": ""}, "at least one visit type")]:
+    assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
+
+# ── a clinic admin on a Render clinic: sent to Profound, Profound sees it ──
+w = client("admin@welland.ca")
+f2 = form_of(w.get(W).get_data(as_text=True))
+f2.update(t_name_1="Emergency", t_min_1="30", t_icon_1="alert", t_codes_1="D0140, d9110", closed="2026-12-25 2026-12-26")
+r = w.post(W, data=f2).get_data(as_text=True)
+assert "Sent to Profound" in r and "Settings to put on Render" not in r
+req = booking.load_request("welland")
+assert req["by"] == "admin@welland.ca" and req["values"]["SCHEDULER_CLOSED_DATES"] == ["2026-12-25", "2026-12-26"]
+em = req["values"]["SCHEDULER_TYPES"][1]
+assert em == {"id": "emergency", "name": "Emergency", "minutes": 30, "icon": "alert", "codes": ["D0140", "d9110"]}
+p = b.get(W).get_data(as_text=True)
+assert "admin@welland.ca</b> sent booking changes" in p
+assert "WELLAND__CFG_SCHEDULER_CLOSED_DATES" in b.get(W + "?use=request").get_data(as_text=True)
+
+# ── a clinic added from the dashboard: saved in its encrypted settings ──
+n = client("admin@newsmile.ca")
+page = n.get(N).get_data(as_text=True)
+assert "Cosmetic Consultation" in page and "built-in visit types" in page    # scheduler.py's defaults shown
+f3 = form_of(page)
+f3.update(t_op_0="5", open_5="1", from_5="10:00", to_5="14:00")
+r = n.post(N, data=f3).get_data(as_text=True)
+assert "Saved." in r and "SCHEDULER_WINDOW_DAYS is also set on Render" in r
+st = clinic_registry.get("newsmile")["settings"]
+types = json.loads(st["CFG_SCHEDULER_TYPES"])
+assert len(types) == 6 and types[0] == {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth", "op": 5}
+assert json.loads(st["CFG_SCHEDULER_HOURS"])["5"] == [["10:00", "14:00"]]
+assert os.environ["NEWSMILE__CFG_SCHEDULER_TYPES"] == st["CFG_SCHEDULER_TYPES"]   # in place for the next start
+assert os.environ["NEWSMILE__CFG_SCHEDULER_WINDOW_DAYS"] == "30"                 # Render's value still wins
+page = n.get(N).get_data(as_text=True)
+assert "built-in visit types" not in page and form_of(page)["t_op_0"] == "5" and form_of(page)["from_5"] == "10:00"
+log = open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read()
+assert "saved online booking settings" in log and "sent online booking changes" in log
+shutil.rmtree(ROOT, ignore_errors=True)
+print("ok  Online booking: who can open it, current values kept, mistakes explained, Render clinics get lines to paste,")
+print("    clinic admins' changes go to Profound, dashboard clinics are saved encrypted (Render still wins)")
+print("\nALL ONLINE BOOKING TESTS PASSED")

@@ -20,7 +20,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import clinics, store
+from . import booking, clinics, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -34,6 +34,7 @@ SCREENS = {
     "problems": store.PROFOUND | {"clinic_admin", "clinic_viewer"},   # the front desk (viewer) fixes them (Nov 16)
     "names": {"profound_admin", "clinic_admin", "clinic_viewer"},     # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
+    "booking": {"profound_admin", "clinic_admin"},                # online booking: hours, visit types (Open Dental)
     "users": {"profound_admin"},
     "connect": {"profound_admin"},                                # phase 3: connect / disconnect a clinic's GHL
 }
@@ -279,6 +280,63 @@ def config(system, cid):
     store.audit(current_user()["email"], "opened configuration", cid)
     return render_template("config.html", c=c, groups=clinics.config_groups(c), tab="config",
                            ghl=_ghl_status(cid) if can("connect") else None)
+
+
+# ── Online booking: the website booking form's hours, visit types and rules (Open Dental clinics) ───────────────
+
+@bp.route("/<system>/<cid>/booking", methods=["GET", "POST"])
+@needs("booking")
+def booking_page(system, cid):
+    c = _clinic_or_404(system, cid)
+    if c.get("system_key") != "opendental":
+        return render_template("message.html", title="Online booking",
+                               text="Online booking settings are for Open Dental clinics."), 404
+    me = current_user()
+    cur = booking.current(c)
+    ch = booking.chairs_cached(cid, fresh=bool(request.args.get("refresh")))
+    names = {x["num"]: x["name"] for x in ch.get("chairs") or []}
+    chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
+    try:
+        reg = _registry()
+        registered = bool(reg.available() and reg.get(cid))
+    except Exception:
+        reg, registered = None, False
+    error = note = None
+    paste = None
+    if request.method == "POST" and me.get("preview"):
+        error = "This is a preview of a clinic account: nothing is saved or sent."
+    elif request.method == "POST":
+        try:
+            values = booking.parse(request.form, cur, {x["num"] for x in chairs})
+        except ValueError as ex:
+            error = str(ex)
+        else:
+            if registered:
+                over = booking.overridden(cid)
+                reg.update_settings(cid, booking.as_settings(values))
+                clinics._cache.pop(cid, None)
+                store.audit(me["email"], "saved online booking settings", cid)
+                note = ("Saved. The booking form uses them after the next restart (Manual Deploy on Render)."
+                        + (f" Note: {', '.join(over)} is also set on Render or in the clinic's Secret File, and that "
+                           f"one wins until it's removed there." if over else ""))
+                c = clinics.info(cid, fresh=True)
+                cur = booking.current(c)
+            elif me["role"] == "profound_admin":
+                paste = booking.paste_lines(cid, values)
+                store.audit(me["email"], "made online booking settings to paste", cid)
+                note = ("This clinic is set up on Render, so nothing was changed. Put these on Render (Environment), "
+                        "Save, then Manual Deploy.")
+            else:
+                booking.save_request(cid, values, me["email"])
+                store.audit(me["email"], "sent online booking changes to Profound", cid)
+                note = "Sent to Profound. They'll put it live and tell you when the booking form uses it."
+    req = booking.load_request(cid) if me["role"] == "profound_admin" and not registered else None
+    if req and request.args.get("use") == "request":
+        paste = booking.paste_lines(cid, req["values"])
+    return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
+                           f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
+                           icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
+                           note=note, paste=paste, req=req, session_role=me["role"])
 
 
 # ── phase 3: connect a clinic's GHL sub-account through Profound's GHL app ─────────────────────────────────────

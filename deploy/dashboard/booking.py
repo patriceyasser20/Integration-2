@@ -1,0 +1,208 @@
+"""The "Online booking" tab: the clinic's opening hours, closed dates, visit types and booking rules for the website
+booking form (scheduler.py), as a form instead of hand-written settings. It only WRITES SETTINGS:
+
+    CFG_SCHEDULER_HOURS, CFG_SCHEDULER_CLOSED_DATES, CFG_SCHEDULER_TYPES,
+    CFG_SCHEDULER_STEP_MINUTES, CFG_SCHEDULER_MIN_NOTICE_HOURS, CFG_SCHEDULER_WINDOW_DAYS
+
+(envconfig.py turns the JSON back into what scheduler.py expects: day numbers as numbers, (open, close) pairs).
+Where they go: a clinic added from the dashboard -> its encrypted settings (clinic_registry). A clinic set up on
+Render -> nothing is written; Profound gets the exact lines to paste, and a clinic admin's answers are kept as a
+request for Profound (booking_request.json in the clinic's folder).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+ICONS = [("tooth", "Tooth"), ("user-plus", "New patient"), ("alert", "Emergency"), ("clipboard", "Consultation")]
+MAX_TYPES = 10
+# scheduler.py's own defaults (used while a clinic has no SCHEDULER_TYPES): shown so the first save keeps them
+DEFAULT_TYPES = [
+    {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth"},
+    {"id": "emergency", "name": "Dental Emergency", "minutes": 30, "icon": "alert"},
+    {"id": "aligners", "name": "Invisalign Consultation", "minutes": 40, "icon": "clipboard"},
+    {"id": "np-adult", "name": "New Patient Exam and Cleaning (Adult)", "minutes": 90, "icon": "user-plus"},
+    {"id": "np-child", "name": "New Patient Exam and Cleaning (Child)", "minutes": 60, "icon": "user-plus"},
+    {"id": "np-exam", "name": "New Patient Exam Only", "minutes": 60, "icon": "user-plus"},
+]
+HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+NAMES = ("SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
+         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS")
+
+
+def chairs(cid):
+    """{"chairs": [{num, name, hidden}]} read from the clinic's Open Dental (in its own environment), or {"error"}."""
+    try:
+        import launcher
+        from .clinics import PROJECT
+        ids = list(dict.fromkeys(launcher.clinic_ids(os.environ) + [cid]))
+        env = launcher.child_environment(cid, ids, os.environ, 0, "/tmp/dashboard_probe")
+        env["PYTHONPATH"] = PROJECT
+        r = subprocess.run([sys.executable, "-m", "dashboard.chairs"], env=env, cwd=PROJECT, capture_output=True,
+                           text=True, timeout=60)
+        lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("{")]
+        return json.loads(lines[-1]) if lines else {"error": f"no answer (exit {r.returncode})"}
+    except Exception as e:
+        return {"error": str(e)[:150]}
+
+
+CHAIRS = chairs          # tests replace this
+_chair_cache = {}
+
+
+def chairs_cached(cid, fresh=False):
+    hit = _chair_cache.get(cid)
+    if hit and not fresh and time.time() - hit[0] < 300 and "error" not in hit[1]:
+        return hit[1]
+    out = CHAIRS(cid)
+    _chair_cache[cid] = (time.time(), out)
+    return out
+
+
+def overridden(cid):
+    """For a clinic added from the dashboard: which booking settings are ALSO set on Render or in its Secret File
+    (those win, so a save here wouldn't change them)."""
+    import clinic_registry as reg
+    prefix = reg._prefix(cid)
+    in_file = reg._file_names(cid, os.environ)
+    out = []
+    for n in NAMES:
+        for k in ("CFG_" + n, n):
+            if k in in_file or (prefix + k in os.environ and prefix + k not in reg._FROM_REGISTRY):
+                out.append(n)
+                break
+    return out
+
+
+def paste_lines(cid, values):
+    """[(Render name, value)] to type on Render (Environment) for a clinic set up there."""
+    import re as _re
+    prefix = _re.sub(r"[^A-Z0-9]", "_", cid.upper()) + "__"
+    return [(prefix + k, v) for k, v in as_settings(values).items()]
+
+
+def current(c):
+    """The clinic's settings as the form shows them (scheduler.py's defaults where nothing is set)."""
+    s = c.get("settings") or {}
+
+    def val(name, default):
+        v = (s.get(name) or {}).get("value")
+        return default if v in (None, "") else v
+    hours_raw = val("SCHEDULER_HOURS", {str(d): [["08:30", "17:00"]] for d in range(5)})
+    hours = {}
+    for d in range(7):
+        spans = hours_raw.get(str(d), hours_raw.get(d)) if isinstance(hours_raw, dict) else None
+        if spans:
+            first = list(spans[0])
+            hours[d] = {"open": True, "from": first[0], "to": first[1], "more": [list(x) for x in spans[1:]]}
+        else:
+            hours[d] = {"open": False, "from": "08:30", "to": "17:00", "more": []}
+    types = val("SCHEDULER_TYPES", DEFAULT_TYPES)
+    cal = val("CALENDAR_MAP", [])
+    return {"hours": hours, "closed": [str(x) for x in val("SCHEDULER_CLOSED_DATES", [])],
+            "types": types if isinstance(types, list) else [], "types_default": "SCHEDULER_TYPES" not in s or
+            (s.get("SCHEDULER_TYPES") or {}).get("value") in (None, ""),
+            "od_days": val("SCHEDULER_OD_SCHEDULE_DAYS", []),
+            "step": val("SCHEDULER_STEP_MINUTES", 30), "notice": val("SCHEDULER_MIN_NOTICE_HOURS", 4),
+            "window": val("SCHEDULER_WINDOW_DAYS", 60),
+            "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
+                         if isinstance(x, dict) and "op" in x and str(x.get("op")) != "*" and x.get("online") is not False]}
+
+
+def _num(form, name, lo, hi, label):
+    try:
+        v = int(str(form.get(name, "")).strip())
+    except ValueError:
+        raise ValueError(f"{label} must be a whole number")
+    if not lo <= v <= hi:
+        raise ValueError(f"{label} must be between {lo} and {hi}")
+    return v
+
+
+def _slug(name, taken):
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "visit"
+    out, n = base, 2
+    while out in taken:
+        out, n = f"{base}-{n}", n + 1
+    taken.add(out)
+    return out
+
+
+def parse(form, cur, bookable):
+    """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person."""
+    hours = {}
+    for d in range(7):
+        if not form.get(f"open_{d}"):
+            continue
+        a, b = form.get(f"from_{d}", "").strip(), form.get(f"to_{d}", "").strip()
+        if not (HM.match(a) and HM.match(b)) or a >= b:
+            raise ValueError(f"{DAYS[d]}: opening must be before closing (hh:mm)")
+        hours[str(d)] = [[a, b]] + [list(x) for x in (cur["hours"][d].get("more") or [])]   # a split day keeps its 2nd part
+    if not hours:
+        raise ValueError("at least one day must be open")
+    closed = []
+    for part in re.split(r"[\s,;]+", form.get("closed", "")):
+        if part:
+            if not DATE.match(part):
+                raise ValueError(f"closed date \"{part[:12]}\" must look like 2026-12-25")
+            closed.append(part)
+    old = {str(t.get("id")): t for t in cur["types"] if isinstance(t, dict)}
+    taken, types = set(), []
+    for i in range(MAX_TYPES):
+        name = form.get(f"t_name_{i}", "").strip()[:60]
+        if not name:
+            continue
+        minutes = _num(form, f"t_min_{i}", 5, 480, f"\"{name}\": length")
+        if minutes % 5:
+            raise ValueError(f"\"{name}\": length must be in steps of 5 minutes")
+        prev = old.get(form.get(f"t_id_{i}", ""), {})
+        t = {k: v for k, v in prev.items() if k not in ("name", "minutes", "op", "codes", "icon", "id")}  # kept as is
+        t["id"] = prev.get("id") if prev.get("id") and prev["id"] not in taken else _slug(name, set(taken))
+        taken.add(t["id"])
+        t.update(name=name, minutes=minutes, icon=form.get(f"t_icon_{i}") if form.get(f"t_icon_{i}") in dict(ICONS) else "tooth")
+        op = form.get(f"t_op_{i}", "").strip()
+        if op:
+            if op not in bookable:
+                raise ValueError(f"\"{name}\": that chair isn't one the booking form books into")
+            t["op"] = int(op) if op.isdigit() else op
+        codes = [c.strip() for c in form.get(f"t_codes_{i}", "").split(",") if c.strip()]
+        bad = [c for c in codes if not CODE.match(c)]
+        if bad:
+            raise ValueError(f"\"{name}\": \"{bad[0][:12]}\" isn't a procedure code")
+        if codes:
+            t["codes"] = codes
+        types.append(t)
+    if not types:
+        raise ValueError("add at least one visit type")
+    return {"SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_TYPES": types,
+            "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
+            "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
+            "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}
+
+
+def as_settings(values):
+    """{"CFG_SCHEDULER_...": "<json>"}: exactly what goes on Render, in clinic_<id>.json or in the registry."""
+    return {"CFG_" + k: json.dumps(v, separators=(",", ":")) for k, v in values.items()}
+
+
+def save_request(cid, values, who):
+    from .clinics import data_dir
+    os.makedirs(data_dir(cid), exist_ok=True)
+    path = os.path.join(data_dir(cid), "booking_request.json")
+    with open(path + ".tmp", "w") as f:
+        json.dump({"by": who, "at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "values": values}, f)
+    os.replace(path + ".tmp", path)
+
+
+def load_request(cid):
+    from .clinics import data_dir
+    try:
+        with open(os.path.join(data_dir(cid), "booking_request.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
