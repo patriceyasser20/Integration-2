@@ -199,6 +199,7 @@ assert c.get("/dashboard/oryx/welland").status_code == 404                  # wr
 assert c.get("/dashboard/oryx/nope").status_code == 404
 res = c.get("/dashboard/oryx/mississauga").get_data(as_text=True)
 assert "1,350" in res and "Marketing wins" in res
+res = re.sub(r'name="csrf" value="[^"]*"', "", res)                          # a random form token could hold "C1"
 assert "C1" not in res and "pat_num" not in res                              # no ids / patient details
 assert c.post("/dashboard/users", data={"action": "add", "email": "x@y.com", "role": "profound_staff"}).status_code == 400
 print("ok  admin: forced password change, every screen, CSRF required on forms")

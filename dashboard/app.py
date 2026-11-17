@@ -515,12 +515,42 @@ def clinic_start(cid):
                                              "Open Dental / GHL, then make a test change.")
 
 
+@bp.route("/clinics/<cid>/remove", methods=["POST"])
+@needs("connect")
+def clinic_remove(cid):
+    reg = _registry()
+    reg.get(cid) or abort(404)
+    if request.form.get("confirm", "").strip().lower() != cid:
+        return _setup_page(cid, error=f"To remove it, type its id ({cid}) in the box first.")
+    why = reg.remove(cid)
+    if why:
+        return _setup_page(cid, error=f"Not removed: {why}.")
+    clinics._cache.pop(cid, None)
+    store.audit(current_user()["email"], "removed clinic", cid)
+    return render_template("message.html", title="Clinic removed",
+                           text=f"{cid} was removed: its settings, keys and GHL connection are deleted. Its saved files "
+                                f"on the server's disk are kept.", back=url_for("dashboard.clinic_new"))
+
+
+@bp.route("/clinics/<cid>/new-secret", methods=["POST"])
+@needs("connect")
+def clinic_new_secret(cid):
+    reg = _registry()
+    reg.get(cid) or abort(404)
+    reg.new_webhook_secret(cid)
+    store.audit(current_user()["email"], "new webhook secret", cid)
+    used = "the dashboard's" if reg.effective(cid, "WEBHOOK_SECRET") == reg.settings_of(cid).get("WEBHOOK_SECRET") \
+        else "the one on Render (a variable or the Secret File), which wins"
+    return _setup_page(cid, note=f"A new webhook secret was made. This clinic uses {used}. A change takes effect after a "
+                                 f"restart (Manual Deploy); then put the new addresses in GHL / Open Dental.")
+
+
 @bp.route("/clinics/<cid>/addresses", methods=["POST"])
 @needs("connect")
 def clinic_addresses(cid):
     reg = _registry()
     e = reg.get(cid) or abort(404)
-    secret = reg.settings_of(cid).get("WEBHOOK_SECRET", "")
+    secret = reg.effective(cid, "WEBHOOK_SECRET")          # the one the clinic really checks
     base = f"https://{request.host}/c/{cid}"
     rows = [("GHL workflows: appointment / card / contact changes", f"{base}/ghl?secret={secret}"),
             ("GHL workflow: pipeline count (Opportunity created / stage / status changed)",

@@ -171,10 +171,35 @@ secret = clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"]
 assert secret not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
 page = a.post("/dashboard/clinics/newsmile/addresses", data={"csrf": tok}).get_data(as_text=True)
 assert f"/c/newsmile/ghl?secret={secret}" in page and "/c/newsmile/opendental" in page
+old = secret
+a.post("/dashboard/clinics/newsmile/new-secret", data={"csrf": tok})
+assert clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"] != old
+# a Secret File (clinic_<id>.json) wins over the dashboard, like a Render variable
+os.environ["CLINIC_SETTINGS_DIR"] = ROOT
+json.dump({"WEBHOOK_SECRET": "FROM-THE-FILE"}, open(os.path.join(ROOT, "clinic_newsmile.json"), "w"))
+clinic_registry.merge_into(os.environ)
+assert "NEWSMILE__WEBHOOK_SECRET" not in os.environ and clinic_registry.effective("newsmile", "WEBHOOK_SECRET") == "FROM-THE-FILE"
+assert "secret=FROM-THE-FILE" in a.post("/dashboard/clinics/newsmile/addresses", data={"csrf": tok}).get_data(as_text=True)
+os.remove(os.path.join(ROOT, "clinic_newsmile.json"))
+clinic_registry.merge_into(os.environ)
+assert os.environ["NEWSMILE__WEBHOOK_SECRET"] == clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"]
 acts = [e["action"] for e in store.read_audit()]
 for want in ("added clinic", "connected GHL", "set clinic pipeline", "started clinic", "showed clinic addresses"):
     assert want in acts, want
 
+assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running
+# a second clinic, added and removed again (a test, or a mistake)
+tok = csrf_of(a.get("/dashboard/clinics/new"))
+a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "trial", "name": "Trial", "pms": "opendental",
+                                       "OPENDENTAL_CUSTOMER_KEY": "K2"})
+assert clinic_registry.get("trial") and "trial" in os.environ["CLINICS"].split(",")
+assert "type its id" in a.post("/dashboard/clinics/trial/remove", data={"csrf": tok, "confirm": "x"}).get_data(as_text=True)
+r = a.post("/dashboard/clinics/trial/remove", data={"csrf": tok, "confirm": "trial"})
+assert "Clinic removed" in r.get_data(as_text=True)
+assert clinic_registry.get("trial") is None and vault.get("trial", "settings_secret") is None
+assert "trial" not in os.environ["CLINICS"].split(",") and "TRIAL__CFG_PMS" not in os.environ
+assert "Not removed" in a.post("/dashboard/clinics/newsmile/remove", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
+assert "removed clinic" in [e["action"] for e in store.read_audit()]
 # a fresh start of the server (deploy): the registered clinic comes back by itself
 fresh = {"CLINICS": "demo"}
 assert clinic_registry.merge_into(fresh) == ["newsmile"] and fresh["CLINICS"] == "demo,newsmile"

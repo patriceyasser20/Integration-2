@@ -107,6 +107,59 @@ def update_settings(cid, plain):
     merge_into(os.environ)
 
 
+def remove(cid):
+    """Removes a clinic added from the dashboard that ISN'T running: its entry, its encrypted settings and its GHL
+    connection. Its saved files (DATA_DIR/<id>/) are kept. Returns "" or why it can't be removed."""
+    if running(cid):
+        return "it's running: it can only be removed after it was stopped (a restart without it)"
+    removed = []
+
+    def take(reg):
+        reg = dict(reg or {})
+        if reg.pop(cid, None) is not None:
+            removed.append(cid)
+        return reg
+    vault.update(*REG, take)
+    if not removed:
+        return f"'{cid}' wasn't added from the dashboard"
+    for name in (SECRET, "ghl_oauth"):
+        vault.delete(cid, name)
+    with _LOCK:
+        pre = _prefix(cid)
+        for key in [k for k in _FROM_REGISTRY if k.startswith(pre)]:
+            os.environ.pop(key, None)
+            _FROM_REGISTRY.discard(key)
+        ids = [c for c in str(os.environ.get("CLINICS", "")).split(",") if c.strip() and c.strip().lower() != cid]
+        os.environ["CLINICS"] = ",".join(ids)
+    return ""
+
+
+def _file_names(cid, environ):
+    """The setting names in the clinic's settings file, both with and without CFG_ (so either spelling wins)."""
+    try:
+        import launcher
+        names = set(launcher.file_settings(cid, environ)[0])
+    except Exception:
+        return set()
+    return names | {"CFG_" + n for n in names} | {n[4:] for n in names if n.startswith("CFG_")}
+
+
+def effective(cid, name):
+    """The value this clinic really uses (Render variable > Secret File > dashboard), e.g. its WEBHOOK_SECRET."""
+    import launcher
+    _shared, own = launcher.split_environment(cid, launcher.clinic_ids(os.environ), os.environ)
+    return own.get(name) or own.get("CFG_" + name) or ""
+
+
+def new_webhook_secret(cid):
+    """A fresh WEBHOOK_SECRET in the vault (used once no Render variable / Secret File sets one). Takes effect at
+    the clinic's next start."""
+    s = vault.get(cid, SECRET) or {}
+    s["WEBHOOK_SECRET"] = secrets.token_urlsafe(32)
+    vault.put(cid, SECRET, s)
+    merge_into(os.environ)
+
+
 def merge_into(environ):
     """Puts the registered clinics into environ (CLINICS and <ID>__NAME). A real variable always wins."""
     try:
@@ -128,8 +181,14 @@ def merge_into(environ):
             if cid not in ids:
                 ids.append(cid)
                 added.append(cid)
+            in_file = _file_names(cid, environ)
             for k, v in values.items():
                 key = _prefix(cid) + k
+                if k in in_file:                     # the clinic's Secret File (clinic_<id>.json) wins too
+                    if key in _FROM_REGISTRY:
+                        environ.pop(key, None)
+                        _FROM_REGISTRY.discard(key)
+                    continue
                 if key not in environ or key in _FROM_REGISTRY:
                     environ[key] = str(v)
                     _FROM_REGISTRY.add(key)
