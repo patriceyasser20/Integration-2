@@ -19,7 +19,8 @@ import config
 
 class GHLClient:
     def __init__(self):
-        if not config.GHL_PRIVATE_TOKEN or not config.GHL_LOCATION_ID:
+        import ghl_auth
+        if not ghl_auth.has_credentials() or not config.GHL_LOCATION_ID:
             raise ValueError(
                 "Missing GHL credentials. Set GHL_PRIVATE_TOKEN and "
                 "GHL_LOCATION_ID as environment variables."
@@ -30,6 +31,7 @@ class GHLClient:
             "Version": config.GHL_API_VERSION,
             "Content-Type": "application/json",
         }
+        ghl_auth.attach(self.headers)   # GHL_AUTH=app: the Connect GHL token, kept current (ghl_auth.py)
 
     def find_contact_by_phone_or_email(self, phone=None, email=None):
         """

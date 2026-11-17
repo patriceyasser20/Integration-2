@@ -310,7 +310,9 @@ def _ghl_status(cid):
         return {"ready": False, "why": "GHL_APP_CLIENT_ID / GHL_APP_CLIENT_SECRET aren't set on the server"}
     if not vault.configured():
         return {"ready": False, "why": "DATABASE_URL / VAULT_KEY aren't set on the server"}
-    return dict(oauth.status(cid), ready=True)
+    st = dict(oauth.status(cid), ready=True)
+    st["auth"] = clinics.load_json(cid, "ghl_auth.json")       # which token the sync is using (ghl_auth.py)
+    return st
 
 
 @bp.route("/<system>/<cid>/connect/ghl", methods=["POST"])

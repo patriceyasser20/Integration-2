@@ -16,7 +16,16 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button class="ghost" name="action" value="connect">Connect again</button>
 <button class="ghost" name="action" value="disconnect">Disconnect</button></form>
-<p class="small muted" style="margin:8px 0 0">The sync still uses the token in the settings below until this clinic is switched over (next step).</p>
+{% set au = ghl.auth or {} %}
+{% if au.using == 'app' %}
+<p class="small" style="margin:8px 0 0"><span class="dot green"></span>The sync signs in with this connection.</p>
+{% elif au.wanted == 'app' %}
+<div class="err" style="margin-top:8px">The sync should use this connection (GHL_AUTH = app) but is using the private token from the
+settings meanwhile: {{ au.error or 'not started yet' }}.</div>
+{% else %}
+<p class="small muted" style="margin:8px 0 0">The sync still signs in with the private token from the settings below. To switch:
+set <code>{{ c.id|upper }}__CFG_GHL_AUTH</code> = <code>app</code> on Render and deploy.</p>
+{% endif %}
 {% else %}
 <p style="margin:0 0 8px"><span class="dot red"></span>Not connected{% if ghl.error %}: {{ ghl.error }}{% endif %}.</p>
 <form method="post" action="{{ url_for('dashboard.connect_ghl', system=c.system_key, cid=c.id) }}" class="inline">

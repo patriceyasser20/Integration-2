@@ -83,9 +83,9 @@ def _record(body, old=None):
             "location_id": body.get("locationId") or old.get("location_id"),
             "company_id": body.get("companyId") or old.get("company_id"),
             "scope": body.get("scope") or old.get("scope"),
-            "connected_at": old.get("connected_at") or time.strftime("%Y-%m-%d %H:%M:%S"),
+            "connected_at": old.get("connected_at") or time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
             "connected_by": old.get("connected_by"),
-            "refreshed_at": time.strftime("%Y-%m-%d %H:%M:%S"), "error": None}
+            "refreshed_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "error": None}
 
 
 def exchange(code, redirect_uri, http=None):
@@ -116,9 +116,20 @@ def status(clinic):
         return {"connected": False, "error": str(e)[:200]}
     if not r:
         return {"connected": False}
-    return {"connected": True, "location_id": r.get("location_id"), "connected_at": r.get("connected_at"),
-            "connected_by": r.get("connected_by"), "refreshed_at": r.get("refreshed_at"),
+    return {"connected": True, "location_id": r.get("location_id"), "connected_at": _toronto(r.get("connected_at")),
+            "connected_by": r.get("connected_by"), "refreshed_at": _toronto(r.get("refreshed_at")),
             "expires_in_min": int((float(r.get("expires_at") or 0) - time.time()) // 60), "error": r.get("error")}
+
+
+def _toronto(utc_text):
+    """"2026-11-17 11:37:55" (saved in UTC) -> "2026-11-17 06:37" Toronto time, for the dashboard."""
+    try:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        t = datetime.strptime(str(utc_text), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        return t.astimezone(ZoneInfo("America/Toronto")).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return utc_text
 
 
 def access_token(clinic, http=None):

@@ -112,6 +112,12 @@ def _months_between(first, last):
     return out
 
 
+def load_json(cid, name):
+    """A small JSON file from the clinic's folder ({} if missing)."""
+    v = _load(cid, name)
+    return v if isinstance(v, dict) else {}
+
+
 def setting(c, name):
     """A clinic's (non-secret) setting value, or None."""
     v = (c.get("settings") or {}).get(name) or {}
@@ -389,7 +395,7 @@ def problems(cid, names=False):
 
 # ── the Configuration tab ────────────────────────────────────────────────────────────────────────────────────────
 
-RULES = ("INTEGRATION_START", "VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
+RULES = ("GHL_AUTH", "INTEGRATION_START", "VALUE_MODE", "LEAD_FIRST_IS_WIN", "CARDS_FOR_EXISTING_PATIENTS", "CARD_SOURCE_FROM_PMS",
          "PAYMENT_CHECK_MINUTES", "POLL_INTERVAL_SECONDS", "NON_BLOCKING_APT_STATUSES", "FAMILY_CHECK_TAG")
 SYSTEM_PREFIX = {"oryx": ("ORYX_",), "opendental": ("OPENDENTAL_", "TREATMENT_CONFIRMED_")}
 

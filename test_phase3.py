@@ -202,6 +202,12 @@ assert a.get(f"/dashboard/connect/crm/callback?code=good-code&state={state}").st
 page = a.get("/dashboard/opendental/welland/config").get_data(as_text=True)
 assert "Connected to sub-account" in page and "LOC-WELLAND" in page and saved["access_token"] not in page
 assert saved["refresh_token"] not in page
+assert "still signs in with the private token" in page and "WELLAND__CFG_GHL_AUTH" in page
+json.dump({"wanted": "app", "using": "app", "error": None}, open(os.path.join(ROOT, "welland", "ghl_auth.json"), "w"))
+assert "The sync signs in with this connection" in a.get("/dashboard/opendental/welland/config").get_data(as_text=True)
+json.dump({"wanted": "app", "using": "private", "error": "the vault is down"},
+          open(os.path.join(ROOT, "welland", "ghl_auth.json"), "w"))
+assert "the vault is down" in a.get("/dashboard/opendental/welland/config").get_data(as_text=True)
 acts = [e["action"] for e in store.read_audit()]
 assert "connected GHL" in acts and "GHL connect failed" in acts
 a.post("/dashboard/opendental/welland/connect/ghl", data={"csrf": tok, "action": "disconnect"})
