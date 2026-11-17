@@ -219,6 +219,30 @@ def running(cid):
     return bool(c and c.running())
 
 
+def stop(cid):
+    """Stops a clinic added from the dashboard (until the next deploy, which starts it again unless it was removed).
+    Returns "" or why it can't be stopped."""
+    import launcher
+    if not get(cid):
+        return f"'{cid}' wasn't added from the dashboard"
+    c = launcher.CLINICS.get(cid)
+    if c is None:
+        return ""
+    c.stop()
+    for _ in range(100):                       # up to 10 s for the program to finish what it's doing
+        if c.proc is None or c.proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    else:
+        try:
+            c.proc.kill()
+        except Exception:
+            pass
+    launcher.CLINICS.pop(cid, None)
+    log(f"[{cid}] stopped from the dashboard.")
+    return ""
+
+
 def start(cid):
     """Starts a registered clinic now (no deploy). Returns "" or why it can't start."""
     import launcher

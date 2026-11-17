@@ -646,6 +646,20 @@ def clinic_start(cid):
                                              "Open Dental / GHL, then make a test change.")
 
 
+@bp.route("/clinics/<cid>/stop", methods=["POST"])
+@needs("connect")
+def clinic_stop(cid):
+    reg = _registry()
+    reg.get(cid) or abort(404)
+    if request.form.get("confirm", "").strip().lower() != cid:
+        return _setup_page(cid, error=f"To stop it, type its id ({cid}) in the box first.")
+    why = reg.stop(cid)
+    store.audit(current_user()["email"], "stopped clinic" if not why else "clinic didn't stop", f"{cid} {why}"[:200])
+    return _setup_page(cid, error=f"Not stopped: {why}." if why else None,
+                       note=None if why else "Stopped: its sync is off until the next deploy, which starts it again "
+                                             "unless you remove it below.")
+
+
 @bp.route("/clinics/<cid>/remove", methods=["POST"])
 @needs("connect")
 def clinic_remove(cid):

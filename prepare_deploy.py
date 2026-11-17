@@ -32,7 +32,7 @@ OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "clinic_preflight.py", "fix_
 SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_TOKEN", "WEBHOOK_SECRET",
            "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME"]
 
-REQUIREMENTS = "flask>=3.0\nrequests>=2.31\nwaitress>=3.0\ntzdata\n"
+REQUIREMENTS = "flask>=3.0\nrequests>=2.31\nwaitress>=3.0\ntzdata\ncryptography\npsycopg[binary]\n"
 GITIGNORE = ("__pycache__/\n*.pyc\n*.json\n!package.json\n.env\n*.log\nlocal_data/\nclinic_data/\n"
              "# saved data (contact map, appointment map, ...) never goes to GitHub\n")
 

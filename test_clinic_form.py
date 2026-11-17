@@ -188,6 +188,7 @@ for want in ("added clinic", "connected GHL", "set clinic pipeline", "started cl
     assert want in acts, want
 
 assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running
+assert "Stop this clinic" in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
 page = a.get("/dashboard/clinics/new").get_data(as_text=True)
 assert "Clinics set up here" in page and 'class="dot green" title="running"' in page
 # a second clinic, added and removed again (a test, or a mistake)
@@ -207,6 +208,19 @@ fresh = {"CLINICS": "demo"}
 assert clinic_registry.merge_into(fresh) == ["newsmile"] and fresh["CLINICS"] == "demo,newsmile"
 assert fresh["NEWSMILE__CFG_GHL_PIPELINE_ID"] == "PIPE-MAIN"
 launcher.stop_all()
+# a running dashboard clinic: stopped (type its id), removed, added again and started, all without a deploy
+proc = launcher.CLINICS["newsmile"].proc
+assert "type its id" in a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "x"}).get_data(as_text=True)
+assert "newsmile" in launcher.CLINICS
+r = a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
+assert "Stopped" in r and "newsmile" not in launcher.CLINICS and proc.poll() is not None and "Remove this clinic" in r
+assert "Clinic removed" in a.post("/dashboard/clinics/newsmile/remove", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
+assert not clinic_registry.get("newsmile") and "newsmile" not in os.environ["CLINICS"].split(",")
+r = a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "newsmile", "name": "New Smile", "pms": "opendental",
+                                           "OPENDENTAL_CUSTOMER_KEY": "K-SECRET-2"})
+assert r.status_code == 302 and clinic_registry.settings_of("newsmile")["OPENDENTAL_CUSTOMER_KEY"] == "K-SECRET-2"
+assert "stopped clinic" in [e["action"] for e in store.read_audit()]
+print("ok  a running dashboard clinic can be stopped, removed and added again without a deploy")
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  the connection form: add -> Connect GHL -> pipeline -> start, secrets encrypted, Render settings win")
 print("\nALL CONNECTION FORM TESTS PASSED")
