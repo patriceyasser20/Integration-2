@@ -188,6 +188,8 @@ for want in ("added clinic", "connected GHL", "set clinic pipeline", "started cl
     assert want in acts, want
 
 assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running
+page = a.get("/dashboard/clinics/new").get_data(as_text=True)
+assert "Clinics set up here" in page and 'class="dot green" title="running"' in page
 # a second clinic, added and removed again (a test, or a mistake)
 tok = csrf_of(a.get("/dashboard/clinics/new"))
 a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "trial", "name": "Trial", "pms": "opendental",

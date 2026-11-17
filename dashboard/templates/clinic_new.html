@@ -4,9 +4,9 @@
 <p class="sub">Step 1 of 4: the clinic and its practice system. Keys and passwords are saved encrypted and never shown again.
 Next: connect its GHL sub-account, pick its pipeline, start it.</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
-{% if added %}<div class="card"><b>Added from here:</b>
-{% for cid, e in added.items() %}<a href="{{ url_for('dashboard.clinic_setup', cid=cid) }}">{{ e.name }}</a>{{ ', ' if not loop.last }}{% endfor %}
-<span class="small muted">(open one to finish or change its setup)</span></div>{% endif %}
+{% if added %}<div class="card"><b>Clinics set up here:</b>
+{% for cid, e in added.items() %}<span class="dot {{ 'green' if running.get(cid) else 'red' }}" title="{{ 'running' if running.get(cid) else 'not running' }}"></span><a href="{{ url_for('dashboard.clinic_setup', cid=cid) }}">{{ e.name }}</a>{{ ', ' if not loop.last }}{% endfor %}
+<span class="small muted">(open one to change its setup)</span></div>{% endif %}
 {% if not ready %}<div class="err">Not available yet: {{ ready_why }}.</div>{% else %}
 <form method="post" class="card" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">

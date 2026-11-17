@@ -312,6 +312,10 @@ def _ghl_status(cid):
         return {"ready": False, "why": "DATABASE_URL / VAULT_KEY aren't set on the server"}
     st = dict(oauth.status(cid), ready=True)
     st["auth"] = clinics.load_json(cid, "ghl_auth.json")       # which token the sync is using (ghl_auth.py)
+    from .events import load as load_events
+    ev = load_events()
+    st["events"] = ev.get(cid) or {}
+    st["events_unknown"] = sum((ev.get("(unknown location)") or {}).get("counts", {}).values())
     return st
 
 
@@ -427,9 +431,11 @@ def clinic_new():
             return redirect(url_for("dashboard.clinic_setup", cid=cid))
     try:
         added = _registry().clinics() if ready else {}
+        running = {cid: _registry().running(cid) for cid in added}
     except Exception:
-        added = {}
-    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f, added=added)
+        added, running = {}, {}
+    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f, added=added,
+                           running=running)
 
 
 def _setup_page(cid, error=None, note=None, addresses=None):
@@ -637,6 +643,8 @@ def register(app):
                       SESSION_COOKIE_SECURE=os.environ.get("DASHBOARD_INSECURE_COOKIES") != "1",
                       SESSION_COOKIE_NAME="profound_dash")
     app.register_blueprint(bp)
+    from .events import events_bp             # GHL app events, observe mode (dashboard/events.py)
+    app.register_blueprint(events_bp)
 
     # browsers also ask the site root for /favicon.ico (otherwise the tab shows a blank globe)
     def _favicon():

@@ -16,6 +16,15 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button class="ghost" name="action" value="connect">Connect again</button>
 <button class="ghost" name="action" value="disconnect">Disconnect</button></form>
+{% set evs = ghl.events or {} %}
+<details style="margin-top:10px"><summary class="small">GHL app events (test, observe only): {{ evs.counts.values()|sum if evs.counts else 0 }} received</summary>
+{% if evs.counts %}
+<table><tr><th>Event</th><th class="n">Received</th><th>Fields it has (names only)</th></tr>
+{% for k, n in evs.counts|dictsort %}<tr><td>{{ k }}</td><td class="n">{{ n }}</td><td class="small muted">{{ (evs.fields or {}).get(k, [])|join(', ') }}</td></tr>{% endfor %}</table>
+<p class="small muted">Last: {% for e in evs.last[:5] %}{{ e.at }} UTC {{ e.type }} ({{ e.checked }}){{ '; ' if not loop.last }}{% endfor %}</p>
+{% else %}<p class="small muted">None yet. They start once the app's webhook address is set in GHL's developer portal.</p>{% endif %}
+{% if ghl.events_unknown %}<p class="small muted">{{ ghl.events_unknown }} event(s) came from a sub-account no clinic has.</p>{% endif %}
+</details>
 {% set au = ghl.auth or {} %}
 {% if au.using == 'app' %}
 <p class="small" style="margin:8px 0 0"><span class="dot green"></span>The sync signs in with this connection.</p>
