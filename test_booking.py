@@ -45,6 +45,8 @@ def probe(cid):
         s.update(SCHEDULER_TYPES={"secret": False, "value": WELLAND_TYPES},
                  SCHEDULER_HOURS={"secret": False, "value": {"0": [["09:00", "12:00"], ["13:00", "17:00"]],
                                                               "5": [["09:00", "13:00"]]}})
+    if cid == "newsmile":
+        s["SCHEDULER_OD_SCHEDULE_DAYS"] = {"secret": False, "value": [5]}
     for n in booking.NAMES:
         raw = os.environ.get(pre + "CFG_" + n)
         if raw:
@@ -153,17 +155,19 @@ n = client("admin@newsmile.ca")
 page = n.get(N).get_data(as_text=True)
 assert "Cosmetic Consultation" in page and "built-in visit types" in page    # scheduler.py's defaults shown
 f3 = form_of(page)
-f3.update(t_op_0="5", open_5="1", from_5="10:00", to_5="14:00")
+assert "Follows the Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
+f3.update(t_op_0="5", open_4="", from_0="10:00")
 r = n.post(N, data=f3).get_data(as_text=True)
 assert "Saved." in r and "SCHEDULER_WINDOW_DAYS is also set on Render" in r
 st = clinic_registry.get("newsmile")["settings"]
 types = json.loads(st["CFG_SCHEDULER_TYPES"])
 assert len(types) == 6 and types[0] == {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth", "op": 5}
-assert json.loads(st["CFG_SCHEDULER_HOURS"])["5"] == [["10:00", "14:00"]]
+hrs = json.loads(st["CFG_SCHEDULER_HOURS"])
+assert hrs["0"] == [["10:00", "17:00"]] and "4" not in hrs and "5" not in hrs
 assert os.environ["NEWSMILE__CFG_SCHEDULER_TYPES"] == st["CFG_SCHEDULER_TYPES"]   # in place for the next start
 assert os.environ["NEWSMILE__CFG_SCHEDULER_WINDOW_DAYS"] == "30"                 # Render's value still wins
 page = n.get(N).get_data(as_text=True)
-assert "built-in visit types" not in page and form_of(page)["t_op_0"] == "5" and form_of(page)["from_5"] == "10:00"
+assert "built-in visit types" not in page and form_of(page)["t_op_0"] == "5" and form_of(page)["from_0"] == "10:00"
 log = open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read()
 assert "saved online booking settings" in log and "sent online booking changes" in log
 shutil.rmtree(ROOT, ignore_errors=True)

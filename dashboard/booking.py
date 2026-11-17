@@ -107,11 +107,24 @@ def current(c):
     return {"hours": hours, "closed": [str(x) for x in val("SCHEDULER_CLOSED_DATES", [])],
             "types": types if isinstance(types, list) else [], "types_default": "SCHEDULER_TYPES" not in s or
             (s.get("SCHEDULER_TYPES") or {}).get("value") in (None, ""),
-            "od_days": val("SCHEDULER_OD_SCHEDULE_DAYS", []),
+            "od_days": _od_days(val("SCHEDULER_OD_SCHEDULE_DAYS", [])),
             "step": val("SCHEDULER_STEP_MINUTES", 30), "notice": val("SCHEDULER_MIN_NOTICE_HOURS", 4),
             "window": val("SCHEDULER_WINDOW_DAYS", 60),
             "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
                          if isinstance(x, dict) and "op" in x and str(x.get("op")) != "*" and x.get("online") is not False]}
+
+
+def _od_days(v):
+    """SCHEDULER_OD_SCHEDULE_DAYS as weekday numbers (0 = Monday): those days follow the Open Dental schedule."""
+    if isinstance(v, str):
+        v = list(range(7)) if v.strip().lower() == "all" else [x for x in v.replace(",", " ").split()]
+    out = []
+    for x in v if isinstance(v, (list, tuple)) else []:
+        if str(x).strip().lower() == "all":
+            return list(range(7))
+        if str(x).strip().isdigit() and 0 <= int(x) <= 6:
+            out.append(int(x))
+    return sorted(set(out))
 
 
 def _num(form, name, lo, hi, label):
@@ -137,13 +150,18 @@ def parse(form, cur, bookable):
     """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person."""
     hours = {}
     for d in range(7):
+        if d in cur.get("od_days", []):
+            h = cur["hours"][d]
+            if h["open"]:
+                hours[str(d)] = [[h["from"], h["to"]]] + [list(x) for x in h.get("more") or []]
+            continue
         if not form.get(f"open_{d}"):
             continue
         a, b = form.get(f"from_{d}", "").strip(), form.get(f"to_{d}", "").strip()
         if not (HM.match(a) and HM.match(b)) or a >= b:
             raise ValueError(f"{DAYS[d]}: opening must be before closing (hh:mm)")
         hours[str(d)] = [[a, b]] + [list(x) for x in (cur["hours"][d].get("more") or [])]   # a split day keeps its 2nd part
-    if not hours:
+    if not hours and not cur.get("od_days"):
         raise ValueError("at least one day must be open")
     closed = []
     for part in re.split(r"[\s,;]+", form.get("closed", "")):
