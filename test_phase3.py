@@ -137,7 +137,8 @@ try:
 except ghl_oauth.OAuthError as e:
     assert "isn't connected" in str(e)
 vault.delete("welland", "ghl_oauth")
-u = ghl_oauth.install_url("https://x.example/dashboard/connect/ghl/callback", "st4te")
+u = ghl_oauth.install_url("https://x.example/dashboard/connect/crm/callback", "st4te")
+assert "version_id=cid" in u                                              # GHL: "noAppVersionIdFound" without it
 assert "client_id=cid-1" in u and "state=st4te" in u and "contacts.write" in u.replace("+", " ").replace("%2F", "/")
 print("ok  tokens: 5 calls at once make ONE refresh; refreshed 10 min early; a used refresh token fails safely")
 
@@ -182,22 +183,22 @@ tok = csrf_of(a.get("/dashboard/opendental/welland/config"))
 r = a.post("/dashboard/opendental/welland/connect/ghl", data={"csrf": tok, "action": "connect"})
 assert r.status_code == 302 and r.headers["Location"].startswith(ghl_oauth.CHOOSE_URL)
 state = re.search(r"state=([^&]+)", r.headers["Location"]).group(1)
-assert a.get(f"/dashboard/connect/ghl/callback?code=good-code&state=WRONG").status_code == 400   # forged / old link
+assert a.get(f"/dashboard/connect/crm/callback?code=good-code&state=WRONG").status_code == 400   # forged / old link
 assert vault.get("welland", "ghl_oauth") is None
 r = a.post("/dashboard/opendental/welland/connect/ghl", data={"csrf": tok, "action": "connect"})
 state = re.search(r"state=([^&]+)", r.headers["Location"]).group(1)
 g.location = "LOC-SOMEONE-ELSE"                                          # the wrong sub-account picked in GHL
-r = a.get(f"/dashboard/connect/ghl/callback?code=good-code&state={state}")
+r = a.get(f"/dashboard/connect/crm/callback?code=good-code&state={state}")
 assert r.status_code == 400 and "Nothing was saved" in r.get_data(as_text=True)
 assert vault.get("welland", "ghl_oauth") is None
 r = a.post("/dashboard/opendental/welland/connect/ghl", data={"csrf": tok, "action": "connect"})
 state = re.search(r"state=([^&]+)", r.headers["Location"]).group(1)
 g.location = "LOC-WELLAND"
-r = a.get(f"/dashboard/connect/ghl/callback?code=good-code&state={state}")
+r = a.get(f"/dashboard/connect/crm/callback?code=good-code&state={state}")
 assert r.status_code == 200 and "Welland Test Sub-account" in r.get_data(as_text=True), r.get_data(as_text=True)[:400]
 saved = vault.get("welland", "ghl_oauth")
 assert saved["location_id"] == "LOC-WELLAND" and saved["connected_by"] == "boss@profoundmarketing.com"
-assert a.get(f"/dashboard/connect/ghl/callback?code=good-code&state={state}").status_code == 400   # used once only
+assert a.get(f"/dashboard/connect/crm/callback?code=good-code&state={state}").status_code == 400   # used once only
 page = a.get("/dashboard/opendental/welland/config").get_data(as_text=True)
 assert "Connected to sub-account" in page and "LOC-WELLAND" in page and saved["access_token"] not in page
 assert saved["refresh_token"] not in page

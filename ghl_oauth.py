@@ -4,9 +4,11 @@ private token into the server's settings.
     GHL_APP_CLIENT_ID, GHL_APP_CLIENT_SECRET   from the app's Auth page (on the server only)
     GHL_APP_INSTALL_URL                        optional: the app's "Install link" from its Auth page; without it the
                                                link is built from the client id and SCOPES
+    GHL_APP_VERSION_ID                         optional: the app's id (Manage -> Versions); without it, taken from
+                                               the client id
 
 How it works: Profound clicks "Connect GHL" for a clinic -> GHL asks which sub-account and to approve -> GHL sends
-the browser back to /dashboard/connect/ghl/callback with a one-time code -> exchange() turns it into an access token
+the browser back to /dashboard/connect/crm/callback with a one-time code -> exchange() turns it into an access token
 (about 24 h) and a refresh token (single use, a year) -> both are saved ENCRYPTED in the vault for that clinic.
 access_token() gives a working token, refreshing it first when it has less than 10 minutes left; the refresh is
 done inside a locked vault step, so two copies of the program never use the same single-use refresh token.
@@ -49,7 +51,13 @@ def install_url(redirect_uri, state):
         return base + ("&" if "?" in base else "?") + urlencode({"state": state})
     return CHOOSE_URL + "?" + urlencode({"response_type": "code", "redirect_uri": redirect_uri,
                                          "client_id": _env("GHL_APP_CLIENT_ID"), "scope": " ".join(SCOPES),
-                                         "state": state})
+                                         "version_id": app_version_id(), "state": state})
+
+
+def app_version_id():
+    """GHL's newer apps need version_id in the install link, or GHL answers "noAppVersionIdFound". It's the app's id:
+    GHL_APP_VERSION_ID if set, else the part of the client id before the "-" (client ids look like <app id>-<code>)."""
+    return _env("GHL_APP_VERSION_ID") or _env("GHL_APP_CLIENT_ID").split("-")[0]
 
 
 def _post_token(form, http):
