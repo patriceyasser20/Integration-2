@@ -10,8 +10,10 @@
 
 Mount it on any Flask app:  from dashboard import register; register(app)
 """
+import hmac
 import os
 import secrets
+import sys
 import time
 from functools import wraps
 
@@ -33,6 +35,7 @@ SCREENS = {
     "names": {"profound_admin", "clinic_admin", "clinic_viewer"},     # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
     "users": {"profound_admin"},
+    "connect": {"profound_admin"},                                # phase 3: connect / disconnect a clinic's GHL
 }
 PHASE1_ROLES = store.PROFOUND
 
@@ -274,7 +277,95 @@ def config(system, cid):
     if request.args.get("refresh"):
         c = clinics.info(cid, fresh=True)
     store.audit(current_user()["email"], "opened configuration", cid)
-    return render_template("config.html", c=c, groups=clinics.config_groups(c), tab="config")
+    return render_template("config.html", c=c, groups=clinics.config_groups(c), tab="config",
+                           ghl=_ghl_status(cid) if can("connect") else None)
+
+
+# ── phase 3: connect a clinic's GHL sub-account through Profound's GHL app ─────────────────────────────────────
+
+def _program():
+    """vault.py and ghl_oauth.py live next to the sync, one folder up from the dashboard."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import ghl_oauth
+    import vault
+    return ghl_oauth, vault
+
+
+def _callback_url():
+    fixed = os.environ.get("GHL_APP_REDIRECT_URL", "").strip()
+    if fixed:
+        return fixed
+    scheme = "http" if os.environ.get("DASHBOARD_INSECURE_COOKIES") == "1" else "https"
+    return f"{scheme}://{request.host}{url_for('dashboard.ghl_callback')}"
+
+
+def _ghl_status(cid):
+    try:
+        oauth, vault = _program()
+    except Exception as e:
+        return {"ready": False, "why": f"the connection code can't load ({str(e)[:120]})"}
+    if not oauth.app_configured():
+        return {"ready": False, "why": "GHL_APP_CLIENT_ID / GHL_APP_CLIENT_SECRET aren't set on the server"}
+    if not vault.configured():
+        return {"ready": False, "why": "DATABASE_URL / VAULT_KEY aren't set on the server"}
+    return dict(oauth.status(cid), ready=True)
+
+
+@bp.route("/<system>/<cid>/connect/ghl", methods=["POST"])
+@needs("connect")
+def connect_ghl(system, cid):
+    c = _clinic_or_404(system, cid)
+    st = _ghl_status(cid)
+    if not st.get("ready"):
+        return render_template("message.html", title="Can't connect yet", text=st.get("why")), 400
+    oauth, _ = _program()
+    if request.form.get("action") == "disconnect":
+        oauth.disconnect(cid)
+        store.audit(current_user()["email"], "disconnected GHL", cid)
+        return redirect(url_for("dashboard.config", system=system, cid=cid))
+    state = secrets.token_urlsafe(24)
+    session["ghl_connect"] = {"state": state, "cid": cid, "system": system, "at": time.time()}
+    store.audit(current_user()["email"], "started GHL connect", c["id"])
+    return redirect(oauth.install_url(_callback_url(), state))
+
+
+@bp.route("/connect/ghl/callback")
+@needs("connect")
+def ghl_callback():
+    pend = session.pop("ghl_connect", None) or {}
+    state, code = request.args.get("state", ""), request.args.get("code", "")
+    who = current_user()["email"]
+
+    def fail(text, code_=400):
+        store.audit(who, "GHL connect failed", f"{pend.get('cid', '?')}: {text[:150]}")
+        return render_template("message.html", title="GHL wasn't connected", text=text), code_
+    if not pend or not state or not hmac.compare_digest(state, pend.get("state", "")):
+        return fail("This link doesn't match a Connect GHL you started here. Start again from the clinic's "
+                    "configuration tab.")
+    if time.time() - float(pend.get("at") or 0) > 900:
+        return fail("That took more than 15 minutes. Start again from the clinic's configuration tab.")
+    if request.args.get("error") or not code:
+        return fail(f"GHL didn't approve: {request.args.get('error_description') or request.args.get('error') or 'no code'}.")
+    oauth, _ = _program()
+    cid = pend["cid"]
+    c = clinics.info(cid, fresh=True)
+    expected = clinics.setting(c, "GHL_LOCATION_ID")
+    try:
+        rec = oauth.exchange(code, _callback_url())
+        if expected and rec["location_id"] != str(expected):
+            return fail(f"The sub-account chosen in GHL ({rec['location_id']}) isn't {c['name']}'s "
+                        f"({expected}). Nothing was saved. Start again and pick {c['name']}'s sub-account.")
+        name = oauth.check(rec["access_token"], rec["location_id"])
+        oauth.save(cid, rec, who)
+    except Exception as e:
+        return fail(str(e)[:300])
+    store.audit(who, "connected GHL", f"{cid}: {rec['location_id']}")
+    return render_template("message.html", title="GHL connected",
+                           text=f"{c['name']} is connected to the GHL sub-account \"{name}\". The token is saved "
+                                f"encrypted and refreshes itself.",
+                           back=url_for("dashboard.config", system=pend.get("system"), cid=cid))
 
 
 @bp.route("/users", methods=["GET", "POST"])

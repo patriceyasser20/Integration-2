@@ -1,3 +1,5 @@
 requests
 flask
 waitress
+cryptography
+psycopg[binary]

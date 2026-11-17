@@ -2,6 +2,29 @@
 {% block body %}
 {% include "clinic_tabs.html" %}
 <p class="sub">Read-only in phase 1: changes are still made in Render's settings. Keys, tokens and passwords are never shown, only whether they are set. <a href="?refresh=1">Read again</a></p>
+{% if ghl %}
+<div class="card">
+<h3 style="margin:0 0 6px">GHL connection (Profound's GHL app)</h3>
+{% if not ghl.ready %}
+<p class="small muted" style="margin:0">Not available yet: {{ ghl.why }}.</p>
+{% elif ghl.connected %}
+<p style="margin:0 0 8px"><span class="dot green"></span>Connected to sub-account <code>{{ ghl.location_id }}</code>
+<span class="small muted">· by {{ ghl.connected_by or '?' }} on {{ ghl.connected_at }} · token refreshed {{ ghl.refreshed_at }}
+({{ ghl.expires_in_min }} min left; it refreshes itself)</span></p>
+{% if ghl.error %}<div class="err">{{ ghl.error }}</div>{% endif %}
+<form method="post" action="{{ url_for('dashboard.connect_ghl', system=c.system_key, cid=c.id) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="ghost" name="action" value="connect">Connect again</button>
+<button class="ghost" name="action" value="disconnect">Disconnect</button></form>
+<p class="small muted" style="margin:8px 0 0">The sync still uses the token in the settings below until this clinic is switched over (next step).</p>
+{% else %}
+<p style="margin:0 0 8px"><span class="dot red"></span>Not connected{% if ghl.error %}: {{ ghl.error }}{% endif %}.</p>
+<form method="post" action="{{ url_for('dashboard.connect_ghl', system=c.system_key, cid=c.id) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="connect">Connect GHL</button></form>
+<p class="small muted" style="margin:8px 0 0">Opens GHL: choose <b>{{ c.name }}</b>'s sub-account and approve. The token is saved encrypted; nothing changes for the running sync yet.</p>
+{% endif %}
+</div>
+{% endif %}
 {% for g in groups %}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.title }}</h3>
