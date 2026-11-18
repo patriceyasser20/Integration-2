@@ -11,6 +11,7 @@ Names are the usual setting names: CFG_<NAME> for config.<NAME> (CFG_PMS, CFG_GH
 WEBHOOK_SECRET and the practice system's keys, which the program reads under their own names.
 """
 import os
+import re
 import secrets
 import threading
 import time
@@ -58,6 +59,22 @@ def settings_of(cid):
     out = dict(e.get("settings") or {})
     out.update(vault.get(cid, SECRET) or {})
     return out
+
+
+SYSTEM_TAG = {"opendental": "od", "oryx": "ox"}
+
+
+def make_id(name, pms):
+    """A new clinic's id: its practice system + 6 random digits, e.g. OD597220 (Open Dental) or OX318405 (Oryx).
+    Kept lower-case inside (od597220: addresses /c/od597220/...), shown in capitals. Never one that's already used.
+    (name is not used: kept so callers don't change.)"""
+    import secrets
+    import launcher
+    taken = set(launcher.clinic_ids(os.environ)) | set(clinics())
+    while True:
+        cid = SYSTEM_TAG.get(pms, "cl") + f"{secrets.randbelow(900000) + 100000}"
+        if cid not in taken:
+            return cid
 
 
 def add(cid, name, pms, plain, secret, who):

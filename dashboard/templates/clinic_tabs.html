@@ -5,5 +5,6 @@
   {% if can('pipeline') %}<a class="{{ 'on' if tab=='pipeline' }}" href="{{ url_for('dashboard.pipeline', system=c.system_key, cid=c.id) }}">Pipeline</a>{% endif %}
   {% if can('problems') %}<a class="{{ 'on' if tab=='problems' }}" href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">Problems</a>{% endif %}
   {% if can('booking') and c.system_key == 'opendental' %}<a class="{{ 'on' if tab=='booking' }}" href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">Online booking</a>{% endif %}
+  {% if can('connect') and added_here(c.id) %}<a href="{{ url_for('dashboard.clinic_setup', cid=c.id) }}">Setup</a>{% endif %}
   {% if can('config') %}<a class="{{ 'on' if tab=='config' }}" href="{{ url_for('dashboard.config', system=c.system_key, cid=c.id) }}">{{ c.system }} configuration</a>{% endif %}
 </div>

@@ -4,6 +4,7 @@ the database and a fake GHL. Nothing real is touched.
 
     python test_clinic_form.py
 """
+import html
 import json
 import os
 import re
@@ -113,14 +114,26 @@ assert s.get("/dashboard/clinics/new").status_code == 403                  # Pro
 a = app.test_client()
 login(a, "boss@profoundmarketing.com")
 assert "Add a clinic" in a.get("/dashboard/overview").get_data(as_text=True)
+# the id is made for it: OD / OX + 6 random digits, never one in use
+real_make_id = clinic_registry.make_id
+for pms, tag in [("opendental", "od"), ("oryx", "ox")]:
+    got = real_make_id("Any Name", pms)
+    assert re.fullmatch(tag + r"[1-9]\d{5}", got) and launcher.ID_RE.match(got), got
+assert len({real_make_id("x", "opendental") for _ in range(30)}) > 25               # random part differs
+page = a.get("/dashboard/clinics/new").get_data(as_text=True)
+assert "Clinics set up here" not in page and 'name="cid"' not in page and page.index('name="name"') < page.index('name="pms"')
+try:
+    clinic_registry.add("demo", "X", "opendental", {}, {"OPENDENTAL_CUSTOMER_KEY": "k"}, "t")
+    raise AssertionError("an id in use was accepted")
+except ValueError as e:
+    assert "already a clinic" in str(e)
+# the rest of this test uses fixed ids instead of random ones
+clinic_registry.make_id = lambda name, pms: {"New Smile Dentistry": "newsmile", "Trial": "trial", "New Smile": "newsmile"}[name]
 tok = csrf_of(a.get("/dashboard/clinics/new"))
-form = {"csrf": tok, "cid": "newsmile", "name": "New Smile Dentistry", "pms": "opendental"}
+form = {"csrf": tok, "cid": "IGNORED", "name": "New Smile Dentistry", "pms": "opendental"}
 r = a.post("/dashboard/clinics/new", data=dict(form, OPENDENTAL_CUSTOMER_KEY=""))
 assert r.status_code == 200 and "OPENDENTAL_CUSTOMER_KEY is needed" in r.get_data(as_text=True)
-r = a.post("/dashboard/clinics/new", data=dict(form, cid="demo", OPENDENTAL_CUSTOMER_KEY="K-SECRET-1"))
-assert "already a clinic" in r.get_data(as_text=True)
-r = a.post("/dashboard/clinics/new", data=dict(form, cid="bad id!", OPENDENTAL_CUSTOMER_KEY="K-SECRET-1"))
-assert "may only use" in r.get_data(as_text=True)
+assert "type the clinic" in html.unescape(a.post("/dashboard/clinics/new", data=dict(form, name=" ", OPENDENTAL_CUSTOMER_KEY="K")).get_data(as_text=True))
 r = a.post("/dashboard/clinics/new", data=dict(form, OPENDENTAL_CUSTOMER_KEY="K-SECRET-1"))
 assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard/clinics/newsmile/setup"), r.status_code
 assert b"K-SECRET-1" not in open(os.environ["VAULT_SQLITE"], "rb").read()        # encrypted
@@ -135,7 +148,16 @@ tok = csrf_of(a.get("/dashboard/clinics/newsmile/setup"))
 r = a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok})
 assert "Not started" in r.get_data(as_text=True) and "newsmile" not in launcher.CLINICS
 
-# step 2: Connect GHL -> its location is saved, back to the setup page
+# step 2: Connect GHL. Another clinic's sub-account (here Demo's) is refused, nothing saved
+assert "Sign in to GHL as an <b>agency</b> user" in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+g.location = "LOC-DEMO"
+r = a.post("/dashboard/opendental/newsmile/connect/ghl", data={"csrf": tok, "action": "connect"})
+state = re.search(r"state=([^&]+)", r.headers["Location"]).group(1)
+r = a.get(f"/dashboard/connect/crm/callback?code=c&state={state}")
+assert r.status_code == 400 and "already belongs to the clinic 'demo'" in html.unescape(r.get_data(as_text=True))
+assert vault.get("newsmile", "ghl_oauth") is None and "CFG_GHL_LOCATION_ID" not in clinic_registry.get("newsmile")["settings"]
+g.location = "LOC-NEW"
+# its own sub-account -> its location is saved, back to the setup page
 r = a.post("/dashboard/opendental/newsmile/connect/ghl", data={"csrf": tok, "action": "connect"})
 state = re.search(r"state=([^&]+)", r.headers["Location"]).group(1)
 r = a.get(f"/dashboard/connect/crm/callback?code=c&state={state}")
@@ -190,8 +212,9 @@ for want in ("added clinic", "connected GHL", "set clinic pipeline", "started cl
 
 assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running
 assert "Stop this clinic" in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
-page = a.get("/dashboard/clinics/new").get_data(as_text=True)
-assert "Clinics set up here" in page and 'class="dot green" title="running"' in page
+page = a.get("/dashboard/opendental/newsmile/pipeline").get_data(as_text=True)          # its Setup tab
+assert '/dashboard/clinics/newsmile/setup">Setup</a>' in page
+assert "/setup\">Setup</a>" not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True)   # Render clinic
 # a second clinic, added and removed again (a test, or a mistake)
 tok = csrf_of(a.get("/dashboard/clinics/new"))
 a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "trial", "name": "Trial", "pms": "opendental",

@@ -121,6 +121,14 @@ def _headers(resp):
     return resp
 
 
+def _added_here(cid):
+    """True for a clinic added from the dashboard (it has a Setup tab)."""
+    try:
+        return bool(_registry().get(cid))
+    except Exception:
+        return False
+
+
 @bp.app_context_processor
 def _ctx():
     if not request.blueprint == "dashboard":
@@ -135,7 +143,7 @@ def _ctx():
         other = visible(u, [c for c in clinics.all_clinics() if c["system_key"] not in clinics.SYSTEMS])
         if other:
             nav["unknown"] = other
-    return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav,
+    return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here,
             "systems": dict(clinics.SYSTEMS, unknown="Not recognised"), "csrf": session.get("csrf", "")}
 
 
@@ -488,6 +496,13 @@ def ghl_callback():
         if expected and rec["location_id"] != str(expected):
             return fail(f"The sub-account chosen in GHL ({rec['location_id']}) isn't {c['name']}'s "
                         f"({expected}). Nothing was saved. Start again and pick {c['name']}'s sub-account.")
+        from .events import clinic_for
+        other = clinic_for(rec["location_id"])
+        if other and other != cid:            # one GHL sub-account belongs to ONE clinic: never write into another's
+            return fail(f"The sub-account chosen in GHL ({rec['location_id']}) already belongs to the clinic "
+                        f"'{other}'. Nothing was saved. Start again and pick {c['name']}'s own sub-account. If GHL "
+                        f"only offers that one, the GHL user you're signed in as can't see {c['name']}'s "
+                        f"sub-account, or it isn't in Profound's agency (see the note on the setup page).")
         name = oauth.check(rec["access_token"], rec["location_id"])
         oauth.save(cid, rec, who)
     except Exception as e:
@@ -562,20 +577,17 @@ def clinic_new():
         secret = {k: f.get(k, "") for k in reg.PMS_SECRETS.get(pms, [])}
         plain = {k: f.get(k, "") for k in reg.PMS_PLAIN.get(pms, [])}
         try:
-            cid = reg.add(f.get("cid", ""), f.get("name", ""), pms, plain, secret, current_user()["email"])
+            if not f.get("name", "").strip():
+                raise ValueError("type the clinic's name")
+            cid = reg.add(reg.make_id(f.get("name", ""), pms), f.get("name", ""), pms, plain, secret,
+                          current_user()["email"])
         except ValueError as e:
             error = str(e)[:300]
         else:
             store.audit(current_user()["email"], "added clinic", f"{cid} ({pms})")
             clinics._cache.pop(cid, None)
             return redirect(url_for("dashboard.clinic_setup", cid=cid))
-    try:
-        added = _registry().clinics() if ready else {}
-        running = {cid: _registry().running(cid) for cid in added}
-    except Exception:
-        added, running = {}, {}
-    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f, added=added,
-                           running=running)
+    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f)
 
 
 def _setup_page(cid, error=None, note=None, addresses=None):
