@@ -1,12 +1,15 @@
 {% extends "dash_base.html" %}{% block title %}Set up {{ e.name }}{% endblock %}
 {% block head %}{% if gl_job and gl_job.state == 'running' %}<meta http-equiv="refresh" content="15;url={{ url_for('dashboard.clinic_setup', cid=cid) }}">{% endif %}{% endblock %}
 {% block body %}
+<style>.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}.split>.card{margin:0}
+.split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}</style>
 <h1>Set up {{ e.name }}</h1>
 <p class="sub">Clinic id <code>{{ cid|upper }}</code> · {{ 'Oryx' if e.pms == 'oryx' else 'Open Dental' }} · added by {{ e.created_by }}.
 Each step can be done again later.</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
 
+<div class="split">
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot green"></span>1. Practice system</h3>
 <p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p></div>
 
@@ -19,7 +22,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <form method="post" action="{{ url_for('dashboard.connect_ghl', system=e.pms, cid=cid) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="connect" class="{{ 'ghost' if ghl.connected }}">{{ 'Connect again' if ghl.connected else 'Connect GHL' }}</button></form>
 </div>
-
+</div>
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT else 'red' }}"></span>3. Pipeline and columns</h3>
 {% if not ghl.connected %}<p class="small muted" style="margin:0">After step 2: the lists are read from the clinic's GHL.</p>
 {% elif pipelines_error %}<div class="err">Couldn't read the pipelines from GHL: {{ pipelines_error }}</div>
@@ -53,13 +56,40 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 {% if missing %}<span class="small muted">Still missing: {{ missing|join(', ') }}.</span>{% endif %}
 </div>
 
+
 {% set pv = gl.preview or {} %}
+<div class="{{ 'split' if not is_running else '' }}">
 {% if not is_running %}
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if pv.state == 'done' and pv.code == 0 else 'red' }}"></span>5. Preview the first start</h3>
 <p class="small muted" style="margin:0 0 8px">A dry run of exactly what the clinic's first start will do: contacts created or updated, cards moved, busy blocks, appointments written into the practice system, tags added. Counts and ids only; nothing is changed. Takes a few minutes. Read it before approving.</p>
-{% if pv.state == 'done' %}<p class="small">{{ 'Finished' if pv.code == 0 else 'Stopped with an error' }} {{ pv.ended }} UTC (by {{ pv.by }}). The result is in "Last run" below.</p>{% endif %}
+{% if pv.state == 'done' %}<p class="small">{{ 'Finished' if pv.code == 0 else 'Stopped with an error' }} {{ pv.ended }} UTC (by {{ pv.by }}). The result is in "Output" below.</p>{% endif %}
 <form method="post" action="{{ url_for('dashboard.clinic_preview', cid=cid) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if not chk.ok or (gl_job and gl_job.state == 'running') }} class="{{ 'ghost' if pv.state == 'done' }}">{{ 'Preview again' if pv.state else 'Preview the first start' }}</button></form>
+</div>
+{% endif %}
+<div class="card"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
+<p class="small muted" style="margin:0 0 8px">Brings the clinic's past patients into GHL: their contact, and a card with the value of the visits they came to. Nothing is deleted and no card moves backwards. Always a dry run first (counts only), then 3 patients to check in GHL, then everyone.</p>
+{% set dry = gl.import_dry or {} %}
+<form method="post" action="{{ url_for('dashboard.clinic_import', cid=cid) }}" class="bk">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="small">From <input type="date" name="from" value="{{ (dry.range or [year_ago])[0] or year_ago }}"></label>
+<label class="small" style="margin-left:10px">To <input type="date" name="to" value="{{ (dry.range or ['', today])[1] or today }}"></label>
+{% set busy = gl_job and gl_job.state == 'running' %}
+<p style="margin:10px 0 0">
+<button name="mode" value="dry" class="ghost" {{ 'disabled' if busy or not chk.ok }}>1. Dry run</button>
+<button name="mode" value="three" class="ghost" {{ 'disabled' if busy or not (dry.code == 0) }}>2. Apply to 3 patients</button>
+<button name="mode" value="all" {{ 'disabled' if busy or not (dry.code == 0) }}>3. Apply to everyone</button></p>
+{% if dry.code == 0 %}<p class="small muted">Dry run for {{ dry.range[0] }} to {{ dry.range[1] }} finished {{ dry.ended }} UTC. Applying uses those same dates.</p>{% endif %}
+</form>
+</div>
+</div>
+{% if gl_job %}
+<div class="card"><h3 style="margin:0 0 6px">Output: {{ 'preview of the first start' if gl_job.kind == 'preview' else 'import ' ~ (gl_job.args|join(' ')) }}</h3>
+<p class="small" style="margin:0 0 8px">
+{% if gl_job.state == 'running' %}<span class="dot amber"></span>Running since {{ gl_job.at }} UTC (by {{ gl_job.by }}). This page refreshes every 15 seconds.
+{% elif gl_job.state == 'interrupted' %}<span class="dot red"></span>Interrupted (the server restarted while it ran). Run it again.
+{% else %}<span class="dot {{ 'green' if gl_job.code == 0 else 'red' }}"></span>{{ 'Finished' if gl_job.code == 0 else 'Stopped with an error' }} {{ gl_job.ended }} UTC.{% endif %}</p>
+<pre style="max-height:420px;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:8px">{{ gl_output or '(nothing printed yet)' }}</pre>
 </div>
 {% endif %}
 
@@ -102,31 +132,8 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 </form>
 </div>
 {% endif %}
-<div class="card"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
-<p class="small muted" style="margin:0 0 8px">Brings the clinic's past patients into GHL: their contact, and a card with the value of the visits they came to. Nothing is deleted and no card moves backwards. Always a dry run first (counts only), then 3 patients to check in GHL, then everyone.</p>
-{% set dry = gl.import_dry or {} %}
-<form method="post" action="{{ url_for('dashboard.clinic_import', cid=cid) }}" class="bk">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<label class="small">From <input type="date" name="from" value="{{ (dry.range or [year_ago])[0] or year_ago }}"></label>
-<label class="small" style="margin-left:10px">To <input type="date" name="to" value="{{ (dry.range or ['', today])[1] or today }}"></label>
-{% set busy = gl_job and gl_job.state == 'running' %}
-<p style="margin:10px 0 0">
-<button name="mode" value="dry" class="ghost" {{ 'disabled' if busy or not chk.ok }}>1. Dry run</button>
-<button name="mode" value="three" class="ghost" {{ 'disabled' if busy or not (dry.code == 0) }}>2. Apply to 3 patients</button>
-<button name="mode" value="all" {{ 'disabled' if busy or not (dry.code == 0) }}>3. Apply to everyone</button></p>
-{% if dry.code == 0 %}<p class="small muted">Dry run for {{ dry.range[0] }} to {{ dry.range[1] }} finished {{ dry.ended }} UTC. Applying uses those same dates.</p>{% endif %}
-</form>
-</div>
 
-{% if gl_job %}
-<div class="card"><h3 style="margin:0 0 6px">Last run: {{ 'preview of the first start' if gl_job.kind == 'preview' else 'import ' ~ (gl_job.args|join(' ')) }}</h3>
-<p class="small" style="margin:0 0 8px">
-{% if gl_job.state == 'running' %}<span class="dot amber"></span>Running since {{ gl_job.at }} UTC (by {{ gl_job.by }}). This page refreshes every 15 seconds.
-{% elif gl_job.state == 'interrupted' %}<span class="dot red"></span>Interrupted (the server restarted while it ran). Run it again.
-{% else %}<span class="dot {{ 'green' if gl_job.code == 0 else 'red' }}"></span>{{ 'Finished' if gl_job.code == 0 else 'Stopped with an error' }} {{ gl_job.ended }} UTC.{% endif %}</p>
-<pre style="max-height:420px;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:8px">{{ gl_output or '(nothing printed yet)' }}</pre>
-</div>
-{% endif %}
+
 
 {% if is_running %}
 <div class="card"><h3 style="margin:0 0 6px">Stop this clinic</h3>
