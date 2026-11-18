@@ -7,16 +7,14 @@ Next: connect its GHL sub-account, pick its pipeline, start it. A clinic added h
 {% if not ready %}<div class="err">Not available yet: {{ ready_why }}.</div>{% else %}
 <form method="post" class="card" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<p><label>Clinic name<br><input name="name" id="cname" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label>
-<br><span class="small muted">Its id is made for it: <code id="idpreview">OD······</code> (OD for Open Dental, OX for Oryx, then 6 random digits). It's used in the clinic's addresses and can't be changed later.</span></p>
+<p><label>Clinic name<br><input name="name" id="cname" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label></p>
 <p><label>Practice system<br><select name="pms">
 <option value="opendental" {{ 'selected' if f.pms != 'oryx' }}>Open Dental</option>
 <option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option></select></label></p>
-<fieldset class="card"><legend><b>Open Dental</b> (only if the clinic uses Open Dental)</legend>
-<p><label>Customer key<br><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"></label>
-<br><span class="small muted">This office's Open Dental API customer key (the same key that would otherwise go on Render as <b>ID</b>__OPENDENTAL_CUSTOMER_KEY).</span></p>
+<fieldset class="card" id="fs-opendental"><legend><b>Open Dental</b></legend>
+<p><label>Customer key<br><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"></label></p>
 </fieldset>
-<fieldset class="card"><legend><b>Oryx</b> (only if the clinic uses Oryx)</legend>
+<fieldset class="card" id="fs-oryx"><legend><b>Oryx</b></legend>
 <p><label>Office<br><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}"></label></p>
 <p><label>API user name<br><input name="ORYX_USERNAME" autocomplete="off"></label></p>
 <p><label>API password<br><input name="ORYX_PASSWORD" type="password" autocomplete="new-password"></label></p>
@@ -25,8 +23,12 @@ Next: connect its GHL sub-account, pick its pipeline, start it. A clinic added h
 </form>
 <script>
 (function () {
-  var pms = document.querySelector("select[name=pms]"), out = document.getElementById("idpreview");
-  function show() { out.textContent = (pms.value === "oryx" ? "OX" : "OD") + "······"; }
+  var pms = document.querySelector("select[name=pms]");
+  function show() {
+    var oryx = pms.value === "oryx";
+    document.getElementById("fs-oryx").style.display = oryx ? "" : "none";          // only the chosen system's fields
+    document.getElementById("fs-opendental").style.display = oryx ? "none" : "";
+  }
   pms.addEventListener("change", show); show();
 })();
 </script>
