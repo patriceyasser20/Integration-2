@@ -58,6 +58,20 @@ Unticking a chair only stops online booking in it: its GHL calendar is kept and 
 <form method="post" class="bk" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 
+<div class="card"><h3 style="margin:0 0 10px">Clinic details</h3>
+<p class="small muted" style="margin:0 0 10px">Shown to patients on the booking form.</p>
+<div class="rules">
+<label>Clinic name<input type="text" name="c_name" maxlength="80" style="width:260px" value="{{ f.get('c_name') if f else (v.clinic.name or '') }}"></label>
+<label>Phone<input type="text" name="c_phone" maxlength="30" placeholder="(905) 555-0123" value="{{ f.get('c_phone') if f else (v.clinic.phone or '') }}"></label>
+<label>Email<input type="text" name="c_email" maxlength="120" style="width:240px" placeholder="frontdesk@clinic.ca" value="{{ f.get('c_email') if f else (v.clinic.email or '') }}"></label>
+</div>
+<label class="small" style="display:block;margin-top:12px">Logo address (optional: leave empty if the clinic has no logo)<br>
+<input type="text" name="c_logo" class="wide" placeholder="https://www.clinic.ca/logo.png" value="{{ f.get('c_logo') if f else (v.clinic.logo or '') }}"></label>
+<label class="small" style="display:block;margin-top:12px">Alert emails (optional: who gets an email for each online booking, separated by commas)<br>
+<input type="text" name="alerts" class="wide" placeholder="frontdesk@clinic.ca" value="{{ f.get('alerts') if f else v.alerts|join(', ') }}"></label>
+{% if not v.smtp %}<p class="small" style="color:var(--amber);margin:6px 0 0">These emails are only sent once Profound has set up the sending mailbox (SMTP). Until then, GHL's own appointment notifications still work.</p>{% endif %}
+</div>
+
 <div class="card"><h3 style="margin:0 0 10px">Opening hours</h3>
 <table>
 {% for d in range(7) %}{% set h = v.hours[d] %}

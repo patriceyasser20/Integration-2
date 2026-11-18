@@ -10,6 +10,7 @@ always wins (so a clinic can still be fixed from Render). start(cid) starts a ne
 Names are the usual setting names: CFG_<NAME> for config.<NAME> (CFG_PMS, CFG_GHL_LOCATION_ID, ...), plus
 WEBHOOK_SECRET and the practice system's keys, which the program reads under their own names.
 """
+import json
 import os
 import re
 import secrets
@@ -97,8 +98,11 @@ def add(cid, name, pms, plain, secret, who):
             raise ValueError(f"{k} is needed for Oryx")
     # its own (empty) calendar list, so config.py's built-in one (Demo Dental's) is never used for it, and GHL's
     # app events passed on to it (a new clinic has no sync workflows in GHL)
+    # ...and its own booking-form details (its name), so config.py's (Demo Dental's) are never shown for it
     settings = {"CFG_PMS": pms, "CFG_GHL_AUTH": "app", "CFG_GHL_EVENTS": "app", "CFG_CALENDAR_MAP": "[]",
-                "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d")}
+                "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d"),
+                "CFG_SCHEDULER_CLINIC": json.dumps({"name": str(name or "").strip()[:80]}),
+                "CFG_SCHEDULER_ALERT_EMAILS": "[]"}
     settings.update({k: str(v).strip() for k, v in plain.items() if str(v or "").strip()})
     vault.put(cid, SECRET, dict({k: str(v).strip() for k, v in secret.items() if str(v or "").strip()},
                                 WEBHOOK_SECRET=secrets.token_urlsafe(32)))

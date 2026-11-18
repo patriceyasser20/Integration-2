@@ -43,7 +43,9 @@ def probe(cid):
     raw_map = os.environ.get(pre + "CFG_CALENDAR_MAP")
     s = {"CALENDAR_MAP": {"secret": False, "value": json.loads(raw_map) if raw_map else (CAL if cid == "welland" else [])}}
     if cid == "welland":
-        s.update(SCHEDULER_TYPES={"secret": False, "value": WELLAND_TYPES},
+        s.update(SCHEDULER_CLINIC={"secret": False, "value": {"name": "Welland Dental", "phone": "(905) 555-0100",
+                                                               "logo": "https://welland.example/logo.png"}},
+                 SCHEDULER_TYPES={"secret": False, "value": WELLAND_TYPES},
                  SCHEDULER_HOURS={"secret": False, "value": {"0": [["09:00", "12:00"], ["13:00", "17:00"]],
                                                               "5": [["09:00", "13:00"]]}})
     if cid == "newsmile":
@@ -116,6 +118,21 @@ vals = {k: json.loads(v.replace("&#34;", '"').replace("&quot;", '"')) for k, v i
         re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r)}
 assert vals["WELLAND__CFG_SCHEDULER_HOURS"] == {"0": [["09:00", "12:00"], ["13:00", "17:00"]], "5": [["09:00", "13:00"]]}
 assert vals["WELLAND__CFG_SCHEDULER_TYPES"] == WELLAND_TYPES                # nothing lost on the first save
+assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
+                                                 "logo": "https://welland.example/logo.png"}
+assert vals["WELLAND__CFG_SCHEDULER_ALERT_EMAILS"] == []
+# clinic details: the logo is optional (emptied = no logo), mistakes explained
+r = b.post(W, data=dict(f, c_logo="", c_email="desk@welland.example", alerts="a@welland.example, b@welland.example"))
+vals = {k: json.loads(html.unescape(v)) for k, v in
+        re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r.get_data(as_text=True))}
+assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
+                                                 "email": "desk@welland.example"}          # no "logo" at all
+assert vals["WELLAND__CFG_SCHEDULER_ALERT_EMAILS"] == ["a@welland.example", "b@welland.example"]
+for change, msg in [({"c_name": ""}, "name is needed"), ({"c_email": "nope"}, "doesn't look right"),
+                    ({"c_logo": "http://x.example/l.png"}, "starting with https://"), ({"c_phone": "call me"}, "may only use"),
+                    ({"alerts": "a@x.example, bad"}, "doesn't look like an email")]:
+    assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
+assert "sending mailbox (SMTP)" in b.get(W).get_data(as_text=True)                  # no mailbox set up: said so
 assert vals["WELLAND__CFG_SCHEDULER_STEP_MINUTES"] == 30 and vals["WELLAND__CFG_SCHEDULER_CLOSED_DATES"] == []
 assert "WELLAND__CFG_SCHEDULER_TYPES" not in os.environ
 
@@ -241,7 +258,8 @@ print("ok  chairs for online booking: GHL calendars made and linked for dashboar
 
 # ── a clinic added from the dashboard: saved in its encrypted settings ──
 page = n.get(N).get_data(as_text=True)
-assert "Cosmetic Consultation" in page and "built-in visit types" in page    # scheduler.py's defaults shown
+assert "Cosmetic Consultation" in page and "built-in visit types" in page
+assert 'name="c_name" maxlength="80" style="width:260px" value="New Smile"' in page and "Demo Dental" not in page    # scheduler.py's defaults shown
 f3 = form_of(page)
 assert "Follows the Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
 f3.update(t_op_0="3", open_4="", from_0="10:00")

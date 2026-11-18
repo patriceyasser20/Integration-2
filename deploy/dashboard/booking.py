@@ -31,7 +31,8 @@ DEFAULT_TYPES = [
 HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-NAMES = ("SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
+EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
+NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_ALERT_EMAILS", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
          "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS")
 
 
@@ -104,7 +105,13 @@ def current(c):
             hours[d] = {"open": False, "from": "08:30", "to": "17:00", "more": []}
     types = val("SCHEDULER_TYPES", DEFAULT_TYPES)
     cal = val("CALENDAR_MAP", [])
-    return {"hours": hours, "closed": [str(x) for x in val("SCHEDULER_CLOSED_DATES", [])],
+    clinic = val("SCHEDULER_CLINIC", {})
+    alerts = val("SCHEDULER_ALERT_EMAILS", [])
+    smtp = s.get("SMTP_HOST") or {}
+    return {"clinic": clinic if isinstance(clinic, dict) else {},
+            "alerts": [str(a) for a in alerts] if isinstance(alerts, list) else [str(alerts)] if alerts else [],
+            "smtp": bool(smtp.get("value") or smtp.get("set")),
+            "hours": hours, "closed": [str(x) for x in val("SCHEDULER_CLOSED_DATES", [])],
             "types": types if isinstance(types, list) else [], "types_default": "SCHEDULER_TYPES" not in s or
             (s.get("SCHEDULER_TYPES") or {}).get("value") in (None, ""),
             "od_days": _od_days(val("SCHEDULER_OD_SCHEDULE_DAYS", [])),
@@ -144,6 +151,41 @@ def _slug(name, taken):
         out, n = f"{base}-{n}", n + 1
     taken.add(out)
     return out
+
+
+def _clinic_details(form, cur):
+    """What the booking form shows about the clinic: name (needed), phone, email, and a logo only if it has one."""
+    name = form.get("c_name", "").strip()[:80]
+    if not name:
+        raise ValueError("Clinic details: the clinic's name is needed (it's shown on the booking form)")
+    out = {k: v for k, v in (cur.get("clinic") or {}).items() if k not in ("name", "phone", "email", "logo")}
+    out["name"] = name
+    phone = form.get("c_phone", "").strip()[:30]
+    if phone:
+        if not re.fullmatch(r"[0-9+()\-. ]{7,30}", phone):
+            raise ValueError("Clinic details: the phone may only use digits, spaces, + ( ) - .")
+        out["phone"] = phone
+    email = form.get("c_email", "").strip()[:120]
+    if email:
+        if not EMAIL.match(email):
+            raise ValueError("Clinic details: that email doesn't look right")
+        out["email"] = email
+    logo = form.get("c_logo", "").strip()[:500]
+    if logo:                                             # optional: many clinics have no logo
+        if not re.match(r"^https://[^\s\"'<>]+$", logo):
+            raise ValueError("Clinic details: the logo must be a web address starting with https://")
+        out["logo"] = logo
+    return out
+
+
+def _alert_emails(form):
+    out = []
+    for part in re.split(r"[\s,;]+", form.get("alerts", "")):
+        if part:
+            if not EMAIL.match(part):
+                raise ValueError(f"Alert emails: \"{part[:40]}\" doesn't look like an email")
+            out.append(part)
+    return out[:5]
 
 
 def parse(form, cur, bookable):
@@ -197,7 +239,8 @@ def parse(form, cur, bookable):
         types.append(t)
     if not types:
         raise ValueError("add at least one visit type")
-    return {"SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_TYPES": types,
+    return {"SCHEDULER_CLINIC": _clinic_details(form, cur), "SCHEDULER_ALERT_EMAILS": _alert_emails(form),
+            "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_TYPES": types,
             "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
             "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
             "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}
