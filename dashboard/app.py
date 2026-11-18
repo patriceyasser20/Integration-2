@@ -20,7 +20,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, calendars, clinics, store
+from . import booking, calendars, clinics, golive, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -621,7 +621,10 @@ def _setup_page(cid, error=None, note=None, addresses=None):
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     return render_template("clinic_setup.html", cid=cid, e=e, s=s, ghl=ghl, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
-                           location_name=location_name, error=error, note=note, addresses=addresses)
+                           location_name=location_name, error=error, note=note, addresses=addresses,
+                           gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
+                           gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
+                           year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
 
 
 @bp.route("/clinics/<cid>/setup")
@@ -665,11 +668,63 @@ def clinic_pipeline(cid):
 def clinic_start(cid):
     reg = _registry()
     reg.get(cid) or abort(404)
+    not_yet = golive.can_start(cid)                 # a passed check and a finished preview come first
+    if not_yet:
+        return _setup_page(cid, error=f"Not started: {not_yet}.")
     why = reg.start(cid)
-    store.audit(current_user()["email"], "started clinic" if not why else "clinic didn't start", f"{cid} {why}"[:200])
+    store.audit(current_user()["email"], "approved and started clinic" if not why else "clinic didn't start",
+                f"{cid} {why}"[:200])
     return _setup_page(cid, error=f"Not started: {why}." if why else None,
                        note=None if why else "Started. Next: show the addresses below and enter them in "
                                              "Open Dental / GHL, then make a test change.")
+
+
+# ── check the connection, preview the first start, import past appointments (Setup page) ───────────────────
+
+@bp.route("/clinics/<cid>/check", methods=["POST"])
+@needs("connect")
+def clinic_check(cid):
+    _registry().get(cid) or abort(404)
+    ok, items = golive.check(cid, current_user()["email"])
+    store.audit(current_user()["email"], "checked clinic connection", f"{cid}: {'all green' if ok else 'problems'}")
+    return _setup_page(cid, note="Connection check: all green." if ok else None,
+                       error=None if ok else "Connection check: something needs fixing (see step 4).")
+
+
+@bp.route("/clinics/<cid>/preview", methods=["POST"])
+@needs("connect")
+def clinic_preview(cid):
+    _registry().get(cid) or abort(404)
+    if not golive.check_passed(cid):
+        return _setup_page(cid, error="Run the connection check first: it must be all green.")
+    why = golive.start_job(cid, "preview", [], current_user()["email"])
+    store.audit(current_user()["email"], "previewed first start" if not why else "preview not started", cid)
+    return _setup_page(cid, error=f"Not started: {why}." if why else None,
+                       note=None if why else "Preview running: it reads only and takes a few minutes. This page "
+                                             "refreshes by itself.")
+
+
+@bp.route("/clinics/<cid>/import", methods=["POST"])
+@needs("connect")
+def clinic_import(cid):
+    import re as _re
+    _registry().get(cid) or abort(404)
+    mode = request.form.get("mode", "dry")
+    frm, to = request.form.get("from", "").strip(), request.form.get("to", "").strip()
+    if not (_re.fullmatch(r"\d{4}-\d{2}-\d{2}", frm) and _re.fullmatch(r"\d{4}-\d{2}-\d{2}", to)) or frm > to:
+        return _setup_page(cid, error="Import: pick a From date before the To date.")
+    if not golive.check_passed(cid):
+        return _setup_page(cid, error="Run the connection check first: it must be all green.")
+    args = ["--from", frm, "--to", to]
+    if mode in ("three", "all"):
+        if not golive.dry_run_matches(cid, frm, to):
+            return _setup_page(cid, error="Run the dry run for these exact dates first, and read its result.")
+        args += ["--apply"] + (["--limit", "3"] if mode == "three" else [])
+    why = golive.start_job(cid, "import", args, current_user()["email"])
+    what = {"dry": "import dry run", "three": "import applied to 3 patients", "all": "import applied to all"}[mode]
+    store.audit(current_user()["email"], what if not why else "import not started", f"{cid} {frm}..{to}")
+    return _setup_page(cid, error=f"Not started: {why}." if why else None,
+                       note=None if why else f"Started: {what}. This page refreshes by itself until it's done.")
 
 
 @bp.route("/clinics/<cid>/stop", methods=["POST"])
@@ -697,6 +752,7 @@ def clinic_remove(cid):
     if why:
         return _setup_page(cid, error=f"Not removed: {why}.")
     clinics._cache.pop(cid, None)
+    golive.reset(cid)
     store.audit(current_user()["email"], "removed clinic", cid)
     return render_template("message.html", title="Clinic removed",
                            text=f"{cid} was removed: its settings, keys and GHL connection are deleted. Its saved files "

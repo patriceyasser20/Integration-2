@@ -180,7 +180,57 @@ st = clinic_registry.get("newsmile")["settings"]
 assert st["CFG_GHL_PIPELINE_ID"] == "PIPE-MAIN" and st["CFG_GHL_STAGE_ID_NEW_APPOINTMENT"] == "ST-BOOKED"
 assert "CFG_GHL_STAGE_ID_NO_SHOW" not in st
 
-# step 4: start (no deploy), then the addresses
+# step 4: the connection check (read-only) -- Start stays blocked until it's green and the preview has run
+from dashboard import golive  # noqa: E402
+r = a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok}).get_data(as_text=True)
+assert "run the connection check first" in r and "newsmile" not in launcher.CLINICS
+assert "disabled" in r.split("Approve and start")[0][-40:]                          # the button is greyed out
+golive.CHECK = lambda cid: [{"what": "Open Dental: read appointments", "ok": True, "detail": "1 appointment"},
+                            {"what": "GHL: pipeline", "ok": False, "detail": "these columns aren't in the pipeline any more: no show"}]
+r = a.post("/dashboard/clinics/newsmile/check", data={"csrf": tok}).get_data(as_text=True)
+assert "something needs fixing" in r and "no show" in r
+assert "must be all green" in a.post("/dashboard/clinics/newsmile/preview", data={"csrf": tok}).get_data(as_text=True)
+golive.CHECK = lambda cid: [{"what": "Open Dental: read appointments", "ok": True, "detail": "1 appointment"},
+                            {"what": "GHL: pipeline", "ok": True, "detail": "General Dentistry, 4 columns"}]
+assert "all green" in a.post("/dashboard/clinics/newsmile/check", data={"csrf": tok}).get_data(as_text=True)
+assert "preview the first start first" in a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok}).get_data(as_text=True)
+# step 5: the first-start preview runs in the background (stand-in scripts here), its output shown
+golive.SCRIPT_DIR = ROOT
+with open(os.path.join(ROOT, "first_run_preview.py"), "w") as f:
+    f.write("import sys, time\nprint('First-run preview for', sys.argv[1]); time.sleep(1.5)\nprint('  12  contacts created')\n")
+with open(os.path.join(ROOT, "import_appointments.py"), "w") as f:
+    f.write("import sys\nprint('import', ' '.join(sys.argv[1:]))\nprint('Would act on 40 patient(s).' if '--apply' not in sys.argv else 'done')\n")
+r = a.post("/dashboard/clinics/newsmile/preview", data={"csrf": tok}).get_data(as_text=True)
+assert "Preview running" in r and 'http-equiv="refresh"' in r
+assert "still running" in a.post("/dashboard/clinics/newsmile/preview", data={"csrf": tok}).get_data(as_text=True)
+for _ in range(60):
+    if golive.preview_done("newsmile"):
+        break
+    time.sleep(0.1)
+page = a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+assert "12  contacts created" in page and 'http-equiv="refresh"' not in page and golive.can_start("newsmile") == ""
+# past appointments: applying needs a finished dry run for the SAME dates
+imp = {"csrf": tok, "from": "2026-01-01", "to": "2026-10-31"}
+assert "Run the dry run" in a.post("/dashboard/clinics/newsmile/import", data=dict(imp, mode="all")).get_data(as_text=True)
+assert "From date before" in a.post("/dashboard/clinics/newsmile/import", data=dict(imp, mode="dry", **{"from": "2026-12-01"})).get_data(as_text=True)
+a.post("/dashboard/clinics/newsmile/import", data=dict(imp, mode="dry"))
+for _ in range(60):
+    if golive.dry_run_matches("newsmile", "2026-01-01", "2026-10-31"):
+        break
+    time.sleep(0.1)
+assert "Would act on 40" in golive.output("newsmile")
+assert "Run the dry run" in a.post("/dashboard/clinics/newsmile/import", data=dict(imp, mode="three", to="2026-11-30")).get_data(as_text=True)
+a.post("/dashboard/clinics/newsmile/import", data=dict(imp, mode="three"))
+for _ in range(60):
+    if (golive.job("newsmile") or {}).get("state") == "done":
+        break
+    time.sleep(0.1)
+assert "--apply --limit 3" in golive.output("newsmile")
+acts = [e["action"] for e in store.read_audit()]
+assert "checked clinic connection" in acts and "previewed first start" in acts and "import applied to 3 patients" in acts
+print("ok  check, preview and past-appointments import: Start blocked until the check is green and the preview ran")
+
+# step 6: approve and start (no deploy), then the addresses
 r = a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok})
 assert "Started" in r.get_data(as_text=True), r.get_data(as_text=True)[-800:]
 time.sleep(1)
@@ -207,7 +257,7 @@ os.remove(os.path.join(ROOT, "clinic_newsmile.json"))
 clinic_registry.merge_into(os.environ)
 assert os.environ["NEWSMILE__WEBHOOK_SECRET"] == clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"]
 acts = [e["action"] for e in store.read_audit()]
-for want in ("added clinic", "connected GHL", "set clinic pipeline", "started clinic", "showed clinic addresses"):
+for want in ("added clinic", "connected GHL", "set clinic pipeline", "approved and started clinic", "showed clinic addresses"):
     assert want in acts, want
 
 assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running
@@ -247,6 +297,7 @@ assert "newsmile" in launcher.CLINICS
 r = a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
 assert "Stopped" in r and "newsmile" not in launcher.CLINICS and proc.poll() is not None and "Remove this clinic" in r
 assert "Clinic removed" in a.post("/dashboard/clinics/newsmile/remove", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
+assert golive.load("newsmile") == {}                                             # a re-added clinic is checked again
 assert not clinic_registry.get("newsmile") and "newsmile" not in os.environ["CLINICS"].split(",")
 r = a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "newsmile", "name": "New Smile", "pms": "opendental",
                                            "OPENDENTAL_CUSTOMER_KEY": "K-SECRET-2"})

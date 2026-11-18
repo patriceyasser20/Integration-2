@@ -1,0 +1,181 @@
+"""Check, preview and import for a clinic added from the dashboard (Setup page, Profound admins only).
+
+  * check(cid): the read-only connection check (dashboard/check.py, run in the clinic's own environment).
+  * the first-start PREVIEW (first_run_preview.py) and the past-appointments IMPORT (import_appointments.py) run in
+    the background, one at a time per clinic; their output (ids and counts only: those scripts never print names)
+    is kept in DATA_ROOT/dashboard/runs/<clinic>.txt and shown on the Setup page.
+  * the clinic can only be started after a passed check (from the last 24 hours) and a finished preview.
+State per clinic: DATA_ROOT/dashboard/golive.json.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+CHECK_VALID_HOURS = 24
+_LOCK = threading.Lock()
+_PROCS = {}
+SCRIPTS = {"preview": "first_run_preview.py", "import": "import_appointments.py"}
+SCRIPT_DIR = None          # where those scripts are (None = the program folder); tests point it elsewhere
+
+
+def _dir():
+    root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or "."
+    d = os.path.join(os.environ.get("DASHBOARD_DIR") or os.path.join(root, "dashboard"), "runs")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _state_file():
+    return os.path.join(os.path.dirname(_dir()), "golive.json")
+
+
+def load(cid=None):
+    try:
+        with open(_state_file()) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    return data.get(cid, {}) if cid else data
+
+
+def _save(cid, **parts):
+    with _LOCK:
+        data = load()
+        data.setdefault(cid, {}).update(parts)
+        tmp = _state_file() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, _state_file())
+
+
+def _now():
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+
+
+def _env(cid):
+    import launcher
+    from .clinics import PROJECT
+    ids = list(dict.fromkeys(launcher.clinic_ids(os.environ) + [cid]))
+    env = launcher.child_environment(cid, ids, os.environ, 0, "/tmp/dashboard_check")
+    env["PYTHONPATH"] = PROJECT
+    return env
+
+
+def run_check(cid):
+    """[{what, ok, detail}] (read-only, about 10-30 s)."""
+    from .clinics import PROJECT
+    try:
+        r = subprocess.run([sys.executable, "-m", "dashboard.check"], env=_env(cid), cwd=PROJECT,
+                           capture_output=True, text=True, timeout=120)
+        lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("{")]
+        items = json.loads(lines[-1])["items"] if lines else [
+            {"what": "Check", "ok": False, "detail": f"no answer (exit {r.returncode})"}]
+    except Exception as e:
+        items = [{"what": "Check", "ok": False, "detail": str(e)[:200]}]
+    return items
+
+
+CHECK = run_check          # tests replace this
+
+
+def check(cid, who):
+    items = CHECK(cid)
+    ok = bool(items) and all(i["ok"] for i in items)
+    _save(cid, check={"at": _now(), "t": time.time(), "by": who, "ok": ok, "items": items})
+    return ok, items
+
+
+def check_passed(cid):
+    c = load(cid).get("check") or {}
+    return bool(c.get("ok")) and time.time() - float(c.get("t") or 0) < CHECK_VALID_HOURS * 3600
+
+
+def preview_done(cid):
+    p = load(cid).get("preview") or {}
+    return p.get("state") == "done" and p.get("code") == 0
+
+
+def can_start(cid):
+    """"" or why the clinic can't be started yet."""
+    if not check_passed(cid):
+        return "run the connection check first (it must be all green, from the last 24 hours)"
+    if not preview_done(cid):
+        return "preview the first start first"
+    return ""
+
+
+def job(cid):
+    """The clinic's current / last background job: {kind, args, state: running|done|interrupted, code, ...}."""
+    j = load(cid).get("job")
+    if j and j.get("state") == "running":
+        p = _PROCS.get(cid)
+        if p is None:                                   # the server restarted while it ran
+            j = dict(j, state="interrupted")
+            _save(cid, job=j)
+    return j
+
+
+def output(cid, last=400):
+    try:
+        with open(os.path.join(_dir(), f"{cid}.txt"), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        return "\n".join(lines[-last:])
+    except OSError:
+        return ""
+
+
+def start_job(cid, kind, args, who):
+    """Starts the preview or an import in the background. Returns "" or why not."""
+    from .clinics import PROJECT
+    j = job(cid)
+    if j and j.get("state") == "running":
+        return f"a {j.get('kind')} is still running for this clinic"
+    script = os.path.join(SCRIPT_DIR or PROJECT, SCRIPTS[kind])
+    if not os.path.exists(script):
+        return f"{SCRIPTS[kind]} isn't on the server"
+    out = open(os.path.join(_dir(), f"{cid}.txt"), "w", encoding="utf-8")
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    p = subprocess.Popen([sys.executable, script, cid] + list(args), cwd=PROJECT, env=env, stdout=out,
+                         stderr=subprocess.STDOUT)
+    _PROCS[cid] = p
+    info = {"kind": kind, "args": list(args), "by": who, "at": _now(), "state": "running"}
+    _save(cid, job=info)
+
+    def wait():
+        code = p.wait()
+        out.close()
+        _PROCS.pop(cid, None)
+        done = dict(info, state="done", code=code, ended=_now())
+        parts = {"job": done}
+        if kind == "preview":
+            parts["preview"] = done
+        if kind == "import" and "--apply" not in args:
+            parts["import_dry"] = dict(done, range=_range(args))
+        _save(cid, **parts)
+    threading.Thread(target=wait, daemon=True).start()
+    return ""
+
+
+def _range(args):
+    a = list(args)
+    get = lambda n: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) else ""
+    return [get("--from"), get("--to")]
+
+
+def reset(cid):
+    """A removed clinic starts over: its check, preview and import history are forgotten."""
+    with _LOCK:
+        data = load()
+        data.pop(cid, None)
+        tmp = _state_file() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, _state_file())
+
+
+def dry_run_matches(cid, frm, to):
+    d = load(cid).get("import_dry") or {}
+    return d.get("code") == 0 and d.get("range") == [frm, to]

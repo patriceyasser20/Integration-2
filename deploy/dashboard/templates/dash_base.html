@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Dashboard{% endblock %} · Profound Connector</title>
+<title>{% block title %}Dashboard{% endblock %} · Profound Connector</title>{% block head %}{% endblock %}
 <link rel="icon" href="{{ url_for('dashboard.static', filename='favicon.ico') }}" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('dashboard.static', filename='favicon-32.png') }}">
 <link rel="apple-touch-icon" href="{{ url_for('dashboard.static', filename='apple-touch-icon.png') }}">
