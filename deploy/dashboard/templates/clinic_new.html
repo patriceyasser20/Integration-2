@@ -5,7 +5,12 @@
 Next: connect its GHL sub-account, pick its pipeline, start it. A clinic added here has a <b>Setup</b> tab on its page for changing its setup later.</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if not ready %}<div class="err">Not available yet: {{ ready_why }}.</div>{% else %}
-<form method="post" class="card" autocomplete="off">
+<style>
+/* only the chosen practice system's fields (CSS: the dashboard's security policy blocks page scripts) */
+form.addclinic:has(select[name=pms] option[value=oryx]:checked) #fs-opendental,
+form.addclinic:has(select[name=pms] option[value=opendental]:checked) #fs-oryx { display: none; }
+</style>
+<form method="post" class="card addclinic" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <p><label>Clinic name<br><input name="name" id="cname" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label></p>
 <p><label>Practice system<br><select name="pms">
@@ -21,16 +26,5 @@ Next: connect its GHL sub-account, pick its pipeline, start it. A clinic added h
 </fieldset>
 <button type="submit">Save and continue</button>
 </form>
-<script>
-(function () {
-  var pms = document.querySelector("select[name=pms]");
-  function show() {
-    var oryx = pms.value === "oryx";
-    document.getElementById("fs-oryx").style.display = oryx ? "" : "none";          // only the chosen system's fields
-    document.getElementById("fs-opendental").style.display = oryx ? "none" : "";
-  }
-  pms.addEventListener("change", show); show();
-})();
-</script>
 {% endif %}
 {% endblock %}
