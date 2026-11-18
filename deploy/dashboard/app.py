@@ -674,9 +674,16 @@ def clinic_start(cid):
     why = reg.start(cid)
     store.audit(current_user()["email"], "approved and started clinic" if not why else "clinic didn't start",
                 f"{cid} {why}"[:200])
+    ev = ""
+    if not why and (reg.get(cid).get("settings") or {}).get("CFG_PMS", "opendental") == "opendental":
+        res = golive.od_events(cid, "add", golive.public_base(request))      # Open Dental -> this clinic, automatic
+        ev = (" Open Dental now sends its appointment changes here." if res.get("ok") else
+              f" Open Dental events couldn't be set up ({res.get('error') or '; '.join(res.get('failed') or [])}): "
+              f"see \"Open Dental events\" below.")
+        store.audit(current_user()["email"], "set Open Dental events", f"{cid}: {'ok' if res.get('ok') else 'failed'}")
     return _setup_page(cid, error=f"Not started: {why}." if why else None,
-                       note=None if why else "Started. Next: show the addresses below and enter them in "
-                                             "Open Dental / GHL, then make a test change.")
+                       note=None if why else "Started." + ev + " Next: Online booking (clinic details, chairs, "
+                                             "hours), then a test booking.")
 
 
 # ── check the connection, preview the first start, import past appointments (Setup page) ───────────────────
@@ -725,6 +732,23 @@ def clinic_import(cid):
     store.audit(current_user()["email"], what if not why else "import not started", f"{cid} {frm}..{to}")
     return _setup_page(cid, error=f"Not started: {why}." if why else None,
                        note=None if why else f"Started: {what}. This page refreshes by itself until it's done.")
+
+
+@bp.route("/clinics/<cid>/od-events", methods=["POST"])
+@needs("connect")
+def clinic_od_events(cid):
+    e = _registry().get(cid) or abort(404)
+    action = request.form.get("action", "list")
+    if action not in ("list", "add", "clean"):
+        abort(400)
+    res = golive.od_events(cid, action, golive.public_base(request))
+    if action != "list":
+        store.audit(current_user()["email"], "Open Dental events: " + action, f"{cid}: {'ok' if not res.get('error') else 'failed'}")
+    if res.get("error") or res.get("failed"):
+        return _setup_page(cid, error="Open Dental events: " + (res.get("error") or "; ".join(res["failed"])))
+    msg = {"list": "Open Dental events read.", "add": "Open Dental events: this clinic's address is set.",
+           "clean": f"Open Dental events: {len(res.get('done') or [])} old subscription(s) removed."}[action]
+    return _setup_page(cid, note=msg)
 
 
 @bp.route("/clinics/<cid>/stop", methods=["POST"])

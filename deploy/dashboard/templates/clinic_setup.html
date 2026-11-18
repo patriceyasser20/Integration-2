@@ -85,6 +85,23 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 {% endif %}
 </div>
 
+
+{% if is_running and (s.get('CFG_PMS') or 'opendental') == 'opendental' %}
+{% set ev = gl.od_events or {} %}
+<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if ev.ok else ('red' if 'rows' in ev or ev.error else 'unknown') }}"></span>Open Dental events</h3>
+<p class="small muted" style="margin:0 0 8px">Open Dental sends each new, changed or deleted appointment straight to this clinic's address (set automatically when the clinic starts). Without it, changes still arrive, only later.</p>
+{% if ev.error %}<p class="small" style="color:var(--red)">{{ ev.error }}</p>{% endif %}
+{% if ev.get('rows') %}<table><tr><th>Watches</th><th>Every</th><th>Sends to</th><th></th></tr>
+{% for r in ev.get('rows') %}<tr><td>{{ r.table }}</td><td>{{ r.every }} s</td><td><code class="small">{{ r.url }}</code></td><td class="small">{{ r.kind }}</td></tr>{% endfor %}</table>
+<p class="small muted">Read {{ ev.at }} UTC.</p>{% endif %}
+<form method="post" action="{{ url_for('dashboard.clinic_od_events', cid=cid) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button name="action" value="list" class="ghost">Read them</button>
+{% if not ev.ok %}<button name="action" value="add">Point Open Dental here</button>{% endif %}
+{% if ev.get('rows') and ev.get('rows')|selectattr('kind', 'equalto', 'old address on this server')|list %}<button name="action" value="clean" class="ghost">Remove the old addresses</button>{% endif %}
+</form>
+</div>
+{% endif %}
 <div class="card"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
 <p class="small muted" style="margin:0 0 8px">Brings the clinic's past patients into GHL: their contact, and a card with the value of the visits they came to. Nothing is deleted and no card moves backwards. Always a dry run first (counts only), then 3 patients to check in GHL, then everyone.</p>
 {% set dry = gl.import_dry or {} %}

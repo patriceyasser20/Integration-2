@@ -230,9 +230,33 @@ acts = [e["action"] for e in store.read_audit()]
 assert "checked clinic connection" in acts and "previewed first start" in acts and "import applied to 3 patients" in acts
 print("ok  check, preview and past-appointments import: Start blocked until the check is green and the preview ran")
 
-# step 6: approve and start (no deploy), then the addresses
+# step 6: approve and start (no deploy): Open Dental's events are pointed at the clinic automatically
+OD_SUBS = []
+
+
+def fake_odsubs(cid, action, base):
+    want = [("Appointment", f"{base}/c/{cid}/opendental/appointments/"), ("AppointmentDeleted", f"{base}/c/{cid}/opendental/deleted/")]
+    if action == "add":
+        OD_SUBS[:] = [x for x in OD_SUBS if x not in want] + want
+    if action == "clean":
+        OD_SUBS[:] = [x for x in OD_SUBS if x in want or "onrender" not in x[1]]
+    rows = [{"num": i, "table": t, "every": 10, "url": u,
+             "kind": "this clinic" if (t, u) in want else "old address on this server"} for i, (t, u) in enumerate(OD_SUBS)]
+    return {"rows": rows, "ok": all(w in OD_SUBS for w in want), "done": [], "failed": []}
+
+
+golive.ODSUBS = fake_odsubs
+OD_SUBS.append(("Appointment", "https://profound-connector.onrender.com/c/demo/opendental/appointments/"))
+os.environ["RENDER_EXTERNAL_URL"] = "https://profound-connector.onrender.com"
 r = a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok})
-assert "Started" in r.get_data(as_text=True), r.get_data(as_text=True)[-800:]
+assert "Open Dental now sends its appointment changes here" in r.get_data(as_text=True)
+assert ("Appointment", "https://profound-connector.onrender.com/c/newsmile/opendental/appointments/") in OD_SUBS
+page = a.post("/dashboard/clinics/newsmile/od-events", data={"csrf": tok, "action": "list"}).get_data(as_text=True)
+assert "old address on this server" in page and "Remove the old addresses" in page and "Point Open Dental here" not in page
+page = a.post("/dashboard/clinics/newsmile/od-events", data={"csrf": tok, "action": "clean"}).get_data(as_text=True)
+assert "/c/demo/" not in page and len(OD_SUBS) == 2
+r_start = r
+assert "Started" in r_start.get_data(as_text=True), r_start.get_data(as_text=True)[-800:]
 time.sleep(1)
 assert "newsmile" in launcher.CLINICS and launcher.CLINICS["newsmile"].running()
 env = launcher.CLINICS["newsmile"].env

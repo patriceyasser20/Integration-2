@@ -179,3 +179,32 @@ def reset(cid):
 def dry_run_matches(cid, frm, to):
     d = load(cid).get("import_dry") or {}
     return d.get("code") == 0 and d.get("range") == [frm, to]
+
+
+def public_base(request=None):
+    """The server's public https address (Render gives it as RENDER_EXTERNAL_URL)."""
+    base = os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or ""
+    if not base and request is not None:
+        base = "https://" + request.host
+    return base.rstrip("/")
+
+
+def run_odsubs(cid, action, base):
+    """{"rows": [...], "ok": bool, "done": [...], "failed": [...]} or {"error": ...}"""
+    from .clinics import PROJECT
+    try:
+        r = subprocess.run([sys.executable, "-m", "dashboard.odsubs", action, base, cid], env=_env(cid), cwd=PROJECT,
+                           capture_output=True, text=True, timeout=120)
+        lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("{")]
+        return json.loads(lines[-1]) if lines else {"error": f"no answer (exit {r.returncode})"}
+    except Exception as e:
+        return {"error": str(e)[:200]}
+
+
+ODSUBS = run_odsubs        # tests replace this
+
+
+def od_events(cid, action, base, who=None):
+    res = ODSUBS(cid, action, base)
+    _save(cid, od_events=dict(res, at=_now(), action=action))
+    return res
