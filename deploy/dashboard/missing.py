@@ -2,9 +2,10 @@
 next 3 months) who have NO usable phone and NO usable email in the practice system. The sync can't put them in GHL
 (no way to match or reach them), so the front desk should add a cell phone or an email. Read-only.
 
-The same pass also lists FAMILIES: active patients who share one phone or one email (the Contacts screen). GHL keeps one
-contact per phone / email, so for each shared one it asks GHL which contact holds it (a read). The phone / email itself
-is never written out: only a masked form ("ending 0123", "j•••@gmail.com").
+The same pass serves the Contacts screen: it reads the clinic's GHL contacts once (read-only) to tell which active
+patients are already in GHL (matched like the sync / contacts import: phone, else email, with a fitting name) and lists
+FAMILIES: active patients sharing one phone or email, with the GHL contact holding it. Only contact ids, patient numbers,
+names and a masked phone / email ("phone ending 0123", "j•••@gmail.com") are written out.
 
     python -m dashboard.missing                          the default window (12 months back, 3 months ahead)
     python -m dashboard.missing 2024-01-01 2026-12-31    appointments in that window instead
@@ -49,12 +50,9 @@ def mask(kind, value):
     return f"{user[:1]}•••@{dom}"
 
 
-MAX_LOOKUPS = 600
-
-
-def families(people, ghl=None):
-    """people: {pat: {"first", "last", "phone", "email"}} -> the shared phones / emails, biggest first. Each asks GHL
-    (when a client is given) which contact holds it: "holder" = that contact's id, or "" / None (none / not asked)."""
+def families(people, holders=None):
+    """people: {pat: {"first", "last", "phone", "email"}} -> the shared phones / emails, biggest first. holders: a
+    function (kind, value) -> the id of the GHL contact holding it ("" none, None unknown)."""
     groups = {}
     for pat, p in people.items():
         for kind in ("phone", "email"):
@@ -64,30 +62,89 @@ def families(people, ghl=None):
     for (kind, value), pats in groups.items():
         if len(pats) < 2:
             continue
-        out.append({"kind": kind, "mask": mask(kind, value), "_value": value,
-                    "members": [{"pat": q, "first": people[q]["first"], "last": people[q]["last"]} for q in sorted(pats, key=int if all(x.isdigit() for x in pats) else str)]})
+        out.append({"kind": kind, "mask": mask(kind, value),
+                    "holder": holders(kind, value) if holders else None,
+                    "members": [{"pat": q, "first": people[q]["first"], "last": people[q]["last"]}
+                                for q in sorted(pats, key=lambda x: (len(x), x))]})
     out.sort(key=lambda f: (-len(f["members"]), f["mask"]))
-    for i, f in enumerate(out):
-        value = f.pop("_value")
-        f["holder"] = None
-        if ghl is None or i >= MAX_LOOKUPS:
-            continue
-        try:
-            kw = {"phone": "+1" + value} if f["kind"] == "phone" else {"email": value}
-            found = ghl.find_contact_by_phone_or_email(**kw)
-            f["holder"] = ((found or {}).get("contact") or {}).get("id") or ""
-        except Exception:
-            f["holder"] = None
     return out
 
 
-def _ghl():
+def ghl_contacts():
+    """Every contact of the clinic's GHL location (read once, read-only), or None when GHL can't be read."""
     try:
+        import time
+        import requests
+        import config
         import ghl_client
-        return ghl_client.GHLClient()
+        g = ghl_client.GHLClient()
     except Exception as e:
-        print(f"GHL not asked which contact holds each shared phone / email ({str(e)[:80]})", flush=True)
+        print(f"GHL not read ({str(e)[:80]}): who is in GHL comes from the sync's own lists only", flush=True)
         return None
+    out, after = [], None
+    try:
+        while True:
+            body = {"locationId": config.GHL_LOCATION_ID, "pageLimit": 100}
+            if after:
+                body["searchAfter"] = after
+            for attempt in range(5):
+                r = requests.post(f"{g.base_url}/contacts/search", headers=g.headers, json=body, timeout=60)
+                if r.status_code != 429:
+                    break
+                time.sleep(2 + attempt * 3)
+            r.raise_for_status()
+            rows = r.json().get("contacts") or []
+            out += rows
+            if len(out) % 2000 < 100:
+                print(f"  ... {len(out)} GHL contacts read", flush=True)
+            if len(rows) < 100 or not rows[-1].get("searchAfter"):
+                return out
+            after = rows[-1]["searchAfter"]
+    except Exception as e:
+        print(f"GHL contacts not read ({str(e)[:80]}): who is in GHL comes from the sync's own lists only", flush=True)
+        return None
+
+
+def _digits(v):
+    return re.sub(r"\D", "", str(v or ""))[-10:]
+
+
+def _norm(*parts):
+    return re.sub(r"[^a-z]", "", "".join(str(p or "") for p in parts).lower())
+
+
+def match_ghl(people, contacts):
+    """Which active patients are already in GHL, decided like the sync and the contacts import do: the contact holding
+    their phone (else email) whose name fits (ghl_client.same_person), else the ONE contact with exactly their name
+    (a family member's contact, made without the shared phone / email). -> ({pat: contact id}, holders function)"""
+    import ghl_client
+    same = ghl_client.GHLClient.same_person
+    by_phone, by_email, by_name = {}, {}, {}
+    for c in contacts:
+        if not c.get("id"):
+            continue
+        if _digits(c.get("phone")):
+            by_phone.setdefault(_digits(c.get("phone")), c)
+        if c.get("email"):
+            by_email.setdefault(str(c["email"]).strip().lower(), c)
+        n = _norm(c.get("firstName"), c.get("lastName"))
+        if n:
+            by_name.setdefault(n, []).append(c)
+    found = {}
+    for pat, p in people.items():
+        for h in (by_phone.get(p["phone"]) if p["phone"] else None, by_email.get(p["email"]) if p["email"] else None):
+            if h and same(h, p["first"], p["last"]):
+                found[pat] = h["id"]
+                break
+        else:
+            named = by_name.get(_norm(p["first"], p["last"])) or []
+            if len(named) == 1 and p["first"] and p["last"]:
+                found[pat] = named[0]["id"]
+
+    def holders(kind, value):
+        h = (by_phone if kind == "phone" else by_email).get(value)
+        return (h or {}).get("id") or ""
+    return found, holders
 
 
 def main():
@@ -127,12 +184,15 @@ def main():
         out.append({"pat": pat, "first": str(rec.get("FName") or "").strip(), "last": str(rec.get("LName") or "").strip(),
                     "last_visit": past[-1] if past else "", "next_visit": future[0] if future else ""})
     print(f"{len(out)} patient(s) with no phone and no email", flush=True)
-    fams = families(people)
-    if fams:
-        print(f"{len(fams)} phone(s) / email(s) shared by family members; asking GHL which contact holds each", flush=True)
-        fams = families(people, _ghl())
+    print("Reading the clinic's GHL contacts (read-only)...", flush=True)
+    contacts = ghl_contacts()
+    found, holders = match_ghl(people, contacts) if contacts is not None else ({}, None)
+    if contacts is not None:
+        print(f"{len(contacts)} GHL contact(s); {len(found)} of the {len(people)} active patients found in GHL", flush=True)
+    fams = families(people, holders)
+    print(f"{len(fams)} phone(s) / email(s) shared by family members", flush=True)
     print(json.dumps({"patients": out, "looked_at": len(by_pat), "from": start, "to": end,
-                      "active": sorted(people), "families": fams}))
+                      "active": sorted(people), "families": fams, "ghl": found}))
     return 0
 
 

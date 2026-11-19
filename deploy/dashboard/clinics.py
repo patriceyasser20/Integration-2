@@ -345,8 +345,8 @@ def contacts(cid, scan, names=False):
     """The Contacts screen: the sync's own contact list (counts) and, from the last scan, active patients in GHL or
     not and families sharing a phone / email. Names only when `names`.
 
-    "In GHL" = linked by the sync (contact_map.json, apt_map.json) OR made / named by the one-time contacts import
-    (oryx_contacts_done.json: patient -> contact id, or "created"). A family that shares a phone AND an email (or
+    "In GHL" = linked by the sync (contact_map.json, apt_map.json), made / named by the one-time contacts import
+    (oryx_contacts_done.json: patient -> contact id, or "created"), or found in GHL by the scan itself ("ghl"). A family that shares a phone AND an email (or
     whose members chain together through them) is ONE card."""
     cmap = _load(cid, "contact_map.json")
     st = defaultdict(int)
@@ -361,6 +361,9 @@ def contacts(cid, scan, names=False):
             by_pat.setdefault(str(e["pat_num"]), e["contact_id"])
     imported = _load(cid, "oryx_contacts_done.json")
     for pat, contact_id in imported.items():                      # the one-time contacts import
+        if contact_id:
+            by_pat.setdefault(str(pat), str(contact_id))
+    for pat, contact_id in (scan.get("ghl") or {}).items():       # the scan's own look in GHL (phone / email / name)
         if contact_id:
             by_pat.setdefault(str(pat), str(contact_id))
     holder_of = {}                                                 # contact id -> patient

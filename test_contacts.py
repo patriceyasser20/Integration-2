@@ -27,13 +27,17 @@ PATS = {"1": {"FName": "Mary", "LName": "Parent", "WirelessPhone": "(416) 555-01
         "4": {"FName": "Solo", "LName": "Person", "WirelessPhone": "905 555 0199"},
         "5": {"FName": "Ann", "LName": "Nophone"},
         "6": {"FName": "Kid", "LName": "Parent", "WirelessPhone": "4165550123"}}
-asked = []
+GHL = [{"id": "CMARY", "firstName": "Mary", "lastName": "Parent", "phone": "+14165550123"},   # holds the phone
+       {"id": "CLEAD", "firstName": "Someone", "lastName": "Else", "email": "mom@gmail.com"},  # holds the email
+       {"id": "CJOHN2", "firstName": "John", "lastName": "Parent"},                           # family: no phone
+       {"id": "CSOLO", "firstName": "Solo", "lastName": "P", "phone": "9055550199"},           # same first name
+       {"id": "CK1", "firstName": "Kid", "lastName": "Parent"}, {"id": "CK2", "firstName": "Kid", "lastName": "Parent"}]
 
 
 class FakeGHL:
-    def find_contact_by_phone_or_email(self, phone=None, email=None):
-        asked.append(phone or email)
-        return {"contact": {"id": "CMARY"}} if phone == "+14165550123" else {"contact": {"id": "CLEAD"}}
+    @staticmethod
+    def same_person(c, first, last):
+        return str(c.get("firstName") or "").lower() == first.lower()
 
 
 fake = types.SimpleNamespace(get_patient=lambda p: PATS[str(p)])
@@ -44,24 +48,27 @@ sys.modules["calendar_sync"] = types.SimpleNamespace(_all_appointments=lambda od
 sys.modules["ghl_client"] = types.SimpleNamespace(GHLClient=FakeGHL)
 from dashboard import missing  # noqa: E402
 
+missing.ghl_contacts = lambda: GHL
 buf = io.StringIO()
 with redirect_stdout(buf):
     missing.main()
 out = buf.getvalue()
 res = json.loads(out.strip().splitlines()[-1])
 assert res["active"] == ["1", "2", "3", "4", "5", "6"] and [p["pat"] for p in res["patients"]] == ["5"]
+# Mary by her phone, John by his name (family contact without the phone), Solo by phone; Kid: two contacts -> not sure
+assert res["ghl"] == {"1": "CMARY", "2": "CJOHN2", "4": "CSOLO"}, res["ghl"]
 fams = res["families"]
 assert [(f["kind"], f["mask"], [m["pat"] for m in f["members"]], f["holder"]) for f in fams] == [
     ("phone", "phone ending 0123", ["1", "2", "6"], "CMARY"), ("email", "m•••@gmail.com", ["1", "3"], "CLEAD")], fams
 assert "555-0123" not in out and "4165550123" not in out and "mom@gmail.com" not in out.lower()   # never in full
-assert sorted(asked) == ["+14165550123", "mom@gmail.com"]
-sys.modules["ghl_client"] = types.SimpleNamespace(GHLClient=lambda: (_ for _ in ()).throw(ValueError("no GHL")))
+missing.ghl_contacts = lambda: None                                  # GHL can't be read: still listed, holders unknown
 with redirect_stdout(io.StringIO()) as b2:
     missing.main()
-assert all(f["holder"] is None for f in json.loads(b2.getvalue().strip().splitlines()[-1])["families"])  # GHL down: still listed
+r2 = json.loads(b2.getvalue().strip().splitlines()[-1])
+assert r2["ghl"] == {} and all(f["holder"] is None for f in r2["families"])
 for m in ("envconfig", "config", "pms", "calendar_sync", "ghl_client"):
     sys.modules.pop(m)
-print("ok  missing.py: families sharing a phone / email, masked, GHL asked which contact holds each")
+print("ok  missing.py: active patients found in GHL (phone, email, name), families with the contact holding each")
 
 # ── the Contacts screen ──
 from werkzeug.security import generate_password_hash  # noqa: E402
@@ -74,6 +81,7 @@ json.dump({"CMARY": {"status": "existing", "pat_num": 1}, "CJOHN": {"status": "e
           open(os.path.join(ROOT, "welland", "contact_map.json"), "w"))
 res.update(state="done", at="2026-11-19 08:31", **{"from": "2025-11-19", "to": "2027-02-17"})
 res["families"] = fams
+res.pop("ghl")                                                      # first: a scan from before the GHL read
 contacts_scan._write("welland", res)
 k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
 assert (k["total"], k["leads"], k["new"], k["existing"]) == (4, 1, 1, 2)
@@ -97,6 +105,11 @@ assert [m["state"] for m in fam["members"]] == ["has the contact with the phone 
                                                 "in GHL, on a contact of their own", "in GHL, on a contact of their own"]
 assert fam["notes"] == [] and k["family_all_in"] == 1
 os.remove(os.path.join(ROOT, "welland", "oryx_contacts_done.json"))
+# the scan's own look in GHL counts too
+contacts_scan._write("welland", dict(res, ghl={"3": "CLILY", "6": "CKID"}))
+k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
+assert (k["in_ghl"], k["not_in_ghl"]) == (5, 1) and k["family_all_in"] == 1
+contacts_scan._write("welland", res)
 assert clinics.contacts("aroma", {}) == {"total": 0, "leads": 0, "new": 0, "existing": 0, "scanned": False, "imported": 0}
 
 clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
