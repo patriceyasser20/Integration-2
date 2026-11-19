@@ -20,18 +20,21 @@ os.environ.update(DATA_ROOT=ROOT, DATA_DIR=ROOT, DASHBOARD_DIR=os.path.join(ROOT
 # ── missing.py: families, masked, GHL asked which contact holds each ──
 today = date.today()
 day = (today + timedelta(days=3)).isoformat() + " 09:00:00"
-APPTS = [{"PatNum": n, "AptStatus": "Scheduled", "AptDateTime": day} for n in (1, 2, 3, 4, 5, 6)]
+APPTS = [{"PatNum": n, "AptStatus": "Scheduled", "AptDateTime": day} for n in (1, 2, 3, 4, 5, 6, 7)]
 PATS = {"1": {"FName": "Mary", "LName": "Parent", "WirelessPhone": "(416) 555-0123", "Email": "Mom@Gmail.com"},
         "2": {"FName": "John", "LName": "Parent", "HmPhone": "1-416-555-0123"},             # same phone (home)
         "3": {"FName": "Lily", "LName": "Parent", "Email": "mom@gmail.com "},               # same email
         "4": {"FName": "Solo", "LName": "Person", "WirelessPhone": "905 555 0199"},
         "5": {"FName": "Ann", "LName": "Nophone"},
-        "6": {"FName": "Kid", "LName": "Parent", "WirelessPhone": "4165550123"}}
+        "6": {"FName": "Kid", "LName": "Parent", "WirelessPhone": "4165550123"},
+        "7": {"FName": "Mary", "LName": "Parent_dup2", "WirelessPhone": "4165550123"}}            # a marked duplicate
 GHL = [{"id": "CMARY", "firstName": "Mary", "lastName": "Parent", "phone": "+14165550123"},   # holds the phone
        {"id": "CLEAD", "firstName": "Someone", "lastName": "Else", "email": "mom@gmail.com"},  # holds the email
        {"id": "CJOHN2", "firstName": "John", "lastName": "Parent"},                           # family: no phone
        {"id": "CSOLO", "firstName": "Solo", "lastName": "P", "phone": "9055550199"},           # same first name
-       {"id": "CK1", "firstName": "Kid", "lastName": "Parent"}, {"id": "CK2", "firstName": "Kid", "lastName": "Parent"}]
+       {"id": "CK1", "firstName": "Kid", "lastName": "Parent"}, {"id": "CK2", "firstName": "Kid", "lastName": "Parent"},
+       {"id": "CDUP", "firstName": "Omar", "lastName": "Sample_dup2", "dateAdded": "2026-11-10T21:38:00Z"},
+       {"id": "CDUPONT", "firstName": "Marie", "lastName": "Dupont"}]                          # a real name
 
 
 class FakeGHL:
@@ -55,6 +58,8 @@ with redirect_stdout(buf):
 out = buf.getvalue()
 res = json.loads(out.strip().splitlines()[-1])
 assert res["active"] == ["1", "2", "3", "4", "5", "6"] and [p["pat"] for p in res["patients"]] == ["5"]
+assert res["dup_records"] == 1                                       # #7 "_dup2": not counted, not in a family
+assert res["dups"] == [{"id": "CDUP", "first": "Omar", "last": "Sample_dup2", "created": "2026-11-10"}]
 # Mary by her phone, John by his name (family contact without the phone), Solo by phone; Kid: two contacts -> not sure
 assert res["ghl"] == {"1": "CMARY", "2": "CJOHN2", "4": "CSOLO"}, res["ghl"]
 fams = res["families"]
@@ -142,6 +147,16 @@ assert [m["state"] for m in fam["members"]] == ["holds the phone",
                                                 "in GHL, on a contact of their own", "in GHL, on a contact of their own"]
 assert fam["notes"] == [] and k["family_all_in"] == 1
 os.remove(os.path.join(ROOT, "welland", "oryx_contacts_done.json"))
+# a shared email that no GHL contact has: said so
+k = clinics.contacts("welland", dict(res, families=[{"kind": "email", "mask": "o•••@live.ca", "holder": "",
+    "members": [{"pat": "1", "first": "Mary", "last": "Parent"}, {"pat": "2", "first": "John", "last": "Parent"}]}]))
+assert k["families"][0]["notes"] == ["No GHL contact has o•••@live.ca yet: it's in the practice system but on none "
+                                     "of these patients' GHL contacts."]
+# duplicates listed with a link to GHL; names only for the allowed roles
+k = clinics.contacts("welland", dict(res, location="LOC1"), names=True)
+assert k["dups"] == [{"name": "Omar Sample_dup2", "created": "2026-11-10",
+                      "url": "https://app.gohighlevel.com/v2/location/LOC1/contacts/detail/CDUP"}] and k["dup_records"] == 1
+assert clinics.contacts("welland", dict(res, location="LOC1"))["dups"][0]["name"] == ""
 # the scan's own look in GHL counts too
 contacts_scan._write("welland", dict(res, ghl={"3": "CLILY", "6": "CKID"}))
 k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
@@ -172,6 +187,7 @@ c = login("desk@welland.ca")
 page = c.get(url).get_data(as_text=True)
 assert "Families sharing a phone or email" in page and "phone ending 0123" in page and "Mary P." in page
 assert "555" not in page and "mom@gmail" not in page.lower()
+assert "Duplicate records in GHL" in page and "Omar Sample_dup2" in page
 assert "opened contacts (names shown)" in [e["action"] for e in store.read_audit()]
 assert "Contacts</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 assert c.get("/dashboard/opendental/aroma/contacts").status_code in (403, 404)               # not their clinic

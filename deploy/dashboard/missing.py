@@ -32,6 +32,15 @@ def email_ok(rec):
     return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", str(rec.get("Email") or "").strip()))
 
 
+DUP = re.compile(r"(?i)(_dup\d*\b|\bdup(licate)?\d*\b)")
+
+
+def is_dup(first, last):
+    """A record the clinic marked as a duplicate ("Al-Rawi_dup2", "Dup", "duplicate"): not a real patient.
+    "Dupont" / "Duprey" are real names and don't match."""
+    return bool(DUP.search(f"{first or ''} {last or ''}"))
+
+
 def sync_phone(rec):
     """The phone the sync gives GHL (handlers: cell, else home), as its last 10 digits; "" if none."""
     d = re.sub(r"\D", "", str(rec.get("WirelessPhone") or rec.get("HmPhone") or ""))
@@ -199,7 +208,7 @@ def main():
     for a in appts:
         by_pat.setdefault(str(a["PatNum"]), []).append(str(a.get("AptDateTime") or "")[:10])
     print(f"{len(appts)} appointment(s), {len(by_pat)} patient(s) from {start} to {end}", flush=True)
-    out, people = [], {}
+    out, people, dup_records = [], {}, 0
     bulk = bulk_patients(od, set(by_pat))
     if bulk:
         print(f"{len(bulk)} of {len(by_pat)} active patients read in pages; the rest one by one", flush=True)
@@ -211,6 +220,9 @@ def main():
             rec = rec[0] if isinstance(rec, list) and rec else rec
         except Exception as e:
             print(f"  patient #{pat}: couldn't be read ({str(e)[:80]})", flush=True)
+            continue
+        if is_dup(rec.get("FName"), rec.get("LName")):
+            dup_records += 1                               # marked duplicate: not a patient, left out everywhere
             continue
         people[pat] = {"first": str(rec.get("FName") or "").strip(), "last": str(rec.get("LName") or "").strip(),
                        "phone": sync_phone(rec), "email": sync_email(rec)}
@@ -229,8 +241,20 @@ def main():
         print(f"{len(contacts)} GHL contact(s); {len(found)} of the {len(people)} active patients found in GHL", flush=True)
     fams = families(people, holders)
     print(f"{len(fams)} phone(s) / email(s) shared by family members", flush=True)
+    dups = [{"id": c["id"], "first": str(c.get("firstName") or ""), "last": str(c.get("lastName") or ""),
+             "created": str(c.get("dateAdded") or "")[:10]}
+            for c in contacts or [] if c.get("id") and is_dup(c.get("firstName"), c.get("lastName"))]
+    if dup_records or dups:
+        print(f"Marked duplicates: {dup_records} active record(s) left out, {len(dups)} GHL contact(s) found", flush=True)
+    try:
+        import config
+        location = str(getattr(config, "GHL_LOCATION_ID", "") or "")
+    except Exception:
+        location = ""
     print(json.dumps({"patients": out, "looked_at": len(by_pat), "from": start, "to": end,
-                      "active": sorted(people), "families": fams, "ghl": found}))
+                      "active": sorted(people), "families": fams, "ghl": found,
+                      "dups": dups if contacts is not None else None, "dup_records": dup_records,
+                      "location": location}))
     return 0
 
 

@@ -414,6 +414,9 @@ def contacts(cid, scan, names=False):
             elif holder:
                 notes.append(f"The GHL contact with {f.get('mask')} isn't linked to any of these patients "
                              f"(a lead, or someone the sync hasn't matched yet).")
+            elif holder == "":
+                notes.append(f"No GHL contact has {f.get('mask')} yet: it's in the practice system but on none of "
+                             f"these patients' GHL contacts.")
         members = []
         for pat, m in sorted(card["people"].items(), key=lambda kv: (kv[0] not in holds, kv[0] not in by_pat,
                                                                         int(kv[0]) if kv[0].isdigit() else 0)):
@@ -430,6 +433,13 @@ def contacts(cid, scan, names=False):
                      "in_ghl": n_in, "notes": notes, "all_in": n_in == len(members)})
     fams.sort(key=lambda f: (f["in_ghl"] == len(f["members"]), -len(f["members"]), f["label"]))
     out["families"] = fams
+    loc = scan.get("location") or ""
+    if scan.get("dups") is not None:
+        out["dups"] = [{"name": f"{d.get('first', '')} {d.get('last', '')}".strip() if names else "",
+                        "created": d.get("created", ""),
+                        "url": f"https://app.gohighlevel.com/v2/location/{loc}/contacts/detail/{d.get('id')}" if loc else ""}
+                       for d in scan["dups"]]
+    out["dup_records"] = scan.get("dup_records", 0)
     out["family_patients"] = sum(len(f["members"]) for f in fams)
     out["family_all_in"] = sum(1 for f in fams if f["in_ghl"] == len(f["members"]))
     return out

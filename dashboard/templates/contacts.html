@@ -61,6 +61,17 @@
 <div class="card small">Shown after the next scan.</div>
 {% endif %}
 
+{% if k.scanned and k.dups is defined %}
+<h3 style="margin:22px 0 8px">Duplicate records in GHL</h3>
+<p class="small muted" style="margin:0 0 8px">Contacts whose name marks a duplicate record ("…_dup2", "Dup", "duplicate"). These aren't real patients: the clinic marked the record as a duplicate in the practice system. Check each one in GHL and delete it there.{% if k.dup_records %} {{ k.dup_records }} active record(s) marked as duplicates are left out of the numbers above.{% endif %}</p>
+{% if k.dups %}
+<div class="card" style="padding:8px 16px"><table>
+{% for d in k.dups %}<tr>{% if names %}<td>{{ d.name }}</td>{% endif %}<td class="small muted">created {{ d.created or '-' }}</td>
+<td class="small" style="text-align:right">{% if d.url %}<a href="{{ d.url }}" target="_blank" rel="noopener">Open in GHL ↗</a>{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% else %}<div class="card small">None.</div>{% endif %}
+{% endif %}
+
 <div class="card">
 <form method="post" action="{{ url_for('dashboard.problems_scan', system=c.system_key, cid=c.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="contacts">
