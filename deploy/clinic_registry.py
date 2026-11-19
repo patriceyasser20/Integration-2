@@ -25,6 +25,9 @@ _FROM_REGISTRY = set()          # variable names this module put in (so a later 
 _LOCK = threading.Lock()
 _APPLY_LOCK = threading.Lock()
 
+KEYS = "keys_secret"           # (cid, KEYS): the keys of a clinic set up on RENDER, moved here from its Secret File
+MOVABLE = {"opendental": ["OPENDENTAL_CUSTOMER_KEY", "WEBHOOK_SECRET"],
+           "oryx": ["ORYX_OFFICE", "ORYX_USERNAME", "ORYX_PASSWORD", "WEBHOOK_SECRET"]}
 PMS_SECRETS = {"opendental": ["OPENDENTAL_CUSTOMER_KEY"], "oryx": ["ORYX_USERNAME", "ORYX_PASSWORD"]}
 PMS_PLAIN = {"opendental": [], "oryx": ["ORYX_OFFICE"]}
 
@@ -101,8 +104,7 @@ def add(cid, name, pms, plain, secret, who):
     # ...and its own booking-form details (its name), so config.py's (Demo Dental's) are never shown for it
     settings = {"CFG_PMS": pms, "CFG_GHL_AUTH": "app", "CFG_GHL_EVENTS": "app", "CFG_CALENDAR_MAP": "[]",
                 "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d"),
-                "CFG_SCHEDULER_CLINIC": json.dumps({"name": str(name or "").strip()[:80]}),
-                "CFG_SCHEDULER_ALERT_EMAILS": "[]"}
+                "CFG_SCHEDULER_CLINIC": json.dumps({"name": str(name or "").strip()[:80]})}
     settings.update({k: str(v).strip() for k, v in plain.items() if str(v or "").strip()})
     vault.put(cid, SECRET, dict({k: str(v).strip() for k, v in secret.items() if str(v or "").strip()},
                                 WEBHOOK_SECRET=secrets.token_urlsafe(32)))
@@ -218,7 +220,82 @@ def merge_into(environ):
                     environ[key] = str(v)
                     _FROM_REGISTRY.add(key)
         environ["CLINICS"] = ",".join(ids)
+        _merge_keys(environ, ids, set(reg))
     return added
+
+
+def _own(cid, environ):
+    import launcher
+    return launcher.split_environment(cid, launcher.clinic_ids(environ), environ)[1]
+
+
+def key_sources(cid, environ=None):
+    """For a clinic set up on Render: [(name, where it comes from)] for its keys: "Render variable", "Secret File",
+    "encrypted store" or "missing". Values are never returned."""
+    environ = os.environ if environ is None else environ
+    own = _own(cid, environ)
+    pms = str(own.get("CFG_PMS") or own.get("PMS") or "opendental").strip('"').lower()
+    in_file = _file_names(cid, environ)
+    try:
+        stored = vault.get(cid, KEYS) or {}
+    except Exception:
+        stored = {}
+    out = []
+    for n in MOVABLE.get(pms, MOVABLE["opendental"]):
+        key = _prefix(cid) + n
+        if (key in environ or _prefix(cid) + "CFG_" + n in environ) and key not in _FROM_REGISTRY:
+            src = "Render variable"
+        elif n in in_file:
+            src = "Secret File"
+        elif n in stored:
+            src = "encrypted store"
+        else:
+            src = "missing"
+        out.append((n, src))
+    return out
+
+
+def move_keys(cid, who):
+    """Copies the clinic's keys (from its Secret File or Render variables) into the encrypted store. Nothing is
+    deleted: once copied, the lines can be removed from the Secret File and the store supplies them at start.
+    Returns the names copied."""
+    import launcher
+    own = _own(cid, os.environ)
+    try:
+        in_file = launcher.file_settings(cid, os.environ)[0] or {}
+    except Exception:
+        in_file = {}
+    copied = {}
+    for n, src in key_sources(cid):
+        if src in ("Render variable", "Secret File"):
+            where = in_file if src == "Secret File" else own        # the value from where it really comes from
+            v = where.get(n) or where.get("CFG_" + n)
+            if v not in (None, ""):
+                copied[n] = str(v)
+    if copied:
+        vault.update(cid, KEYS, lambda old: dict(old or {}, **copied))
+        log(f"[{cid}] {len(copied)} key(s) copied into the encrypted store by {who}: {', '.join(sorted(copied))}")
+    return sorted(copied)
+
+
+def _merge_keys(environ, ids, registered):
+    """Render clinics' keys from the encrypted store, where neither a Render variable nor the Secret File has them."""
+    for cid in ids:
+        if cid in registered:
+            continue
+        try:
+            stored = vault.get(cid, KEYS) or {}
+        except Exception as e:
+            log(f"WARNING: [{cid}] its keys in the encrypted store couldn't be read ({str(e)[:120]}).")
+            continue
+        in_file = _file_names(cid, environ)
+        for k, v in stored.items():
+            key = _prefix(cid) + k
+            if k in in_file:
+                continue
+            if key not in environ or key in _FROM_REGISTRY:
+                environ[key] = str(v)
+                _FROM_REGISTRY.add(key)
 
 
 def install(launcher, environ):

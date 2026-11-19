@@ -311,7 +311,35 @@ def config(system, cid):
         c = clinics.info(cid, fresh=True)
     store.audit(current_user()["email"], "opened configuration", cid)
     return render_template("config.html", c=c, groups=clinics.config_groups(c), tab="config",
-                           ghl=_ghl_status(cid) if can("connect") else None)
+                           ghl=_ghl_status(cid) if can("connect") else None, keys=_key_sources(cid))
+
+
+def _key_sources(cid):
+    """Profound admins, clinics set up on Render: where each key comes from (never its value)."""
+    if not can("connect"):
+        return None
+    try:
+        reg = _registry()
+        if not reg.available() or reg.get(cid):
+            return None                       # a clinic added from the dashboard keeps its keys there already
+        return reg.key_sources(cid)
+    except Exception:
+        return None
+
+
+@bp.route("/<system>/<cid>/keys/move", methods=["POST"])
+@needs("connect")
+def keys_move(system, cid):
+    _clinic_or_404(system, cid)
+    reg = _registry()
+    if reg.get(cid):
+        abort(404)
+    names = reg.move_keys(cid, current_user()["email"])
+    store.audit(current_user()["email"], "copied keys into the encrypted store", f"{cid}: {', '.join(names) or 'none'}")
+    flash(f"Copied into the encrypted store: {', '.join(names)}. Now delete those lines from clinic_{cid}.json "
+          f"(and any {reg._prefix(cid)}... Render variable of the same name), Save, then Manual Deploy."
+          if names else "Nothing to copy: every key is already in the encrypted store.")
+    return redirect(url_for("dashboard.config", system=system, cid=cid))
 
 
 # ── Online booking: the website booking form's hours, visit types and rules (Open Dental clinics) ───────────────
