@@ -243,11 +243,11 @@ def key_sources(cid, environ=None):
     out = []
     for n in MOVABLE.get(pms, MOVABLE["opendental"]):
         key = _prefix(cid) + n
-        if (key in environ or _prefix(cid) + "CFG_" + n in environ) and key not in _FROM_REGISTRY:
+        if any(k in environ and k not in _FROM_REGISTRY for k in (key, _prefix(cid) + "CFG_" + n)):
             src = "Render variable"
         elif n in in_file:
             src = "Secret File"
-        elif n in stored:
+        elif n in stored or "CFG_" + n in stored:
             src = "encrypted store"
         else:
             src = "missing"
@@ -269,9 +269,10 @@ def move_keys(cid, who):
     for n, src in key_sources(cid):
         if src in ("Render variable", "Secret File"):
             where = in_file if src == "Secret File" else own        # the value from where it really comes from
-            v = where.get(n) or where.get("CFG_" + n)
+            name = "CFG_" + n if where.get("CFG_" + n) not in (None, "") else n   # keep its spelling (CFG_ or not)
+            v = where.get(name)
             if v not in (None, ""):
-                copied[n] = str(v)
+                copied[name] = str(v)
     if copied:
         vault.update(cid, KEYS, lambda old: dict(old or {}, **copied))
         log(f"[{cid}] {len(copied)} key(s) copied into the encrypted store by {who}: {', '.join(sorted(copied))}")
@@ -290,10 +291,15 @@ def _merge_keys(environ, ids, registered):
             continue
         in_file = _file_names(cid, environ)
         for k, v in stored.items():
-            key = _prefix(cid) + k
-            if k in in_file:
+            base = k[4:] if k.startswith("CFG_") else k
+            if base in in_file:
                 continue
-            if key not in environ or key in _FROM_REGISTRY:
+            # both spellings: the program reads some keys as <NAME> (OPENDENTAL_CUSTOMER_KEY) and others only as
+            # CFG_<NAME> (the Oryx login), so the store supplies both unless Render has either one
+            names = [_prefix(cid) + base, _prefix(cid) + "CFG_" + base]
+            if any(n in environ and n not in _FROM_REGISTRY for n in names):
+                continue                                     # a Render variable wins
+            for key in names:
                 environ[key] = str(v)
                 _FROM_REGISTRY.add(key)
 

@@ -32,7 +32,7 @@ assert reg.key_sources("welland") == [("OPENDENTAL_CUSTOMER_KEY", "Secret File")
 assert reg.key_sources("mississauga") == [("ORYX_OFFICE", "Secret File"), ("ORYX_USERNAME", "Secret File"),
                                           ("ORYX_PASSWORD", "Render variable"), ("WEBHOOK_SECRET", "missing")]
 assert reg.move_keys("welland", "test") == ["OPENDENTAL_CUSTOMER_KEY", "WEBHOOK_SECRET"]
-assert reg.move_keys("mississauga", "test") == ["ORYX_OFFICE", "ORYX_PASSWORD", "ORYX_USERNAME"]
+assert reg.move_keys("mississauga", "test") == ["CFG_ORYX_OFFICE", "CFG_ORYX_USERNAME", "ORYX_PASSWORD"]
 assert vault.get("welland", reg.KEYS) == {"OPENDENTAL_CUSTOMER_KEY": "OD-KEY-W", "WEBHOOK_SECRET": "W-SECRET"}
 raw = open(os.path.join(ROOT, "vault.db"), "rb").read()
 assert b"OD-KEY-W" not in raw and b"api-user" not in raw                      # encrypted at rest
@@ -47,8 +47,18 @@ _s, own = launcher.split_environment("welland", launcher.clinic_ids(os.environ),
 assert own["OPENDENTAL_CUSTOMER_KEY"] == "OD-KEY-W" and own["WEBHOOK_SECRET"] == "W-SECRET" and own["GHL_LOCATION_ID"] == "LOC-W"
 _s, own = launcher.split_environment("mississauga", launcher.clinic_ids(os.environ), os.environ)
 assert own["ORYX_PASSWORD"] == "ON-RENDER" and own["ORYX_OFFICE"] == "https://x.myoryx.ca/"
+# the Oryx login is read by the program only as CFG_<NAME>: it must arrive under that spelling too
+assert own["CFG_ORYX_OFFICE"] == "https://x.myoryx.ca/" and own["CFG_ORYX_USERNAME"] == "api-user"
+assert own["CFG_ORYX_PASSWORD"] == "ON-RENDER"
+assert set(vault.get("mississauga", reg.KEYS)) == {"CFG_ORYX_OFFICE", "CFG_ORYX_USERNAME", "ORYX_PASSWORD"}
 assert launcher.missing_settings(own) == [] or "ORYX" not in " ".join(launcher.missing_settings(own))
 assert reg.key_sources("welland") == [("OPENDENTAL_CUSTOMER_KEY", "encrypted store"), ("WEBHOOK_SECRET", "encrypted store")]
+assert reg.key_sources("mississauga")[:2] == [("ORYX_OFFICE", "encrypted store"), ("ORYX_USERNAME", "encrypted store")]
+# what was already stored WITHOUT CFG_ (the first version) still reaches the program under both spellings
+vault.put("mississauga", reg.KEYS, {"ORYX_OFFICE": "https://y.myoryx.ca/", "ORYX_USERNAME": "u2", "ORYX_PASSWORD": "p2"})
+reg.merge_into(os.environ)
+_s, own = launcher.split_environment("mississauga", launcher.clinic_ids(os.environ), os.environ)
+assert own["CFG_ORYX_OFFICE"] == "https://y.myoryx.ca/" and own["CFG_ORYX_USERNAME"] == "u2" and own["CFG_ORYX_PASSWORD"] == "p2"
 env = launcher.child_environment("welland", launcher.clinic_ids(os.environ), os.environ, 0, ROOT)
 assert env["OPENDENTAL_CUSTOMER_KEY"] == "OD-KEY-W" and "ORYX_PASSWORD" not in env      # never another clinic's
 # a Render variable put back wins over the store
