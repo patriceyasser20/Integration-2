@@ -13,18 +13,24 @@ OTHER = "Other"
 UNKNOWN = "Not recorded"
 # (category, words that put a raw GHL source in it); the first match wins
 GROUPS = [
-    ("Phone call", ("call", "phone", "missed")),
-    ("Facebook / Instagram", ("facebook", "fb ", "fb-", "meta", "instagram", " ig", "ig ", "paid social", "social")),
-    ("Google", ("google", "gmb", "gbp", "adwords", "organic search", "paid search", "search")),
-    ("Website / form", ("form", "website", "web ", "survey", "chat", "widget", "booking", "funnel", "landing")),
-    ("Referral", ("referr", "friend", "word of mouth")),
+    ("Phone call", ("call", "phone", "missed", "number pool", "tracking number")),
+    ("Facebook / Instagram / social", ("facebook", "fb ", "fb-", "meta", "instagram", " ig", "ig ", "paid social",
+                                       "social", "tiktok", "tik tok")),
+    ("Google (search, ads, reviews)", ("google", "gmb", "gbp", "adwords", "organic search", "paid search", "search",
+                                       "review")),
+    ("Website / form", ("form", "website", "web ", "survey", "chat", "widget", "booking", "funnel", "landing",
+                        "direct")),
+    ("Referral", ("referr", "friend", "family", "word of mouth")),
     ("Clinic (walk-in / existing)", ("walk", "existing", "open dental", "oryx", "import", "crm ui", "manual")),
 ]
 ORDER = [g for g, _w in GROUPS] + [OTHER, UNKNOWN]
 
 
 def category(raw):
-    s = " " + re.sub(r"[_/|]+", " ", str(raw or "").lower()).strip() + " "
+    raw = str(raw or "").strip()
+    if "," in raw and not raw.startswith("|"):     # several answers ("Google search, Review websites, Instagram"):
+        raw = raw.split(",")[0]                      # the first one counts
+    s = " " + re.sub(r"[_/|]+", " ", raw.lower()).strip() + " "
     if not s.strip():
         return UNKNOWN
     for name, words in GROUPS:
