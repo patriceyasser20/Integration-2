@@ -78,13 +78,26 @@ contacts_scan._write("welland", res)
 k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
 assert (k["total"], k["leads"], k["new"], k["existing"]) == (4, 1, 1, 2)
 assert (k["active"], k["in_ghl"], k["not_in_ghl"], k["no_details"]) == (6, 3, 3, 1)
-ph, em = k["families"]
-assert [m["state"] for m in ph["members"]] == ["has the contact with this phone",
-                                               "in GHL, on a contact without this phone", "not in GHL yet"]
-assert ph["members"][0]["name"] == "Mary P." and ph["in_ghl"] == 2 and not ph["holder_note"]
-assert "isn't linked to any of these patients" in em["holder_note"]
+assert len(k["families"]) == 1                                   # phone + email family: ONE card
+fam = k["families"][0]
+assert fam["label"] == "phone ending 0123 · m•••@gmail.com" and [m["pat"] for m in fam["members"]] == ["1", "2", "3", "6"]
+assert [m["state"] for m in fam["members"]] == ["has the contact with the phone (phone ending 0123)",
+                                                "in GHL, on a contact of their own", "not in GHL yet", "not in GHL yet"]
+assert fam["members"][0]["name"] == "Mary P." and fam["in_ghl"] == 2
+assert fam["notes"] == ["The GHL contact with m•••@gmail.com isn't linked to any of these patients "
+                        "(a lead, or someone the sync hasn't matched yet)."]
 assert clinics.contacts("welland", contacts_scan.load("welland"))["families"][0]["members"][0]["name"] == ""
-assert clinics.contacts("aroma", {}) == {"total": 0, "leads": 0, "new": 0, "existing": 0, "scanned": False}
+# the one-time contacts import (Oryx) counts as in GHL, and its contacts can hold a phone / email
+json.dump({"3": "CLEAD", "6": "created"}, open(os.path.join(ROOT, "welland", "oryx_contacts_done.json"), "w"))
+k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
+assert (k["in_ghl"], k["not_in_ghl"], k["imported"]) == (5, 1, 2)
+fam = k["families"][0]
+assert [m["state"] for m in fam["members"]] == ["has the contact with the phone (phone ending 0123)",
+                                                "has the contact with the email (m•••@gmail.com)",
+                                                "in GHL, on a contact of their own", "in GHL, on a contact of their own"]
+assert fam["notes"] == [] and k["family_all_in"] == 1
+os.remove(os.path.join(ROOT, "welland", "oryx_contacts_done.json"))
+assert clinics.contacts("aroma", {}) == {"total": 0, "leads": 0, "new": 0, "existing": 0, "scanned": False, "imported": 0}
 
 clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
 for email, role, cl in [("staff@profound.ca", "profound_staff", None), ("desk@welland.ca", "clinic_viewer", "welland")]:

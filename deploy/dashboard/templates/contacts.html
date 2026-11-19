@@ -11,7 +11,9 @@
   <div class="tile"><div class="k">Leads (not a patient yet)</div><div class="v">{{ k.leads }}</div></div>
   <div class="tile"><div class="k">New patients (through GHL)</div><div class="v">{{ k.new }}</div></div>
   <div class="tile"><div class="k">Existing patients</div><div class="v">{{ k.existing }}</div></div>
+  {% if k.imported %}<div class="tile"><div class="k">From the one-time contacts import</div><div class="v">{{ k.imported }}</div></div>{% endif %}
 </div>
+{% if k.imported %}<p class="small muted">The import's contacts are counted separately: a patient becomes one of the sync's own contacts the first time their appointment changes.</p>{% endif %}
 
 <h3 style="margin:22px 0 8px">Active patients and GHL</h3>
 {% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.</p>
@@ -34,15 +36,15 @@
 <p class="small muted" style="margin:0 0 8px">GHL keeps one contact per phone number and per email. When family members share one, the first patient's contact keeps it and the others get a contact of their own without it (tagged for the front desk). That's expected, not a problem. Phones and emails are never shown in full.</p>
 {% if k.scanned %}
 {% if k.families %}
-<p class="small">{{ k.families|length }} shared phone(s) / email(s), {{ k.family_patients }} patient(s).</p>
+<p class="small">{{ k.families|length }} famil{{ 'y' if k.families|length == 1 else 'ies' }}, {{ k.family_patients }} patient(s); {{ k.family_all_in }} of the families are fully in GHL. Families with someone not in GHL yet come first.</p>
 {% for f in k.families %}
 <div class="card" style="padding:12px 16px;margin-bottom:8px">
-  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>{{ f.mask }} · {{ f.members|length }} patients</b><span class="small muted">in GHL: {{ f.in_ghl }}</span></div>
+  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>{{ f.label }} · {{ f.members|length }} patients</b><span class="small muted">in GHL: {{ f.in_ghl }}</span></div>
   <table style="margin-top:6px">{% for m in f.members %}
     <tr>{% if names %}<td style="width:180px">{{ m.name }}</td>{% endif %}<td class="small" style="width:90px">#{{ m.pat }}</td>
-    <td class="small">{% if m.state.startswith('has') %}<span class="dot green"></span>{% elif m.in_ghl %}<span class="dot amber"></span>{% else %}<span class="dot unknown"></span>{% endif %}{{ m.state }}</td></tr>
+    <td class="small">{% if m.holds %}<span class="dot green"></span>{% elif m.in_ghl %}<span class="dot amber"></span>{% else %}<span class="dot unknown"></span>{% endif %}{{ m.state }}</td></tr>
   {% endfor %}</table>
-  {% if f.holder_note %}<p class="small muted" style="margin:6px 0 0">{{ f.holder_note }}</p>{% endif %}
+  {% for n in f.notes %}<p class="small muted" style="margin:6px 0 0">{{ n }}</p>{% endfor %}
 </div>
 {% endfor %}
 {% else %}<div class="card small">None: no two active patients share a phone or an email.</div>{% endif %}

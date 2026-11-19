@@ -343,7 +343,11 @@ def overview(cid):
 
 def contacts(cid, scan, names=False):
     """The Contacts screen: the sync's own contact list (counts) and, from the last scan, active patients in GHL or
-    not and families sharing a phone / email. Names only when `names`."""
+    not and families sharing a phone / email. Names only when `names`.
+
+    "In GHL" = linked by the sync (contact_map.json, apt_map.json) OR made / named by the one-time contacts import
+    (oryx_contacts_done.json: patient -> contact id, or "created"). A family that shares a phone AND an email (or
+    whose members chain together through them) is ONE card."""
     cmap = _load(cid, "contact_map.json")
     st = defaultdict(int)
     by_pat = {}
@@ -355,8 +359,16 @@ def contacts(cid, scan, names=False):
     for e in _load(cid, "apt_map.json").values():                 # an appointment linked to a contact counts too
         if isinstance(e, dict) and e.get("contact_id") and e.get("pat_num") not in (None, ""):
             by_pat.setdefault(str(e["pat_num"]), e["contact_id"])
+    imported = _load(cid, "oryx_contacts_done.json")
+    for pat, contact_id in imported.items():                      # the one-time contacts import
+        if contact_id:
+            by_pat.setdefault(str(pat), str(contact_id))
+    holder_of = {}                                                 # contact id -> patient
+    for pat, contact_id in by_pat.items():
+        holder_of.setdefault(contact_id, pat)
     out = {"total": sum(st.values()), "leads": st.get("lead", 0), "new": st.get("new", 0),
-           "existing": st.get("existing", 0), "scanned": "active" in scan}
+           "existing": st.get("existing", 0), "scanned": "active" in scan,
+           "imported": sum(1 for v in imported.values() if v)}
     if not out["scanned"]:
         return out
     active = [str(p) for p in scan.get("active") or []]
@@ -365,28 +377,56 @@ def contacts(cid, scan, names=False):
     out["in_ghl"] = sum(1 for p in active if p in by_pat)
     out["not_in_ghl"] = out["active"] - out["in_ghl"]
     out["no_details"] = sum(1 for p in active if p in no_details and p not in by_pat)
+
+    # one card per family: shared phones / emails whose members overlap are joined
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    raw = [f for f in scan.get("families") or [] if f.get("members")]
+    for f in raw:
+        pats = [str(m.get("pat")) for m in f["members"]]
+        for q in pats[1:]:
+            parent[find(q)] = find(pats[0])
+    cards = {}
+    for f in raw:
+        root = find(str(f["members"][0].get("pat")))
+        card = cards.setdefault(root, {"shared": [], "people": {}})
+        card["shared"].append(f)
+        for m in f["members"]:
+            card["people"].setdefault(str(m.get("pat")), m)
     fams = []
-    for f in scan.get("families") or []:
-        holder = f.get("holder")
-        holder_pat = next((p for p, c in by_pat.items() if c == holder), None) if holder else None
+    for card in cards.values():
+        holds = defaultdict(list)                                  # patient -> the masked phone / email they hold
+        notes = []
+        for f in card["shared"]:
+            holder = f.get("holder")
+            hp = holder_of.get(holder) if holder else None
+            if hp in card["people"]:
+                holds[hp].append(f"{f.get('kind')} ({f.get('mask')})" if len(card["shared"]) > 1 else f.get("kind"))
+            elif holder:
+                notes.append(f"The GHL contact with {f.get('mask')} isn't linked to any of these patients "
+                             f"(a lead, or someone the sync hasn't matched yet).")
         members = []
-        for m in f.get("members") or []:
-            pat = str(m.get("pat"))
-            if holder and pat == holder_pat:
-                state = f"has the contact with this {f['kind']}"
+        for pat, m in sorted(card["people"].items(), key=lambda kv: (kv[0] not in holds, kv[0] not in by_pat,
+                                                                        int(kv[0]) if kv[0].isdigit() else 0)):
+            if pat in holds:
+                state = "has the contact with the " + " and the ".join(holds[pat])
             elif pat in by_pat:
-                state = f"in GHL, on a contact without this {f['kind']}"
+                state = "in GHL, on a contact of their own"
             else:
                 state = "not in GHL yet"
-            members.append({"pat": pat, "name": f"{m.get('first', '')} {(m.get('last') or '')[:1]}.".strip() if names else "",
-                            "state": state, "in_ghl": pat in by_pat})
-        fams.append({"kind": f.get("kind"), "mask": f.get("mask"), "members": members,
-                     "in_ghl": sum(1 for m in members if m["in_ghl"]),
-                     "holder_note": ("" if not holder or holder_pat in {m["pat"] for m in members} else
-                                     f"The GHL contact with this {f.get('kind')} isn't linked to any of these patients "
-                                     f"(a lead, or someone the sync hasn't matched yet).") if holder is not None else ""})
+            members.append({"pat": pat, "state": state, "in_ghl": pat in by_pat, "holds": pat in holds,
+                            "name": f"{m.get('first', '')} {(m.get('last') or '')[:1]}.".strip() if names else ""})
+        fams.append({"label": " · ".join(f.get("mask") for f in card["shared"]), "members": members,
+                     "in_ghl": sum(1 for m in members if m["in_ghl"]), "notes": notes})
+    fams.sort(key=lambda f: (f["in_ghl"] == len(f["members"]), -len(f["members"]), f["label"]))
     out["families"] = fams
-    out["family_patients"] = len({m["pat"] for f in fams for m in f["members"]})
+    out["family_patients"] = sum(len(f["members"]) for f in fams)
+    out["family_all_in"] = sum(1 for f in fams if f["in_ghl"] == len(f["members"]))
     return out
 
 
