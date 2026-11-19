@@ -17,7 +17,7 @@ import sys
 import time
 from functools import wraps
 
-from flask import (Blueprint, Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
+from flask import (Blueprint, Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
 from . import booking, calendars, clinics, contacts_scan, golive, store
@@ -107,7 +107,7 @@ def _session_rules():
             store.audit(session.get("email"), "signed out (inactive)")
             session.clear()
             flash("You were signed out after a while without activity.")
-        else:
+        elif request.endpoint != "dashboard.activity_new":     # the live log asking for lines isn't activity
             session["last"] = time.time()
     session.setdefault("csrf", secrets.token_urlsafe(24))
     if request.method == "POST" and request.form.get("csrf") != session.get("csrf"):
@@ -307,13 +307,41 @@ def activity_page(system, cid):
     from . import activity
     search = (request.args.get("q") or "").strip()[:100]
     full = request.args.get("full") == "1" and can("activity_full")
-    rows = activity.lines(cid, 400, search)
-    if not full:
-        words = activity.vocab()
-        rows = [activity.redact(r, words) for r in rows]
+    offset = activity.size(cid)                       # read before the lines, so nothing falls in between
+    rows = _activity_rows(activity.lines(cid, 400, search), full)
     if full:
         store.audit(current_user()["email"], "opened activity log (full lines)", f"{cid} {search}"[:200])
-    return render_template("activity.html", c=c, rows=rows, q=search, full=full, tab="activity")
+    return render_template("activity.html", c=c, rows=rows, q=search, full=full, tab="activity", offset=offset)
+
+
+def _activity_rows(rows, full):
+    from . import activity
+    if full:
+        return rows
+    words = activity.vocab()
+    return [activity.redact(r, words) for r in rows]
+
+
+@bp.route("/<system>/<cid>/activity/new")
+@needs("activity")
+def activity_new(system, cid):
+    """The live log: lines added since `after` (a position in the clinic's log), newest first. Same hiding and
+    search as the page; full lines only for the roles that may see them (opening them was audited by the page)."""
+    _clinic_or_404(system, cid)
+    from . import activity
+    search = (request.args.get("q") or "").strip()[:100].lower()
+    full = request.args.get("full") == "1" and can("activity_full")
+    try:
+        after = int(request.args.get("after", "0"))
+    except ValueError:
+        after = 0
+    rows, pos, reset = activity.since(cid, after)
+    if reset:
+        pos = activity.size(cid)
+        rows = activity.lines(cid, 400)[::-1]
+    if search:
+        rows = [r for r in rows if search in r.lower()]
+    return jsonify(lines=_activity_rows(rows[::-1], full), after=pos, reset=reset)
 
 
 @bp.route("/<system>/<cid>/problems")

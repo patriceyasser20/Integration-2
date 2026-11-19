@@ -1,7 +1,7 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Activity{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
-<p class="sub">What the sync did and when: the newest 400 lines first (the same lines as Render's log, kept from this release on).
+<p class="sub">What the sync did and when, live: new lines appear at the top by themselves (the same lines as Render's log, kept from this release on; the newest 400 are shown).
 {% if full %}<b>Full lines:</b> these can show patient names, emails and phone numbers. Opening them is recorded in the audit log.
 {% else %}Patient details are hidden: names and anything else from the clinic's data show as "…", emails and phone numbers as [email] / [phone].{% endif %}</p>
 <div class="card">
@@ -17,12 +17,18 @@
 </form>
 </div>
 <div class="card">
-{% if rows %}
-<p class="small muted" style="margin:0 0 8px">{{ rows|length }} line(s){% if q %} with “{{ q }}”{% endif %}.</p>
-<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.5;max-height:70vh;overflow:auto">{% for r in rows %}{{ r }}
-{% endfor %}</pre>
-{% else %}
-<p class="muted" style="margin:0">{% if q %}No line with “{{ q }}”.{% else %}Nothing recorded yet. The log starts filling once this release is deployed and the clinic runs.{% endif %}</p>
-{% endif %}
+<p style="margin:0 0 8px;display:flex;gap:12px;flex-wrap:wrap"><span id="activity-live" class="small muted">Live updates start in a moment…</span>
+<span id="activity-count" class="small muted">{{ rows|length }} line(s)</span>{% if q %}<span class="small muted">with “{{ q }}”</span>{% endif %}</p>
+<div id="activity-lines" class="actlog" data-after="{{ offset }}"
+     data-url="{{ url_for('dashboard.activity_new', system=c.system_key, cid=c.id, q=q or None, full='1' if full else None) }}">{% for r in rows %}<div>{{ r }}</div>{% endfor %}</div>
+{% if not rows %}<p id="activity-empty" class="muted" style="margin:0">{% if q %}No line with “{{ q }}” yet.{% else %}Nothing recorded yet. Lines appear here as soon as the clinic's sync prints something.{% endif %}</p>{% endif %}
 </div>
+<style>
+.actlog{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.actlog .new{animation:actnew 2.5s ease-out}
+@keyframes actnew{from{background:rgba(250,200,60,.35)}to{background:transparent}}
+#activity-live.live{color:var(--green,#1a7f37)}
+#activity-live.warn{color:var(--red,#c62828)}
+</style>
+<script src="{{ url_for('dashboard.static', filename='activity.js') }}"></script>
 {% endblock %}

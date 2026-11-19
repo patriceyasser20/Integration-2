@@ -61,6 +61,31 @@ def lines(cid, last=400, search=""):
     return rows[-last:][::-1]
 
 
+def since(cid, offset):
+    """Lines added after byte position `offset` (oldest first) and the new position. reset=True when the file was
+    trimmed or replaced since (the page then gets the newest lines again)."""
+    path = os.path.join(_dir(), f"{cid}.log")
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return [], 0, offset > 0
+    if offset > size or offset < 0:
+        return [], size, True
+    with open(path, "rb") as f:
+        f.seek(offset)
+        data = f.read(min(size - offset, 512_000))
+    end = data.rfind(b"\n") + 1                       # only whole lines; a half-written one waits for the next call
+    rows = data[:end].decode("utf-8", errors="replace").splitlines()
+    return rows, offset + end, False
+
+
+def size(cid):
+    try:
+        return os.path.getsize(os.path.join(_dir(), f"{cid}.log"))
+    except OSError:
+        return 0
+
+
 def vocab(project=None):
     """Every word that appears in a text literal of the program's own source files (lower case)."""
     global _VOCAB
