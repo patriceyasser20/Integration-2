@@ -302,6 +302,22 @@ def local_time(ts):
         return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
+def open_leads(cid):
+    """The OPEN cards in the lead columns of the GHL pipeline: every column BEFORE Appointment Booked, from the sync's
+    latest daily pipeline count (what the GHL board shows, for every clinic, events or not). None when there's no
+    count yet or the clinic's Appointment Booked column isn't known."""
+    d = _load(cid, "pipeline_daily.json")
+    days = d.get("days") or {}
+    order = [s["id"] for s in d.get("stages") or [] if s.get("id")]
+    booked = setting(info(cid), "GHL_STAGE_ID_NEW_APPOINTMENT")
+    if booked not in order:                                   # not set: the column named "Appointment Booked"
+        booked = next((s["id"] for s in d.get("stages") or [] if "appointment booked" in str(s.get("name", "")).lower()), None)
+    if not days or not order or booked not in order:
+        return None
+    snap = days[max(days)]
+    return sum(int((snap.get(sid) or {}).get("open", 0) or 0) for sid in order[:order.index(booked)])
+
+
 def overview(cid):
     """Counts and freshness from the sync's files (no patient details)."""
     contacts = _load(cid, "contact_map.json")
@@ -329,7 +345,7 @@ def overview(cid):
             health, health_note = "red", f"No sign of life for {int(age // 3600)} h"
     return {
         "contacts": sum(st.values()),
-        "leads": st.get("lead", 0),
+        "leads": open_leads(cid),
         "new": st.get("new", 0),
         "existing": st.get("existing", 0),
         "appointments": sum(1 for e in apts.values() if isinstance(e, dict) and not e.get("cancelled")),

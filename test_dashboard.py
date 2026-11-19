@@ -133,7 +133,7 @@ assert e["months"] == [] and e["total_wins"] == 0
 print("ok  a clinic with no data")
 
 o = clinics.overview("mississauga")
-assert (o["contacts"], o["new"], o["existing"], o["leads"], o["appointments"]) == (5, 3, 1, 1, 6), o
+assert (o["contacts"], o["new"], o["existing"], o["leads"], o["appointments"]) == (5, 3, 1, None, 6), o   # leads: from the pipeline count (none here)
 assert o["health"] == "unknown"
 print("ok  overview counts")
 
