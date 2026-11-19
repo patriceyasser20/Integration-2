@@ -39,6 +39,14 @@ assert "Jane" not in r and r.endswith("[hidden]"), r
 assert activity.redact("Appointment 40497: status Scheduled -> already linked", w) == \
     "Appointment 40497: status Scheduled -> already linked"
 
+# 2b. times shown in the clinics' zone (the server's clock is read as the server's own zone)
+from datetime import datetime, timezone  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+utc = datetime(2026, 11, 19, 2, 48, 44, tzinfo=timezone.utc)
+server = utc.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+assert activity.local(f"[{server}] Appointment 99", ZoneInfo("America/Toronto")) == "[2026-11-18 21:48:44] Appointment 99"
+assert activity.local("no time here") == "no time here"
+
 # 3. record, newest first, search, trim
 for i in range(5):
     activity.record("welland", f"line {i} Secret Name\n")

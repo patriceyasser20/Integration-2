@@ -341,6 +341,55 @@ def overview(cid):
     }
 
 
+def contacts(cid, scan, names=False):
+    """The Contacts screen: the sync's own contact list (counts) and, from the last scan, active patients in GHL or
+    not and families sharing a phone / email. Names only when `names`."""
+    cmap = _load(cid, "contact_map.json")
+    st = defaultdict(int)
+    by_pat = {}
+    for contact_id, v in cmap.items():
+        if isinstance(v, dict):
+            st[v.get("status") or "linked"] += 1
+            if v.get("pat_num") not in (None, ""):
+                by_pat.setdefault(str(v["pat_num"]), contact_id)
+    for e in _load(cid, "apt_map.json").values():                 # an appointment linked to a contact counts too
+        if isinstance(e, dict) and e.get("contact_id") and e.get("pat_num") not in (None, ""):
+            by_pat.setdefault(str(e["pat_num"]), e["contact_id"])
+    out = {"total": sum(st.values()), "leads": st.get("lead", 0), "new": st.get("new", 0),
+           "existing": st.get("existing", 0), "scanned": "active" in scan}
+    if not out["scanned"]:
+        return out
+    active = [str(p) for p in scan.get("active") or []]
+    no_details = {str(p.get("pat")) for p in scan.get("patients") or []}
+    out["active"] = len(active)
+    out["in_ghl"] = sum(1 for p in active if p in by_pat)
+    out["not_in_ghl"] = out["active"] - out["in_ghl"]
+    out["no_details"] = sum(1 for p in active if p in no_details and p not in by_pat)
+    fams = []
+    for f in scan.get("families") or []:
+        holder = f.get("holder")
+        holder_pat = next((p for p, c in by_pat.items() if c == holder), None) if holder else None
+        members = []
+        for m in f.get("members") or []:
+            pat = str(m.get("pat"))
+            if holder and pat == holder_pat:
+                state = f"has the contact with this {f['kind']}"
+            elif pat in by_pat:
+                state = f"in GHL, on a contact without this {f['kind']}"
+            else:
+                state = "not in GHL yet"
+            members.append({"pat": pat, "name": f"{m.get('first', '')} {(m.get('last') or '')[:1]}.".strip() if names else "",
+                            "state": state, "in_ghl": pat in by_pat})
+        fams.append({"kind": f.get("kind"), "mask": f.get("mask"), "members": members,
+                     "in_ghl": sum(1 for m in members if m["in_ghl"]),
+                     "holder_note": ("" if not holder or holder_pat in {m["pat"] for m in members} else
+                                     f"The GHL contact with this {f.get('kind')} isn't linked to any of these patients "
+                                     f"(a lead, or someone the sync hasn't matched yet).") if holder is not None else ""})
+    out["families"] = fams
+    out["family_patients"] = len({m["pat"] for f in fams for m in f["members"]})
+    return out
+
+
 # ── Pipeline and Problems (files the sync writes: snapshots.py, problems.py) ─────────────────────────────────────
 
 def _day_sum(d, days, today):

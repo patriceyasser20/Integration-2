@@ -1,7 +1,7 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Activity{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
-<p class="sub">What the sync did and when, live: new lines appear at the top by themselves (the same lines as Render's log, kept from this release on; the newest 400 are shown).
+<p class="sub">What the sync did and when, live: new lines appear at the top by themselves (the same lines as Render's log, kept from this release on; the newest 400 are shown; times are the clinic's local time).
 {% if full %}<b>Full lines:</b> these can show patient names, emails and phone numbers. Opening them is recorded in the audit log.
 {% else %}Patient details are hidden: names and anything else from the clinic's data show as "…", emails and phone numbers as [email] / [phone].{% endif %}</p>
 <div class="card">

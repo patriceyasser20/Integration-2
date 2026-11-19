@@ -86,6 +86,25 @@ def size(cid):
         return 0
 
 
+STAMP = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]")
+
+
+def local(line, tz=None):
+    """The line's [time] in the clinics' time zone. The program prints the server's clock (UTC on Render, the PC's
+    own zone when run locally), so the time is read as the server's local time and converted."""
+    m = STAMP.match(line)
+    if not m:
+        return line
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        tz = tz or ZoneInfo(os.environ.get("DASHBOARD_TIMEZONE") or os.environ.get("GHL_TIMEZONE") or "America/Toronto")
+        t = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").astimezone().astimezone(tz)
+        return f"[{t:%Y-%m-%d %H:%M:%S}]" + line[m.end():]
+    except Exception:
+        return line
+
+
 def vocab(project=None):
     """Every word that appears in a text literal of the program's own source files (lower case)."""
     global _VOCAB

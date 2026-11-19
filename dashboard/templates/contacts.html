@@ -1,0 +1,61 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Contacts{% endblock %}
+{% block head %}{% if missing.state == 'running' %}<meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<p class="sub">Who the sync has put in GHL, and patients who share a phone or an email with family members.{% if names %} Patient names are shown to your role; opening this page is recorded in the audit log.{% else %} Patient names are hidden for your role.{% endif %}</p>
+
+<h3 style="margin:18px 0 8px">Contacts in GHL</h3>
+<p class="small muted" style="margin:0 0 8px">The contacts the sync manages (made or matched by it).</p>
+<div class="tiles">
+  <div class="tile"><div class="k">Contacts</div><div class="v">{{ k.total }}</div></div>
+  <div class="tile"><div class="k">Leads (not a patient yet)</div><div class="v">{{ k.leads }}</div></div>
+  <div class="tile"><div class="k">New patients (through GHL)</div><div class="v">{{ k.new }}</div></div>
+  <div class="tile"><div class="k">Existing patients</div><div class="v">{{ k.existing }}</div></div>
+</div>
+
+<h3 style="margin:22px 0 8px">Active patients and GHL</h3>
+{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.</p>
+{% elif missing.state == 'interrupted' %}<p class="small"><span class="dot red"></span>The last scan was interrupted (the server restarted). Scan again.</p>
+{% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
+{% if k.scanned %}
+<p class="small muted" style="margin:0 0 8px">Patients with an appointment from {{ missing.get('from') }} to {{ missing.get('to') }}, scanned {{ missing.at }} UTC.</p>
+<div class="tiles">
+  <div class="tile"><div class="k">Active patients</div><div class="v">{{ k.active }}</div></div>
+  <div class="tile"><div class="k">Already in GHL</div><div class="v">{{ k.in_ghl }}</div></div>
+  <div class="tile"><div class="k">Not in GHL yet</div><div class="v">{{ k.not_in_ghl }}</div></div>
+  <div class="tile"><div class="k">… of those, no phone and no email</div><div class="v">{% if can('problems') %}<a href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">{{ k.no_details }}</a>{% else %}{{ k.no_details }}{% endif %}</div></div>
+</div>
+<p class="small muted">"Not in GHL yet" is normal: a patient comes into GHL the first time one of their appointments is added or changed after the sync started (or through the one-time import). It isn't an error.</p>
+{% else %}
+<div class="card small">No scan with this information yet. It's collected by the nightly scan (3:30 AM), or scan now below.</div>
+{% endif %}
+
+<h3 style="margin:22px 0 8px">Families sharing a phone or email</h3>
+<p class="small muted" style="margin:0 0 8px">GHL keeps one contact per phone number and per email. When family members share one, the first patient's contact keeps it and the others get a contact of their own without it (tagged for the front desk). That's expected, not a problem. Phones and emails are never shown in full.</p>
+{% if k.scanned %}
+{% if k.families %}
+<p class="small">{{ k.families|length }} shared phone(s) / email(s), {{ k.family_patients }} patient(s).</p>
+{% for f in k.families %}
+<div class="card" style="padding:12px 16px;margin-bottom:8px">
+  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>{{ f.mask }} · {{ f.members|length }} patients</b><span class="small muted">in GHL: {{ f.in_ghl }}</span></div>
+  <table style="margin-top:6px">{% for m in f.members %}
+    <tr>{% if names %}<td style="width:180px">{{ m.name }}</td>{% endif %}<td class="small" style="width:90px">#{{ m.pat }}</td>
+    <td class="small">{% if m.state.startswith('has') %}<span class="dot green"></span>{% elif m.in_ghl %}<span class="dot amber"></span>{% else %}<span class="dot unknown"></span>{% endif %}{{ m.state }}</td></tr>
+  {% endfor %}</table>
+  {% if f.holder_note %}<p class="small muted" style="margin:6px 0 0">{{ f.holder_note }}</p>{% endif %}
+</div>
+{% endfor %}
+{% else %}<div class="card small">None: no two active patients share a phone or an email.</div>{% endif %}
+{% else %}
+<div class="card small">Shown after the next scan.</div>
+{% endif %}
+
+<div class="card">
+<form method="post" action="{{ url_for('dashboard.problems_scan', system=c.system_key, cid=c.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="contacts">
+<label class="small">Appointments from <input type="date" name="from" value="{{ window[0] }}"></label>
+<label class="small" style="margin-left:8px">to <input type="date" name="to" value="{{ window[1] }}"></label>
+<button class="ghost" style="margin-left:8px" {{ 'disabled' if missing.state == 'running' or user.preview }}>{{ 'Scan again' if k.scanned else 'Scan now' }}</button>
+<span class="small muted" style="margin-left:8px">Read-only. The same scan fills "Patients with no phone and no email" on Problems.</span></form>
+</div>
+{% endblock %}

@@ -31,7 +31,8 @@ SCREENS = {
     "overview": set(store.ROLES),                                 # clinic users: their own clinic only (phase 2)
     "results": store.PROFOUND,                                    # instructor: the clinic numbers are Profound-only
     "pipeline": set(store.ROLES),                                 # proposal: everyone (their own clinic)
-    "appointments": set(store.ROLES),                             # proposal: everyone (their own clinic), counts only
+    "appointments": set(store.ROLES),
+    "contacts": set(store.ROLES),                                 # proposal: everyone (their own clinic); names as Problems                             # proposal: everyone (their own clinic), counts only
     "problems": store.PROFOUND | {"clinic_admin", "clinic_viewer"},   # the front desk (viewer) fixes them (Nov 16)
     "names": {"profound_admin", "clinic_admin", "clinic_viewer"},     # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
@@ -316,10 +317,10 @@ def activity_page(system, cid):
 
 def _activity_rows(rows, full):
     from . import activity
-    if full:
-        return rows
-    words = activity.vocab()
-    return [activity.redact(r, words) for r in rows]
+    if not full:
+        words = activity.vocab()
+        rows = [activity.redact(r, words) for r in rows]
+    return [activity.local(r) for r in rows]
 
 
 @bp.route("/<system>/<cid>/activity/new")
@@ -342,6 +343,19 @@ def activity_new(system, cid):
     if search:
         rows = [r for r in rows if search in r.lower()]
     return jsonify(lines=_activity_rows(rows[::-1], full), after=pos, reset=reset)
+
+
+@bp.route("/<system>/<cid>/contacts")
+@needs("contacts")
+def contacts_page(system, cid):
+    c = _clinic_or_404(system, cid)
+    names = can("names")
+    scan = contacts_scan.load(cid)
+    k = clinics.contacts(cid, scan, names=names)
+    if names and k.get("families"):
+        store.audit(current_user()["email"], "opened contacts (names shown)", cid)
+    return render_template("contacts.html", c=c, k=k, names=names, missing=scan, tab="contacts",
+                           window=contacts_scan.default_window())
 
 
 @bp.route("/<system>/<cid>/problems")
@@ -376,7 +390,8 @@ def problems_scan(system, cid):
     store.audit(me["email"], "scanned for patients without phone or email" if not why else "scan not started", cid)
     if why:
         flash(f"Not started: {why}.")
-    return redirect(url_for("dashboard.problems", system=system, cid=cid))
+    back = "dashboard.contacts_page" if request.form.get("back") == "contacts" and can("contacts") else "dashboard.problems"
+    return redirect(url_for(back, system=system, cid=cid))
 
 
 @bp.route("/<system>/<cid>/config")

@@ -1,0 +1,126 @@
+"""Tests for the Contacts tab and the families part of dashboard/missing.py:  python test_contacts.py"""
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import types
+from contextlib import redirect_stdout
+from datetime import date, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+ROOT = tempfile.mkdtemp()
+os.environ.update(DATA_ROOT=ROOT, DATA_DIR=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"), DASHBOARD_SECRET_KEY="x" * 40,
+                  DASHBOARD_INSECURE_COOKIES="1", DASHBOARD_CLINIC_ACCESS="1", DASHBOARD_CLINICS="welland,aroma",
+                  DASHBOARD_NIGHTLY_SCAN="0")
+
+# ── missing.py: families, masked, GHL asked which contact holds each ──
+today = date.today()
+day = (today + timedelta(days=3)).isoformat() + " 09:00:00"
+APPTS = [{"PatNum": n, "AptStatus": "Scheduled", "AptDateTime": day} for n in (1, 2, 3, 4, 5, 6)]
+PATS = {"1": {"FName": "Mary", "LName": "Parent", "WirelessPhone": "(416) 555-0123", "Email": "Mom@Gmail.com"},
+        "2": {"FName": "John", "LName": "Parent", "HmPhone": "1-416-555-0123"},             # same phone (home)
+        "3": {"FName": "Lily", "LName": "Parent", "Email": "mom@gmail.com "},               # same email
+        "4": {"FName": "Solo", "LName": "Person", "WirelessPhone": "905 555 0199"},
+        "5": {"FName": "Ann", "LName": "Nophone"},
+        "6": {"FName": "Kid", "LName": "Parent", "WirelessPhone": "4165550123"}}
+asked = []
+
+
+class FakeGHL:
+    def find_contact_by_phone_or_email(self, phone=None, email=None):
+        asked.append(phone or email)
+        return {"contact": {"id": "CMARY"}} if phone == "+14165550123" else {"contact": {"id": "CLEAD"}}
+
+
+fake = types.SimpleNamespace(get_patient=lambda p: PATS[str(p)])
+sys.modules["envconfig"] = types.SimpleNamespace(apply=lambda: None)
+sys.modules["config"] = types.SimpleNamespace()
+sys.modules["pms"] = types.SimpleNamespace(make_client=lambda: fake)
+sys.modules["calendar_sync"] = types.SimpleNamespace(_all_appointments=lambda od, s, e: APPTS)
+sys.modules["ghl_client"] = types.SimpleNamespace(GHLClient=FakeGHL)
+from dashboard import missing  # noqa: E402
+
+buf = io.StringIO()
+with redirect_stdout(buf):
+    missing.main()
+out = buf.getvalue()
+res = json.loads(out.strip().splitlines()[-1])
+assert res["active"] == ["1", "2", "3", "4", "5", "6"] and [p["pat"] for p in res["patients"]] == ["5"]
+fams = res["families"]
+assert [(f["kind"], f["mask"], [m["pat"] for m in f["members"]], f["holder"]) for f in fams] == [
+    ("phone", "phone ending 0123", ["1", "2", "6"], "CMARY"), ("email", "m•••@gmail.com", ["1", "3"], "CLEAD")], fams
+assert "555-0123" not in out and "4165550123" not in out and "mom@gmail.com" not in out.lower()   # never in full
+assert sorted(asked) == ["+14165550123", "mom@gmail.com"]
+sys.modules["ghl_client"] = types.SimpleNamespace(GHLClient=lambda: (_ for _ in ()).throw(ValueError("no GHL")))
+with redirect_stdout(io.StringIO()) as b2:
+    missing.main()
+assert all(f["holder"] is None for f in json.loads(b2.getvalue().strip().splitlines()[-1])["families"])  # GHL down: still listed
+for m in ("envconfig", "config", "pms", "calendar_sync", "ghl_client"):
+    sys.modules.pop(m)
+print("ok  missing.py: families sharing a phone / email, masked, GHL asked which contact holds each")
+
+# ── the Contacts screen ──
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from dashboard import clinics, contacts_scan, create_app, store  # noqa: E402
+
+os.makedirs(os.path.join(ROOT, "welland"))
+json.dump({"CMARY": {"status": "existing", "pat_num": 1}, "CJOHN": {"status": "existing", "pat_num": 2},
+           "CLEAD": {"status": "lead", "pat_num": None}, "CNEW": {"status": "new", "pat_num": 4}, "bad": "x"},
+          open(os.path.join(ROOT, "welland", "contact_map.json"), "w"))
+res.update(state="done", at="2026-11-19 08:31", **{"from": "2025-11-19", "to": "2027-02-17"})
+res["families"] = fams
+contacts_scan._write("welland", res)
+k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
+assert (k["total"], k["leads"], k["new"], k["existing"]) == (4, 1, 1, 2)
+assert (k["active"], k["in_ghl"], k["not_in_ghl"], k["no_details"]) == (6, 3, 3, 1)
+ph, em = k["families"]
+assert [m["state"] for m in ph["members"]] == ["has the contact with this phone",
+                                               "in GHL, on a contact without this phone", "not in GHL yet"]
+assert ph["members"][0]["name"] == "Mary P." and ph["in_ghl"] == 2 and not ph["holder_note"]
+assert "isn't linked to any of these patients" in em["holder_note"]
+assert clinics.contacts("welland", contacts_scan.load("welland"))["families"][0]["members"][0]["name"] == ""
+assert clinics.contacts("aroma", {}) == {"total": 0, "leads": 0, "new": 0, "existing": 0, "scanned": False}
+
+clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
+for email, role, cl in [("staff@profound.ca", "profound_staff", None), ("desk@welland.ca", "clinic_viewer", "welland")]:
+    store.add_user(email, role, cl)
+f = os.path.join(ROOT, "dashboard", "users.json")
+users = json.load(open(f))
+for e in users:
+    users[e].update(hash=generate_password_hash("pw-123456789"), must_change=False)
+json.dump(users, open(f, "w"))
+app = create_app()
+
+
+def login(email):
+    c = app.test_client()
+    tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
+    c.post("/dashboard/login", data={"email": email, "password": "pw-123456789", "csrf": tok})
+    return c
+
+
+url = "/dashboard/opendental/welland/contacts"
+c = login("desk@welland.ca")
+page = c.get(url).get_data(as_text=True)
+assert "Families sharing a phone or email" in page and "phone ending 0123" in page and "Mary P." in page
+assert "555" not in page and "mom@gmail" not in page.lower()
+assert "opened contacts (names shown)" in [e["action"] for e in store.read_audit()]
+assert "Contacts</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+assert c.get("/dashboard/opendental/aroma/contacts").status_code in (403, 404)               # not their clinic
+started = []
+contacts_scan.start = lambda cid, who, frm=None, to=None: started.append((cid, frm, to)) or ""
+tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+r = c.post("/dashboard/opendental/welland/problems/scan", data={"csrf": tok, "from": "2026-01-01", "to": "2026-12-31",
+                                                                 "back": "contacts"})
+assert r.status_code == 302 and r.headers["Location"].endswith("/contacts") and started == [("welland", "2026-01-01", "2026-12-31")]
+s = login("staff@profound.ca")
+page = s.get(url).get_data(as_text=True)
+assert "phone ending 0123" in page and "Mary" not in page and "Patient names are hidden" in page
+shutil.rmtree(ROOT, ignore_errors=True)
+print("ok  Contacts screen: counts, active patients in GHL or not, families (names only for the allowed roles)")
+print("\nALL CONTACTS TESTS PASSED")
