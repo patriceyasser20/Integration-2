@@ -148,6 +148,7 @@ import sys, types  # noqa: E401,E402
 fake = types.ModuleType("config")
 fake.GHL_PRIVATE_TOKEN, fake.ORYX_PASSWORD, fake.ORYX_USERNAME = "pit-SECRET", "pw-SECRET", "user-SECRET"
 fake.GHL_LOCATION_ID, fake.GHL_STAGE_ID_NO_SHOW, fake.VALUE_MODE = "LOC", "S1", "fees"
+fake.GHL_AUTH, fake.OPENDENTAL_AUTH_HEADER = "app", "ODFHIR dev-SECRET"
 sys.modules["config"] = fake
 sys.modules["envconfig"] = types.SimpleNamespace(apply=lambda: None)
 sys.modules["pms"] = types.SimpleNamespace(capabilities=lambda: types.SimpleNamespace(label="Oryx"))
@@ -161,6 +162,8 @@ assert "SECRET" not in out, out
 p = json.loads(out)
 assert p["system_key"] == "oryx" and p["settings"]["GHL_PRIVATE_TOKEN"] == {"secret": True, "set": True}
 assert p["settings"]["GHL_LOCATION_ID"]["value"] == "LOC" and p["settings"]["ORYX_USERNAME"]["secret"]
+assert p["settings"]["GHL_AUTH"] == {"secret": False, "value": "app"}          # only a mode: shown
+assert p["settings"]["OPENDENTAL_AUTH_HEADER"] == {"secret": True, "set": True}  # any other AUTH name: still hidden
 print("ok  the probe reports secrets as set / not set only")
 
 # ── logins and roles ──

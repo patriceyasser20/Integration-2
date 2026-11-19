@@ -9,6 +9,7 @@ import re
 import sys
 
 SENSITIVE = re.compile(r"TOKEN|KEY|PASSWORD|PASSWD|SECRET|PASS\b|_PASS_|USER|LOGIN|CREDENTIAL|AUTH", re.I)
+NOT_SECRET = {"GHL_AUTH"}       # only a mode ("app" / "private"), shown so the page knows how GHL is connected
 
 
 def main():
@@ -37,7 +38,7 @@ def main():
         v = getattr(config, name)
         if callable(v) or isinstance(v, type(sys)):
             continue
-        if SENSITIVE.search(name) and not name.endswith(("_ID", "_IDS", "_FIELD", "_TAG")):
+        if SENSITIVE.search(name) and not name.endswith(("_ID", "_IDS", "_FIELD", "_TAG")) and name not in NOT_SECRET:
             settings[name] = {"secret": True, "set": bool(v)}
             continue
         try:

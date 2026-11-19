@@ -54,7 +54,7 @@ set <code>{{ c.id|upper }}__CFG_GHL_AUTH</code> = <code>app</code> on Render and
 {% endif %}
 </div>
 {% endif %}
-{% set app_auth = ((c.settings or {}).get('GHL_AUTH') or {}).get('value') == 'app' %}
+{% set app_auth = (((c.settings or {}).get('GHL_AUTH') or {}).get('value') or '')|string|trim|lower == 'app' %}
 {% for g in groups %}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.title }}</h3>
