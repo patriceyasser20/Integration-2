@@ -16,14 +16,17 @@ GROUPS = [
     ("Phone call", ("call", "phone", "missed", "number pool", "tracking number")),
     ("Facebook / Instagram / social", ("facebook", "fb ", "fb-", "meta", "instagram", " ig", "ig ", "paid social",
                                        "social", "tiktok", "tik tok")),
-    ("Google (search, ads, reviews)", ("google", "gmb", "gbp", "adwords", "organic search", "paid search", "search",
-                                       "review")),
-    ("Website / form", ("form", "website", "web ", "survey", "chat", "widget", "booking", "funnel", "landing",
-                        "direct")),
+    ("Google ads", ("google ads", "adwords", "paid search", "ppc", " cpc", "medium: cpc", "medium: paid")),
+    ("Google Business Profile / reviews", ("gmb", "gbp", "google business", "google maps", "business profile", "review")),
+    ("Google search", ("google", "search engine", "organic search", "search", "bing", "yahoo")),
+    ("Form", ("form", "survey", "booking", "funnel", "landing", "widget", "chat")),
+    ("Website", ("website", "direct", "web ", "site")),
     ("Referral", ("referr", "friend", "family", "word of mouth")),
     ("Clinic (walk-in / existing)", ("walk", "existing", "open dental", "oryx", "import", "crm ui", "manual")),
 ]
 ORDER = [g for g, _w in GROUPS] + [OTHER, UNKNOWN]
+COLORS = dict(zip(ORDER, ["#2563eb", "#7c3aed", "#16a34a", "#65a30d", "#0d9488", "#ea580c", "#f59e0b", "#db2777",
+                          "#0891b2", "#a3a3a3", "#d4d4d4"]))
 
 
 def category(raw):

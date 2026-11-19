@@ -2,25 +2,35 @@
 {% block head %}{% if a.sources.state == 'running' %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
+<style>
+.srcf{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.srcf label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer;background:var(--panel)}
+.srcf input{accent-color:var(--accent)}.sw{display:inline-block;width:10px;height:10px;border-radius:2px}
+details.raw>summary{cursor:pointer;display:inline-block;padding:7px 14px;border:1px solid var(--accent);border-radius:8px;color:var(--accent);font-weight:600;list-style:none}
+details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summary{margin-bottom:10px}
+</style>
 <p class="sub">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday), and where those patients came from. Counts only, no patient details.</p>
 <div class="tiles">
 <div class="tile"><div class="k">Appointments, last 12 weeks</div><div class="v">{{ a.totals.total }}</div></div>
+{% if picked %}<div class="tile"><div class="k">From the sources picked below</div><div class="v">{{ a.shown_total }}</div></div>{% endif %}
 <div class="tile"><div class="k">Came in</div><div class="v">{{ a.totals.came }}</div></div>
 <div class="tile"><div class="k">No-shows</div><div class="v">{{ a.totals.noshow }}</div></div>
 <div class="tile"><div class="k">Cancelled</div><div class="v">{{ a.totals.cancelled if c.system_key != 'oryx' else '–' }}</div>{% if c.system_key == 'oryx' %}<div class="small muted">Oryx doesn't report cancellations</div>{% endif %}</div>
 </div>
+
 <div class="card">
 <h3 style="margin:0 0 4px">Where the patients came from</h3>
 <p class="small muted" style="margin:0 0 10px">From each patient's GHL contact: its "Contact source", else how its first visit was attributed.
 {% if a.sources.at %}Read from GHL {{ a.sources.at }} UTC (every night, or with the button).{% else %}Not read from GHL yet: use the button.{% endif %}
 {% if a.sources.state == 'running' %}<b>Reading now…</b>{% elif a.sources.state == 'error' %}<span style="color:var(--red)">Last read failed: {{ a.sources.error }}</span>{% endif %}</p>
-<div style="display:flex;flex-wrap:wrap;gap:8px 16px;margin:0 0 12px">
-{% for k in a.cats %}<span class="small"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:{{ colors[k] }};margin-right:6px"></span>{{ k }}: <b>{{ a.by_total.get(k, 0) }}</b></span>{% endfor %}
-</div>
+<form method="get" class="srcf">
+{% for k in a.cats %}<label><input type="checkbox" name="src" value="{{ k }}" {{ 'checked' if k in picked }}><span class="sw" style="background:{{ colors[k] }}"></span>{{ k }} <b>{{ a.by_total.get(k, 0) }}</b></label>{% endfor %}
+<button type="submit" class="ghost" style="padding:4px 14px">Show only these</button>
+{% if picked %}<a href="{{ url_for('dashboard.appointments', system=c.system_key, cid=c.id) }}" class="small" style="align-self:center">Show all</a>{% endif %}
+</form>
 <div class="bars" role="img" aria-label="Appointments per week by source">
 {% for w in a.weeks %}
-  <div class="col" title="Week of {{ w.week }}: {{ w.total }} appointment(s){% for k in a.cats %}{% if w.by.get(k) %}, {{ k }} {{ w.by[k] }}{% endif %}{% endfor %}" style="{{ 'opacity:.45' if w.future }}">
-    {% for k in a.cats|reverse %}{% if w.by.get(k) %}<div class="bar" style="height:{{ w.by[k] / a.peak * 100 }}%;background:{{ colors[k] }};border-radius:{{ '6px 6px 0 0' if loop.first else '0' }}"></div>{% endif %}{% endfor %}
+  <div class="col" title="Week of {{ w.week }}: {{ w.shown }} appointment(s){% for k in shown %}{% if w.by.get(k) %}, {{ k }} {{ w.by[k] }}{% endif %}{% endfor %}" style="{{ 'opacity:.45' if w.future }}">
+    {% for k in shown|reverse %}{% if w.by.get(k) %}<div class="bar" style="height:{{ w.by[k] / a.shown_peak * 100 }}%;background:{{ colors[k] }};border-radius:0"></div>{% endif %}{% endfor %}
   </div>
 {% endfor %}
 </div>
@@ -28,17 +38,25 @@
 <form method="post" action="{{ url_for('dashboard.appointments_sources', system=c.system_key, cid=c.id) }}" style="margin-top:10px">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" {{ 'disabled' if a.sources.state == 'running' or user.preview }}>Read the sources from GHL again</button></form>
 </div>
+
 <div class="card">
-<div class="scroll" style="overflow-x:auto"><table>
-<tr><th>Week</th><th class="n">Appointments</th>{% for k in a.cats %}<th class="n">{{ k }}</th>{% endfor %}<th class="n">Came in</th><th class="n">No-shows</th><th class="n">Cancelled</th></tr>
+<h3 style="margin:0 0 4px">The sources as they're written in GHL</h3>
+<p class="small muted" style="margin:0 0 10px">What each patient's contact says in GHL (last 12 weeks{{ ', picked sources only' if picked }}), and the group it's counted in. Use it to check the grouping, or to see which contacts need a source.</p>
+{% set rows = a.raw|selectattr(0, 'in', shown)|list %}
+<details class="raw"><summary>Show the {{ rows|length }} source{{ '' if rows|length == 1 else 's' }}</summary>
+<table><tr><th>Group</th><th>Written in GHL</th><th class="n">Appointments</th></tr>
+{% for cat, raw, n in rows %}<tr class="small"><td><span class="sw" style="background:{{ colors[cat] }};margin-right:6px"></span>{{ cat }}</td><td>{{ raw }}</td><td class="n">{{ n }}</td></tr>{% endfor %}</table></details>
+</div>
+
+<div class="card">
+<div style="overflow-x:auto"><table>
+<tr><th>Week</th><th class="n">Appointments</th>{% for k in shown %}<th class="n">{{ k }}</th>{% endfor %}<th class="n">Came in</th><th class="n">No-shows</th><th class="n">Cancelled</th></tr>
 {% for w in a.weeks|reverse %}
-<tr{% if w.future %} class="muted"{% endif %}><td>{{ w.week }}{% if w.week == a.this_week %} <span class="small muted">(this week)</span>{% elif w.future %} <span class="small muted">(to come)</span>{% endif %}</td>
-<td class="n">{{ w.total }}</td>{% for k in a.cats %}<td class="n">{{ w.by.get(k, 0) }}</td>{% endfor %}
+<tr{% if w.future %} class="muted"{% endif %}><td style="white-space:nowrap">{{ w.week }}{% if w.week == a.this_week %} <span class="small muted">(this week)</span>{% elif w.future %} <span class="small muted">(to come)</span>{% endif %}</td>
+<td class="n">{{ w.total }}</td>{% for k in shown %}<td class="n">{{ w.by.get(k, 0) }}</td>{% endfor %}
 <td class="n">{{ w.came if not w.future else '' }}</td><td class="n">{{ w.noshow if not w.future else '' }}</td><td class="n">{{ w.cancelled if c.system_key != 'oryx' else '–' }}</td></tr>
 {% endfor %}
 </table></div>
-{% if a.raw %}<details style="margin-top:10px"><summary class="small">The sources as they're written in GHL (last 12 weeks)</summary>
-<table>{% for cat, raw, n in a.raw %}<tr class="small"><td>{{ cat }}</td><td>{{ raw }}</td><td class="n">{{ n }}</td></tr>{% endfor %}</table></details>{% endif %}
 <p class="small muted" style="margin:8px 0 0"><b>Came in</b>: arrived or completed in the practice system. <b>No-shows</b>: a first visit that didn't happen. <b>Not recorded</b>: the GHL contact has no source.</p>
 </div>
 {% endblock %}

@@ -274,8 +274,15 @@ def pipeline(system, cid):
 def appointments(system, cid):
     c = _clinic_or_404(system, cid)
     from . import sources
-    colors = dict(zip(sources.ORDER, ["#2563eb", "#7c3aed", "#16a34a", "#ea580c", "#db2777", "#0891b2", "#a3a3a3", "#d4d4d4"]))
-    return render_template("appointments.html", c=c, a=clinics.appointments(cid), tab="appointments", colors=colors)
+    a = clinics.appointments(cid)
+    picked = [k for k in request.args.getlist("src") if k in sources.ORDER]       # the filter (none = every source)
+    shown = [k for k in a["cats"] if not picked or k in picked]
+    a["shown_total"] = sum(a["by_total"].get(k, 0) for k in shown)
+    for w in a["weeks"]:
+        w["shown"] = sum(w["by"].get(k, 0) for k in shown)
+    a["shown_peak"] = max([w["shown"] for w in a["weeks"]] + [1])
+    return render_template("appointments.html", c=c, a=a, tab="appointments", colors=sources.COLORS,
+                           picked=picked, shown=shown)
 
 
 @bp.route("/<system>/<cid>/appointments/sources", methods=["POST"])

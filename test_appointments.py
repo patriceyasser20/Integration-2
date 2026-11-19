@@ -36,16 +36,17 @@ apts = {"1": {"datetime": at(0), "origin": "ghl", "arrived": True, "contact_id":
 os.makedirs(os.path.join(ROOT, "welland"))
 from dashboard import sources  # noqa: E402
 
-FB, GO = "Facebook / Instagram / social", "Google (search, ads, reviews)"
+FB, GO, GA, GB = "Facebook / Instagram / social", "Google search", "Google ads", "Google Business Profile / reviews"
 for raw, cat in [("Facebook Lead Form", FB), ("inbound call", "Phone call"), ("Missed Call", "Phone call"),
-                 ("Google Ads", GO), ("GMB", GO), ("Organic Search", GO), ("Website Form", "Website / form"),
+                 ("Google Ads", GA), ("Paid Search", GA), ("GMB", GB), ("Organic Search", GO), ("Search Engine", GO),
+                 ("Website Form", "Form"), ("Appointment Form - Invisalign", "Form"), ("Website", "Website"),
                  ("Paid Social", FB), ("Oryx import", "Clinic (walk-in / existing)"), ("Tik Tok", FB),
                  ("Referral", "Referral"), ("Friend or family", "Referral"), ("Invisalign Lead Campaign", "Other"),
                  ("Google search, Review websites, Promotional offer, Instagram", GO),     # the first answer counts
-                 ("Review websites", GO), ("Search Engine, Review websites", GO), ("Direct traffic", "Website / form"),
+                 ("Review websites", GB), ("Search Engine, Review websites", GO), ("Direct traffic", "Website"),
                  ("Mississauga Smiles (New Local Number Pool) (Number Pool)", "Phone call"),
-                 ("| UTM Source: GMB_Listing | UTM Medium: organic | Main Appointment Form |", GO),
-                 ("| UTM Source: | UTM Medium: | Main Appointment Form | Main Appointment Form |", "Website / form"),
+                 ("| UTM Source: GMB_Listing | UTM Medium: organic | Main Appointment Form |", GB),
+                 ("| UTM Source: | UTM Medium: | Main Appointment Form | Main Appointment Form |", "Form"),
                  ("", "Not recorded"), (None, "Not recorded")]:
     assert sources.category(raw) == cat, (raw, sources.category(raw))
 assert sources.raw_source({"source": "", "attributionSource": {"sessionSource": "Paid Search"}}) == "Paid Search"
@@ -80,6 +81,11 @@ tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_da
 c.post("/dashboard/login", data={"email": "desk@welland.ca", "password": "pw-123456789", "csrf": tok})
 page = c.get("/dashboard/opendental/welland/appointments").get_data(as_text=True)
 assert "Where the patients came from" in page and "Facebook / Instagram / social" in page and "Secret Name" not in page
+import html as _h  # noqa: E402
+assert "The sources as they're written in GHL" in _h.unescape(page) and "Show the 3 sources" in page
+f = c.get("/dashboard/opendental/welland/appointments?src=Phone+call").get_data(as_text=True)     # the filter
+assert "From the sources picked below" in f and "Show the 1 source<" in f and 'value="Phone call" checked' in f
+assert "<th class=\"n\">Phone call</th>" in f and "<th class=\"n\">Facebook / Instagram / social</th>" not in f
 calls = []
 sources.FETCH = lambda cid: calls.append(cid) or {}
 tok2 = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
