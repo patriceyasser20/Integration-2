@@ -96,7 +96,12 @@ def start_nightly(hour_utc=8, minute=30):
             now = time.gmtime()
             wait = ((hour_utc - now.tm_hour) * 3600 + (minute - now.tm_min) * 60 - now.tm_sec) % 86400 or 86400
             time.sleep(wait)
+            from . import sources
             for cid in clinics.clinic_ids():
+                try:
+                    sources.refresh(cid, "nightly", wait=True)      # where each contact came from (Appointments)
+                except Exception:
+                    pass
                 if start(cid, "nightly scan") == "":
                     while cid in _RUNNING:
                         time.sleep(20)

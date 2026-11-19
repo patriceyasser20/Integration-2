@@ -243,15 +243,19 @@ def results(cid, value_mode="fees", today=None, start=None):
 
 
 def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
-    """Per week (Monday to Sunday, by the appointment's own date): the appointments the sync linked, how many were
-    booked from GHL (the online booking form or a GHL calendar), how many came in (arrived / completed), no-shows and
-    cancelled. Counts only, from the sync's apt_map.json: no names."""
+    """Per week (Monday to Sunday, by the appointment's own date): the appointments the sync linked, by where the
+    patient came from (their GHL contact's source: phone call, Facebook, Google, ...), plus came in, no-shows and
+    cancelled. Counts only, from the sync's apt_map.json and the sources read from GHL (sources.py): no names."""
     from datetime import timedelta
+    from . import sources as src
     today = today or date.today()
     monday = today - timedelta(days=today.weekday())
     weeks = [(monday + timedelta(weeks=i)) for i in range(-back_weeks + 1, ahead_weeks + 1)]
-    rows = {w.isoformat(): {"week": w.isoformat(), "to": (w + timedelta(days=6)).isoformat(), "total": 0, "ghl": 0,
-                            "came": 0, "noshow": 0, "cancelled": 0, "future": w > today} for w in weeks}
+    known = (src.load(cid).get("sources") or {})
+    rows = {w.isoformat(): {"week": w.isoformat(), "to": (w + timedelta(days=6)).isoformat(), "total": 0,
+                            "by": defaultdict(int), "came": 0, "noshow": 0, "cancelled": 0, "future": w > today}
+            for w in weeks}
+    raws = defaultdict(int)
     for e in _load(cid, "apt_map.json").values():
         if not isinstance(e, dict):
             continue
@@ -259,24 +263,32 @@ def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
         if not d:
             continue
         dd = date.fromisoformat(d)
-        key = (dd - timedelta(days=dd.weekday())).isoformat()
-        r = rows.get(key)
+        r = rows.get((dd - timedelta(days=dd.weekday())).isoformat())
         if r is None:
             continue
+        raw = known.get(e.get("contact_id"), "") if e.get("contact_id") else ""
         r["total"] += 1
-        if e.get("origin") == "ghl":
-            r["ghl"] += 1
+        r["by"][src.category(raw)] += 1
+        if not r["future"]:
+            raws[(src.category(raw), raw or "-")] += 1
         if e.get("cancelled"):
             r["cancelled"] += 1
         elif e.get("noshow"):
             r["noshow"] += 1
         elif e.get("arrived"):
             r["came"] += 1
-    out = [rows[w.isoformat()] for w in weeks]
+    out = [dict(rows[w.isoformat()], by=dict(rows[w.isoformat()]["by"])) for w in weeks]
     past = [r for r in out if not r["future"]]
-    totals = {k: sum(r[k] for r in past) for k in ("total", "ghl", "came", "noshow", "cancelled")}
-    return {"weeks": out, "totals": totals, "peak": max([r["total"] for r in out] + [1]),
-            "this_week": monday.isoformat()}
+    by_total = defaultdict(int)
+    for r in past:
+        for k, n in r["by"].items():
+            by_total[k] += n
+    cats = [c for c in src.ORDER if any(c in r["by"] for r in out)]
+    return {"weeks": out, "cats": cats, "by_total": dict(by_total),
+            "totals": {k: sum(r[k] for r in past) for k in ("total", "came", "noshow", "cancelled")},
+            "peak": max([r["total"] for r in out] + [1]), "this_week": monday.isoformat(),
+            "raw": sorted(((c, s, n) for (c, s), n in raws.items()), key=lambda x: (src.ORDER.index(x[0]), -x[2])),
+            "sources": {k: v for k, v in src.load(cid).items() if k != "sources"}}
 
 
 def local_time(ts):

@@ -34,16 +34,31 @@ apts = {"1": {"datetime": at(0), "origin": "ghl", "arrived": True, "contact_id":
         "7": {"ghl_dt": at(-8)[:10] + "T10:00:00-05:00"},                                   # only a GHL time
         "8": "not an entry"}
 os.makedirs(os.path.join(ROOT, "welland"))
+from dashboard import sources  # noqa: E402
+
+for raw, cat in [("Facebook Lead Form", "Facebook / Instagram"), ("inbound call", "Phone call"), ("Missed Call", "Phone call"),
+                 ("Google Ads", "Google"), ("GMB", "Google"), ("Organic Search", "Google"), ("Website Form", "Website / form"),
+                 ("Paid Social", "Facebook / Instagram"), ("Oryx import", "Clinic (walk-in / existing)"),
+                 ("Referral", "Referral"), ("TikTok", "Other"), ("", "Not recorded"), (None, "Not recorded")]:
+    assert sources.category(raw) == cat, (raw, sources.category(raw))
+assert sources.raw_source({"source": "", "attributionSource": {"sessionSource": "Paid Search"}}) == "Paid Search"
+sources.FETCH = lambda cid: {"C1": "Facebook Lead Form", "C4": "inbound call"}
+assert sources.refresh("welland", "test", wait=True) == ""
+apts["4"]["contact_id"] = "C4"
 json.dump(apts, open(os.path.join(ROOT, "welland", "apt_map.json"), "w"))
 a = clinics.appointments("welland", today=today)
 assert len(a["weeks"]) == 16 and a["this_week"] == mon.isoformat()
 this = next(w for w in a["weeks"] if w["week"] == mon.isoformat())
-assert (this["total"], this["ghl"], this["came"], this["noshow"], this["cancelled"]) == (3, 1, 1, 1, 1)
+assert (this["total"], this["came"], this["noshow"], this["cancelled"]) == (3, 1, 1, 1)
+assert this["by"] == {"Facebook / Instagram": 1, "Not recorded": 2}
 last = next(w for w in a["weeks"] if w["week"] == (mon - timedelta(weeks=1)).isoformat())
-assert last["total"] == 2 and last["came"] == 1
+assert last["total"] == 2 and last["came"] == 1 and last["by"] == {"Phone call": 1, "Not recorded": 1}
 nxt = next(w for w in a["weeks"] if w["week"] == (mon + timedelta(weeks=1)).isoformat())
-assert nxt["future"] and nxt["total"] == 1 and nxt["ghl"] == 1
-assert a["totals"] == {"total": 5, "ghl": 1, "came": 2, "noshow": 1, "cancelled": 1}     # future weeks not in totals
+assert nxt["future"] and nxt["total"] == 1
+assert a["totals"] == {"total": 5, "came": 2, "noshow": 1, "cancelled": 1}                # future weeks not in totals
+assert a["by_total"] == {"Facebook / Instagram": 1, "Phone call": 1, "Not recorded": 3}
+assert a["cats"] == ["Phone call", "Facebook / Instagram", "Not recorded"]
+assert ("Facebook / Instagram", "Facebook Lead Form", 1) in a["raw"]
 
 clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
 store.add_user("desk@welland.ca", "clinic_viewer", "welland")
@@ -57,7 +72,17 @@ c = app.test_client()
 tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
 c.post("/dashboard/login", data={"email": "desk@welland.ca", "password": "pw-123456789", "csrf": tok})
 page = c.get("/dashboard/opendental/welland/appointments").get_data(as_text=True)
-assert "Appointments per week" in page and "Booked from GHL" in page and "Secret Name" not in page
+assert "Where the patients came from" in page and "Facebook / Instagram" in page and "Secret Name" not in page
+calls = []
+sources.FETCH = lambda cid: calls.append(cid) or {}
+tok2 = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+assert c.post("/dashboard/opendental/welland/appointments/sources", data={"csrf": tok2}).status_code == 302
+import time  # noqa: E402
+for _ in range(30):
+    if calls:
+        break
+    time.sleep(0.1)
+assert calls == ["welland"] and "read contact sources from GHL" in [e["action"] for e in store.read_audit()]
 assert "Appointments</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)    # the tab
 assert c.get("/dashboard/opendental/aroma/appointments").status_code in (403, 404)                  # not their clinic
 shutil.rmtree(ROOT, ignore_errors=True)

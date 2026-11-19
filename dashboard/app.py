@@ -273,7 +273,22 @@ def pipeline(system, cid):
 @needs("appointments")
 def appointments(system, cid):
     c = _clinic_or_404(system, cid)
-    return render_template("appointments.html", c=c, a=clinics.appointments(cid), tab="appointments")
+    from . import sources
+    colors = dict(zip(sources.ORDER, ["#2563eb", "#7c3aed", "#16a34a", "#ea580c", "#db2777", "#0891b2", "#a3a3a3", "#d4d4d4"]))
+    return render_template("appointments.html", c=c, a=clinics.appointments(cid), tab="appointments", colors=colors)
+
+
+@bp.route("/<system>/<cid>/appointments/sources", methods=["POST"])
+@needs("appointments")
+def appointments_sources(system, cid):
+    _clinic_or_404(system, cid)
+    from . import sources
+    me = current_user()
+    why = "this is a preview of a clinic account: nothing is started" if me.get("preview") else sources.refresh(cid, me["email"])
+    store.audit(me["email"], "read contact sources from GHL" if not why else "sources not read", cid)
+    if why:
+        flash(f"Not started: {why}.")
+    return redirect(url_for("dashboard.appointments", system=system, cid=cid))
 
 
 @bp.route("/<system>/<cid>/problems")
