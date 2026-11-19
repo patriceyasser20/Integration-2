@@ -713,8 +713,14 @@ def _opportunity_for_contact(ghl, m, contact_id):
         except requests.HTTPError as e:
             if not _is_404(e):
                 raise
-    found = ghl.search_opportunities_by_contact(contact_id, config.GHL_PIPELINE_ID)
-    if found and found[0].get("id"):
+    # Every card of theirs, whatever its status: a lead whose card was marked lost / abandoned (they didn't finish
+    # booking) and who now comes to the clinic is still a marketing win - that card is theirs and is reopened
+    # (Patrice, Nov 19). GHL's search leaves closed cards out unless asked for status "all".
+    found = [o for o in ghl.search_opportunities_by_contact(contact_id, config.GHL_PIPELINE_ID, status="all") or []
+             if o.get("id")]
+    if found:
+        found.sort(key=lambda o: str(o.get("updatedAt") or o.get("createdAt") or ""), reverse=True)  # newest first
+        found.sort(key=lambda o: str(o.get("status") or "open").lower() != "open")                  # open ones first
         return ghl.get_opportunity(found[0]["id"])
     # A clinic's workflows may move a lead's card to a follow-up pipeline (e.g. "No Answer (Follow-up)"): it is
     # still that lead's card. GHL_FOLLOWUP_PIPELINE_IDS lists those pipelines; booking brings the card back.
@@ -942,6 +948,27 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
                     follow_od_name(od, ghl, contact_id, pat_num)     # a name the clinic changed: GHL follows
                 except Exception as e:
                     log(f"WARNING: couldn't update contact {contact_id}'s name: {str(e)[:120]}")
+                _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last)
+        if ghl.is_dup_record(first, last):
+            # The clinic marked this record as a duplicate ("..._dup2"): not a real patient, never put in GHL
+            log(f"Appointment {apt_num}: patient {pat_num} is a record marked as a duplicate -> not put in GHL.")
+            return
+        if not contact_id and (phone or email):
+            # A LEAD holding their phone (else email) under another name ("Mike" on the form, "Michael" at the
+            # clinic) is this patient: the phone decides, a marketing win (Patrice, Nov 19). Never a contact that is
+            # another patient's (a family member sharing the phone).
+            lead = ghl.lead_holding(phone, email, first, last, taken=lambda cid: _belongs_to_other(cid, pat_num))
+            if lead:
+                contact_id = lead["id"]
+                was = f"{lead.get('firstName') or ''} {lead.get('lastName') or ''}".strip() or lead.get("contactName") or "?"
+                log(f"Appointment {apt_num}: {first} {last}'s phone / email is on lead '{was}' ({contact_id}) -> "
+                    f"the same person (marketing win); using that contact with the clinic's name.")
+                try:
+                    if first and last:
+                        ghl.update_contact_name(contact_id, first, last)
+                    ghl.add_contact_tags(contact_id, [getattr(od, "PATIENT_TAG", "Open Dental Patient")])
+                except Exception as e:
+                    log(f"WARNING: couldn't name / tag contact {contact_id}: {str(e)[:120]}")
                 _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last)
         if not contact_id and not phone and not email:
             # Only patients with a phone or an email go to GHL: without either they can't be matched to a lead, and
@@ -1621,6 +1648,18 @@ def _imported_contact(ghl, pat_num, first, last):
         return None         # the sync links it to another patient
     log(f"{_pms_sync_label()[:-5]} patient {pat_num} ({first} {last}): using contact {cid} from the contacts import.")
     return cid
+
+
+def _belongs_to_other(contact_id, pat_num):
+    """True if this GHL contact is ANOTHER patient's: the sync linked it to another patient, or the contacts import
+    made / named it for another patient (a family member sharing the phone / email)."""
+    owner = (load_contacts().get(contact_id) or {}).get("pat_num")
+    if owner not in (None, "") and str(owner) != str(pat_num):
+        return True
+    for p, cid in (_load(IMPORTED_CONTACTS_FILE) or {}).items():
+        if cid == contact_id and str(p) != str(pat_num):
+            return True
+    return False
 
 
 def _fill_contact_details(ghl, contact_id, pat_num, phone, email, first, last):

@@ -280,6 +280,79 @@ class GHLClient:
                 return found
         return None
 
+    # Tags only a PATIENT's contact carries (the sync, the imports): a contact with one of these isn't a lead.
+    PATIENT_CONTACT_TAGS = {"oryx import", "open dental import", "open dental patient", "oryx patient",
+                            "sync existing patient", "od new patient"}
+    DUP_NAME = re.compile(r"(?i)(_dup\d*\b|\bdup(licate)?\d*\b)")
+
+    @staticmethod
+    def is_dup_record(first_name, last_name):
+        """A record the clinic marked as a DUPLICATE in the practice system ("Al-Rawi_dup2", "Dup", "duplicate"):
+        not a real patient, never put in GHL. Real names like "Dupont" don't match."""
+        return bool(GHLClient.DUP_NAME.search(f"{first_name or ''} {last_name or ''}"))
+
+    # Common nicknames (both ways): a lead who typed "Mike" on a form is the clinic's "Michael".
+    NICKNAMES = [
+        ("michael", "mike", "mikey", "mick"), ("robert", "bob", "rob", "bobby", "robbie"), ("william", "bill", "will", "billy", "liam"),
+        ("james", "jim", "jimmy", "jamie"), ("joseph", "joe", "joey"), ("john", "jack", "johnny", "jon"),
+        ("elizabeth", "liz", "beth", "betty", "eliza", "lisa"), ("katherine", "kate", "katie", "kathy", "kat"),
+        ("catherine", "cathy", "cat", "kate"), ("anthony", "tony"), ("david", "dave"), ("christopher", "chris"),
+        ("christina", "chris", "tina"), ("matthew", "matt"), ("nicholas", "nick"), ("alexander", "alex", "sasha"),
+        ("alexandra", "alex", "sasha"), ("samuel", "sam"), ("samantha", "sam"), ("benjamin", "ben"), ("daniel", "dan", "danny"),
+        ("thomas", "tom", "tommy"), ("stephen", "steve"), ("steven", "steve"), ("richard", "rick", "dick", "rich"),
+        ("andrew", "andy", "drew"), ("patrick", "pat"), ("patricia", "pat", "trish", "patty"), ("jennifer", "jen", "jenny"),
+        ("susan", "sue", "suzy"), ("margaret", "maggie", "peggy", "meg"), ("edward", "ed", "eddie", "ted"),
+        ("charles", "charlie", "chuck"), ("timothy", "tim"), ("gregory", "greg"), ("jonathan", "jon"), ("joshua", "josh"),
+        ("abigail", "abby"), ("rebecca", "becky", "becca"), ("victoria", "vicky", "tori"), ("deborah", "deb", "debbie"),
+        ("kimberly", "kim"), ("jessica", "jess"), ("mohammed", "mo", "moe"), ("muhammad", "mo", "moe"),
+        ("mohamed", "mo", "moe"), ("abdullah", "abdul"), ("francis", "frank"), ("frances", "fran"), ("henry", "hank"),
+        ("lawrence", "larry"), ("leonard", "leo", "len"), ("raymond", "ray"), ("ronald", "ron"), ("donald", "don"),
+        ("kenneth", "ken"), ("gerald", "gerry", "jerry"), ("peter", "pete"), ("phillip", "phil"), ("philip", "phil"),
+    ]
+
+    @staticmethod
+    def close_names(contact, first_name, last_name):
+        """The lead's name is a NICKNAME or SHORT FORM of the patient's (Patrice, Nov 19: "Mike" = "Michael", "Joo" =
+        "John"), not a whole different name:
+          * last name: the same, or empty on the lead (a form that asked only the first name)
+          * first name: a known nickname pair, or SHORTER and starting with the same two letters.
+        Same-length different names ("Mary" / "Mark": a couple sharing a phone) don't count."""
+        sq = lambda v: re.sub(r"[^a-z]", "", str(v or "").lower())
+        cf, cl = sq(contact.get("firstName")), sq(contact.get("lastName"))
+        if not cf and not cl:
+            parts = str(contact.get("contactName") or contact.get("name") or "").split()
+            cf, cl = (sq(parts[0]) if parts else ""), (sq(" ".join(parts[1:])) if len(parts) > 1 else "")
+        pf, pl = sq(first_name), sq(last_name)
+        if not cf or not pf or (cl and cl != pl):
+            return False
+        if any(cf in group and pf in group for group in GHLClient.NICKNAMES):
+            return True
+        return len(cf) < len(pf) and len(cf) >= 2 and cf[:2] == pf[:2]
+
+    def lead_holding(self, phone, email, first_name, last_name, taken=None):
+        """The LEAD (a form, an ad, a call: a marketing win) that holds this patient's phone (first) or email under a
+        NICKNAME or short form of their name ("Mike" on the form, "Michael" on his ID at the clinic; close_names). The
+        phone / email find them, the name only has to be close (Patrice, Nov 19). Not a lead, so never taken:
+          * a contact taken(contact_id) says belongs to another patient (the sync's links, the imports' lists),
+          * a contact with a patient tag (made by the sync or an import for a patient).
+        Contacts whose names already fit (same_person) are left to the usual matching. None if there's no such lead."""
+        for kw in ({"phone": phone} if phone else None, {"email": email} if email else None):
+            if not kw:
+                continue
+            try:
+                found = self.find_contact_by_phone_or_email(**kw)
+            except requests.HTTPError:
+                found = None
+            c = (found or {}).get("contact") or {}
+            if not c.get("id") or self.same_person(c, first_name, last_name) or \
+                    not self.close_names(c, first_name, last_name):
+                continue
+            tags = {str(t).strip().lower() for t in c.get("tags") or []}
+            if (taken and taken(c["id"])) or tags & self.PATIENT_CONTACT_TAGS:
+                continue                       # a family member's contact: this one stays theirs
+            return c
+        return None
+
     def fill_contact_details(self, contact_id, phone, email, first_name="", last_name=""):
         """A linked contact that lacks the phone / email the practice system now has (the clinic added it later):
         put it on. A detail GHL refuses because another contact holds it is left off; when that other contact is a
@@ -444,12 +517,15 @@ class GHLClient:
         data = resp.json()
         return data.get("opportunity", data)
 
-    def search_opportunities_by_contact(self, contact_id, pipeline_id=None):
+    def search_opportunities_by_contact(self, contact_id, pipeline_id=None, status=None):
         """All opportunities belonging to one contact (used when the
-        sync tag is added to a contact rather than an opportunity)."""
+        sync tag is added to a contact rather than an opportunity).
+        status="all": also won / lost / abandoned cards (GHL leaves those out by default)."""
         params = {"location_id": config.GHL_LOCATION_ID, "contact_id": contact_id}
         if pipeline_id:
             params["pipeline_id"] = pipeline_id
+        if status:
+            params["status"] = status
         resp = requests.get(
             f"{self.base_url}/opportunities/search",
             headers=self.headers,

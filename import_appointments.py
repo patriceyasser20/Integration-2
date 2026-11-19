@@ -37,6 +37,8 @@ are touched; a contact without one gets no card. For each of them:
      No card -> CREATED ($0) in Existing Patient, with the patient
      source as its source and the first appointment as its "custom creation date"; the contact gets the tag
      "sync existing patient". A card in ANOTHER pipeline only -> left alone and listed.
+A LEAD holding the patient's phone (else email) under another name ("Mike" on a form, "Michael" at the clinic) is the
+same person (Patrice, Nov 19), unless that contact is another patient's. Records marked "_dup" are skipped.
 Nothing is ever deleted, a value is never lowered or cleared, and an abandoned / lost card that is moved is
 opened again. Only ids and counts are printed, no names. --check ID,ID shows what happens to those contacts.
 """
@@ -505,6 +507,8 @@ def main():
     except (OSError, ValueError):
         imported = {}
     print(f"{len(linked)} patient(s) linked by the sync, {len(imported)} by the contacts import.")
+    owner_of = {cid: str(v["pat_num"]) for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
+    imported_owner = {str(c): p for p, c in imported.items()}
 
     # A phone / email that 10+ patients share is the clinic's or a staff member's (typed in when the patient gave
     # none): never used to match or create a contact.
@@ -526,6 +530,9 @@ def main():
         rec = od.get_patient(pat) or {}
         rec = rec[0] if isinstance(rec, list) and rec else rec
         first, last = str(rec.get("FName") or "").strip(), str(rec.get("LName") or "").strip()
+        if g.is_dup_record(first, last):
+            tally["record marked as a duplicate in the practice system (\"_dup\"): skipped"] += 1
+            continue
         phone = phone_of(rec.get("WirelessPhone") or rec.get("HmPhone"))
         email = email_of(rec.get("Email"))
         phone = None if phone in shared else phone     # the clinic's own phone / email, typed in for many patients
@@ -551,6 +558,14 @@ def main():
             found = retry(g._same_person_contact, first, last, phone, email)
             contact = (found or {}).get("contact")
             cid = (contact or {}).get("id")
+        if not cid and first and last and (phone or email):
+            # a LEAD holding their phone / email under another name ("Mike" on a form): the same person, a marketing
+            # win (Patrice, Nov 19) - never a contact that is another patient's (a family member)
+            lead = retry(g.lead_holding, phone, email, first, last,
+                         taken=lambda c: owner_of.get(c, pat) != pat or imported_owner.get(c, pat) != pat)
+            if lead:
+                contact, cid = lead, lead["id"]
+                tally_found["a lead under another name (a nickname on a form): the same person by phone / email"] += 1
         if not cid and not (first and last):
             tally["patient has no first/last name: skipped"] += 1
             continue
