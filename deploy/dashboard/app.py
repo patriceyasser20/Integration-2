@@ -301,6 +301,44 @@ def appointments_sources(system, cid):
     return redirect(url_for("dashboard.appointments", system=system, cid=cid))
 
 
+@bp.route("/<system>/<cid>/import", methods=["GET", "POST"])
+@needs("connect")
+def import_past(system, cid):
+    """Import past appointments for an Open Dental clinic set up on Render (Welland, Aroma): the same three steps
+    as a dashboard clinic's Setup page (dry run, 3 patients, everyone), the same program, the clinic's own dates."""
+    import re as _re
+    c = _clinic_or_404(system, cid)
+    if _added_here(cid) or c.get("system_key") != "opendental":
+        abort(404)                                     # dashboard clinics do this on their Setup page
+    note, error = None, None
+    if request.method == "POST":
+        mode = request.form.get("mode", "dry")
+        frm, to = request.form.get("from", "").strip(), request.form.get("to", "").strip()
+        if mode not in ("dry", "three", "all"):
+            abort(400)
+        if not (_re.fullmatch(r"\d{4}-\d{2}-\d{2}", frm) and _re.fullmatch(r"\d{4}-\d{2}-\d{2}", to)) or frm > to:
+            error = "Pick a From date before the To date."
+        elif mode in ("three", "all") and not golive.dry_run_matches(cid, frm, to):
+            error = "Run the dry run for these exact dates first, and read its result."
+        else:
+            args = ["--from", frm, "--to", to]
+            if mode in ("three", "all"):
+                args += ["--apply"] + (["--limit", "3"] if mode == "three" else [])
+            why = golive.start_job(cid, "import", args, current_user()["email"])
+            what = {"dry": "import dry run", "three": "import applied to 3 patients", "all": "import applied to all"}[mode]
+            store.audit(current_user()["email"], what if not why else "import not started", f"{cid} {frm}..{to}")
+            if why:
+                error = f"Not started: {why}."
+            else:
+                return redirect(url_for("dashboard.import_past", system=system, cid=cid, started=mode))
+    if request.args.get("started"):
+        note = "Started. This page refreshes by itself until it's done."
+    return render_template("import_past.html", c=c, tab="import", note=note, error=error,
+                           gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
+                           today=time.strftime("%Y-%m-%d"),
+                           year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
+
+
 @bp.route("/<system>/<cid>/activity")
 @needs("activity")
 def activity_page(system, cid):
