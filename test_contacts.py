@@ -58,7 +58,7 @@ with redirect_stdout(buf):
 out = buf.getvalue()
 res = json.loads(out.strip().splitlines()[-1])
 assert res["active"] == ["1", "2", "3", "4", "5", "6"] and [p["pat"] for p in res["patients"]] == ["5"]
-assert res["dup_records"] == 1                                       # #7 "_dup2": not counted, not in a family
+assert res["dup_records"] == 1 and res["ghl_total"] == len(GHL)                                       # #7 "_dup2": not counted, not in a family
 assert res["dups"] == [{"id": "CDUP", "first": "Omar", "last": "Sample_dup2", "created": "2026-11-10"}]
 # Mary by her phone, John by his name (family contact without the phone), Solo by phone; Kid: two contacts -> not sure
 assert res["ghl"] == {"1": "CMARY", "2": "CJOHN2", "4": "CSOLO"}, res["ghl"]
@@ -162,9 +162,11 @@ contacts_scan._write("welland", dict(res, ghl={"3": "CLILY", "6": "CKID"}))
 k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
 assert (k["in_ghl"], k["not_in_ghl"]) == (5, 1) and k["family_all_in"] == 1
 contacts_scan._write("welland", res)
-assert clinics.contacts("aroma", {}) == {"total": 0, "leads": 0, "new": 0, "existing": 0, "scanned": False, "imported": 0}
+assert clinics.contacts("aroma", {}) == {"total": 0, "leads": 0, "new": 0, "existing": 0, "scanned": False, "imported": 0,
+                                        "ghl_total": None, "open_leads": None, "patients_in_ghl": 0}
 
 clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
+clinics._cache.clear()                                   # the numbers above were read before the clinics were set up
 for email, role, cl in [("staff@profound.ca", "profound_staff", None), ("desk@welland.ca", "clinic_viewer", "welland")]:
     store.add_user(email, role, cl)
 f = os.path.join(ROOT, "dashboard", "users.json")
@@ -188,6 +190,7 @@ page = c.get(url).get_data(as_text=True)
 assert "Families sharing a phone or email" in page and "phone ending 0123" in page and "Mary P." in page
 assert "555" not in page and "mom@gmail" not in page.lower()
 assert "Duplicate records in GHL" in page and "Omar Sample_dup2" in page
+assert "Total contacts in GHL" in page and f">{len(GHL)}<" in page and "Marketing wins" in page and "Direct patients" in page
 assert "opened contacts (names shown)" in [e["action"] for e in store.read_audit()]
 assert "Contacts</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 assert c.get("/dashboard/opendental/aroma/contacts").status_code in (403, 404)               # not their clinic

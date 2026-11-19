@@ -254,6 +254,7 @@ def main():
     print(json.dumps({"patients": out, "looked_at": len(by_pat), "from": start, "to": end,
                       "active": sorted(people), "families": fams, "ghl": found,
                       "dups": dups if contacts is not None else None, "dup_records": dup_records,
+                      "ghl_total": len(contacts) if contacts is not None else None,
                       "location": location}))
     return 0
 

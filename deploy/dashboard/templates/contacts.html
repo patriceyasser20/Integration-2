@@ -16,27 +16,38 @@
 {% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
 </div>
 
-<h3 style="margin:18px 0 8px">Contacts in GHL</h3>
-<p class="small muted" style="margin:0 0 8px">The contacts the sync manages (made or matched by it).</p>
+<style>.tile .d{color:var(--muted);font-size:12.5px;line-height:1.35;margin-top:4px}</style>
+<h3 style="margin:18px 0 8px">What's in GHL</h3>
 <div class="tiles">
-  <div class="tile"><div class="k">Contacts</div><div class="v">{{ k.total }}</div></div>
-  <div class="tile"><div class="k">Leads (not a patient yet)</div><div class="v">{{ k.leads }}</div></div>
-  <div class="tile"><div class="k">New patients (through GHL)</div><div class="v">{{ k.new }}</div></div>
-  <div class="tile"><div class="k">Existing patients</div><div class="v">{{ k.existing }}</div></div>
-  {% if k.imported %}<div class="tile"><div class="k">From the one-time contacts import</div><div class="v">{{ k.imported }}</div></div>{% endif %}
+  <div class="tile"><div class="k">Total contacts in GHL</div><div class="v">{{ '{:,}'.format(k.ghl_total) if k.ghl_total is not none else '–' }}</div>
+    <div class="d">{% if k.ghl_total is not none %}Everyone in the sub-account: patients, leads and anyone else.{% else %}Shown after the next scan.{% endif %}</div></div>
+  <div class="tile"><div class="k">Patients with a GHL contact</div><div class="v">{{ '{:,}'.format(k.patients_in_ghl) }}</div>
+    <div class="d">The clinic's patients (any time, not only active ones) who have a contact in GHL.</div></div>
+  <div class="tile"><div class="k">Open leads</div><div class="v">{{ '{:,}'.format(k.open_leads) if k.open_leads is not none else '–' }}</div>
+    <div class="d">Open cards in the pipeline columns before Appointment Booked: people who haven't booked yet.</div></div>
 </div>
-{% if k.imported %}<p class="small muted">The import's contacts are counted separately: a patient becomes one of the sync's own contacts the first time their appointment changes.</p>{% endif %}
 
-<h3 style="margin:22px 0 8px">Active patients and GHL</h3>
-{% if k.scanned %}
-<p class="small muted" style="margin:0 0 8px">Patients with an appointment from {{ missing.get('from') }} to {{ missing.get('to') }}, scanned {{ missing.at }} UTC.</p>
+<h3 style="margin:22px 0 8px">What marketing brought in</h3>
 <div class="tiles">
-  <div class="tile"><div class="k">Active patients</div><div class="v">{{ k.active }}</div></div>
-  <div class="tile"><div class="k">Already in GHL</div><div class="v">{{ k.in_ghl }}</div></div>
-  <div class="tile"><div class="k">Not in GHL yet</div><div class="v">{{ k.not_in_ghl }}</div></div>
-  <div class="tile"><div class="k">… of those, no phone and no email</div><div class="v">{% if can('problems') %}<a href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">{{ k.no_details }}</a>{% else %}{{ k.no_details }}{% endif %}</div></div>
+  <div class="tile"><div class="k">Marketing wins</div><div class="v">{{ '{:,}'.format(k.new) }}</div>
+    <div class="d">Leads who became patients: they were in GHL first, then booked or came to the clinic.</div></div>
+  <div class="tile"><div class="k">Direct patients</div><div class="v">{{ '{:,}'.format(k.existing) }}</div>
+    <div class="d">Already the clinic's patients before GHL: they came to the clinic on their own.</div></div>
 </div>
-<p class="small muted">"Not in GHL yet" is normal: a patient comes into GHL the first time one of their appointments is added or changed after the sync started (or through the one-time import). It isn't an error.</p>
+<p class="small muted" style="margin-top:-6px">Both count the patients the sync has handled so far (an appointment added or changed since it started).</p>
+
+<h3 style="margin:22px 0 8px">Active patients</h3>
+{% if k.scanned %}
+<div class="tiles">
+  <div class="tile"><div class="k">Active patients</div><div class="v">{{ '{:,}'.format(k.active) }}</div>
+    <div class="d">With an appointment from {{ missing.get('from') }} to {{ missing.get('to') }}.</div></div>
+  <div class="tile"><div class="k">In GHL</div><div class="v">{{ '{:,}'.format(k.in_ghl) }}</div>
+    <div class="d">Active patients who have a GHL contact.</div></div>
+  <div class="tile"><div class="k">Not in GHL</div><div class="v">{{ '{:,}'.format(k.not_in_ghl) }}</div>
+    <div class="d">{% if k.not_in_ghl == 0 %}Every active patient is in GHL.{% elif k.no_details == k.not_in_ghl %}{{ 'It has' if k.no_details == 1 else 'All ' ~ k.no_details ~ ' have' }} no phone and no email, so GHL can't take {{ 'it' if k.no_details == 1 else 'them' }}.
+      {% if can('problems') %}<a href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">See them on Problems</a>.{% endif %}
+      {% else %}{{ k.no_details }} of them have no phone and no email{% if can('problems') %} (<a href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">Problems</a>){% endif %}; the others come into GHL at their next appointment change.{% endif %}</div></div>
+</div>
 {% else %}
 <div class="card small">No scan with this information yet. It's collected by the nightly scan (3:30 AM), or scan now above.</div>
 {% endif %}

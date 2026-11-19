@@ -387,7 +387,10 @@ def contacts(cid, scan, names=False):
         holder_of.setdefault(contact_id, pat)
     out = {"total": sum(st.values()), "leads": st.get("lead", 0), "new": st.get("new", 0),
            "existing": st.get("existing", 0), "scanned": "active" in scan,
-           "imported": sum(1 for v in imported.values() if v)}
+           "imported": sum(1 for v in imported.values() if v),
+           "ghl_total": scan.get("ghl_total"),                     # every contact in the sub-account (last scan)
+           "open_leads": open_leads(cid),                          # open cards before Appointment Booked
+           "patients_in_ghl": len({p for p in by_pat} | {str(p) for p in (scan.get("ghl") or {})})}
     if not out["scanned"]:
         return out
     active = [str(p) for p in scan.get("active") or []]
