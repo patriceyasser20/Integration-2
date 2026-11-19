@@ -1,4 +1,5 @@
 {% extends "dash_base.html" %}{% block title %}Your team{% endblock %}
+{% block head %}<style>td.acts{width:48px;text-align:right}</style>{% endblock %}
 {% block body %}
 <h1>Your team</h1>
 <p class="sub">The accounts of {{ clinic_name }}. <b>Front desk</b> accounts see the Pipeline and Problems (with patient names, so they can fix them);
@@ -19,11 +20,8 @@ A new account gets a first password that the person must change at their first s
 {% for email, u in accounts %}
 <tr><td>{{ email }}{% if email == user.email %} <span class="small muted">(you)</span>{% endif %}</td><td>{{ roles.get(u.role, u.role) }}</td>
 <td>{{ 'disabled' if u.disabled else ('must change password' if u.must_change else 'active') }}</td>
-<td class="small">{{ u.last_login or '-' }}</td>
-<td><form class="inline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
-<button class="ghost" name="action" value="reset">New first password</button>
-{% if email != user.email %}<button class="ghost" name="action" value="{{ 'enable' if u.disabled else 'disable' }}">{{ 'Enable' if u.disabled else 'Disable' }}</button>{% endif %}
-</form></td></tr>
+<td class="small" style="white-space:nowrap">{% if u.last_login %}{{ u.last_login[:16]|replace('T', ' ') }} UTC{% else %}-{% endif %}</td>
+<td class="acts">{% include "_account_menu.html" %}</td></tr>
 {% endfor %}
 </table></div>
 {% endblock %}

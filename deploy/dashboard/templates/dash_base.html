@@ -50,6 +50,22 @@ form.inline{display:inline}
 input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
 button.ghost{background:transparent;color:var(--accent)}
+button.sm{padding:5px 12px;font-size:13px;border-radius:7px}
+details.kebab{position:relative;display:inline-block}
+details.kebab>summary{list-style:none;cursor:pointer;width:32px;height:32px;display:grid;place-items:center;border-radius:8px;
+  font-size:20px;line-height:1;color:var(--muted);border:1px solid transparent;user-select:none}
+details.kebab>summary::-webkit-details-marker,details.kconfirm>summary::-webkit-details-marker{display:none}
+details.kebab>summary:hover,details.kebab[open]>summary{border-color:var(--line);background:var(--accent-soft);color:var(--ink)}
+.kmenu{position:absolute;right:0;top:36px;z-index:20;min-width:230px;background:var(--panel);border:1px solid var(--line);
+  border-radius:10px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.25);text-align:left}
+.kmenu form{margin:0}
+.kitem{display:block;width:100%;text-align:left;background:transparent;border:0;color:var(--ink);padding:8px 10px;border-radius:7px;
+  font-size:14px;cursor:pointer;list-style:none}
+.kitem:hover{background:var(--accent-soft)}
+.kitem.danger{color:var(--red)}
+details.kconfirm{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.kask{padding:4px 10px 8px}.kask p{margin:4px 0 10px}
+button.dangerfill{background:var(--red);border-color:var(--red);color:#fff}
 .bars{display:flex;align-items:flex-end;gap:6px;height:180px;padding:8px 0 0;border-bottom:1px solid var(--line)}
 .bars .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:18px;height:100%}
 .bars .bar{width:100%;max-width:42px;background:var(--bar);border-radius:6px 6px 0 0;min-height:2px}
@@ -100,5 +116,6 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 {% block solo %}{% endblock %}
 </main>
 {% endif %}
+<script src="{{ url_for('dashboard.static', filename='menus.js') }}"></script>
 </body>
 </html>

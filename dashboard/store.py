@@ -125,16 +125,17 @@ def set_disabled(email, disabled=True):
         _write_users(users)
 
 
-def set_clinic(email, clinic):
-    """Moves a clinic account to another clinic (Profound admins only)."""
+def remove_user(email):
+    """Deletes an account for good: the email can't sign in any more (an open session ends on its next page)."""
     email = norm_email(email)
     with LOCK:
         users = _read_users()
         if email not in users:
             raise ValueError("no such account")
-        if users[email].get("role") not in ("clinic_admin", "clinic_viewer"):
-            raise ValueError("only clinic accounts belong to a clinic")
-        users[email]["clinic"] = clinic
+        if users[email].get("role") == "profound_admin" and \
+                sum(1 for u in users.values() if u.get("role") == "profound_admin") <= 1:
+            raise ValueError("this is the last Profound admin account; it can't be removed")
+        del users[email]
         _write_users(users)
 
 

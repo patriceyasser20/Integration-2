@@ -1,4 +1,5 @@
 {% extends "dash_base.html" %}{% block title %}Accounts{% endblock %}
+{% block head %}<style>td.acts{width:48px;text-align:right}</style>{% endblock %}
 {% block body %}
 <h1>Accounts &amp; audit log</h1>
 <p class="sub">A new account gets a first password the person must change at sign-in. A clinic account sees only its own
@@ -36,15 +37,8 @@ made now but can't sign in until it is.{% endif %}</p>
 {% for email, u in accounts %}
 <tr><td>{{ email }}</td><td>{{ roles.get(u.role, u.role) }}{% if u.clinic %} · {{ u.clinic }}{% endif %}</td>
 <td>{{ 'disabled' if u.disabled else ('must change password' if u.must_change else 'active') }}</td>
-<td class="small">{{ u.last_login or '-' }}</td>
-<td>
-<form class="inline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
-<button class="ghost" name="action" value="reset">New first password</button>
-{% if email != user.email %}<button class="ghost" name="action" value="{{ 'enable' if u.disabled else 'disable' }}">{{ 'Enable' if u.disabled else 'Disable' }}</button>{% endif %}
-</form>
-{% if u.role in clinic_roles %}<form class="inline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
-<select name="clinic" aria-label="Move to clinic">{% for c in clinic_list %}<option value="{{ c.id }}" {{ 'selected' if c.id == u.clinic }}>{{ c.name }}</option>{% endfor %}</select>
-<button class="ghost" name="action" value="move">Move</button></form>{% endif %}</td></tr>
+<td class="small" style="white-space:nowrap">{% if u.last_login %}{{ u.last_login[:16]|replace('T', ' ') }} UTC{% else %}-{% endif %}</td>
+<td class="acts">{% include "_account_menu.html" %}</td></tr>
 {% endfor %}
 </table>
 </div>

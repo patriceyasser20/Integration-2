@@ -980,12 +980,11 @@ def users():
             elif action == "reset":
                 new_pw = (store.norm_email(email), store.reset_password(email))
                 store.audit(me["email"], "reset password", store.norm_email(email))
-            elif action == "move":
-                clinic = request.form.get("clinic", "")
-                if clinic not in {c["id"] for c in clinics.all_clinics()}:
-                    raise ValueError("pick the clinic to move the account to")
-                store.set_clinic(email, clinic)
-                store.audit(me["email"], "moved account", f"{store.norm_email(email)} -> {clinic}")
+            elif action == "remove":
+                if store.norm_email(email) == me["email"]:
+                    raise ValueError("you can't remove your own account")
+                store.remove_user(email)
+                store.audit(me["email"], "removed account", store.norm_email(email))
             elif action in ("disable", "enable"):
                 if store.norm_email(email) == me["email"]:
                     raise ValueError("you can't disable your own account")
@@ -1002,7 +1001,7 @@ def users():
 @needs("team")
 def team():
     """A clinic admin's own staff: add clinic accounts (front desk = viewer, or another admin), give a new first
-    password, disable / enable. Only accounts of THEIR clinic are listed or touched; never Profound's or another
+    password, disable / enable, remove. Only accounts of THEIR clinic are listed or touched; never Profound's or another
     clinic's."""
     me = current_user()
     cid = me.get("clinic")
@@ -1036,6 +1035,11 @@ def team():
                         raise ValueError("you can't disable your own account")
                     store.set_disabled(email, action == "disable")
                     store.audit(me["email"], f"{action}d account", f"{email} by the clinic")
+                elif action == "remove":
+                    if email == me["email"]:
+                        raise ValueError("you can't remove your own account")
+                    store.remove_user(email)
+                    store.audit(me["email"], "removed account", f"{email} by the clinic")
                 else:
                     raise ValueError("unknown action")
         except ValueError as e:

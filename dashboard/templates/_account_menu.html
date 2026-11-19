@@ -1,0 +1,19 @@
+{# The ⋮ menu of one account row (Accounts and Your team). Needs: email, u, csrf, user. #}
+<details class="kebab">
+  <summary aria-label="Actions for {{ email }}" title="Actions">⋮</summary>
+  <div class="kmenu">
+    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
+      <button class="kitem" name="action" value="reset">New first password</button>
+      {% if email != user.email %}<button class="kitem" name="action" value="{{ 'enable' if u.disabled else 'disable' }}">{{ 'Enable' if u.disabled else 'Disable' }}</button>{% endif %}
+    </form>
+    {% if email != user.email %}
+    <details class="kconfirm">
+      <summary class="kitem danger">Remove…</summary>
+      <form method="post" class="kask"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
+        <p class="small">Delete <b>{{ email }}</b>? They can't sign in any more. This can't be undone (you can add the email again later).</p>
+        <button class="sm dangerfill" name="action" value="remove">Yes, remove</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</details>

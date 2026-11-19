@@ -84,16 +84,39 @@ b.post("/dashboard/preview", data={"csrf": csrf_of(b.get("/dashboard/users")), "
 r = html.unescape(b.post(T, data={"csrf": csrf_of(b.get(T)), "action": "add", "email": "p@welland.ca", "role": "clinic_viewer"}).get_data(as_text=True))
 assert "preview of a clinic account" in r and store.get_user("p@welland.ca") is None
 b.post("/dashboard/preview/stop", data={"csrf": csrf_of(b.get(T))})
-# a Profound admin moves a clinic account to another clinic
+# the ⋮ menu: New first password, Disable, Remove (with "are you sure")
+page = w.get(T).get_data(as_text=True)
+assert 'class="kebab"' in page and "Remove…" in page and "Yes, remove" in page and "menus.js" in page
+assert w.get("/dashboard/static/menus.js").status_code == 200
+# a clinic admin removes one of their own accounts; never another clinic's, never their own
+store.add_user("gone@welland.ca", "clinic_viewer", "welland")
+store.add_user("other@aroma.ca", "clinic_viewer", "aroma")
+tok = csrf_of(w.get(T))
+w.post(T, data={"csrf": tok, "action": "remove", "email": "gone@welland.ca"})
+assert store.get_user("gone@welland.ca") is None
+assert "isn't one of your clinic's" in html.unescape(w.post(T, data={"csrf": tok, "action": "remove", "email": "other@aroma.ca"}).get_data(as_text=True))
+assert store.get_user("other@aroma.ca") is not None
+assert "can't remove your own" in html.unescape(w.post(T, data={"csrf": tok, "action": "remove", "email": "admin@welland.ca"}).get_data(as_text=True))
+# a Profound admin removes any account; the person's open session ends; the last Profound admin stays
 tok_b = csrf_of(b.get("/dashboard/users"))
-b.post("/dashboard/users", data={"csrf": tok_b, "action": "move", "email": "new.desk@welland.ca", "clinic": "aroma"})
-assert store.get_user("new.desk@welland.ca")["clinic"] == "aroma"
-assert "Only clinic accounts" in html.unescape(b.post("/dashboard/users", data={"csrf": tok_b, "action": "move",
-                                               "email": "staff@profoundmarketing.com", "clinic": "aroma"}).get_data(as_text=True))
-assert "new.desk@welland.ca" not in w.get(T).get_data(as_text=True)    # gone from Welland's team
+assert "Move</button>" not in b.get("/dashboard/users").get_data(as_text=True)
+first = store.reset_password("new.desk@welland.ca")
+victim = app.test_client()
+victim.post("/dashboard/login", data={"email": "new.desk@welland.ca", "password": first, "csrf": csrf_of(victim.get("/dashboard/login"))})
+assert "login" not in victim.get("/dashboard/").headers.get("Location", "")              # signed in
+b.post("/dashboard/users", data={"csrf": tok_b, "action": "remove", "email": "new.desk@welland.ca"})
+assert store.get_user("new.desk@welland.ca") is None
+assert "login" in victim.get("/dashboard/").headers.get("Location", "")                 # signed out on the next page
+assert "can't remove your own" in html.unescape(b.post("/dashboard/users", data={"csrf": tok_b, "action": "remove",
+                                               "email": "boss@profoundmarketing.com"}).get_data(as_text=True))
+try:
+    store.remove_user("boss@profoundmarketing.com")
+    raise AssertionError("the last Profound admin was removed")
+except ValueError as e:
+    assert "last Profound admin" in str(e)
 log = [(e["action"], e["detail"]) for e in store.read_audit()]
 assert ("added account", "new.desk@welland.ca (clinic_viewer, welland) by the clinic") in log
-assert ("moved account", "new.desk@welland.ca -> aroma") in log
+assert ("removed account", "gone@welland.ca by the clinic") in log and ("removed account", "new.desk@welland.ca") in log
 shutil.rmtree(ROOT, ignore_errors=True)
-print("ok  Your team: a clinic admin adds and manages only their own clinic's accounts; Profound can move an account")
+print("ok  Your team: a clinic admin adds and manages only their own clinic's accounts; remove via the ⋮ menu")
 print("\nALL TEAM TESTS PASSED")
