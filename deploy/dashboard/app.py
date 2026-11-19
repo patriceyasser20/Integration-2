@@ -36,6 +36,7 @@ SCREENS = {
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
     "booking": {"profound_admin", "clinic_admin"},                # online booking: hours, visit types (Open Dental)
     "users": {"profound_admin"},
+    "team": {"clinic_admin"},                                     # proposal: a clinic admin invites their own staff
     "connect": {"profound_admin"},                                # phase 3: connect / disconnect a clinic's GHL
 }
 PHASE1_ROLES = store.PROFOUND
@@ -837,6 +838,12 @@ def users():
             elif action == "reset":
                 new_pw = (store.norm_email(email), store.reset_password(email))
                 store.audit(me["email"], "reset password", store.norm_email(email))
+            elif action == "move":
+                clinic = request.form.get("clinic", "")
+                if clinic not in {c["id"] for c in clinics.all_clinics()}:
+                    raise ValueError("pick the clinic to move the account to")
+                store.set_clinic(email, clinic)
+                store.audit(me["email"], "moved account", f"{store.norm_email(email)} -> {clinic}")
             elif action in ("disable", "enable"):
                 if store.norm_email(email) == me["email"]:
                     raise ValueError("you can't disable your own account")
@@ -847,6 +854,53 @@ def users():
     return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error,
                            log=store.read_audit(100), phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
                            clinic_roles=CLINIC_ROLES, clinic_open=clinic_access_open())
+
+
+@bp.route("/team", methods=["GET", "POST"])
+@needs("team")
+def team():
+    """A clinic admin's own staff: add clinic accounts (front desk = viewer, or another admin), give a new first
+    password, disable / enable. Only accounts of THEIR clinic are listed or touched; never Profound's or another
+    clinic's."""
+    me = current_user()
+    cid = me.get("clinic")
+    new_pw, error = None, None
+    mine = lambda: [(e, u) for e, u in store.list_users() if u.get("clinic") == cid and u.get("role") in CLINIC_ROLES]
+    if request.method == "POST":
+        try:
+            if me.get("preview"):
+                raise ValueError("this is a preview of a clinic account: nothing is saved")
+            action, email = request.form.get("action"), store.norm_email(request.form.get("email", ""))
+            if action == "add":
+                role = request.form.get("role", "")
+                if role not in CLINIC_ROLES:
+                    raise ValueError("pick Front desk (viewer) or Clinic admin")
+                try:
+                    pw = store.add_user(email, role, clinic=cid)
+                except ValueError as ex:
+                    if "already exists" in str(ex):          # never say whose account it is
+                        raise ValueError("that email can't be added here; ask Profound if it should be")
+                    raise
+                new_pw = (email, pw)
+                store.audit(me["email"], "added account", f"{email} ({role}, {cid}) by the clinic")
+            else:
+                if email not in dict(mine()):
+                    raise ValueError("that account isn't one of your clinic's")
+                if action == "reset":
+                    new_pw = (email, store.reset_password(email))
+                    store.audit(me["email"], "reset password", f"{email} by the clinic")
+                elif action in ("disable", "enable"):
+                    if email == me["email"]:
+                        raise ValueError("you can't disable your own account")
+                    store.set_disabled(email, action == "disable")
+                    store.audit(me["email"], f"{action}d account", f"{email} by the clinic")
+                else:
+                    raise ValueError("unknown action")
+        except ValueError as e:
+            error = str(e)[:1].upper() + str(e)[1:] + "."
+    name = next((c["name"] for c in clinics.all_clinics() if c["id"] == cid), cid)
+    return render_template("team.html", accounts=mine(), new_pw=new_pw, error=error, clinic_name=name,
+                           clinic_roles=CLINIC_ROLES)
 
 
 @bp.route("/preview", methods=["POST"])

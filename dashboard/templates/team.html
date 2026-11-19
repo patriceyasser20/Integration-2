@@ -1,0 +1,29 @@
+{% extends "dash_base.html" %}{% block title %}Your team{% endblock %}
+{% block body %}
+<h1>Your team</h1>
+<p class="sub">The accounts of {{ clinic_name }}. <b>Front desk</b> accounts see the Pipeline and Problems (with patient names, so they can fix them);
+<b>Clinic admin</b> accounts also see Online booking and the configuration, and can manage this team.
+A new account gets a first password that the person must change at their first sign-in.</p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if new_pw %}<div class="flash"><b>First password for {{ new_pw[0] }}:</b> <code>{{ new_pw[1] }}</code><br>
+<span class="small">Shown only now. Give it to them in person or by phone, never by email or chat.</span></div>{% endif %}
+<div class="card"><h3 style="margin:0 0 10px">Add someone</h3>
+<form method="post" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+<input name="email" type="email" placeholder="name@clinic.ca" required style="min-width:260px">
+<select name="role"><option value="clinic_viewer">{{ roles['clinic_viewer'] }}</option><option value="clinic_admin">{{ roles['clinic_admin'] }}</option></select>
+<button type="submit">Add account</button>
+</form></div>
+<div class="card">
+<table><tr><th>Email</th><th>Role</th><th>State</th><th>Last sign-in</th><th></th></tr>
+{% for email, u in accounts %}
+<tr><td>{{ email }}{% if email == user.email %} <span class="small muted">(you)</span>{% endif %}</td><td>{{ roles.get(u.role, u.role) }}</td>
+<td>{{ 'disabled' if u.disabled else ('must change password' if u.must_change else 'active') }}</td>
+<td class="small">{{ u.last_login or '-' }}</td>
+<td><form class="inline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
+<button class="ghost" name="action" value="reset">New first password</button>
+{% if email != user.email %}<button class="ghost" name="action" value="{{ 'enable' if u.disabled else 'disable' }}">{{ 'Enable' if u.disabled else 'Disable' }}</button>{% endif %}
+</form></td></tr>
+{% endfor %}
+</table></div>
+{% endblock %}

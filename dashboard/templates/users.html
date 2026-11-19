@@ -41,7 +41,10 @@ made now but can't sign in until it is.{% endif %}</p>
 <form class="inline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
 <button class="ghost" name="action" value="reset">New first password</button>
 {% if email != user.email %}<button class="ghost" name="action" value="{{ 'enable' if u.disabled else 'disable' }}">{{ 'Enable' if u.disabled else 'Disable' }}</button>{% endif %}
-</form></td></tr>
+</form>
+{% if u.role in clinic_roles %}<form class="inline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ email }}">
+<select name="clinic" aria-label="Move to clinic">{% for c in clinic_list %}<option value="{{ c.id }}" {{ 'selected' if c.id == u.clinic }}>{{ c.name }}</option>{% endfor %}</select>
+<button class="ghost" name="action" value="move">Move</button></form>{% endif %}</td></tr>
 {% endfor %}
 </table>
 </div>
