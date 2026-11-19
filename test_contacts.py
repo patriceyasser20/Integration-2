@@ -70,6 +70,43 @@ for m in ("envconfig", "config", "pms", "calendar_sync", "ghl_client"):
     sys.modules.pop(m)
 print("ok  missing.py: active patients found in GHL (phone, email, name), families with the contact holding each")
 
+# ── Open Dental: patients read in pages instead of one call each ──
+import requests as _rq  # noqa: E402
+
+OD = types.ModuleType("pms.opendental.client")
+
+
+class ODClient:
+    base_url, headers = "https://od.example/api/v1", {}
+    calls = []
+
+    def get_patient(self, p):
+        ODClient.calls.append(p)
+        return {"PatNum": int(p), "FName": "One", "LName": "ByOne"}
+
+
+ODClient.__module__ = "pms.opendental.client"
+pages = {0: [{"PatNum": n, "FName": f"P{n}"} for n in range(1, 101)], 100: [{"PatNum": n} for n in range(101, 151)], 150: []}
+seen = []
+
+
+def fake_get(url, headers=None, params=None, timeout=None):
+    seen.append(params["Offset"])
+    assert url.endswith("/patients/Simple")
+    return types.SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: pages[params["Offset"]])
+
+
+real_get, _rq.get = _rq.get, fake_get
+with redirect_stdout(io.StringIO()):
+    got = missing.bulk_patients(ODClient(), {"5", "120", "999"})
+assert set(got) == {"5", "120"} and got["5"]["FName"] == "P5" and seen == [0, 100, 150]     # 999 isn't there
+seen.clear()
+with redirect_stdout(io.StringIO()):
+    assert set(missing.bulk_patients(ODClient(), {"5"})) == {"5"} and seen == [0]           # stops once all found
+assert missing.bulk_patients(types.SimpleNamespace(base_url="x"), {"5"}) == {}               # Oryx: one by one
+_rq.get = real_get
+print("ok  missing.py: Open Dental patients read in pages")
+
 # ── the Contacts screen ──
 from werkzeug.security import generate_password_hash  # noqa: E402
 
@@ -153,6 +190,14 @@ contacts_scan._write("welland", res)
 s = login("staff@profound.ca")
 page = s.get(url).get_data(as_text=True)
 assert "phone ending 0123" in page and "Mary" not in page and "Patient names are hidden" in page
+# progress on the page: count lines only
+contacts_scan._write("welland", dict(res, state="running", started="2026-11-19 04:08"))
+contacts_scan._RUNNING["welland"] = True
+contacts_scan._progress("welland", "  ... 300 patient records read, 120/400 active found\n")
+contacts_scan._progress("welland", "  DEBUG - Open Dental response body: {\"FName\": \"Mary\"}\n")
+page = c.get(url).get_data(as_text=True)
+assert "300 patient records read, 120/400 active found" in page and "DEBUG" not in page
+contacts_scan._RUNNING.pop("welland")
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  Contacts screen: counts, active patients in GHL or not, families (names only for the allowed roles)")
 print("\nALL CONTACTS TESTS PASSED")

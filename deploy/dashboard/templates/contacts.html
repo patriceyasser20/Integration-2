@@ -16,7 +16,7 @@
 {% if k.imported %}<p class="small muted">The import's contacts are counted separately: a patient becomes one of the sync's own contacts the first time their appointment changes.</p>{% endif %}
 
 <h3 style="margin:22px 0 8px">Active patients and GHL</h3>
-{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.</p>
+{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.{% if missing.progress %}<br><span class="muted">{{ missing.progress }}</span>{% endif %}</p>
 {% elif missing.state == 'interrupted' %}<p class="small"><span class="dot red"></span>The last scan was interrupted (the server restarted). Scan again.</p>
 {% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
 {% if k.scanned %}

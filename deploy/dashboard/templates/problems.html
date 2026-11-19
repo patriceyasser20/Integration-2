@@ -22,7 +22,7 @@
 
 <div class="card"><h3 style="margin:0 0 6px">Patients with no phone and no email</h3>
 <p class="small muted" style="margin:0 0 10px">Patients with an appointment in the chosen time frame (by default the last 12 months and the next 3 months; the nightly scan always uses that) whose record in the practice system has neither a phone nor an email. The sync can't put them in GHL. Add a cell phone or an email to their record; they leave this list at the next scan.</p>
-{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.</p>
+{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.{% if missing.progress %}<br><span class="muted">{{ missing.progress }}</span>{% endif %}</p>
 {% elif missing.state == 'interrupted' %}<p class="small"><span class="dot red"></span>The last scan was interrupted (the server restarted). Scan again.</p>
 {% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
 {% if missing.patients is defined %}

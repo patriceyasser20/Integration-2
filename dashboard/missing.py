@@ -147,6 +147,41 @@ def match_ghl(people, contacts):
     return found, holders
 
 
+def bulk_patients(od, wanted):
+    """Open Dental: the wanted patients' records read in pages (GET /patients/Simple, a hundred or so per call: far
+    faster than one call per patient). {} for another practice system or when the call isn't available; patients it
+    doesn't return are read one by one afterwards."""
+    if "opendental" not in type(od).__module__.lower() or not hasattr(od, "base_url"):
+        return {}
+    import time
+    import requests
+    out, offset, left = {}, 0, set(wanted)
+    try:
+        for _ in range(2000):
+            for attempt in range(5):
+                r = requests.get(f"{od.base_url}/patients/Simple", headers=od.headers, params={"Offset": offset},
+                                 timeout=120)
+                if r.status_code != 429:
+                    break
+                time.sleep(3 + attempt * 5)
+            r.raise_for_status()
+            rows = r.json()
+            if not isinstance(rows, list) or not rows:
+                break
+            for rec in rows:
+                pat = str(rec.get("PatNum") or "")
+                if pat in left:
+                    out[pat] = rec
+                    left.discard(pat)
+            offset += len(rows)
+            print(f"  ... {offset} patient records read, {len(out)}/{len(wanted)} active found", flush=True)
+            if not left:
+                break
+    except Exception as e:
+        print(f"Patients read in pages stopped ({str(e)[:80]}); the rest are read one by one", flush=True)
+    return out
+
+
 def main():
     import envconfig
     envconfig.apply()
@@ -165,11 +200,14 @@ def main():
         by_pat.setdefault(str(a["PatNum"]), []).append(str(a.get("AptDateTime") or "")[:10])
     print(f"{len(appts)} appointment(s), {len(by_pat)} patient(s) from {start} to {end}", flush=True)
     out, people = [], {}
+    bulk = bulk_patients(od, set(by_pat))
+    if bulk:
+        print(f"{len(bulk)} of {len(by_pat)} active patients read in pages; the rest one by one", flush=True)
     for i, (pat, days) in enumerate(sorted(by_pat.items()), 1):
         if i % 100 == 0:
             print(f"  ... {i}/{len(by_pat)} patients looked at", flush=True)
         try:
-            rec = od.get_patient(pat) or {}
+            rec = bulk.get(pat) or od.get_patient(pat) or {}
             rec = rec[0] if isinstance(rec, list) and rec else rec
         except Exception as e:
             print(f"  patient #{pat}: couldn't be read ({str(e)[:80]})", flush=True)

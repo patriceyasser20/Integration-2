@@ -41,16 +41,49 @@ def default_window():
     return (t - timedelta(days=365)).isoformat(), (t + timedelta(days=90)).isoformat()
 
 
+def _safe(line):
+    """Only the scan's own count lines are shown or kept (a practice system's raw answer can hold patient details)."""
+    t = line.strip()
+    return bool(t) and "DEBUG" not in t and "body" not in t.lower() and "patient #" not in t
+
+
+def _progress(cid, line):
+    """The scan's latest progress line, shown on the page while it runs (counts only, never patient details)."""
+    if not _safe(line):
+        return
+    try:
+        data = load(cid)
+        if data.get("state") == "running":
+            data["progress"] = line.strip()[:160]
+            _write(cid, data)
+    except Exception:
+        pass
+
+
 def run(cid, frm=None, to=None):
     """The scan itself (blocking): {"patients": [...], "looked_at": N, ...} or {"error": ...}."""
     from .golive import _env
     from .clinics import PROJECT
     try:
-        r = subprocess.run([sys.executable, "-m", "dashboard.missing"] + ([frm, to] if frm and to else []),
-                           env=_env(cid), cwd=PROJECT,
-                           capture_output=True, text=True, timeout=3600)
-        lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("{")]
-        return json.loads(lines[-1]) if lines else {"error": f"no answer (exit {r.returncode}): {(r.stderr or '')[-200:]}"}
+        proc = subprocess.Popen([sys.executable, "-m", "dashboard.missing"] + ([frm, to] if frm and to else []),
+                                env=_env(cid), cwd=PROJECT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True)
+        killer = threading.Timer(3600, proc.kill)
+        killer.start()
+        result, last, tail = None, 0.0, []
+        for ln in proc.stdout:
+            if ln.startswith("{"):
+                result = ln
+                continue
+            if not _safe(ln):
+                continue
+            tail = (tail + [ln])[-5:]
+            if time.time() - last > 5:
+                last = time.time()
+                _progress(cid, ln)
+        proc.wait()
+        killer.cancel()
+        return json.loads(result) if result else {"error": f"no answer (exit {proc.returncode}): {''.join(tail)[-200:]}"}
     except Exception as e:
         return {"error": str(e)[:200]}
 
@@ -64,6 +97,7 @@ def start(cid, who, frm=None, to=None):
         return "a scan is already running for this clinic"
     old = load(cid)
     _RUNNING[cid] = True
+    old.pop("progress", None)
     _write(cid, dict(old, state="running", started=time.strftime("%Y-%m-%d %H:%M", time.gmtime()), by=who))
 
     def go():
