@@ -1,0 +1,65 @@
+"""Tests for the Appointments tab:  python test_appointments.py"""
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from datetime import date, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+ROOT = tempfile.mkdtemp()
+os.environ.update(DATA_ROOT=ROOT, DATA_DIR=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"), DASHBOARD_SECRET_KEY="x" * 40,
+                  DASHBOARD_INSECURE_COOKIES="1", DASHBOARD_CLINIC_ACCESS="1", DASHBOARD_CLINICS="welland,aroma",
+                  DASHBOARD_NIGHTLY_SCAN="0")
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from dashboard import clinics, create_app, store  # noqa: E402
+
+today = date(2026, 11, 18)                                          # a Wednesday
+mon = today - timedelta(days=today.weekday())
+
+
+def at(days):
+    return (today + timedelta(days=days)).isoformat() + " 09:00:00"
+
+
+apts = {"1": {"datetime": at(0), "origin": "ghl", "arrived": True, "contact_id": "C1", "patient": "Secret Name"},
+        "2": {"datetime": at(-1), "origin": "od", "noshow": True},
+        "3": {"datetime": at(-2), "origin": "od", "cancelled": True, "arrived": True},       # cancelled wins
+        "4": {"datetime": at(-7), "origin": "od", "arrived": True},
+        "5": {"datetime": at(7), "origin": "ghl"},                                          # next week
+        "6": {"datetime": at(-200), "origin": "od", "arrived": True},                       # too old: not shown
+        "7": {"ghl_dt": at(-8)[:10] + "T10:00:00-05:00"},                                   # only a GHL time
+        "8": "not an entry"}
+os.makedirs(os.path.join(ROOT, "welland"))
+json.dump(apts, open(os.path.join(ROOT, "welland", "apt_map.json"), "w"))
+a = clinics.appointments("welland", today=today)
+assert len(a["weeks"]) == 16 and a["this_week"] == mon.isoformat()
+this = next(w for w in a["weeks"] if w["week"] == mon.isoformat())
+assert (this["total"], this["ghl"], this["came"], this["noshow"], this["cancelled"]) == (3, 1, 1, 1, 1)
+last = next(w for w in a["weeks"] if w["week"] == (mon - timedelta(weeks=1)).isoformat())
+assert last["total"] == 2 and last["came"] == 1
+nxt = next(w for w in a["weeks"] if w["week"] == (mon + timedelta(weeks=1)).isoformat())
+assert nxt["future"] and nxt["total"] == 1 and nxt["ghl"] == 1
+assert a["totals"] == {"total": 5, "ghl": 1, "came": 2, "noshow": 1, "cancelled": 1}     # future weeks not in totals
+
+clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
+store.add_user("desk@welland.ca", "clinic_viewer", "welland")
+f = os.path.join(ROOT, "dashboard", "users.json")
+users = json.load(open(f))
+for e in users:
+    users[e].update(hash=generate_password_hash("pw-123456789"), must_change=False)
+json.dump(users, open(f, "w"))
+app = create_app()
+c = app.test_client()
+tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
+c.post("/dashboard/login", data={"email": "desk@welland.ca", "password": "pw-123456789", "csrf": tok})
+page = c.get("/dashboard/opendental/welland/appointments").get_data(as_text=True)
+assert "Appointments per week" in page and "Booked from GHL" in page and "Secret Name" not in page
+assert "Appointments</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)    # the tab
+assert c.get("/dashboard/opendental/aroma/appointments").status_code in (403, 404)                  # not their clinic
+shutil.rmtree(ROOT, ignore_errors=True)
+print("ok  Appointments: per week (linked, from GHL, came in, no-shows, cancelled), counts only, own clinic only")
+print("\nALL APPOINTMENTS TESTS PASSED")

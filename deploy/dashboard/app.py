@@ -31,6 +31,7 @@ SCREENS = {
     "overview": set(store.ROLES),                                 # clinic users: their own clinic only (phase 2)
     "results": store.PROFOUND,                                    # instructor: the clinic numbers are Profound-only
     "pipeline": set(store.ROLES),                                 # proposal: everyone (their own clinic)
+    "appointments": set(store.ROLES),                             # proposal: everyone (their own clinic), counts only
     "problems": store.PROFOUND | {"clinic_admin", "clinic_viewer"},   # the front desk (viewer) fixes them (Nov 16)
     "names": {"profound_admin", "clinic_admin", "clinic_viewer"},     # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
@@ -266,6 +267,13 @@ def pipeline(system, cid):
     c = _clinic_or_404(system, cid)
     p = clinics.pipeline(cid, status=request.args.get("status", "all"), hide_empty=request.args.get("hide") == "1")
     return render_template("pipeline.html", c=c, p=p, tab="pipeline")
+
+
+@bp.route("/<system>/<cid>/appointments")
+@needs("appointments")
+def appointments(system, cid):
+    c = _clinic_or_404(system, cid)
+    return render_template("appointments.html", c=c, a=clinics.appointments(cid), tab="appointments")
 
 
 @bp.route("/<system>/<cid>/problems")

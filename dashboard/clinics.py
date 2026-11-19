@@ -242,6 +242,43 @@ def results(cid, value_mode="fees", today=None, start=None):
     }
 
 
+def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
+    """Per week (Monday to Sunday, by the appointment's own date): the appointments the sync linked, how many were
+    booked from GHL (the online booking form or a GHL calendar), how many came in (arrived / completed), no-shows and
+    cancelled. Counts only, from the sync's apt_map.json: no names."""
+    from datetime import timedelta
+    today = today or date.today()
+    monday = today - timedelta(days=today.weekday())
+    weeks = [(monday + timedelta(weeks=i)) for i in range(-back_weeks + 1, ahead_weeks + 1)]
+    rows = {w.isoformat(): {"week": w.isoformat(), "to": (w + timedelta(days=6)).isoformat(), "total": 0, "ghl": 0,
+                            "came": 0, "noshow": 0, "cancelled": 0, "future": w > today} for w in weeks}
+    for e in _load(cid, "apt_map.json").values():
+        if not isinstance(e, dict):
+            continue
+        d = _day(e.get("datetime") or e.get("ghl_dt"))
+        if not d:
+            continue
+        dd = date.fromisoformat(d)
+        key = (dd - timedelta(days=dd.weekday())).isoformat()
+        r = rows.get(key)
+        if r is None:
+            continue
+        r["total"] += 1
+        if e.get("origin") == "ghl":
+            r["ghl"] += 1
+        if e.get("cancelled"):
+            r["cancelled"] += 1
+        elif e.get("noshow"):
+            r["noshow"] += 1
+        elif e.get("arrived"):
+            r["came"] += 1
+    out = [rows[w.isoformat()] for w in weeks]
+    past = [r for r in out if not r["future"]]
+    totals = {k: sum(r[k] for r in past) for k in ("total", "ghl", "came", "noshow", "cancelled")}
+    return {"weeks": out, "totals": totals, "peak": max([r["total"] for r in out] + [1]),
+            "this_week": monday.isoformat()}
+
+
 def local_time(ts):
     """A file time in the clinics' time zone (the server itself runs in UTC). DASHBOARD_TIMEZONE, else GHL_TIMEZONE,
     else America/Toronto."""

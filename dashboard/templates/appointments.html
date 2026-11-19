@@ -1,0 +1,35 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Appointments{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<p class="sub">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday). Counts only, no patient details.</p>
+<div class="tiles">
+<div class="tile"><div class="k">Appointments, last 12 weeks</div><div class="v">{{ a.totals.total }}</div></div>
+<div class="tile"><div class="k">Booked from GHL (online form / GHL calendar)</div><div class="v">{{ a.totals.ghl }}</div></div>
+<div class="tile"><div class="k">Came in</div><div class="v">{{ a.totals.came }}</div></div>
+<div class="tile"><div class="k">No-shows</div><div class="v">{{ a.totals.noshow }}</div></div>
+<div class="tile"><div class="k">Cancelled</div><div class="v">{{ a.totals.cancelled }}</div></div>
+</div>
+<div class="card">
+<h3 style="margin:0 0 4px">Appointments per week</h3>
+<p class="small muted" style="margin:0 0 6px">The last 12 weeks and the next 4 (faded: weeks still to come). Light blue part: booked from GHL.</p>
+<div class="bars" role="img" aria-label="Appointments per week">
+{% for w in a.weeks %}
+  <div class="col" title="Week of {{ w.week }}: {{ w.total }} appointment(s), {{ w.ghl }} booked from GHL, {{ w.came }} came in, {{ w.noshow }} no-show(s), {{ w.cancelled }} cancelled">
+    <div class="bar" style="height:{{ ((w.total - w.ghl) / a.peak * 100) }}%;{{ 'opacity:.45;' if w.future }}"></div>
+    {% if w.ghl %}<div class="bar" style="height:{{ (w.ghl / a.peak * 100) }}%;background:var(--bar2);border-radius:0;{{ 'opacity:.45;' if w.future }}"></div>{% endif %}
+  </div>
+{% endfor %}
+</div>
+<div class="xlbl">{% for w in a.weeks %}<span>{{ w.week[5:] }}</span>{% endfor %}</div>
+</div>
+<div class="card">
+<table>
+<tr><th>Week</th><th class="n">Appointments</th><th class="n">Booked from GHL</th><th class="n">Came in</th><th class="n">No-shows</th><th class="n">Cancelled</th></tr>
+{% for w in a.weeks|reverse %}
+<tr{% if w.future %} class="muted"{% endif %}><td>{{ w.week }} to {{ w.to }}{% if w.week == a.this_week %} <span class="small muted">(this week)</span>{% elif w.future %} <span class="small muted">(to come)</span>{% endif %}</td>
+<td class="n">{{ w.total }}</td><td class="n">{{ w.ghl }}</td><td class="n">{{ w.came if not w.future else '' }}</td><td class="n">{{ w.noshow if not w.future else '' }}</td><td class="n">{{ w.cancelled }}</td></tr>
+{% endfor %}
+</table>
+<p class="small muted" style="margin:8px 0 0"><b>Came in</b>: arrived or completed in the practice system. <b>No-shows</b>: a first visit that didn't happen (the card went to No Show). <b>Booked from GHL</b>: made in GHL (the website booking form or a GHL calendar) and written into the practice system by the sync.</p>
+</div>
+{% endblock %}
