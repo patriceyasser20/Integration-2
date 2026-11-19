@@ -771,7 +771,7 @@ def clinic_new():
     return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f)
 
 
-def _setup_page(cid, error=None, note=None, addresses=None):
+def _setup_page(cid, error=None, note=None):
     reg = _registry()
     e = reg.get(cid)
     if not e:
@@ -802,7 +802,7 @@ def _setup_page(cid, error=None, note=None, addresses=None):
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     return render_template("clinic_setup.html", cid=cid, e=e, s=s, ghl=ghl, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
-                           location_name=location_name, error=error, note=note, addresses=addresses,
+                           location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
@@ -960,26 +960,8 @@ def clinic_new_secret(cid):
     store.audit(current_user()["email"], "new webhook secret", cid)
     used = "the dashboard's" if reg.effective(cid, "WEBHOOK_SECRET") == reg.settings_of(cid).get("WEBHOOK_SECRET") \
         else "the one on Render (a variable or the Secret File), which wins"
-    return _setup_page(cid, note=f"A new webhook secret was made. This clinic uses {used}. {_apply(cid)} Now put the "
-                                 f"new addresses in Open Dental (Show the addresses).")
-
-
-@bp.route("/clinics/<cid>/addresses", methods=["POST"])
-@needs("connect")
-def clinic_addresses(cid):
-    reg = _registry()
-    e = reg.get(cid) or abort(404)
-    secret = reg.effective(cid, "WEBHOOK_SECRET")          # the one the clinic really checks
-    base = f"https://{request.host}/c/{cid}"
-    rows = [("GHL workflows: appointment / card / contact changes", f"{base}/ghl?secret={secret}"),
-            ("GHL workflow: pipeline count (Opportunity created / stage / status changed)",
-             f"{base}/pipeline-changed?secret={secret}")]
-    if e.get("pms") == "oryx":
-        rows.insert(0, ("Oryx (if it can call an address on changes)", f"{base}/oryx?secret={secret}"))
-    else:
-        rows.insert(0, ("Open Dental API events (AptNum events)", f"{base}/opendental"))
-    store.audit(current_user()["email"], "showed clinic addresses", cid)
-    return _setup_page(cid, addresses=rows)
+    return _setup_page(cid, note=f"A new webhook secret was made. This clinic uses {used}. {_apply(cid)} Nothing else "
+                                 f"to change: Open Dental's events and the GHL app don't use it.")
 
 
 @bp.route("/users", methods=["GET", "POST"])

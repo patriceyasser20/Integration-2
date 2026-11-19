@@ -277,8 +277,8 @@ assert "GHL_PRIVATE_TOKEN" not in env                                           
 assert "already running" in a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok}).get_data(as_text=True)
 secret = clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"]
 assert secret not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
-page = a.post("/dashboard/clinics/newsmile/addresses", data={"csrf": tok}).get_data(as_text=True)
-assert f"/c/newsmile/ghl?secret={secret}" in page and "/c/newsmile/opendental" in page
+assert "Show the addresses" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # nothing to copy by hand
+assert a.post("/dashboard/clinics/newsmile/addresses", data={"csrf": tok}).status_code == 404
 old = secret
 r = a.post("/dashboard/clinics/newsmile/new-secret", data={"csrf": tok}).get_data(as_text=True)
 assert clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"] != old
@@ -288,12 +288,11 @@ os.environ["CLINIC_SETTINGS_DIR"] = ROOT
 json.dump({"WEBHOOK_SECRET": "FROM-THE-FILE"}, open(os.path.join(ROOT, "clinic_newsmile.json"), "w"))
 clinic_registry.merge_into(os.environ)
 assert "NEWSMILE__WEBHOOK_SECRET" not in os.environ and clinic_registry.effective("newsmile", "WEBHOOK_SECRET") == "FROM-THE-FILE"
-assert "secret=FROM-THE-FILE" in a.post("/dashboard/clinics/newsmile/addresses", data={"csrf": tok}).get_data(as_text=True)
 os.remove(os.path.join(ROOT, "clinic_newsmile.json"))
 clinic_registry.merge_into(os.environ)
 assert os.environ["NEWSMILE__WEBHOOK_SECRET"] == clinic_registry.settings_of("newsmile")["WEBHOOK_SECRET"]
 acts = [e["action"] for e in store.read_audit()]
-for want in ("added clinic", "connected GHL", "set clinic pipeline", "approved and started clinic", "showed clinic addresses"):
+for want in ("added clinic", "connected GHL", "set clinic pipeline", "approved and started clinic", "new webhook secret"):
     assert want in acts, want
 
 assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running

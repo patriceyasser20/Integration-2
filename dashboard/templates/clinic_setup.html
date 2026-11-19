@@ -96,15 +96,6 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if is_running else 'red' }}"></span>6. Start</h3>
 {% if is_running %}
 <p class="small" style="margin:0 0 8px">Running. Settings saved here are applied right away (only this clinic restarts, for a few seconds).</p>
-{% if addresses %}
-<table><tr><th>Where</th><th>Address</th></tr>
-{% for where, url in addresses %}<tr><td>{{ where }}</td><td><code>{{ url }}</code></td></tr>{% endfor %}</table>
-<p class="small muted">These hold the clinic's webhook secret: type them into Open Dental / GHL yourself, don't send them by email or chat.</p>
-{% else %}
-<form method="post" action="{{ url_for('dashboard.clinic_addresses', cid=cid) }}" class="inline">
-<input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Show the addresses for Open Dental / GHL</button></form>
-<span class="small muted">(they include the clinic's secret; showing them is recorded)</span>
-{% endif %}
 <form method="post" action="{{ url_for('dashboard.clinic_new_secret', cid=cid) }}" style="margin-top:8px">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Make a new webhook secret</button>
 <span class="small muted">(if the secret was seen by someone it shouldn't have been)</span></form>
