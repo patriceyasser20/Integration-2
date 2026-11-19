@@ -1,14 +1,20 @@
 """Run INSIDE one Open Dental clinic's environment: its Open Dental "API event subscriptions" (Open Dental pushes
 changed / deleted appointments to the sync). Prints one JSON object. Never prints keys.
 
-    python -m dashboard.odsubs list  <base> <cid>
-    python -m dashboard.odsubs add   <base> <cid>     adds this clinic's two subscriptions when missing
-    python -m dashboard.odsubs clean <base> <cid>     removes subscriptions to THIS server that aren't this clinic's
-                                                      (e.g. Demo's old /c/demo/... address); other servers untouched
+    python -m dashboard.odsubs list  <base> <cid> [live]
+    python -m dashboard.odsubs add   <base> <cid> [live]   adds this clinic's two subscriptions when missing
+    python -m dashboard.odsubs clean <base> <cid> <live>   removes subscriptions to THIS server for a clinic that
+                                                           no longer exists here (/c/<removed id>/...). A clinic that
+                                                           still runs here (it may share this Open Dental database),
+                                                           an address without /c/<id>/, and other servers: untouched
+    python -m dashboard.odsubs drop  <base> <cid> [live]   removes THIS clinic's own subscriptions (it's being removed)
+
+<live>: the ids of the clinics this server runs, comma separated.
 
 <base> is the server's public address, e.g. https://profound-connector.onrender.com
 """
 import json
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -22,8 +28,15 @@ def wanted(base, cid):
             for t, p in WANTED]
 
 
+def clinic_of(url):
+    """The clinic id in an address of this server (/c/<id>/...), or "" for an address without one."""
+    m = re.match(r"^/c/([^/]+)/", urlsplit(url).path or "")
+    return m.group(1).lower() if m else ""
+
+
 def main():
     action, base, cid = sys.argv[1], sys.argv[2], sys.argv[3]
+    live = {c.strip().lower() for c in (sys.argv[4] if len(sys.argv) > 4 else "").split(",") if c.strip()} | {cid.lower()}
     import requests
     import envconfig
     envconfig.apply()
@@ -53,11 +66,16 @@ def main():
                 (done if r.status_code < 400 else failed).append(
                     f"{w['WatchTable']}" + ("" if r.status_code < 400 else f" (HTTP {r.status_code}: {r.text[:120]})"))
             subs = current()
-        elif action == "clean":
+        elif action in ("clean", "drop"):
+            given = {c.strip().lower() for c in (sys.argv[4] if len(sys.argv) > 4 else "").split(",") if c.strip()}
+            if action == "clean" and cid.lower() not in given:
+                raise RuntimeError("not cleaned: the list of clinics on this server wasn't complete")
             for s in subs:
                 ep = str(s.get("EndPointUrl") or "")
-                if urlsplit(ep).netloc.lower() == host and (s.get("WatchTable"), ep) not in mine \
-                        and s.get("SubscriptionNum") is not None:
+                ours = urlsplit(ep).netloc.lower() == host
+                gone = ours and clinic_of(ep) and clinic_of(ep) not in live          # a removed clinic's address
+                own = (s.get("WatchTable"), ep) in mine
+                if (gone if action == "clean" else own) and s.get("SubscriptionNum") is not None:
                     r = requests.delete(f"{url}/{s['SubscriptionNum']}", headers=H, timeout=60)
                     (done if r.status_code < 400 else failed).append(f"#{s['SubscriptionNum']} {ep}")
             subs = current()
@@ -70,7 +88,9 @@ def main():
         rows.append({"num": s.get("SubscriptionNum"), "table": s.get("WatchTable") or s.get("UiEventType") or "?",
                      "every": s.get("PollingSeconds"), "url": ep,
                      "kind": "this clinic" if (s.get("WatchTable"), ep) in mine else
-                             ("old address on this server" if urlsplit(ep).netloc.lower() == host else "another server")})
+                             "another server" if urlsplit(ep).netloc.lower() != host else
+                             "another clinic on this server" if clinic_of(ep) in live else
+                             "a removed clinic (old address)" if clinic_of(ep) else "this server, no clinic in the address"})
     ok = all(any((r["table"], r["url"]) == m for r in rows) for m in mine)
     print(json.dumps({"rows": rows, "ok": ok, "done": done, "failed": failed}))
     return 0

@@ -193,7 +193,8 @@ def run_odsubs(cid, action, base):
     """{"rows": [...], "ok": bool, "done": [...], "failed": [...]} or {"error": ...}"""
     from .clinics import PROJECT
     try:
-        r = subprocess.run([sys.executable, "-m", "dashboard.odsubs", action, base, cid], env=_env(cid), cwd=PROJECT,
+        live = ",".join(sorted(live_clinics() or []))
+        r = subprocess.run([sys.executable, "-m", "dashboard.odsubs", action, base, cid, live], env=_env(cid), cwd=PROJECT,
                            capture_output=True, text=True, timeout=120)
         lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith("{")]
         return json.loads(lines[-1]) if lines else {"error": f"no answer (exit {r.returncode})"}
@@ -208,3 +209,55 @@ def od_events(cid, action, base, who=None):
     res = ODSUBS(cid, action, base)
     _save(cid, od_events=dict(res, at=_now(), action=action))
     return res
+
+
+def live_clinics():
+    """Every clinic this server runs: the launcher's list AND the clinics added from the dashboard. None when that
+    list can't be trusted (the dashboard's clinic list can't be read): then nothing is ever cleaned."""
+    from .clinics import clinic_ids
+    try:
+        import clinic_registry
+        if not clinic_registry.available():
+            return None
+        return {c.lower() for c in clinic_ids()} | {c.lower() for c in clinic_registry.clinics()}
+    except Exception:
+        return None
+
+
+def od_events_auto(cid, base):
+    """Automatic, nothing for anyone to click (Patrice, Nov 19): Open Dental sends this clinic's appointment changes
+    to its address (added when missing), and addresses of clinics REMOVED from this server are taken out of the same
+    Open Dental database. A clinic that still runs here is never touched. -> the "add" result (ok / error)."""
+    res = od_events(cid, "add", base)
+    live = live_clinics()
+    if not res.get("error") and live and cid.lower() in live:      # a list we can trust, or no cleaning at all
+        od_events(cid, "clean", base)
+    return res
+
+
+def od_events_all(base):
+    """Every running Open Dental clinic added from the dashboard: od_events_auto (nightly and after a deploy)."""
+    import clinic_registry
+    from .clinics import clinic_ids
+    for cid in clinic_ids():
+        try:
+            e = clinic_registry.get(cid)
+            if e and (e.get("settings") or {}).get("CFG_PMS", "opendental") == "opendental" and clinic_registry.running(cid):
+                od_events_auto(cid, base)
+        except Exception:
+            pass
+
+
+_AFTER_DEPLOY = []
+
+
+def od_events_after_deploy(delay=120):
+    """A few minutes after the server starts (the clinics are running by then): od_events_all, once per process."""
+    if _AFTER_DEPLOY or os.environ.get("DASHBOARD_NIGHTLY_SCAN", "1") == "0" or not public_base():
+        return
+    _AFTER_DEPLOY.append(True)
+
+    def later():
+        time.sleep(delay)
+        od_events_all(public_base())
+    threading.Thread(target=later, daemon=True, name="od-events-after-deploy").start()

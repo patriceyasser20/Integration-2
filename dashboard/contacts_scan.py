@@ -131,6 +131,12 @@ def start_nightly(hour_utc=8, minute=30):
             wait = ((hour_utc - now.tm_hour) * 3600 + (minute - now.tm_min) * 60 - now.tm_sec) % 86400 or 86400
             time.sleep(wait)
             from . import sources
+            try:                                                    # Open Dental's instant updates, kept right
+                from .golive import od_events_all, public_base
+                if public_base():
+                    od_events_all(public_base())
+            except Exception:
+                pass
             for cid in clinics.clinic_ids():
                 try:
                     sources.refresh(cid, "nightly", wait=True)      # where each contact came from (Appointments)

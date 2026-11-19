@@ -236,25 +236,37 @@ OD_SUBS = []
 
 def fake_odsubs(cid, action, base):
     want = [("Appointment", f"{base}/c/{cid}/opendental/appointments/"), ("AppointmentDeleted", f"{base}/c/{cid}/opendental/deleted/")]
+    live = golive.live_clinics() or set()
+    of = lambda u: u.split("/c/", 1)[1].split("/", 1)[0] if "/c/" in u else ""
+    ODSUBS_CALLS.append(action)
     if action == "add":
         OD_SUBS[:] = [x for x in OD_SUBS if x not in want] + want
     if action == "clean":
-        OD_SUBS[:] = [x for x in OD_SUBS if x in want or "onrender" not in x[1]]
-    rows = [{"num": i, "table": t, "every": 10, "url": u,
-             "kind": "this clinic" if (t, u) in want else "old address on this server"} for i, (t, u) in enumerate(OD_SUBS)]
+        OD_SUBS[:] = [x for x in OD_SUBS if not (of(x[1]) and of(x[1]) not in live | {cid})]
+    if action == "drop":
+        OD_SUBS[:] = [x for x in OD_SUBS if x not in want]
+    rows = [{"num": i, "table": t, "every": 10, "url": u, "kind": "this clinic" if (t, u) in want else "other"}
+            for i, (t, u) in enumerate(OD_SUBS)]
     return {"rows": rows, "ok": all(w in OD_SUBS for w in want), "done": [], "failed": []}
 
 
+ODSUBS_CALLS = []
 golive.ODSUBS = fake_odsubs
-OD_SUBS.append(("Appointment", "https://profound-connector.onrender.com/c/demo/opendental/appointments/"))
-os.environ["RENDER_EXTERNAL_URL"] = "https://profound-connector.onrender.com"
+B = "https://profound-connector.onrender.com"
+OD_SUBS.append(("Appointment", f"{B}/c/od111111/opendental/appointments/"))      # a clinic removed long ago
+OD_SUBS.append(("Appointment", f"{B}/c/demo/opendental/appointments/"))          # a clinic that still runs here
+OD_SUBS.append(("Appointment", "https://someone-else.example/hook/"))            # another server
+os.environ["RENDER_EXTERNAL_URL"] = B
 r = a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok})
 assert "Open Dental now sends its appointment changes here" in r.get_data(as_text=True)
-assert ("Appointment", "https://profound-connector.onrender.com/c/newsmile/opendental/appointments/") in OD_SUBS
-page = a.post("/dashboard/clinics/newsmile/od-events", data={"csrf": tok, "action": "list"}).get_data(as_text=True)
-assert "old address on this server" in page and "Remove the old addresses" in page and "Point Open Dental here" not in page
-page = a.post("/dashboard/clinics/newsmile/od-events", data={"csrf": tok, "action": "clean"}).get_data(as_text=True)
-assert "/c/demo/" not in page and len(OD_SUBS) == 2
+assert ("Appointment", f"{B}/c/newsmile/opendental/appointments/") in OD_SUBS
+assert ODSUBS_CALLS == ["add", "clean"]                                          # automatic: nothing to click
+assert not any("/c/od111111/" in u for _, u in OD_SUBS)                          # the removed clinic's address: gone
+assert ("Appointment", f"{B}/c/demo/opendental/appointments/") in OD_SUBS        # a running clinic's: kept
+assert ("Appointment", "https://someone-else.example/hook/") in OD_SUBS
+page = a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+assert "Open Dental events" not in page and "Remove the old addresses" not in page   # no card for the admin
+assert a.post("/dashboard/clinics/newsmile/od-events", data={"csrf": tok, "action": "clean"}).status_code == 404
 r_start = r
 assert "Started" in r_start.get_data(as_text=True), r_start.get_data(as_text=True)[-800:]
 time.sleep(1)
@@ -321,6 +333,8 @@ assert "newsmile" in launcher.CLINICS
 r = a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
 assert "Stopped" in r and "newsmile" not in launcher.CLINICS and proc.poll() is not None and "Remove this clinic" in r
 assert "Clinic removed" in a.post("/dashboard/clinics/newsmile/remove", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
+assert ODSUBS_CALLS[-1] == "drop" and not any("/c/newsmile/" in u for _, u in OD_SUBS)   # its own addresses: gone
+assert ("Appointment", f"{B}/c/demo/opendental/appointments/") in OD_SUBS
 assert golive.load("newsmile") == {}                                             # a re-added clinic is checked again
 assert not clinic_registry.get("newsmile") and "newsmile" not in os.environ["CLINICS"].split(",")
 r = a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "newsmile", "name": "New Smile", "pms": "opendental",

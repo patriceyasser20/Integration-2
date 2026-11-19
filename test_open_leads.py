@@ -43,7 +43,7 @@ c = create_app().test_client()
 tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
 c.post("/dashboard/login", data={"email": "boss@profound.ca", "password": "pw-123456789", "csrf": tok})
 page = c.get("/dashboard/overview").get_data(as_text=True)
-assert "Open leads in GHL" in page and ">155<" in page and ">–<" in page
+assert "Open leads" in page and ">155<" in page and ">–<" in page
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  overview: open leads = open cards in the columns before Appointment Booked; '–' until a count exists")
 print("\nALL OPEN-LEADS TESTS PASSED")
