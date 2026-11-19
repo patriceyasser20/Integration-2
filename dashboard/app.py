@@ -39,6 +39,8 @@ SCREENS = {
     "users": {"profound_admin"},
     "team": {"clinic_admin"},                                     # proposal: a clinic admin invites their own staff
     "connect": {"profound_admin"},                                # phase 3: connect / disconnect a clinic's GHL
+    "activity": store.PROFOUND,                                   # proposal: what the sync did, without patient details
+    "activity_full": {"profound_admin"},                          # the full lines (may hold patient names; audited)
 }
 PHASE1_ROLES = store.PROFOUND
 
@@ -296,6 +298,22 @@ def appointments_sources(system, cid):
     if why:
         flash(f"Not started: {why}.")
     return redirect(url_for("dashboard.appointments", system=system, cid=cid))
+
+
+@bp.route("/<system>/<cid>/activity")
+@needs("activity")
+def activity_page(system, cid):
+    c = _clinic_or_404(system, cid)
+    from . import activity
+    search = (request.args.get("q") or "").strip()[:100]
+    full = request.args.get("full") == "1" and can("activity_full")
+    rows = activity.lines(cid, 400, search)
+    if not full:
+        words = activity.vocab()
+        rows = [activity.redact(r, words) for r in rows]
+    if full:
+        store.audit(current_user()["email"], "opened activity log (full lines)", f"{cid} {search}"[:200])
+    return render_template("activity.html", c=c, rows=rows, q=search, full=full, tab="activity")
 
 
 @bp.route("/<system>/<cid>/problems")

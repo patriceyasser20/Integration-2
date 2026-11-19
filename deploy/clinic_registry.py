@@ -318,7 +318,29 @@ def install(launcher, environ):
         app_auth = str(own.get("CFG_GHL_AUTH") or own.get("GHL_AUTH") or "").strip().lower() == "app"
         return [m for m in miss if not (app_auth and m == "GHL_PRIVATE_TOKEN")]   # signs in with Connect GHL
     launcher.missing_settings = missing_settings
+    _tap_output(launcher)
     return added
+
+
+def _tap_output(launcher):
+    """Every line a clinic prints also goes to the dashboard's Activity log (dashboard/activity.py)."""
+    try:
+        from dashboard import activity
+        cls = launcher.Clinic
+        if getattr(cls, "_activity_tapped", False):
+            return
+
+        def _pump(self, proc):
+            try:
+                for line in proc.stdout:
+                    print(f"[{self.id}] {line.rstrip()}", flush=True)
+                    activity.record(self.id, line)
+            except Exception:
+                pass
+        cls._pump = _pump
+        cls._activity_tapped = True
+    except Exception as e:
+        log(f"WARNING: the Activity log won't record ({str(e)[:120]}).")
 
 
 def running(cid):

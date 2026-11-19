@@ -1,0 +1,111 @@
+"""Tests for the Activity log:  python test_activity.py"""
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+ROOT = tempfile.mkdtemp()
+os.environ.update(DATA_ROOT=ROOT, DATA_DIR=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"), DASHBOARD_SECRET_KEY="x" * 40,
+                  DASHBOARD_INSECURE_COOKIES="1", DASHBOARD_CLINIC_ACCESS="1", DASHBOARD_CLINICS="welland,aroma",
+                  DASHBOARD_NIGHTLY_SCAN="0")
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from dashboard import activity, clinics, create_app, store  # noqa: E402
+
+# 1. the program's own words, from a pretend project folder
+proj = os.path.join(ROOT, "proj")
+os.makedirs(os.path.join(proj, "deploy"))
+open(os.path.join(proj, "handlers.py"), "w").write(
+    'print(f"Scheduler: {name} booked {kind} for {when}")\n'
+    'print("Created contact for patient", n)\nprint("Appointment status Scheduled -> already linked")\n'
+    'log.error("GHL response body: %s", b)\n')
+open(os.path.join(proj, "deploy", "handlers.py"), "w").write('print("Zebedee")\n')        # deploy copies skipped
+open(os.path.join(proj, "test_x.py"), "w").write('print("Smithers")\n')                    # tests skipped
+w = activity.vocab(proj)
+assert "scheduler" in w and "booked" in w and "zebedee" not in w and "smithers" not in w
+
+# 2. redaction
+r = activity.redact("Scheduler: Johnathan Smithers booked 'Cosmetic Consultation' for 2026-11-18 09:00 (abc123XYZ456)", w)
+assert "Johnathan" not in r and "Smithers" not in r and "Cosmetic" not in r
+assert r.startswith("Scheduler: … booked") and "2026-11-18 09:00" in r and "abc123XYZ456" in r, r
+r = activity.redact("Created contact first_name='Mary' phone=+1 416 555 0123 jane.doe@gmail.com for patient 1234", w)
+assert "Mary" not in r and "416" not in r and "jane" not in r and "[phone]" in r and "[email]" in r and "1234" in r, r
+r = activity.redact('GHL response body: {"firstName":"Jane","email":"x@y.ca"}', w)
+assert "Jane" not in r and r.endswith("[hidden]"), r
+assert activity.redact("Appointment 40497: status Scheduled -> already linked", w) == \
+    "Appointment 40497: status Scheduled -> already linked"
+
+# 3. record, newest first, search, trim
+for i in range(5):
+    activity.record("welland", f"line {i} Secret Name\n")
+assert activity.lines("welland", 3) == ["line 4 Secret Name", "line 3 Secret Name", "line 2 Secret Name"]
+assert activity.lines("welland", 10, "LINE 1") == ["line 1 Secret Name"]
+old = activity.MAX_BYTES
+activity.MAX_BYTES = 2000
+for i in range(200):
+    activity.record("aroma", f"row {i:04d} " + "x" * 40)
+size = os.path.getsize(os.path.join(ROOT, "dashboard", "activity", "aroma.log"))
+assert size <= 2000 and activity.lines("aroma", 1) == ["row 0199 " + "x" * 40]
+assert all(l.startswith("row ") for l in activity.lines("aroma", 500))                   # no half line kept
+activity.MAX_BYTES = old
+activity.record("bad/../id", "x")                                                       # never raises
+
+# 4. the launcher tap
+import clinic_registry  # noqa: E402
+
+
+class FakeClinic:
+    id = "welland"
+
+
+class FakeLauncher:
+    Clinic = FakeClinic
+
+
+clinic_registry._tap_output(FakeLauncher)
+FakeClinic()._pump(type("P", (), {"stdout": iter(["tapped line\n"])})())
+assert activity.lines("welland", 1) == ["tapped line"]
+
+# 5. the screen
+activity._VOCAB = w | {"tapped", "line"}
+clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental", "settings": {}}
+store.add_user("boss@profound.ca", "profound_admin", "")
+store.add_user("staff@profound.ca", "profound_staff", "")
+store.add_user("admin@welland.ca", "clinic_admin", "welland")
+f = os.path.join(ROOT, "dashboard", "users.json")
+users = json.load(open(f))
+for e in users:
+    users[e].update(hash=generate_password_hash("pw-123456789"), must_change=False)
+json.dump(users, open(f, "w"))
+app = create_app()
+
+
+def login(email):
+    c = app.test_client()
+    tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
+    c.post("/dashboard/login", data={"email": email, "password": "pw-123456789", "csrf": tok})
+    return c
+
+
+url = "/dashboard/opendental/welland/activity"
+c = login("staff@profound.ca")
+page = c.get(url).get_data(as_text=True)
+assert "tapped line" in page and "Secret Name" not in page and "Show full lines" not in page
+assert "Secret Name" not in c.get(url + "?full=1").get_data(as_text=True)               # staff: never full
+assert "opened activity log (full lines)" not in [e["action"] for e in store.read_audit()]
+c = login("boss@profound.ca")
+assert "Show full lines" in c.get(url).get_data(as_text=True)
+page = c.get(url + "?full=1&q=line+3").get_data(as_text=True)
+assert "line 3 Secret Name" in page and "line 4" not in page
+assert "opened activity log (full lines)" in [e["action"] for e in store.read_audit()]
+assert "Activity</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+c = login("admin@welland.ca")
+assert c.get(url).status_code == 403
+assert "Activity</a>" not in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+shutil.rmtree(ROOT, ignore_errors=True)
+print("ok  Activity log: recorded per clinic, newest first, search, trimmed, patient details hidden, Profound only")
+print("\nALL ACTIVITY TESTS PASSED")

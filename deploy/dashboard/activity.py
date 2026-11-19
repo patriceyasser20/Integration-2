@@ -1,0 +1,109 @@
+"""The Activity log: what each clinic's sync did and when (proposal: "without patient details by default").
+
+Every line a clinic's program prints (the same lines Render's log shows) is also kept here, per clinic, in
+DATA_ROOT/dashboard/activity/<clinic>.log (the newest ~2 MB, the older half dropped when it grows past that).
+
+Shown REDACTED by default: emails and phone numbers are replaced, and every word that isn't one of the program's
+OWN words (taken from the text in the program's source files) becomes "…". The program's messages ("Appointment
+40497: status Scheduled -> already linked", "Updated opportunity ... for appointment ...") stay readable; a patient's
+name, a procedure description or anything else that came from a clinic's data doesn't. A Profound admin can show the
+full lines (recorded in the audit log).
+"""
+import io
+import os
+import re
+import threading
+import tokenize
+
+MAX_BYTES = 2_000_000
+_LOCK = threading.Lock()
+_VOCAB = None
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+PHONE = re.compile(r"(?<![\w-])\+?1?[\s.(-]*\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}(?![\w-])")
+WORD = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’]*")
+ID_LIKE = re.compile(r"^(?=.*\d)[A-Za-z0-9]{8,}$")          # GHL ids (letters and digits) stay
+
+
+def _dir():
+    root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or "."
+    d = os.path.join(os.environ.get("DASHBOARD_DIR") or os.path.join(root, "dashboard"), "activity")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def record(cid, line):
+    """Called by the launcher for every line a clinic prints. Never raises."""
+    try:
+        path = os.path.join(_dir(), f"{cid}.log")
+        with _LOCK:
+            with open(path, "a", encoding="utf-8", errors="replace") as f:
+                f.write(line.rstrip("\n") + "\n")
+            if os.path.getsize(path) > MAX_BYTES:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    keep = f.read()[-MAX_BYTES // 2:]
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    f.write(keep[keep.find("\n") + 1:])
+                os.replace(path + ".tmp", path)
+    except Exception:
+        pass
+
+
+def lines(cid, last=400, search=""):
+    """The newest lines first (raw)."""
+    try:
+        with open(os.path.join(_dir(), f"{cid}.log"), encoding="utf-8", errors="replace") as f:
+            rows = f.read().splitlines()
+    except OSError:
+        return []
+    if search:
+        s = search.lower()
+        rows = [r for r in rows if s in r.lower()]
+    return rows[-last:][::-1]
+
+
+def vocab(project=None):
+    """Every word that appears in a text literal of the program's own source files (lower case)."""
+    global _VOCAB
+    if _VOCAB is not None and project is None:
+        return _VOCAB
+    if project is None:
+        from .clinics import PROJECT
+        project = PROJECT
+    words = set()
+    for root, dirs, files in os.walk(project):
+        dirs[:] = [d for d in dirs if d not in ("deploy", "local_data", "__pycache__", ".git", "node_modules")]
+        for name in files:
+            if not name.endswith(".py") or name.startswith("test_"):
+                continue
+            try:
+                src = open(os.path.join(root, name), encoding="utf-8", errors="replace").read()
+                for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                    if tok.type == tokenize.STRING or getattr(tokenize, "FSTRING_MIDDLE", -1) == tok.type:
+                        words.update(w.lower() for w in WORD.findall(tok.string))
+            except (tokenize.TokenError, SyntaxError, IndentationError, OSError, UnicodeDecodeError):
+                continue
+    _VOCAB = words
+    return words
+
+
+PERSONAL_KEYS = re.compile(r'(["\']?(?:\w*name|first\w*|last\w*|email\w*|phone\w*|dob|birth\w*|address\w*|'
+                           r'city|postal\w*|zip|gender|notes?)["\']?\s*[:=]\s*)(["\'])[^"\']*\2', re.I)
+
+
+def redact(line, words=None):
+    words = vocab() if words is None else words
+    if "response body:" in line:                          # a raw answer from GHL / the practice system
+        line = line[:line.index("response body:") + len("response body:")] + " \x03"
+    line = PERSONAL_KEYS.sub(lambda m: m.group(1) + m.group(2) + "…" + m.group(2), line)
+    line = EMAIL.sub("\x01", line)                        # placeholders put back after the word check
+    line = PHONE.sub("\x02", line)
+
+    def one(m):
+        w = m.group(0)
+        core = w.strip("'’")
+        if not core or core.isdigit() or core.lower() in words or ID_LIKE.match(core):
+            return w
+        return w[:len(w) - len(w.lstrip("'’"))] + "…" + w[len(w.rstrip("'’")):]
+    out = re.sub(r"[A-Za-z0-9À-ÿ'’]+", one, line)
+    out = re.sub(r"…(\s*…)+", "…", out)
+    return out.replace("\x01", "[email]").replace("\x02", "[phone]").replace("\x03", "[hidden]")
