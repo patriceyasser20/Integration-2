@@ -36,8 +36,10 @@
 <p class="small muted" style="margin:0 0 8px">GHL keeps one contact per phone number and per email. When family members share one, the first patient's contact keeps it and the others get a contact of their own without it (tagged for the front desk). That's expected, not a problem. Phones and emails are never shown in full.</p>
 {% if k.scanned %}
 {% if k.families %}
-<p class="small">{{ k.families|length }} famil{{ 'y' if k.families|length == 1 else 'ies' }}, {{ k.family_patients }} patient(s); {{ k.family_all_in }} of the families are fully in GHL. Families with someone not in GHL yet come first.</p>
-{% for f in k.families %}
+{% set todo = k.families|rejectattr('all_in')|list %}{% set done = k.families|selectattr('all_in')|list %}
+<p class="small">{{ k.families|length }} famil{{ 'y' if k.families|length == 1 else 'ies' }}, {{ k.family_patients }} patient(s).
+{% if todo %}{{ todo|length }} with someone not in GHL yet (shown below).{% else %}Everyone in every family is in GHL.{% endif %}</p>
+{% macro fam_card(f) %}
 <div class="card" style="padding:12px 16px;margin-bottom:8px">
   <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>{{ f.label }} · {{ f.members|length }} patients</b><span class="small muted">in GHL: {{ f.in_ghl }}</span></div>
   <table style="margin-top:6px">{% for m in f.members %}
@@ -46,7 +48,14 @@
   {% endfor %}</table>
   {% for n in f.notes %}<p class="small muted" style="margin:6px 0 0">{{ n }}</p>{% endfor %}
 </div>
-{% endfor %}
+{% endmacro %}
+{% for f in todo %}{{ fam_card(f) }}{% endfor %}
+{% if done %}
+<details class="famdone"><summary>Show the {{ done|length }} famil{{ 'y' if done|length == 1 else 'ies' }} that {{ 'is' if done|length == 1 else 'are' }} all in GHL</summary>
+<div style="margin-top:8px">{% for f in done %}{{ fam_card(f) }}{% endfor %}</div>
+</details>
+<style>.famdone summary{cursor:pointer;color:var(--blue,#2563eb);font-size:14px;margin:4px 0 10px}</style>
+{% endif %}
 {% else %}<div class="card small">None: no two active patients share a phone or an email.</div>{% endif %}
 {% else %}
 <div class="card small">Shown after the next scan.</div>

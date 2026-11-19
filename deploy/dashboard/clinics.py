@@ -409,7 +409,8 @@ def contacts(cid, scan, names=False):
             holder = f.get("holder")
             hp = holder_of.get(holder) if holder else None
             if hp in card["people"]:
-                holds[hp].append(f"{f.get('kind')} ({f.get('mask')})" if len(card["shared"]) > 1 else f.get("kind"))
+                if f.get("kind") not in holds[hp]:
+                    holds[hp].append(f.get("kind"))
             elif holder:
                 notes.append(f"The GHL contact with {f.get('mask')} isn't linked to any of these patients "
                              f"(a lead, or someone the sync hasn't matched yet).")
@@ -417,15 +418,16 @@ def contacts(cid, scan, names=False):
         for pat, m in sorted(card["people"].items(), key=lambda kv: (kv[0] not in holds, kv[0] not in by_pat,
                                                                         int(kv[0]) if kv[0].isdigit() else 0)):
             if pat in holds:
-                state = "has the contact with the " + " and the ".join(holds[pat])
+                state = "holds the " + " and the ".join(sorted(holds[pat], key=lambda x: x != "phone"))
             elif pat in by_pat:
                 state = "in GHL, on a contact of their own"
             else:
                 state = "not in GHL yet"
             members.append({"pat": pat, "state": state, "in_ghl": pat in by_pat, "holds": pat in holds,
                             "name": f"{m.get('first', '')} {(m.get('last') or '')[:1]}.".strip() if names else ""})
+        n_in = sum(1 for m in members if m["in_ghl"])
         fams.append({"label": " · ".join(f.get("mask") for f in card["shared"]), "members": members,
-                     "in_ghl": sum(1 for m in members if m["in_ghl"]), "notes": notes})
+                     "in_ghl": n_in, "notes": notes, "all_in": n_in == len(members)})
     fams.sort(key=lambda f: (f["in_ghl"] == len(f["members"]), -len(f["members"]), f["label"]))
     out["families"] = fams
     out["family_patients"] = sum(len(f["members"]) for f in fams)

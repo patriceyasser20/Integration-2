@@ -89,7 +89,7 @@ assert (k["active"], k["in_ghl"], k["not_in_ghl"], k["no_details"]) == (6, 3, 3,
 assert len(k["families"]) == 1                                   # phone + email family: ONE card
 fam = k["families"][0]
 assert fam["label"] == "phone ending 0123 · m•••@gmail.com" and [m["pat"] for m in fam["members"]] == ["1", "2", "3", "6"]
-assert [m["state"] for m in fam["members"]] == ["has the contact with the phone (phone ending 0123)",
+assert [m["state"] for m in fam["members"]] == ["holds the phone",
                                                 "in GHL, on a contact of their own", "not in GHL yet", "not in GHL yet"]
 assert fam["members"][0]["name"] == "Mary P." and fam["in_ghl"] == 2
 assert fam["notes"] == ["The GHL contact with m•••@gmail.com isn't linked to any of these patients "
@@ -100,8 +100,8 @@ json.dump({"3": "CLEAD", "6": "created"}, open(os.path.join(ROOT, "welland", "or
 k = clinics.contacts("welland", contacts_scan.load("welland"), names=True)
 assert (k["in_ghl"], k["not_in_ghl"], k["imported"]) == (5, 1, 2)
 fam = k["families"][0]
-assert [m["state"] for m in fam["members"]] == ["has the contact with the phone (phone ending 0123)",
-                                                "has the contact with the email (m•••@gmail.com)",
+assert [m["state"] for m in fam["members"]] == ["holds the phone",
+                                                "holds the email",
                                                 "in GHL, on a contact of their own", "in GHL, on a contact of their own"]
 assert fam["notes"] == [] and k["family_all_in"] == 1
 os.remove(os.path.join(ROOT, "welland", "oryx_contacts_done.json"))
@@ -144,6 +144,12 @@ tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
 r = c.post("/dashboard/opendental/welland/problems/scan", data={"csrf": tok, "from": "2026-01-01", "to": "2026-12-31",
                                                                  "back": "contacts"})
 assert r.status_code == 302 and r.headers["Location"].endswith("/contacts") and started == [("welland", "2026-01-01", "2026-12-31")]
+assert "1 with someone not in GHL yet" in page and "Show the" not in page
+contacts_scan._write("welland", dict(res, ghl={"3": "CLILY", "6": "CKID"}))              # now everyone is in GHL
+page = c.get(url).get_data(as_text=True)
+assert "Everyone in every family is in GHL." in page and "Show the 1 family that is all in GHL" in page
+assert "<details" in page and "holds the phone" in page
+contacts_scan._write("welland", res)
 s = login("staff@profound.ca")
 page = s.get(url).get_data(as_text=True)
 assert "phone ending 0123" in page and "Mary" not in page and "Patient names are hidden" in page
