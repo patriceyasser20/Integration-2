@@ -1,4 +1,5 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Problems{% endblock %}
+{% block head %}{% if missing.state == 'running' %}<meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
 <p class="sub">What the sync couldn't do, from the last 30 days. Fixed ones disappear by themselves.{% if names %} Patient names are shown to your role; opening this page is recorded in the audit log.{% else %} Patient names are hidden for your role.{% endif %}</p>
@@ -18,4 +19,25 @@
 {% else %}
 <div class="card">No open problems. <span class="muted">The sync records them from this release on.</span></div>
 {% endif %}
+
+<div class="card"><h3 style="margin:0 0 6px">Patients with no phone and no email</h3>
+<p class="small muted" style="margin:0 0 10px">Patients with an appointment in the chosen time frame (by default the last 12 months and the next 3 months; the nightly scan always uses that) whose record in the practice system has neither a phone nor an email. The sync can't put them in GHL. Add a cell phone or an email to their record; they leave this list at the next scan.</p>
+{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.</p>
+{% elif missing.state == 'interrupted' %}<p class="small"><span class="dot red"></span>The last scan was interrupted (the server restarted). Scan again.</p>
+{% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
+{% if missing.patients is defined %}
+<p class="small">{{ missing.patients|length }} of {{ missing.looked_at }} patient(s) with an appointment from {{ missing.get('from') }} to {{ missing.get('to') }}, scanned {{ missing.at }} UTC.</p>
+{% if missing.patients %}
+<table><tr>{% if names %}<th>Patient</th>{% endif %}<th>Patient #</th><th>Last visit</th><th>Next visit</th></tr>
+{% for p in missing.patients|sort(attribute='next_visit', reverse=True) %}
+<tr>{% if names %}<td>{{ p.first }} {{ p.last }}</td>{% endif %}<td class="small">#{{ p.pat }}</td><td class="small">{{ p.last_visit or '-' }}</td><td class="small">{{ p.next_visit or '-' }}</td></tr>
+{% endfor %}</table>
+{% else %}<p class="small">None: every active patient has a phone or an email.</p>{% endif %}
+{% endif %}
+<form method="post" action="{{ url_for('dashboard.problems_scan', system=c.system_key, cid=c.id) }}" style="margin-top:10px">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="small">Appointments from <input type="date" name="from" value="{{ window[0] }}"></label>
+<label class="small" style="margin-left:8px">to <input type="date" name="to" value="{{ window[1] }}"></label>
+<button class="ghost" style="margin-left:8px" {{ 'disabled' if missing.state == 'running' or user.preview }}>{{ 'Scan again' if missing.patients is defined else 'Scan now' }}</button></form>
+</div>
 {% endblock %}

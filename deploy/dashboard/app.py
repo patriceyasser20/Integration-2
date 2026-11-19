@@ -20,7 +20,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, calendars, clinics, golive, store
+from . import booking, calendars, clinics, contacts_scan, golive, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -277,7 +277,30 @@ def problems(system, cid):
     # every look at patient-level data is recorded (proposal: privacy)
     store.audit(current_user()["email"], "opened problems" + (" (names shown)" if names else ""), cid)
     return render_template("problems.html", c=c, rows=rows, names=names, kinds=clinics.PROBLEM_KINDS,
-                           tab="problems")
+                           tab="problems", missing=contacts_scan.load(cid), window=contacts_scan.default_window())
+
+
+@bp.route("/<system>/<cid>/problems/scan", methods=["POST"])
+@needs("problems")
+def problems_scan(system, cid):
+    """Looks for the clinic's active patients with no phone and no email (read-only, in the background)."""
+    _clinic_or_404(system, cid)
+    me = current_user()
+    import re as _re
+    from datetime import date as _date
+    frm, to = request.form.get("from", "").strip(), request.form.get("to", "").strip()
+    why = ""
+    if not (_re.fullmatch(r"\d{4}-\d{2}-\d{2}", frm) and _re.fullmatch(r"\d{4}-\d{2}-\d{2}", to)) or frm > to:
+        why = "pick a From date before the To date"
+    elif (_date.fromisoformat(to) - _date.fromisoformat(frm)).days > 3660:
+        why = "the window can be at most 10 years"
+    if me.get("preview"):
+        why = "this is a preview of a clinic account: nothing is started"
+    why = why or contacts_scan.start(cid, me["email"], frm, to)
+    store.audit(me["email"], "scanned for patients without phone or email" if not why else "scan not started", cid)
+    if why:
+        flash(f"Not started: {why}.")
+    return redirect(url_for("dashboard.problems", system=system, cid=cid))
 
 
 @bp.route("/<system>/<cid>/config")
@@ -942,6 +965,8 @@ def register(app):
                       SESSION_COOKIE_SECURE=os.environ.get("DASHBOARD_INSECURE_COOKIES") != "1",
                       SESSION_COOKIE_NAME="profound_dash")
     app.register_blueprint(bp)
+    if not os.environ.get("CLINIC_ID"):          # the front door only, never inside one clinic's program
+        contacts_scan.start_nightly()
     from .events import events_bp             # GHL app events, observe mode (dashboard/events.py)
     app.register_blueprint(events_bp)
 
