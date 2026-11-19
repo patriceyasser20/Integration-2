@@ -54,13 +54,14 @@ set <code>{{ c.id|upper }}__CFG_GHL_AUTH</code> = <code>app</code> on Render and
 {% endif %}
 </div>
 {% endif %}
+{% set app_auth = ((c.settings or {}).get('GHL_AUTH') or {}).get('value') == 'app' %}
 {% for g in groups %}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.title }}</h3>
 <table>
 {% for row in g.rows %}
 <tr><td style="width:44%"><code>{{ row.name }}</code></td>
-<td>{% if row.secret %}{% if row.set %}<span class="dot green"></span>set{% else %}<span class="dot red"></span><b>not set</b>{% endif %}
+<td>{% if row.secret %}{% if row.set %}<span class="dot green"></span>set{% elif row.name == 'GHL_PRIVATE_TOKEN' and app_auth %}<span class="dot unknown"></span><span class="muted">not needed (connected through the GHL app)</span>{% else %}<span class="dot red"></span><b>not set</b>{% endif %}
 {% elif row.value is none or row.value == '' %}<span class="muted">empty</span>
 {% elif row.value is sameas true %}yes{% elif row.value is sameas false %}no
 {% else %}<code>{{ row.value }}</code>{% endif %}</td></tr>

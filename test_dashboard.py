@@ -195,6 +195,18 @@ ov = c.get("/dashboard/overview")
 assert ov.status_code == 200 and "Mississauga" in ov.get_data(as_text=True)
 assert c.get("/dashboard/oryx/mississauga/config").status_code == 200
 assert "should-not-show" not in c.get("/dashboard/opendental/welland/config").get_data(as_text=True)
+# the old GHL private token: "not needed" for a clinic on the GHL app, still red when the clinic relies on it
+PROBES["welland"]["settings"]["GHL_PRIVATE_TOKEN"] = {"secret": True, "set": False}
+clinics._cache.pop("welland", None)
+page = c.get("/dashboard/opendental/welland/config").get_data(as_text=True)
+assert "<b>not set</b>" in page and "not needed" not in page
+PROBES["welland"]["settings"]["GHL_AUTH"] = {"secret": False, "value": "app"}
+clinics._cache.pop("welland", None)
+page = c.get("/dashboard/opendental/welland/config").get_data(as_text=True)
+assert "not needed (connected through the GHL app)" in page and "<b>not set</b>" not in page
+for k in ("GHL_PRIVATE_TOKEN", "GHL_AUTH"):
+    PROBES["welland"]["settings"].pop(k)
+clinics._cache.pop("welland", None)
 assert c.get("/dashboard/oryx/welland").status_code == 404                  # wrong system for the clinic
 assert c.get("/dashboard/oryx/nope").status_code == 404
 res = c.get("/dashboard/oryx/mississauga").get_data(as_text=True)
