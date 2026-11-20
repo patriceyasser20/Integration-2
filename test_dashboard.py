@@ -213,7 +213,7 @@ clinics._cache.pop("welland", None)
 assert c.get("/dashboard/oryx/welland").status_code == 404                  # wrong system for the clinic
 assert c.get("/dashboard/oryx/nope").status_code == 404
 res = c.get("/dashboard/oryx/mississauga").get_data(as_text=True)
-assert "1,350" in res and "Marketing wins" in res
+assert "1,350" in res and "New patients from marketing" in res
 res = re.sub(r'name="csrf" value="[^"]*"', "", res)                          # a random form token could hold "C1"
 assert "C1" not in res and "pat_num" not in res                              # no ids / patient details
 assert c.post("/dashboard/users", data={"action": "add", "email": "x@y.com", "role": "profound_staff"}).status_code == 400
@@ -334,7 +334,7 @@ assert hrefs["Won"] == "?status=open" and hrefs["Lost"] == "?status=open,won,los
 old_snap = clinics.pipeline("mississauga", status="won", today=date(2026, 11, 14))     # an older count: no value by status
 assert not old_snap["value_known"]
 pg = c.get("/dashboard/opendental/welland/pipeline?status=won&hide=1")
-assert pg.status_code == 200 and b"800.00" in pg.data and b"Existing" not in pg.data.split(b"<table>")[1]
+assert pg.status_code == 200 and b"800.00" in pg.data and b"Existing" not in pg.data.split(b'<table class="pipe">')[1]
 print("ok  Pipeline (cards per column, moves in 7 / 30 days; filters by status, hide empty columns) and Problems "
       "(names only for admins, every look logged)")
 

@@ -2,31 +2,52 @@
 {% block head %}{% if missing.state == 'running' %}<meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
-<p class="sub">What the sync couldn't do, from the last 30 days. Fixed ones disappear by themselves.{% if names %} Patient names are shown to your role; opening this page is recorded in the audit log.{% else %} Patient names are hidden for your role.{% endif %}</p>
+<p class="sub">What the sync couldn't do in the last 30 days.
+<span class="info" tabindex="0" aria-label="About this list">i<span class="tip">Problems the sync fixes on its own disappear by themselves. "Mark resolved" hides one you've fixed; it comes back if the sync runs into it again. {% if names %}Patient names are shown to your role, and opening this page is recorded in the audit log.{% else %}Patient names are hidden for your role.{% endif %}</span></span></p>
+<style>
+table.probs td{vertical-align:middle}
+table.probs tr.sev td:first-child{border-left:4px solid var(--amber)}
+table.probs tr.sev.red td:first-child{border-left-color:var(--red)}
+.sevtag{display:inline-block;font-size:12px;font-weight:650;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.sevtag.red{background:var(--red-soft);color:var(--red)}.sevtag.amber{background:var(--amber-soft);color:var(--amber)}
+table.probs details summary{cursor:pointer;color:var(--accent);font-size:12.5px;list-style:none}
+table.probs details summary::-webkit-details-marker{display:none}
+table.probs .raw{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);margin-top:4px;word-break:break-word}
+.acts form{display:inline}
+</style>
 {% if rows %}
 <div class="tiles">
-{% for k, label in kinds.items() %}<div class="tile"><div class="k">{{ label }}</div><div class="v">{{ rows|selectattr('kind','equalto',k)|list|length }}</div></div>{% endfor %}
+{% for k, label in kinds.items() %}{% set n = rows|selectattr('kind','equalto',k)|list|length %}
+<div class="tile {{ ('bad' if k == 'failed' else 'warn') if n else '' }}"><div class="k">{{ label }}</div><div class="v">{{ n }}</div></div>{% endfor %}
 </div>
-<div class="card">
-<table>
-<tr><th>Problem</th>{% if names %}<th>Patient</th>{% endif %}<th>What to do / detail</th><th>First seen</th><th>Last seen</th><th class="n">Times</th></tr>
+<div class="card" style="overflow-x:auto">
+<table class="probs">
+<tr><th>Problem</th>{% if names %}<th>Patient</th>{% endif %}<th>What to do</th><th>Last seen</th><th class="n">Times</th><th></th></tr>
 {% for r in rows %}
-<tr><td class="small">{{ kinds.get(r.kind, r.kind) }}</td>{% if names %}<td>{{ r.patient or '-' }}{% if r.pat_num %} <span class="small muted">#{{ r.pat_num }}</span>{% endif %}</td>{% endif %}
-<td class="small">{{ r.text }}</td><td class="small">{{ r.first }}</td><td class="small">{{ r.last }}</td><td class="n">{{ r.count }}</td></tr>
+<tr class="sev {{ r.severity }}"><td><span class="sevtag {{ r.severity }}">{{ kinds.get(r.kind, r.kind) }}</span></td>
+{% if names %}<td>{{ r.patient or '-' }}{% if r.pat_num %} <span class="small muted">#{{ r.pat_num }}</span>{% endif %}</td>{% endif %}
+<td class="small">{{ r.help or r.text }}{% if r.help %}<details><summary>Show details</summary><div class="raw">{{ r.text }}</div></details>{% endif %}</td>
+<td class="small" style="white-space:nowrap">{{ r.last|ago }}</td><td class="n">{{ r.count }}</td>
+<td class="acts small" style="white-space:nowrap;text-align:right">
+{% if r.ghl_url %}<a href="{{ r.ghl_url }}" target="_blank" rel="noopener">Open in GHL ↗</a>{% endif %}
+{% if not user.preview %}<form method="post" action="{{ url_for('dashboard.problems_resolve', system=c.system_key, cid=c.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="last" value="{{ r.last }}">
+<button class="ghost sm" style="margin-left:8px">Mark resolved</button></form>{% endif %}</td></tr>
 {% endfor %}
 </table>
 </div>
 {% else %}
-<div class="card">No open problems. <span class="muted">The sync records them from this release on.</span></div>
+<div class="card"><span class="dot green"></span>No open problems.</div>
 {% endif %}
 
 <div class="card"><h3 style="margin:0 0 6px">Patients with no phone and no email</h3>
-<p class="small muted" style="margin:0 0 10px">Patients with an appointment in the chosen time frame (by default the last 12 months and the next 3 months; the nightly scan always uses that) whose record in the practice system has neither a phone nor an email. The sync can't put them in GHL. Add a cell phone or an email to their record; they leave this list at the next scan.</p>
-{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.{% if missing.progress %}<br><span class="muted">{{ missing.progress }}</span>{% endif %}</p>
+<p class="small muted" style="margin:0 0 10px">Active patients GHL can't take. Add a cell phone or email in the practice system.
+<span class="info" tabindex="0" aria-label="About this list">i<span class="tip">Patients with an appointment in the chosen dates (by default the last 12 months and the next 3; the nightly scan always uses that) whose record has neither a phone nor an email. They leave this list at the next scan once one is added.</span></span></p>
+{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started|ago }}. This takes a few minutes; the page refreshes by itself.{% if missing.progress %}<br><span class="muted">{{ missing.progress }}</span>{% endif %}</p>
 {% elif missing.state == 'interrupted' %}<p class="small"><span class="dot red"></span>The last scan was interrupted (the server restarted). Scan again.</p>
 {% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
 {% if missing.patients is defined %}
-<p class="small">{{ missing.patients|length }} of {{ missing.looked_at }} patient(s) with an appointment from {{ missing.get('from') }} to {{ missing.get('to') }}, scanned {{ missing.at }} UTC.</p>
+<p class="small">{{ missing.patients|length }} of {{ missing.looked_at }} patient(s) with an appointment from {{ missing.get('from') }} to {{ missing.get('to') }}, scanned {{ missing.at|ago }}.</p>
 {% if missing.patients %}
 <table><tr>{% if names %}<th>Patient</th>{% endif %}<th>Patient #</th><th>Last visit</th><th>Next visit</th></tr>
 {% for p in missing.patients|sort(attribute='next_visit', reverse=True) %}

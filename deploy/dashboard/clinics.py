@@ -139,6 +139,41 @@ def _day(v):
         return ""
 
 
+def nice_max(v):
+    """A round top for a chart axis: 1, 2, 2.5 or 5 times a power of ten, at least v."""
+    import math
+    if v <= 0:
+        return 1.0
+    e = 10 ** math.floor(math.log10(v))
+    for m in (1, 2, 2.5, 5, 10):
+        if m * e >= v:
+            return m * e
+    return 10 * e
+
+
+def value_chart(months, minimum=6):
+    """The "Treatment value by month" chart: at least `minimum` months (earlier ones shown as zero, marked as before
+    the integration started), y-axis steps, and each bar's height in percent."""
+    from . import ui
+    bars = [dict(m, pre=False) for m in months]
+    first = months[0]["month"] if months else f"{date.today().year:04d}-{date.today().month:02d}"
+    y, mo = int(first[:4]), int(first[5:7])
+    while len(bars) < minimum:
+        mo -= 1
+        if mo == 0:
+            y, mo = y - 1, 12
+        m = f"{y:04d}-{mo:02d}"
+        bars.insert(0, {"month": m, "value": 0.0, "wins": 0, "pre": True,
+                        "label": datetime.strptime(m, "%Y-%m").strftime("%b %Y")})
+    top = nice_max(max([b["value"] for b in bars] + [0]))
+    for b in bars:
+        b["h"] = round(b["value"] / top * 100, 2) if top else 0
+        b["short"] = b["label"][:3] + (" '" + b["label"][-2:] if b["label"][:3] == "Jan" else "")
+    ticks = [{"pct": round(i * 25, 1), "label": ui.short_money(top * i / 4).replace(".0K", "K").replace(".0M", "M")}
+             for i in range(4, -1, -1)]
+    return {"bars": bars, "ticks": ticks}
+
+
 def results(cid, value_mode="fees", today=None, start=None):
     """Marketing wins and their treatment value, by month, since the integration started.
 
@@ -239,6 +274,7 @@ def results(cid, value_mode="fees", today=None, start=None):
         "start_set": bool(start_day),
         "value_mode": value_mode,
         "max_value": max([r["value"] for r in months] or [0]),
+        "chart": value_chart(months),
     }
 
 
@@ -334,15 +370,21 @@ def overview(cid):
             pass
     hb = _load(cid, "heartbeat.json")
     beat = hb.get("at")
-    health, health_note = "unknown", "No heartbeat yet (the sync doesn't write one so far)"
+    health, health_label, health_note = "unknown", "No signal", "No heartbeat yet: the sync hasn't reported in."
     if isinstance(beat, (int, float)):
         age = time.time() - beat
         if age < 10 * 60:
-            health, health_note = "green", "Running"
+            health, health_label, health_note = "green", "Running", "The sync reported in the last 10 minutes."
         elif age < 60 * 60:
-            health, health_note = "amber", f"No sign of life for {int(age // 60)} min"
+            health, health_label, health_note = "amber", "Delayed", f"No sign of life for {int(age // 60)} min."
         else:
-            health, health_note = "red", f"No sign of life for {int(age // 3600)} h"
+            health, health_label, health_note = "red", "Stopped", f"No sign of life for {int(age // 3600)} h."
+    probs = [e for e in _load(cid, "problems.json").values() if isinstance(e, dict)]
+    day_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 86400))
+    failing = sum(1 for e in probs if e.get("kind") == "failed" and str(e.get("last") or "") >= day_ago)
+    if failing and health == "green":
+        health, health_label = "amber", "Errors"
+        health_note = f"Running, but {failing} change(s) failed in the last 24 h: see Problems."
     return {
         "contacts": sum(st.values()),
         "leads": open_leads(cid),
@@ -351,7 +393,11 @@ def overview(cid):
         "appointments": sum(1 for e in apts.values() if isinstance(e, dict) and not e.get("cancelled")),
         "last_change": local_time(last) if last else None,
         "health": health,
+        "health_label": health_label,
         "health_note": health_note,
+        "last_ts": last or None,
+        "problems": len(probs),
+        "failing": failing,
         "waiting": hb.get("queued") if isinstance(beat, (int, float)) else None,
         "has_data": os.path.isdir(data_dir(cid)),
     }
@@ -552,20 +598,64 @@ def _chips(picked, hide_empty):
     return out
 
 
-PROBLEM_KINDS = {"no_details": "Not imported: no phone and no email",
-                 "refused_detail": "GHL refused a phone or email",
-                 "failed": "A change failed after every retry"}
+PROBLEM_KINDS = {"no_details": "Missing phone & email",
+                 "refused_detail": "Invalid phone/email",
+                 "failed": "Sync failed"}
+PROBLEM_HELP = {"no_details": "The patient has no phone and no email, so GHL can't take them. Add one in the practice system.",
+                "refused_detail": "GHL refused the phone or email (a typo?). Fix it in the practice system.",
+                "failed": "A change couldn't reach GHL, even after retrying. It's tried again at the patient's next change."}
+PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber"}
+
+
+def _resolved_file():
+    from . import store
+    return os.path.join(store.dash_dir(), "problems_resolved.json")
+
+
+def resolved(cid):
+    try:
+        with open(_resolved_file()) as f:
+            return (json.load(f) or {}).get(cid) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def mark_resolved(cid, key, last):
+    """Hides one problem from the Problems tab until it happens again (the sync's own file is never changed: when
+    the sync records it again, its "last seen" changes and it shows again)."""
+    try:
+        with open(_resolved_file()) as f:
+            data = json.load(f) or {}
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault(cid, {})[key] = last
+    tmp = _resolved_file() + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, _resolved_file())
 
 
 def problems(cid, names=False):
     """The sync's open problems, newest first. Patient names only when names=True (the caller checks the role)."""
     rows = []
+    done = resolved(cid)
+    contact_of = {}
+    for contact_id, v in _load(cid, "contact_map.json").items():
+        if isinstance(v, dict) and v.get("pat_num") not in (None, ""):
+            contact_of.setdefault(str(v["pat_num"]), contact_id)
+    for pat, contact_id in _load(cid, "oryx_contacts_done.json").items():
+        if contact_id and contact_id != "created":
+            contact_of.setdefault(str(pat), str(contact_id))
+    loc = setting(info(cid), "GHL_LOCATION_ID")
     for key, e in _load(cid, "problems.json").items():
-        if not isinstance(e, dict):
+        if not isinstance(e, dict) or (key in done and done[key] == e.get("last")):
             continue
         p = e.get("patient") or {}
-        rows.append({"kind": e.get("kind", ""), "text": e.get("text", ""), "first": e.get("first", ""),
+        contact = contact_of.get(str(p.get("pat_num"))) if p.get("pat_num") not in (None, "") else None
+        rows.append({"key": key, "kind": e.get("kind", ""), "text": e.get("text", ""), "first": e.get("first", ""),
                      "last": e.get("last", ""), "count": e.get("count", 1),
+                     "severity": PROBLEM_SEVERITY.get(e.get("kind"), "amber"), "help": PROBLEM_HELP.get(e.get("kind"), ""),
+                     "ghl_url": f"https://app.gohighlevel.com/v2/location/{loc}/contacts/detail/{contact}" if contact and loc else "",
                      "patient": (p.get("name") or "") if names else ("hidden" if p else ""),
                      "pat_num": p.get("pat_num") if names else None})
     rows.sort(key=lambda r: r["last"], reverse=True)

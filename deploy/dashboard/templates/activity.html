@@ -1,34 +1,57 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Activity{% endblock %}
+{% block head %}<style>
+.evs{display:flex;flex-direction:column;gap:8px;max-height:72vh;overflow:auto;padding-right:2px}
+.ev{flex:none;display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--panel)}
+.ev .ic{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;font-weight:700;font-size:14px}
+.ev.k-error{border-color:var(--red);background:var(--red-soft)}.ev.k-error .ic{background:var(--red);color:#fff}
+.ev.k-synced .ic{background:var(--green-soft);color:var(--green)}
+.ev.k-info{padding:6px 12px;opacity:.8}.ev.k-info .ic{color:var(--muted);width:26px;height:18px}
+.ev .t{font-weight:600}.ev.k-info .t{font-weight:500;font-size:13.5px;color:var(--muted)}
+.ev .when{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.ev details summary{cursor:pointer;color:var(--accent);font-size:12.5px;list-style:none;display:inline}
+.ev details summary::-webkit-details-marker{display:none}
+.ev .raw{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);margin-top:6px;white-space:pre-wrap;word-break:break-word}
+.ev.new{animation:evnew 2.5s ease-out}@keyframes evnew{from{box-shadow:0 0 0 3px var(--accent)}to{box-shadow:none}}
+.live{display:inline-flex;align-items:center;gap:8px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#activity-live.live-on .spin{display:none}#activity-live.live-on::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--green)}
+#activity-live.warn{color:var(--red)}#activity-live.warn .spin{display:none}
+.skel{height:44px;border-radius:10px;background:linear-gradient(90deg,var(--line),var(--accent-soft),var(--line));background-size:200% 100%;
+  animation:sk 1.4s ease-in-out infinite;margin-bottom:8px}@keyframes sk{from{background-position:100% 0}to{background-position:-100% 0}}
+</style>{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
-<p class="sub">What the sync did and when, live: new lines appear at the top by themselves (the same lines as Render's log, kept from this release on; the newest 400 are shown; times are the clinic's local time).
-{% if full %}<b>Full lines:</b> these can show patient names, emails and phone numbers. Opening them is recorded in the audit log.
-{% else %}Patient details are hidden: names and anything else from the clinic's data show as "…", emails and phone numbers as [email] / [phone].{% endif %}</p>
-<div class="card">
-<form method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-  <input name="q" value="{{ q }}" placeholder="Search, e.g. an appointment number, Error, Scheduler" style="flex:1;min-width:220px">
-  {% if full %}<input type="hidden" name="full" value="1">{% endif %}
-  <button>Search</button>
-  {% if q %}<a class="small" href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, full='1' if full else None) }}">Clear</a>{% endif %}
-  {% if can('activity_full') %}
-    {% if full %}<a class="small" href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, q=q or None) }}">Hide patient details</a>
-    {% else %}<a class="small" href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, q=q or None, full='1') }}">Show full lines (recorded)</a>{% endif %}
-  {% endif %}
-</form>
+<p class="sub">What the sync is doing, live. <span class="info" tabindex="0" aria-label="About this page">i<span class="tip">New events appear at the top by themselves. Times are the clinic's local time; the newest 400 lines are kept. {% if full %}<b>Full lines</b> can show patient names, emails and phone numbers; opening them is recorded in the audit log.{% else %}Patient details are hidden: names show as "…", emails and phones as [email] / [phone].{% endif %}</span></span></p>
+{% set base = {'q': q or None, 'full': '1' if full else None} %}
+<div class="filters">
+  <span class="small muted">Show:</span>
+  {% for key, label in [('errors', '⚠ Errors'), ('synced', '✓ Synced'), ('all', 'All')] %}
+  <a class="chip {{ 'on' if show == key }}" href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, show=key if key != 'all' else None, **base) }}">{{ label }}{% if key == 'errors' and counts.get('errors') %} · {{ counts.errors }}{% endif %}</a>
+  {% endfor %}
+  <form method="get" style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap">
+    {% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
+    {% if full %}<input type="hidden" name="full" value="1">{% endif %}
+    <input name="q" value="{{ q }}" placeholder="Search, e.g. an appointment number" style="min-width:240px">
+    <button class="ghost">Search</button>
+  </form>
 </div>
 <div class="card">
-<p style="margin:0 0 8px;display:flex;gap:12px;flex-wrap:wrap"><span id="activity-live" class="small muted">Live updates start in a moment…</span>
-<span id="activity-count" class="small muted">{{ rows|length }} line(s)</span>{% if q %}<span class="small muted">with “{{ q }}”</span>{% endif %}</p>
-<div id="activity-lines" class="actlog" data-after="{{ offset }}"
-     data-url="{{ url_for('dashboard.activity_new', system=c.system_key, cid=c.id, q=q or None, full='1' if full else None) }}">{% for r in rows %}<div>{{ r }}</div>{% endfor %}</div>
-{% if not rows %}<p id="activity-empty" class="muted" style="margin:0">{% if q %}No line with “{{ q }}” yet.{% else %}Nothing recorded yet. Lines appear here as soon as the clinic's sync prints something.{% endif %}</p>{% endif %}
+<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 10px">
+  <span id="activity-live" class="small muted live"><span class="spin"></span>Connecting to live updates…</span>
+  {% if q %}<span class="small muted">with “{{ q }}” · <a href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, show=show if show != 'all' else None, full='1' if full else None) }}">clear</a></span>{% endif %}
+  {% if can('activity_full') %}<span class="small" style="margin-left:auto">{% if full %}<a href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, q=q or None, show=show if show != 'all' else None) }}">Hide patient details</a>{% else %}<a href="{{ url_for('dashboard.activity_page', system=c.system_key, cid=c.id, q=q or None, show=show if show != 'all' else None, full='1') }}">Show full lines (recorded)</a>{% endif %}</span>{% endif %}
 </div>
-<style>
-.actlog{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.actlog .new{animation:actnew 2.5s ease-out}
-@keyframes actnew{from{background:rgba(250,200,60,.35)}to{background:transparent}}
-#activity-live.live{color:var(--green,#1a7f37)}
-#activity-live.warn{color:var(--red,#c62828)}
-</style>
+<div id="activity-lines" class="evs" data-after="{{ offset }}"
+     data-url="{{ url_for('dashboard.activity_new', system=c.system_key, cid=c.id, q=q or None, full='1' if full else None, show=show if show != 'all' else None) }}">
+{% for e in events %}
+<div class="ev k-{{ e.kind }}"><span class="ic">{{ e.icon }}</span>
+  <div><div class="t">{{ e.title }}</div><details><summary>Show details</summary><div class="raw">{{ e.raw }}</div></details></div>
+  <span class="when" data-at="{{ e.at or '' }}">{{ e.at|ago if e.at else '' }}</span></div>
+{% endfor %}
+</div>
+{% if not events %}<p id="activity-empty" class="muted" style="margin:0">{% if show == 'errors' %}<span class="dot green"></span>No errors. {% elif q %}Nothing with “{{ q }}” yet. {% else %}Nothing yet: events appear here as soon as the sync does something.{% endif %}</p>{% endif %}
+</div>
 <script src="{{ url_for('dashboard.static', filename='activity.js') }}"></script>
 {% endblock %}

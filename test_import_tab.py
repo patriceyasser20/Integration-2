@@ -50,9 +50,10 @@ def wait(cid):
 
 U = "/dashboard/opendental/welland/import"
 b = login("boss@profound.ca")
-assert "Import</a>" in b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+assert "Import past appointments</a>" in b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 page = b.get(U).get_data(as_text=True)
-assert "Import past appointments" in page and "1. Dry run" in page
+assert "Import past appointments" in page and "① Dry run" in page and "③ Apply to everyone…" in page
+assert "Yes, apply to everyone" not in page                                         # step 3 locked until 1 and 2
 tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
 form = {"csrf": tok, "from": "2025-11-18", "to": "2026-11-18"}
 # applying before a dry run of the same dates is refused
@@ -63,14 +64,19 @@ assert r.status_code == 302
 wait("welland")
 page = b.get(U).get_data(as_text=True)
 assert "welland --from 2025-11-18 --to 2026-11-18" in page and "Would link 12" in page and "Dry run for 2025-11-18" in page
+assert "Apply to 3 patients first" in b.post(U, data=dict(form, mode="all")).get_data(as_text=True)   # step 2 first
 b.post(U, data=dict(form, mode="three"))
 wait("welland")
-assert "--apply --limit 3" in b.get(U).get_data(as_text=True)
+page = b.get(U).get_data(as_text=True)
+assert "--apply --limit 3" in page and "Yes, apply to everyone" in page            # step 3 unlocked, with a confirmation
+b.post(U, data=dict(form, mode="all"))
+wait("welland")
+assert "import_appointments welland --from 2025-11-18 --to 2026-11-18 --apply" in b.get(U).get_data(as_text=True)
 log = [e["action"] for e in store.read_audit()]
 assert "import dry run" in log and "import applied to 3 patients" in log
 # not for Oryx clinics, not for staff or clinic accounts
 assert b.get("/dashboard/oryx/mississauga/import").status_code == 404
-assert "Import</a>" not in b.get("/dashboard/oryx/mississauga/pipeline").get_data(as_text=True)
+assert "Import past appointments</a>" not in b.get("/dashboard/oryx/mississauga/pipeline").get_data(as_text=True)
 assert login("staff@profound.ca").get(U).status_code == 403
 assert login("admin@welland.ca").get(U).status_code in (403, 404)
 shutil.rmtree(ROOT, ignore_errors=True)

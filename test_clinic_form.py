@@ -176,6 +176,13 @@ ok = {"csrf": tok, "pipeline": "PIPE-MAIN", "GHL_STAGE_ID_NEW_APPOINTMENT": "ST-
       "GHL_STAGE_ID_TREATMENT_STARTED": "ST-TREAT", "GHL_STAGE_ID_EXISTING_PATIENT": "ST-EXIST",
       "GHL_STAGE_ID_NO_SHOW": "", "INTEGRATION_START": "2026-11-20"}
 assert "Saved: pipeline" in a.post("/dashboard/clinics/newsmile/pipeline", data=ok).get_data(as_text=True)
+# rename ("demo dental" -> "Demo Dental"): only the display name changes
+nm = clinic_registry.get("newsmile")["name"]
+page = a.post("/dashboard/clinics/newsmile/rename", data={"csrf": tok, "name": "  New  Smile Dental "}).get_data(as_text=True)
+assert "Renamed" in page and clinic_registry.get("newsmile")["name"] == "New Smile Dental"
+assert "Not renamed" in a.post("/dashboard/clinics/newsmile/rename", data={"csrf": tok, "name": "  "}).get_data(as_text=True)
+assert clinic_registry.get("newsmile")["name"] == "New Smile Dental"
+clinic_registry.rename("newsmile", nm)
 st = clinic_registry.get("newsmile")["settings"]
 assert st["CFG_GHL_PIPELINE_ID"] == "PIPE-MAIN" and st["CFG_GHL_STAGE_ID_NEW_APPOINTMENT"] == "ST-BOOKED"
 assert "CFG_GHL_STAGE_ID_NO_SHOW" not in st

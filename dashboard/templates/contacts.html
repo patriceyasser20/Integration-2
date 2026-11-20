@@ -2,7 +2,7 @@
 {% block head %}{% if missing.state == 'running' %}<meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
-<p class="sub">Who the sync has put in GHL, and patients who share a phone or an email with family members.{% if names %} Patient names are shown to your role; opening this page is recorded in the audit log.{% else %} Patient names are hidden for your role.{% endif %}</p>
+<p class="sub">Who is in GHL, and families sharing a phone or email. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">{% if names %}Patient names are shown to your role; opening this page is recorded in the audit log.{% else %}Patient names are hidden for your role.{% endif %} The scan below reads the practice system and GHL; it never changes anything.</span></span></p>
 
 <div class="card" style="margin-top:14px">
 <form method="post" action="{{ url_for('dashboard.problems_scan', system=c.system_key, cid=c.id) }}">
@@ -10,8 +10,8 @@
 <label class="small">Appointments from <input type="date" name="from" value="{{ window[0] }}"></label>
 <label class="small" style="margin-left:8px">to <input type="date" name="to" value="{{ window[1] }}"></label>
 <button class="ghost" style="margin-left:8px" {{ 'disabled' if missing.state == 'running' or user.preview }}>{{ 'Scan again' if k.scanned else 'Scan now' }}</button>
-<span class="small muted" style="margin-left:8px">{% if k.scanned %}Last scan {{ missing.at }} UTC. {% endif %}Read-only. The same scan fills "Patients with no phone and no email" on Problems.</span></form>
-{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started }} UTC. This takes a few minutes; the page refreshes by itself.{% if missing.progress %}<br><span class="muted">{{ missing.progress }}</span>{% endif %}</p>
+<span class="small muted" style="margin-left:8px">{% if k.scanned %}Last scan {{ missing.at|ago }}. {% endif %}Read-only. The same scan fills "Patients with no phone and no email" on Problems.</span></form>
+{% if missing.state == 'running' %}<p class="small"><span class="dot amber"></span>Scanning since {{ missing.started|ago }}. This takes a few minutes; the page refreshes by itself.{% if missing.progress %}<br><span class="muted">{{ missing.progress }}</span>{% endif %}</p>
 {% elif missing.state == 'interrupted' %}<p class="small"><span class="dot red"></span>The last scan was interrupted (the server restarted). Scan again.</p>
 {% elif missing.state == 'error' %}<p class="small" style="color:var(--red)">The last scan failed: {{ missing.error }}</p>{% endif %}
 </div>
@@ -29,7 +29,7 @@
 
 <h3 style="margin:22px 0 8px">What marketing brought in</h3>
 <div class="tiles">
-  <div class="tile"><div class="k">Marketing wins</div><div class="v">{{ '{:,}'.format(k.new) }}</div>
+  <div class="tile"><div class="k">New patients from marketing</div><div class="v">{{ '{:,}'.format(k.new) }}</div>
     <div class="d">Leads who became patients: they were in GHL first, then booked or came to the clinic.</div></div>
   <div class="tile"><div class="k">Direct patients</div><div class="v">{{ '{:,}'.format(k.existing) }}</div>
     <div class="d">Already the clinic's patients before GHL: they came to the clinic on their own.</div></div>

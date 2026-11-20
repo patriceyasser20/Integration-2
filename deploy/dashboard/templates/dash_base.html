@@ -1,3 +1,14 @@
+{%- macro icon(name) -%}
+{%- set p = {
+  'grid': '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  'layers': '<path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 16 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
+  'clinic': '<path d="M3 21h18"/><path d="M5 21V8l7-5 7 5v13"/><path d="M12 10v6M9 13h6"/>',
+  'users': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.4 3.3-5.5 6.5-5.5s5.9 2.1 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.9.7 3.2 2.5 3.5 5.2"/>',
+  'plus': '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  'key': '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
+} -%}
+<svg viewBox="0 0 24 24" aria-hidden="true">{{ p.get(name, '')|safe }}</svg>
+{%- endmacro -%}
 <!doctype html>
 <html lang="en">
 <head>
@@ -9,9 +20,11 @@
 <link rel="apple-touch-icon" href="{{ url_for('dashboard.static', filename='apple-touch-icon.png') }}">
 <style>
 :root{--bg:#f6f5f2;--panel:#fff;--ink:#1d2330;--muted:#667085;--line:#e4e2dc;--accent:#1f5eff;--accent-soft:#e8eeff;
---green:#12805c;--amber:#b25e09;--red:#c0322b;--grey:#98a2b3;--bar:#1f5eff;--bar2:#9db6ff}
+--green:#12805c;--amber:#b25e09;--red:#c0322b;--grey:#98a2b3;--bar:#1f5eff;--bar2:#9db6ff;
+--btn:#2563eb;--btn-hover:#1d4ed8;--amber-soft:#fff4e0;--red-soft:#fdecea;--green-soft:#e6f5ee}
 @media (prefers-color-scheme:dark){:root{--bg:#14161b;--panel:#1c1f26;--ink:#e8eaee;--muted:#9aa3b2;--line:#2c313b;
---accent:#7ea2ff;--accent-soft:#232c45;--bar:#7ea2ff;--bar2:#3c5296}}
+--accent:#7ea2ff;--accent-soft:#232c45;--bar:#7ea2ff;--bar2:#3c5296;--btn:#3B82F6;--btn-hover:#2563eb;
+--amber:#f0a646;--red:#f0716a;--green:#3fbf8a;--amber-soft:#3a2d12;--red-soft:#3b1d1c;--green-soft:#123326}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
@@ -45,11 +58,16 @@ td.n,th.n{text-align:right}
 .flash{background:var(--accent-soft);border-radius:10px;padding:10px 14px;margin-bottom:16px}
 .preview{background:#fff4d6;color:#5c3d00;border:1px solid #f0c75e;border-radius:10px;padding:10px 14px;margin-bottom:18px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 @media (prefers-color-scheme:dark){.preview{background:#3a2d0b;color:#f6dfa0;border-color:#7a5a12}}
-.err{background:#fde8e7;color:#8a1f1a;border-radius:10px;padding:10px 14px;margin-bottom:16px}
+.err{background:var(--red-soft);color:var(--red);border:1px solid var(--red);border-radius:10px;padding:10px 14px;margin-bottom:16px}
 form.inline{display:inline}
 input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
-button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
-button.ghost{background:transparent;color:var(--accent)}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--btn);background:var(--btn);color:#fff;cursor:pointer;font-weight:600}
+button:hover:not(:disabled){background:var(--btn-hover);border-color:var(--btn-hover)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.ghost{background:transparent;color:var(--accent);border-color:var(--accent);font-weight:500}
+button.ghost:hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent)}
+button.danger{background:transparent;color:var(--red);border-color:var(--red)}
+button.danger:hover:not(:disabled){background:var(--red-soft);border-color:var(--red)}
 button.sm{padding:5px 12px;font-size:13px;border-radius:7px}
 details.kebab{position:relative;display:inline-block}
 details.kebab>summary{list-style:none;cursor:pointer;width:32px;height:32px;display:grid;place-items:center;border-radius:8px;
@@ -65,7 +83,61 @@ details.kebab>summary:hover,details.kebab[open]>summary{border-color:var(--line)
 .kitem.danger{color:var(--red)}
 details.kconfirm{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
 .kask{padding:4px 10px 8px}.kask p{margin:4px 0 10px}
-button.dangerfill{background:var(--red);border-color:var(--red);color:#fff}
+button.dangerfill,button.dangerfill:hover:not(:disabled){background:var(--red);border-color:var(--red);color:#fff}
+/* ⓘ: details behind a hover / focus tooltip */
+.info{position:relative;display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;border:1px solid var(--muted);
+  color:var(--muted);font-size:11px;font-weight:700;font-style:normal;cursor:help;vertical-align:1px;margin-left:4px}
+.info .tip{display:none;position:absolute;left:50%;top:22px;transform:translateX(-50%);z-index:30;width:min(340px,80vw);
+  background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;
+  font-weight:400;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.25);text-align:left;white-space:normal;text-transform:none;letter-spacing:0}
+.info:hover .tip,.info:focus .tip{display:block}
+details.how{margin:-12px 0 18px}details.how>summary{cursor:pointer;color:var(--accent);font-size:13px;list-style:none}
+details.how>summary::-webkit-details-marker{display:none}details.how>div{font-size:13px;color:var(--muted);margin-top:6px;max-width:760px}
+/* breadcrumbs and the clinic tabs */
+.crumbs{font-size:13px;color:var(--muted);margin:0 0 6px}.crumbs a{color:var(--muted)}.crumbs a:hover{color:var(--accent)}
+.tabs{align-items:flex-end;flex-wrap:nowrap;overflow:visible}
+.tabs a,.tabs summary{white-space:nowrap}
+details.tabmenu{position:relative;margin-left:auto}
+details.tabmenu>summary{list-style:none;cursor:pointer;padding:8px 14px;border:0;border-bottom:2px solid transparent;border-radius:0;
+  color:var(--muted);font-weight:600;font-size:15px;width:auto;height:auto;display:block;background:transparent;line-height:1.5}
+details.tabmenu>summary:hover,details.tabmenu[open]>summary{background:transparent;border-color:transparent;border-bottom-color:var(--line)}
+details.tabmenu.on>summary,details.tabmenu.on[open]>summary{border-bottom-color:var(--accent)}
+details.tabmenu>summary::-webkit-details-marker{display:none}
+details.tabmenu.on>summary{color:var(--ink);border-color:var(--accent)}
+details.tabmenu>summary:hover{color:var(--ink)}
+details.tabmenu .kmenu{top:40px;min-width:220px}
+.kmenu a.kitem{color:var(--ink);text-decoration:none}.kmenu a.kitem.on{background:var(--accent-soft);font-weight:600}
+/* a risky action behind a confirmation (no script needed) */
+details.kconfirm>summary{list-style:none;cursor:pointer}
+.dangerbtn{display:inline-block;padding:8px 14px;border-radius:8px;border:1px solid var(--red);color:var(--red);font-weight:600}
+.dangerbtn:hover{background:var(--red-soft)}.dangerbtn.off{opacity:.45;cursor:not-allowed;pointer-events:none}
+.confirmbox{margin-top:8px;padding:10px 12px;border:1px solid var(--red);background:var(--red-soft);border-radius:10px;font-size:13.5px;max-width:420px}
+/* stepper and progress */
+.steps{display:flex;gap:0;margin:6px 0 14px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);padding-right:14px;margin-right:14px;border-right:1px solid var(--line)}
+.step:last-child{border-right:0}
+.step .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);font-weight:700;font-size:12px}
+.step.done{color:var(--green)}.step.done .n{background:var(--green);border-color:var(--green);color:#fff}
+.step.now{color:var(--ink);font-weight:600}.step.now .n{border-color:var(--btn);color:var(--btn)}
+.progress{height:6px;background:var(--line);border-radius:999px;overflow:hidden;margin:6px 0 4px}
+.progress>span{display:block;height:100%;background:var(--btn);border-radius:999px}
+/* forms */
+.field{display:block;margin:0 0 14px}.field>span{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
+.field input,.field select{width:100%;max-width:420px}
+.pw{position:relative;max-width:420px}.pw input{width:100%;padding-right:64px}
+.pw .show{position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:3px 8px;font-size:12px;border-radius:6px;
+  background:transparent;color:var(--accent);border:1px solid transparent;font-weight:600}
+.pw .show:hover:not(:disabled),.pw .show[aria-pressed=true]{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.meter{height:5px;max-width:420px;background:var(--line);border-radius:999px;margin-top:6px;overflow:hidden}
+.meter>span{display:block;height:100%;width:0;border-radius:999px;transition:width .2s}
+/* status badge */
+.status{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.status .dot{margin:0}.status.green{background:var(--green-soft);color:var(--green)}.status.amber{background:var(--amber-soft);color:var(--amber)}
+.status.red{background:var(--red-soft);color:var(--red)}.status.unknown{background:var(--accent-soft);color:var(--muted)}
+.tile.warn{border-color:var(--amber)}.tile.warn .v{color:var(--amber)}.tile.bad{border-color:var(--red)}.tile.bad .v{color:var(--red)}
+/* sidebar icons */
+nav.side a{display:flex;align-items:center;gap:9px}
+nav.side svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
 .bars{display:flex;align-items:flex-end;gap:6px;height:180px;padding:8px 0 0;border-bottom:1px solid var(--line)}
 .bars .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:18px;height:100%}
 .bars .bar{width:100%;max-width:42px;background:var(--bar);border-radius:6px 6px 0 0;min-height:2px}
@@ -73,7 +145,7 @@ button.dangerfill{background:var(--red);border-color:var(--red);color:#fff}
 .xlbl{display:flex;gap:6px}.xlbl span{flex:1;text-align:center;font-size:11px;color:var(--muted);min-width:18px}
 .filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 16px}
 .chip{padding:5px 12px;border:1px solid var(--line);border-radius:999px;color:var(--ink);background:var(--panel);font-size:13px}
-.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;text-decoration:none}
+.chip.on{background:var(--btn);border-color:var(--btn);color:#fff;text-decoration:none;font-weight:600}
 .chip:hover{text-decoration:none;border-color:var(--accent)}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 @media (max-width:760px){.layout{grid-template-columns:1fr}nav.side{border-right:0;border-bottom:1px solid var(--line)}main{padding:20px 16px}}
@@ -91,16 +163,16 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 {% if user and nav is defined and nav %}
 <div class="layout">
 <nav class="side">
-  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">Overview</a>{% endif %}
+  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>{% endif %}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
-    {% if can('results') %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">All {{ systems[key] }} clinics</a>{% endif %}
-    {% for c in cs %}{% if can('results') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
+    {% if can('results') %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">{{ icon('layers') }}All {{ systems[key] }} clinics</a>{% endif %}
+    {% for c in cs %}{% if can('results') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
-  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">Accounts &amp; audit log</a>{% endif %}
-  {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint in ('dashboard.clinic_new', 'dashboard.clinic_setup') }}">Add a clinic</a>{% endif %}
-  {% if can('team') %}<h4>Your clinic</h4><a href="{{ url_for('dashboard.team') }}" class="{{ 'on' if request.endpoint=='dashboard.team' }}">Your team</a>{% endif %}
-  {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}">Change password</a>{% endif %}
+  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts &amp; audit log</a>{% endif %}
+  {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint in ('dashboard.clinic_new', 'dashboard.clinic_setup') }}">{{ icon('plus') }}Add a clinic</a>{% endif %}
+  {% if can('team') %}<h4>Your clinic</h4><a href="{{ url_for('dashboard.team') }}" class="{{ 'on' if request.endpoint=='dashboard.team' }}">{{ icon('users') }}Your team</a>{% endif %}
+  {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}" class="{{ 'on' if request.endpoint=='dashboard.password' }}">{{ icon('key') }}Change password</a>{% endif %}
 </nav>
 <main>
 {% if user.preview %}<div class="preview"><span>Viewing as a <b>{{ roles[user.role] }}</b> of <b>{{ user.clinic|replace('_',' ')|replace('-',' ')|title }}</b>: this is exactly what that clinic's account would see. Nothing here changes anything.</span>
@@ -117,5 +189,6 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 </main>
 {% endif %}
 <script src="{{ url_for('dashboard.static', filename='menus.js') }}"></script>
+<script src="{{ url_for('dashboard.static', filename='ui.js') }}"></script>
 </body>
 </html>

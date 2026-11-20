@@ -1,0 +1,54 @@
+// Small helpers for every dashboard page (a separate file: the dashboard's security rules don't run page scripts).
+//  * [data-show] buttons next to a password field: show / hide what was typed
+//  * [data-meter] password fields: a strength meter
+//  * [data-match] fields: says whether they match the field they repeat
+(function () {
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-show]") : null;
+    if (!b) return;
+    e.preventDefault();
+    var input = b.parentNode.querySelector("input");
+    if (!input) return;
+    var hidden = input.type === "password";
+    input.type = hidden ? "text" : "password";
+    b.textContent = hidden ? "Hide" : "Show";
+    b.setAttribute("aria-pressed", hidden ? "true" : "false");
+    input.focus();
+  });
+
+  function strength(v, min) {
+    if (!v) return 0;
+    var s = 0;
+    if (v.length >= min) s++;
+    if (v.length >= min + 4) s++;
+    if (/[a-z]/.test(v) && /[A-Z]/.test(v)) s++;
+    if (/\d/.test(v)) s++;
+    if (/[^A-Za-z0-9]/.test(v)) s++;
+    if (v.length < min) s = Math.min(s, 1);
+    return Math.min(s, 4);
+  }
+  var LABELS = ["", "Too weak", "Fair", "Good", "Strong"];
+  var COLORS = ["", "var(--red)", "var(--amber)", "var(--green)", "var(--green)"];
+
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (t.hasAttribute && t.hasAttribute("data-meter")) {
+      var bar = document.getElementById(t.getAttribute("data-meter"));
+      var txt = document.getElementById(t.getAttribute("data-meter") + "-text");
+      var min = parseInt(t.getAttribute("data-min") || "12", 10);
+      var s = strength(t.value, min);
+      if (bar) { bar.style.width = (s * 25) + "%"; bar.style.background = COLORS[s]; }
+      if (txt) txt.textContent = t.value ? LABELS[s] + (t.value.length < min ? " · at least " + min + " characters" : "") : "";
+    }
+    var m = document.querySelector("[data-match]");
+    if (m) {
+      var other = document.querySelector("input[name='" + m.getAttribute("data-match") + "']");
+      var out = document.getElementById("pw-match");
+      if (out && other) {
+        if (!m.value) { out.textContent = ""; }
+        else if (m.value === other.value) { out.textContent = "✓ Passwords match"; out.style.color = "var(--green)"; }
+        else { out.textContent = "Passwords don't match yet"; out.style.color = "var(--amber)"; }
+      }
+    }
+  });
+})();

@@ -190,7 +190,7 @@ page = c.get(url).get_data(as_text=True)
 assert "Families sharing a phone or email" in page and "phone ending 0123" in page and "Mary P." in page
 assert "555" not in page and "mom@gmail" not in page.lower()
 assert "Duplicate records in GHL" in page and "Omar Sample_dup2" in page
-assert "Total contacts in GHL" in page and f">{len(GHL)}<" in page and "Marketing wins" in page and "Direct patients" in page
+assert "Total contacts in GHL" in page and f">{len(GHL)}<" in page and "New patients from marketing" in page and "Direct patients" in page
 assert "opened contacts (names shown)" in [e["action"] for e in store.read_audit()]
 assert "Contacts</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 assert c.get("/dashboard/opendental/aroma/contacts").status_code in (403, 404)               # not their clinic

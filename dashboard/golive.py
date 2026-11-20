@@ -154,6 +154,8 @@ def start_job(cid, kind, args, who):
             parts["preview"] = done
         if kind == "import" and "--apply" not in args:
             parts["import_dry"] = dict(done, range=_range(args))
+        if kind == "import" and "--apply" in args and "--limit" in args:
+            parts["import_three"] = dict(done, range=_range(args))       # step 2 of the import stepper
         _save(cid, **parts)
     threading.Thread(target=wait, daemon=True).start()
     return ""
@@ -174,6 +176,12 @@ def reset(cid):
         with open(tmp, "w") as f:
             json.dump(data, f)
         os.replace(tmp, _state_file())
+
+
+def three_done(cid, frm, to):
+    """Step 2 (applied to 3 patients) finished cleanly for these exact dates: step 3 may run."""
+    d = load(cid).get("import_three") or {}
+    return d.get("code") == 0 and d.get("range") == [frm, to]
 
 
 def dry_run_matches(cid, frm, to):

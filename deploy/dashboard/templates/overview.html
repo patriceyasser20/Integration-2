@@ -6,36 +6,51 @@ table.ov th,table.ov td{white-space:nowrap;overflow:hidden;text-overflow:ellipsi
 table.ov th{line-height:1.3;white-space:normal;vertical-align:bottom;overflow:visible}
 table.ov td.n,table.ov th.n{text-align:right;font-variant-numeric:tabular-nums}
 table.ov td.name a{font-weight:600}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12.5px;
-  background:var(--accent-soft);color:var(--ink)}
-.pill .dot{margin:0}
+.tile a.go{font-size:12.5px}
 </style>{% endblock %}
 {% block body %}
 <h1>Overview</h1>
-<p class="sub">{{ 'Every clinic, by practice system.' if can('results') else 'Your clinic.' }}</p>
+<p class="sub">{{ 'All your clinics at a glance.' if can('results') else 'Your clinic at a glance.' }}
+<span class="info" tabindex="0" aria-label="How is this counted?">i<span class="tip">The numbers come from the sync's own records (refreshed as it works), so opening this page never slows down Open Dental, Oryx or GHL. Hover over a column title for what it counts.</span></span></p>
+
+<div class="tiles">
+  <div class="tile"><div class="k">Contacts linked</div><div class="v">{{ total.contacts|num }}</div><div class="small muted">GHL contacts tied to a patient</div></div>
+  <div class="tile"><div class="k">Open leads</div><div class="v">{{ total.leads|num }}</div><div class="small muted">haven't booked yet</div></div>
+  <div class="tile"><div class="k">Appointments synced</div><div class="v">{{ total.appointments|num }}</div><div class="small muted">linked to a GHL card</div></div>
+  <div class="tile {{ 'bad' if total.failing else ('warn' if total.problems else '') }}"><div class="k">Problems needing attention</div>
+    <div class="v">{{ total.problems|num }}</div>
+    <div class="small muted">{% if total.failing %}{{ total.failing }} failed change(s) in the last 24 h{% elif total.problems %}open the clinic's Problems tab{% else %}nothing to fix{% endif %}</div></div>
+</div>
+{% for r in total.unhealthy %}
+<div class="err" style="{{ '' if r.o.health == 'red' else 'background:var(--amber-soft);color:var(--amber);border-color:var(--amber)' }}">
+<b>{{ r.c.name }}: {{ r.o.health_label }}.</b> {{ r.o.health_note }}
+{% if can('problems') and r.o.failing %}<a href="{{ url_for('dashboard.problems', system=r.c.system_key, cid=r.c.id) }}">Open Problems</a>{% endif %}</div>
+{% endfor %}
+
 {% for g in groups %}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.label }} clinics</h3>
 <div class="ov-wrap"><table class="ov">
-<colgroup><col style="width:14%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:9%">
-<col style="width:9%"><col style="width:11%"><col style="width:8%"><col style="width:19%"></colgroup>
+<colgroup><col style="width:15%"><col style="width:13%"><col style="width:10%"><col style="width:9%"><col style="width:10%">
+<col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:14%"></colgroup>
 <tr><th>Clinic</th><th>Sync</th>
 <th class="n" title="GHL contacts the sync has linked to a patient">Contacts</th>
 <th class="n" title="Open cards in the pipeline columns before Appointment Booked (the sync's latest daily count)">Open leads</th>
-<th class="n" title="Leads who became patients">New patients</th>
+<th class="n" title="New patients from marketing: leads who became patients">From marketing</th>
 <th class="n" title="Patients who were already the clinic's">Existing</th>
 <th class="n" title="Appointments linked to a GHL card">Appointments</th>
-<th class="n" title="Changes waiting to be sent">Waiting</th>
+<th class="n" title="Open problems on the clinic's Problems tab">Problems</th>
 <th title="When the sync last changed something">Last change</th></tr>
 {% for r in g.rows %}
 <tr>
 <td class="name" title="{{ r.c.name }}">{% if can('results') %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>
-<td title="{{ r.o.health_note }}"><span class="pill"><span class="dot {{ r.o.health }}"></span>{{ r.o.health_note if r.o.health != 'green' else 'Running' }}</span></td>
-<td class="n">{{ '{:,}'.format(r.o.contacts) }}</td>
-<td class="n">{{ '{:,}'.format(r.o.leads) if r.o.leads is not none else '–' }}</td>
-<td class="n">{{ '{:,}'.format(r.o.new) }}</td><td class="n">{{ '{:,}'.format(r.o.existing) }}</td>
-<td class="n">{{ '{:,}'.format(r.o.appointments) }}</td><td class="n">{{ r.o.waiting if r.o.waiting is not none else '–' }}</td>
-<td class="small">{{ r.o.last_change or ('no data folder' if not r.o.has_data else '–') }}</td>
+<td><span class="status {{ r.o.health }}" title="{{ r.o.health_note }}"><span class="dot {{ r.o.health }}"></span>{{ r.o.health_label }}</span></td>
+<td class="n">{{ r.o.contacts|num }}</td>
+<td class="n">{{ r.o.leads|num }}</td>
+<td class="n">{{ r.o.new|num }}</td><td class="n">{{ r.o.existing|num }}</td>
+<td class="n">{{ r.o.appointments|num }}</td>
+<td class="n">{% if r.o.problems and can('problems') %}<a href="{{ url_for('dashboard.problems', system=g.key, cid=r.c.id) }}" style="color:var({{ '--red' if r.o.failing else '--amber' }});font-weight:650">{{ r.o.problems }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+<td class="small">{% if r.o.last_ts %}{{ r.o.last_ts|ago }}{% else %}{{ 'no data folder' if not r.o.has_data else '–' }}{% endif %}</td>
 </tr>
 {% endfor %}
 </table></div>
@@ -43,5 +58,4 @@ table.ov td.name a{font-weight:600}
 {% else %}
 <div class="card">No clinics on this server yet.</div>
 {% endfor %}
-<p class="small muted">Counts come from the sync's own files; the dashboard never calls Open Dental, Oryx or GHL. Hover over a column title for what it counts.</p>
 {% endblock %}

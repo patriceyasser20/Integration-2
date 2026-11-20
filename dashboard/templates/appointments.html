@@ -8,7 +8,7 @@
 details.raw>summary{cursor:pointer;display:inline-block;padding:7px 14px;border:1px solid var(--accent);border-radius:8px;color:var(--accent);font-weight:600;list-style:none}
 details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summary{margin-bottom:10px}
 </style>
-<p class="sub">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday), and where those patients came from. Counts only, no patient details.</p>
+<p class="sub">Appointments synced each week, and where those patients came from. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday). Counts only, no patient details.</span></span></p>
 <div class="tiles">
 <div class="tile"><div class="k">Appointments, last 12 weeks</div><div class="v">{{ a.totals.total }}</div></div>
 {% if picked %}<div class="tile"><div class="k">From the sources picked below</div><div class="v">{{ a.shown_total }}</div></div>{% endif %}

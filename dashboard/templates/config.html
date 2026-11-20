@@ -11,7 +11,7 @@
 {% endif %}
 </div>
 {% endif %}
-<p class="sub">Read-only in phase 1: changes are still made in Render's settings. Keys, tokens and passwords are never shown, only whether they are set. <a href="?refresh=1">Read again</a></p>
+<p class="sub">How this clinic's sync is set up. <a href="?refresh=1">Read again</a> <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">Read-only: changes are made in Render's settings. Keys, tokens and passwords are never shown, only whether they're set.</span></span></p>
 {% if ghl %}
 <div class="card">
 <h3 style="margin:0 0 6px">GHL connection (Profound's GHL app)</h3>
@@ -24,8 +24,12 @@
 {% if ghl.error %}<div class="err">{{ ghl.error }}</div>{% endif %}
 <form method="post" action="{{ url_for('dashboard.connect_ghl', system=c.system_key, cid=c.id) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}">
+<div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap">
 <button class="ghost" name="action" value="connect">Connect again</button>
-<button class="ghost" name="action" value="disconnect">Disconnect</button></form>
+<details class="kconfirm" style="border:0;margin:0;padding:0"><summary><span class="dangerbtn">Disconnect…</span></summary>
+<div class="confirmbox">The sync stops reaching this clinic's GHL until someone connects it again: new appointments won't reach GHL in the meantime.
+<div style="margin-top:8px"><button class="dangerfill" name="action" value="disconnect">Yes, disconnect</button></div></div></details>
+</div></form>
 {% set evs = ghl.events or {} %}
 <details style="margin-top:10px"><summary class="small">GHL app events: {{ evs.counts.values()|sum if evs.counts else 0 }} received ·
 {% if ghl.events_on %}<b>passed on to the sync</b> ({{ evs.forwarded or 0 }} sent{% if evs.forward_failed %}, <span style="color:#c0392b">{{ evs.forward_failed }} failed</span>{% endif %}){% else %}observe only (set {{ c.id|upper }}__CFG_GHL_EVENTS = app to use them){% endif %}</summary>

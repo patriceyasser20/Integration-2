@@ -92,6 +92,10 @@ json.dump(users, open(f, "w"))
 app = create_app()
 
 
+def raws(d):
+    return [e["raw"] for e in d["events"]]
+
+
 def login(email):
     c = app.test_client()
     tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
@@ -110,7 +114,7 @@ assert "Show full lines" in c.get(url).get_data(as_text=True)
 page = c.get(url + "?full=1&q=line+3").get_data(as_text=True)
 assert "line 3 Secret Name" in page and "line 4" not in page
 assert "opened activity log (full lines)" in [e["action"] for e in store.read_audit()]
-assert "Activity</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+assert "Activity log</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 # 6. live lines: only what's new, hidden the same way, search, full only for Profound admin, trimmed log → reset
 page = c.get(url).get_data(as_text=True)
 after = int(re.search(r'data-after="(\d+)"', page).group(1))
@@ -120,12 +124,12 @@ assert js.status_code == 200 and "textContent" in js.get_data(as_text=True)
 activity.record("welland", "line 9 Secret Name")
 activity.record("welland", "tapped line 10")
 d = c.get(f"{url}/new?after={after}").get_json()
-assert d["lines"] == ["tapped line 10", "line 9 …"] and not d["reset"] and d["after"] > after, d   # newest first, hidden
-assert c.get(f"{url}/new?after={d['after']}").get_json()["lines"] == []                     # nothing new
-assert c.get(f"{url}/new?after={after}&full=1").get_json()["lines"][1] == "line 9 Secret Name"
-assert c.get(f"{url}/new?after={after}&q=secret").get_json()["lines"] == ["line 9 …"]
+assert raws(d) == ["tapped line 10", "line 9 …"] and not d["reset"] and d["after"] > after, d   # newest first, hidden
+assert c.get(f"{url}/new?after={d['after']}").get_json()["events"] == []                    # nothing new
+assert raws(c.get(f"{url}/new?after={after}&full=1").get_json())[1] == "line 9 Secret Name"
+assert raws(c.get(f"{url}/new?after={after}&q=secret").get_json()) == ["line 9 …"]
 r = c.get(f"{url}/new?after=99999999").get_json()                                          # log trimmed since
-assert r["reset"] and r["lines"][0] == "tapped line 10"
+assert r["reset"] and raws(r)[0] == "tapped line 10"
 audits = [e["action"] for e in store.read_audit()].count("opened activity log (full lines)")
 with c.session_transaction() as sess:
     sess["last"] = 1000.0 + __import__("time").time() - 1000.0 - 60
@@ -135,11 +139,26 @@ with c.session_transaction() as sess:
     assert sess["last"] == before                      # the live log doesn't keep a session awake
 assert [e["action"] for e in store.read_audit()].count("opened activity log (full lines)") == audits
 staff = login("staff@profound.ca")
-assert staff.get(f"{url}/new?after={after}&full=1").get_json()["lines"][1] == "line 9 …"     # staff: never full
+assert raws(staff.get(f"{url}/new?after={after}&full=1").get_json())[1] == "line 9 …"     # staff: never full
 c = login("admin@welland.ca")
 assert c.get(f"{url}/new?after=0").status_code == 403
 assert c.get(url).status_code == 403
-assert "Activity</a>" not in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+assert "Activity log</a>" not in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+# friendly events: an error line becomes a "⚠" card, a synced change a "✓" card; the chips filter them
+activity.record("welland", "[2026-11-19 09:22:50] Appointment 100 added to Sample's opportunity X -> moved to Appointment Booked.")
+activity.record("welland", "ERROR: 400 Client Error: Bad Request for url: https://services.leadconnectorhq.com/x")
+b2 = login("boss@profound.ca")
+page = b2.get(url).get_data(as_text=True)
+assert "Card moved to Appointment Booked" in page and "Couldn&#39;t complete a change in GHL" in page and "Show details" in page
+assert "⚠ Errors · 1" in page
+err = b2.get(url + "?show=errors").get_data(as_text=True)
+assert "Couldn&#39;t complete a change in GHL" in err and "Card moved to Appointment Booked" not in err
+syn = b2.get(url + "?show=synced").get_data(as_text=True)
+assert "Card moved to Appointment Booked" in syn and "Couldn&#39;t complete" not in syn
+d = b2.get(url + "/new?after=0&show=errors").get_json()
+assert [e["kind"] for e in d["events"]] == ["error"] and d["events"][0]["icon"] == "⚠"
+assert activity.event("[2026-11-19 09:22:46] x is on lead 'Mike' (C) -> the same person (marketing win)")["title"] \
+    == "Lead matched to a patient (marketing win)"
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  Activity log: recorded per clinic, newest first, search, trimmed, patient details hidden, Profound only")
 print("\nALL ACTIVITY TESTS PASSED")

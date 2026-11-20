@@ -121,6 +121,21 @@ def add(cid, name, pms, plain, secret, who):
     return cid
 
 
+def rename(cid, name):
+    """Changes a dashboard clinic's display name (its id, addresses and settings stay the same)."""
+    name = " ".join(str(name or "").split())[:80]
+    if not name:
+        raise ValueError("the clinic needs a name")
+
+    def put(reg):
+        reg = dict(reg or {})
+        if cid not in reg:
+            raise ValueError(f"'{cid}' wasn't added from the dashboard")
+        reg[cid] = dict(reg[cid], name=name)
+        return reg
+    vault.update(*REG, put)
+
+
 def update_settings(cid, plain):
     """Adds / changes a registered clinic's (non-secret) settings."""
     def put(reg):

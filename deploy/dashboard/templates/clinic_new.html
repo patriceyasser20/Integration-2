@@ -1,8 +1,8 @@
 {% extends "dash_base.html" %}{% block title %}Add a clinic{% endblock %}
 {% block body %}
 <h1>Add a clinic</h1>
-<p class="sub">Step 1 of 4: the clinic and its practice system. Keys and passwords are saved encrypted and never shown again.
-Next: connect its GHL sub-account, pick its pipeline, start it. A clinic added here has a <b>Setup</b> tab on its page for changing its setup later.</p>
+<p class="sub">The clinic and its practice system. <span class="info" tabindex="0" aria-label="About this page">i<span class="tip">Keys and passwords are saved encrypted and never shown again. Next: connect its GHL sub-account, pick its pipeline, check, then start it. A clinic added here has a <b>Setup</b> page for changing its setup later.</span></span></p>
+{% set stage = 1 %}{% include "_setup_progress.html" %}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if not ready %}<div class="err">Not available yet: {{ ready_why }}.</div>{% else %}
 <style>
@@ -12,17 +12,17 @@ form.addclinic:has(select[name=pms] option[value=opendental]:checked) #fs-oryx {
 </style>
 <form method="post" class="card addclinic" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<p><label>Clinic name<br><input name="name" id="cname" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label></p>
-<p><label>Practice system<br><select name="pms">
+<label class="field"><span>Clinic name</span><input name="name" id="cname" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label>
+<label class="field"><span>Practice system</span><select name="pms">
 <option value="opendental" {{ 'selected' if f.pms != 'oryx' }}>Open Dental</option>
-<option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option></select></label></p>
-<fieldset class="card" id="fs-opendental"><legend><b>Open Dental</b></legend>
-<p><label>Customer key<br><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"></label></p>
+<option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option></select></label>
+<fieldset class="card" id="fs-opendental" style="max-width:480px"><legend><b>Open Dental</b></legend>
+<label class="field"><span>Customer key</span><div class="pw"><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"><button type="button" class="show" data-show>Show</button></div></label>
 </fieldset>
-<fieldset class="card" id="fs-oryx"><legend><b>Oryx</b></legend>
-<p><label>Office<br><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}"></label></p>
-<p><label>API user name<br><input name="ORYX_USERNAME" autocomplete="off"></label></p>
-<p><label>API password<br><input name="ORYX_PASSWORD" type="password" autocomplete="new-password"></label></p>
+<fieldset class="card" id="fs-oryx" style="max-width:480px"><legend><b>Oryx</b></legend>
+<label class="field"><span>Office</span><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}"></label>
+<label class="field"><span>API user name</span><input name="ORYX_USERNAME" autocomplete="off"></label>
+<label class="field"><span>API password</span><div class="pw"><input name="ORYX_PASSWORD" type="password" autocomplete="new-password"><button type="button" class="show" data-show>Show</button></div></label>
 </fieldset>
 <button type="submit">Save and continue</button>
 </form>

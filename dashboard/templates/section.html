@@ -1,17 +1,18 @@
 {% extends "dash_base.html" %}{% block title %}{{ label }} clinics{% endblock %}
 {% block body %}
 <h1>{{ label }} clinics</h1>
-<p class="sub">Marketing wins and their treatment value since each clinic's integration started.</p>
+<p class="sub">New patients from marketing and what they've spent, per clinic.
+<span class="info" tabindex="0" aria-label="How is this counted?">i<span class="tip">Counted from each clinic's integration start. Treatment value is the fees of completed visits (or payments, for clinics set to payments) after the lead came in. Patients who came to the clinic directly aren't counted.</span></span></p>
 <div class="card">
 <table>
-<tr><th>Clinic</th><th>Since</th><th class="n">Marketing wins</th><th class="n">Treatment value</th><th class="n">Per win</th><th>Value counted as</th></tr>
+<tr><th>Clinic</th><th>Since</th><th class="n">New patients from marketing</th><th class="n">Treatment value</th><th class="n">Per new patient</th><th>Value counted as</th></tr>
 {% for row in rows %}
 <tr>
 <td><a href="{{ url_for('dashboard.clinic', system=system, cid=row.c.id) }}">{{ row.c.name }}</a></td>
 <td>{{ row.r.started or '-' }}</td>
-<td class="n">{{ '{:,}'.format(row.r.total_wins) }}</td>
-<td class="n">C${{ '{:,.2f}'.format(row.r.total_value) }}</td>
-<td class="n">C${{ '{:,.0f}'.format(row.r.per_win) }}</td>
+<td class="n">{{ row.r.total_wins|num }}</td>
+<td class="n">{{ row.r.total_value|money }}</td>
+<td class="n">{{ row.r.per_win|money }}</td>
 <td class="small">{{ 'payments collected' if row.r.value_mode == 'payments' else 'fees of completed visits' }}</td>
 </tr>
 {% else %}

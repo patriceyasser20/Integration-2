@@ -1,0 +1,25 @@
+{# The import stepper (Setup page and the Import tab). Needs: action, gl, busy, can_dry, year_ago, today, csrf, user. #}
+{% set dry = gl.import_dry or {} %}{% set three = gl.import_three or {} %}
+{% set dry_ok = dry.code == 0 %}{% set three_ok = dry_ok and three.code == 0 and three.range == dry.range %}
+<div class="steps">
+  <span class="step {{ 'done' if dry_ok else 'now' }}"><span class="n">{{ '✓' if dry_ok else '1' }}</span>Dry run</span>
+  <span class="step {{ 'done' if three_ok else ('now' if dry_ok else '') }}"><span class="n">{{ '✓' if three_ok else '2' }}</span>Test on 3 patients</span>
+  <span class="step {{ 'now' if three_ok else '' }}"><span class="n">3</span>Apply to everyone</span>
+</div>
+<form method="post" action="{{ action }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="small">From <input type="date" name="from" value="{{ (dry.range or [year_ago])[0] or year_ago }}"></label>
+<label class="small" style="margin-left:10px">To <input type="date" name="to" value="{{ (dry.range or ['', today])[1] or today }}"></label>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:12px">
+<button name="mode" value="dry" class="{{ 'ghost' if dry_ok }}" {{ 'disabled' if busy or user.preview or not can_dry }}>① {{ 'Dry run again' if dry_ok else 'Dry run' }}</button>
+<button name="mode" value="three" class="{{ 'ghost' if three_ok or not dry_ok }}" {{ 'disabled' if busy or user.preview or not dry_ok }}>② Test on 3 patients</button>
+<details class="kconfirm" style="border:0;margin:0;padding:0">
+  <summary><span class="dangerbtn {{ 'off' if busy or user.preview or not three_ok }}">③ Apply to everyone…</span></summary>
+  {% if not (busy or user.preview or not three_ok) %}
+  <div class="confirmbox">This writes to GHL for <b>every patient</b> with an appointment from {{ dry.range[0] }} to {{ dry.range[1] }}. It can't be undone.
+  <div style="margin-top:8px"><button name="mode" value="all" class="dangerfill">Yes, apply to everyone</button></div></div>
+  {% endif %}
+</details>
+</div>
+<p class="small muted" style="margin:8px 0 0">{% if three_ok %}Tested on 3 patients ({{ three.ended }} UTC). Check them in GHL, then apply to everyone.{% elif dry_ok %}Dry run for {{ dry.range[0] }} to {{ dry.range[1] }} finished {{ dry.ended }} UTC. Next: test on 3 patients (same dates).{% else %}Nothing is changed by the dry run: it only counts.{% endif %}</p>
+</form>

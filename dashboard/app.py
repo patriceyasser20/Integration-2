@@ -134,6 +134,10 @@ def _added_here(cid):
         return False
 
 
+from . import ui as _ui  # noqa: E402
+_ui.register(bp)
+
+
 @bp.app_context_processor
 def _ctx():
     if not request.blueprint == "dashboard":
@@ -224,7 +228,13 @@ def overview():
         g = [r for r in rows if r["c"]["system_key"] == key]
         if g:
             groups.append({"key": key, "label": label, "rows": g})
-    return render_template("overview.html", groups=groups)
+    os_ = [r["o"] for r in rows]
+    total = {"contacts": sum(o["contacts"] for o in os_),
+             "leads": sum(o["leads"] or 0 for o in os_) if any(o["leads"] is not None for o in os_) else None,
+             "appointments": sum(o["appointments"] for o in os_),
+             "problems": sum(o["problems"] for o in os_), "failing": sum(o["failing"] for o in os_),
+             "unhealthy": [r for r in rows if r["o"]["health"] in ("amber", "red")]}
+    return render_template("overview.html", groups=groups, total=total)
 
 
 def visible(user, cs):
@@ -320,6 +330,8 @@ def import_past(system, cid):
             error = "Pick a From date before the To date."
         elif mode in ("three", "all") and not golive.dry_run_matches(cid, frm, to):
             error = "Run the dry run for these exact dates first, and read its result."
+        elif mode == "all" and not golive.three_done(cid, frm, to):
+            error = "Apply to 3 patients first (same dates), and check them in GHL."
         else:
             args = ["--from", frm, "--to", to]
             if mode in ("three", "all"):
@@ -345,30 +357,41 @@ def activity_page(system, cid):
     c = _clinic_or_404(system, cid)
     from . import activity
     search = (request.args.get("q") or "").strip()[:100]
+    show = request.args.get("show") if request.args.get("show") in ("errors", "synced", "all") else "all"
     full = request.args.get("full") == "1" and can("activity_full")
     offset = activity.size(cid)                       # read before the lines, so nothing falls in between
-    rows = _activity_rows(activity.lines(cid, 400, search), full)
+    events = _activity_events(activity.lines(cid, 400, search), full, show)
     if full:
         store.audit(current_user()["email"], "opened activity log (full lines)", f"{cid} {search}"[:200])
-    return render_template("activity.html", c=c, rows=rows, q=search, full=full, tab="activity", offset=offset)
+    counts = {"errors": sum(1 for e in events if e["kind"] == "error")} if show == "all" else {}
+    return render_template("activity.html", c=c, events=events, q=search, full=full, show=show, tab="activity",
+                           offset=offset, counts=counts)
 
 
-def _activity_rows(rows, full):
+def _activity_events(rows, full, show="all"):
+    """Log lines -> friendly events (newest first as given), hidden / redacted like before, filtered by the chip."""
     from . import activity
-    if not full:
-        words = activity.vocab()
-        rows = [activity.redact(r, words) for r in rows]
-    return [activity.local(r) for r in rows]
+    words = None if full else activity.vocab()
+    out = []
+    for r in rows:
+        ev = activity.event(r)                      # classified on the line as written (its own clock)
+        if not activity.keep(ev, show):
+            continue
+        raw = r if full else activity.redact(r, words)
+        ev["raw"] = activity.local(raw)
+        out.append(ev)
+    return out
 
 
 @bp.route("/<system>/<cid>/activity/new")
 @needs("activity")
 def activity_new(system, cid):
-    """The live log: lines added since `after` (a position in the clinic's log), newest first. Same hiding and
-    search as the page; full lines only for the roles that may see them (opening them was audited by the page)."""
+    """The live log: events added since `after` (a position in the clinic's log), newest first. Same hiding, search
+    and filter as the page; full lines only for the roles that may see them (opening them was audited by the page)."""
     _clinic_or_404(system, cid)
     from . import activity
     search = (request.args.get("q") or "").strip()[:100].lower()
+    show = request.args.get("show") if request.args.get("show") in ("errors", "synced", "all") else "all"
     full = request.args.get("full") == "1" and can("activity_full")
     try:
         after = int(request.args.get("after", "0"))
@@ -380,7 +403,9 @@ def activity_new(system, cid):
         rows = activity.lines(cid, 400)[::-1]
     if search:
         rows = [r for r in rows if search in r.lower()]
-    return jsonify(lines=_activity_rows(rows[::-1], full), after=pos, reset=reset)
+    events = _activity_events(rows[::-1], full, show)
+    return jsonify(events=[{k: e[k] for k in ("kind", "icon", "title", "at", "raw")} for e in events],
+                   after=pos, reset=reset)
 
 
 @bp.route("/<system>/<cid>/contacts")
@@ -406,6 +431,21 @@ def problems(system, cid):
     store.audit(current_user()["email"], "opened problems" + (" (names shown)" if names else ""), cid)
     return render_template("problems.html", c=c, rows=rows, names=names, kinds=clinics.PROBLEM_KINDS,
                            tab="problems", missing=contacts_scan.load(cid), window=contacts_scan.default_window())
+
+
+@bp.route("/<system>/<cid>/problems/resolve", methods=["POST"])
+@needs("problems")
+def problems_resolve(system, cid):
+    """Hides a problem someone fixed until the sync sees it again."""
+    _clinic_or_404(system, cid)
+    if current_user().get("preview"):
+        abort(403)
+    key, last = request.form.get("key", ""), request.form.get("last", "")
+    if key and key in clinics._load(cid, "problems.json"):
+        clinics.mark_resolved(cid, key, last)
+        store.audit(current_user()["email"], "marked a problem resolved", f"{cid} {key}"[:200])
+        flash("Marked resolved. It comes back if the sync runs into it again.")
+    return redirect(url_for("dashboard.problems", system=system, cid=cid))
 
 
 @bp.route("/<system>/<cid>/problems/scan", methods=["POST"])
@@ -907,12 +947,29 @@ def clinic_import(cid):
     if mode in ("three", "all"):
         if not golive.dry_run_matches(cid, frm, to):
             return _setup_page(cid, error="Run the dry run for these exact dates first, and read its result.")
+        if mode == "all" and not golive.three_done(cid, frm, to):
+            return _setup_page(cid, error="Apply to 3 patients first (same dates), and check them in GHL.")
         args += ["--apply"] + (["--limit", "3"] if mode == "three" else [])
     why = golive.start_job(cid, "import", args, current_user()["email"])
     what = {"dry": "import dry run", "three": "import applied to 3 patients", "all": "import applied to all"}[mode]
     store.audit(current_user()["email"], what if not why else "import not started", f"{cid} {frm}..{to}")
     return _setup_page(cid, error=f"Not started: {why}." if why else None,
                        note=None if why else f"Started: {what}. This page refreshes by itself until it's done.")
+
+
+@bp.route("/clinics/<cid>/rename", methods=["POST"])
+@needs("connect")
+def clinic_rename(cid):
+    """A dashboard clinic's display name ("demo dental" -> "Demo Dental"): nothing else changes."""
+    reg = _registry()
+    reg.get(cid) or abort(404)
+    try:
+        reg.rename(cid, request.form.get("name", ""))
+    except ValueError as e:
+        return _setup_page(cid, error=f"Not renamed: {e}.")
+    clinics._cache.pop(cid, None)
+    store.audit(current_user()["email"], "renamed clinic", f"{cid}: {request.form.get('name', '')[:80]}")
+    return _setup_page(cid, note="Renamed. The new name shows everywhere in the dashboard.")
 
 
 @bp.route("/clinics/<cid>/stop", methods=["POST"])

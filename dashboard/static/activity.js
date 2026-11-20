@@ -1,4 +1,4 @@
-// The Activity tab's live log: asks for new lines every 3 seconds and adds them at the top (no page reload).
+// The Activity page's live events: asks for new ones every 3 seconds and adds them at the top (no page reload).
 // A separate file because the dashboard's security rules don't run scripts written inside a page.
 (function () {
   var box = document.getElementById("activity-lines");
@@ -6,26 +6,50 @@
   if (!box || !state) return;
   var url = box.getAttribute("data-url");
   var after = parseInt(box.getAttribute("data-after") || "0", 10);
-  var count = document.getElementById("activity-count");
   var MAX = 400, busy = false, stopped = false, timer = null;
 
-  function shown() { return box.childNodes.length; }
-  function say(text, cls) { state.textContent = text; state.className = "small " + (cls || "muted"); }
+  function say(text, cls) {
+    state.className = "small live " + (cls || "muted");
+    state.textContent = "";
+    if (!cls || cls === "muted") { var sp = document.createElement("span"); sp.className = "spin"; state.appendChild(sp); }
+    state.appendChild(document.createTextNode(text));
+  }
+  function ago(at) {
+    if (!at) return "";
+    var d = Math.max(0, Date.now() / 1000 - at);
+    if (d < 60) return "just now";
+    if (d < 3600) return Math.floor(d / 60) + " min ago";
+    if (d < 86400) return Math.floor(d / 3600) + " h ago";
+    if (d < 172800) return "yesterday";
+    return Math.floor(d / 86400) + " days ago";
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
-  function add(lines, reset) {
+  function card(ev, fresh) {                         // text only: nothing from the log is ever read as HTML
+    var row = el("div", "ev k-" + ev.kind + (fresh ? " new" : ""));
+    row.appendChild(el("span", "ic", ev.icon));
+    var mid = el("div");
+    mid.appendChild(el("div", "t", ev.title));
+    var det = el("details"); det.appendChild(el("summary", null, "Show details")); det.appendChild(el("div", "raw", ev.raw));
+    mid.appendChild(det);
+    row.appendChild(mid);
+    var w = el("span", "when", ago(ev.at)); w.setAttribute("data-at", ev.at || "");
+    if (ev.at) w.title = new Date(ev.at * 1000).toLocaleString();
+    row.appendChild(w);
+    return row;
+  }
+  function add(events, reset) {
     if (reset) box.textContent = "";
     var frag = document.createDocumentFragment();
-    for (var i = 0; i < lines.length; i++) {
-      var row = document.createElement("div");
-      row.textContent = lines[i];                       // text only: a line is never read as HTML
-      if (!reset) row.className = "new";
-      frag.appendChild(row);
-    }
+    for (var i = 0; i < events.length; i++) frag.appendChild(card(events[i], !reset));
     box.insertBefore(frag, box.firstChild);
-    while (shown() > MAX) box.removeChild(box.lastChild);
+    while (box.childNodes.length > MAX) box.removeChild(box.lastChild);
     var empty = document.getElementById("activity-empty");
-    if (empty && shown()) empty.style.display = "none";
-    if (count) count.textContent = shown() + " line(s)";
+    if (empty && box.childNodes.length) empty.style.display = "none";
+  }
+  function refreshTimes() {
+    var ws = box.querySelectorAll(".when[data-at]");
+    for (var i = 0; i < ws.length; i++) { var at = parseFloat(ws[i].getAttribute("data-at")); if (at) ws[i].textContent = ago(at); }
   }
 
   function tick() {
@@ -39,8 +63,9 @@
       })
       .then(function (d) {
         after = d.after;
-        if (d.lines.length || d.reset) add(d.lines, d.reset);
-        say("● Live: new lines appear at the top", "live");
+        if (d.events.length || d.reset) add(d.events, d.reset);
+        refreshTimes();
+        say("Live", "live-on");
       })
       .catch(function (e) {
         if (e.message === "signed out" || e.message === "no access") {

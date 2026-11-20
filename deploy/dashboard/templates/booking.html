@@ -7,10 +7,7 @@
 .bk .rules{display:flex;gap:22px;flex-wrap:wrap}.bk .rules label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .bk .scroll{overflow-x:auto}
 </style>
-<p class="sub">What the booking form on the clinic's website offers: when the clinic is open, which visits people can book and how long each takes.
-{% if registered %}Saving changes the clinic's settings and applies them right away.
-{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).
-{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</p>
+<p class="sub">What patients can book on the clinic's website. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">When the clinic is open, which visits people can book and how long each takes. {% if registered %}Saving applies the changes right away.{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</span></span></p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
 {% if paste %}
@@ -67,9 +64,7 @@ Unticking a chair only stops online booking in it: its GHL calendar is kept and 
 </div>
 <label class="small" style="display:block;margin-top:12px">Logo address (optional: leave empty if the clinic has no logo)<br>
 <input type="text" name="c_logo" class="wide" placeholder="https://www.clinic.ca/logo.png" value="{{ f.get('c_logo') if f else (v.clinic.logo or '') }}"></label>
-<label class="small" style="display:block;margin-top:12px">Alert emails (optional: who gets an email for each online booking, separated by commas)<br>
-<input type="text" name="alerts" class="wide" placeholder="frontdesk@clinic.ca" value="{{ f.get('alerts') if f else v.alerts|join(', ') }}"></label>
-{% if not v.smtp %}<p class="small" style="color:var(--amber);margin:6px 0 0">These emails are only sent once Profound has set up the sending mailbox (SMTP). Until then, GHL's own appointment notifications still work.</p>{% endif %}
+<p class="small muted" style="margin:12px 0 0">Booking alerts for the front desk come from GHL: in the clinic's GHL, a workflow with the trigger <b>Customer Booked Appointment</b> and the action <b>Send Internal Notification</b> (email).</p>
 </div>
 
 <div class="card"><h3 style="margin:0 0 10px">Opening hours</h3>

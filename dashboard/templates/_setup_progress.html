@@ -1,0 +1,11 @@
+{# Add a clinic: where this clinic is in the 4 stages. Needs: stage (1-4; 5 = all done). #}
+{% set names = ['The clinic', 'Connect GHL', 'Pipeline & checks', 'Start'] %}
+<div class="card" style="padding:14px 18px">
+<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px">
+  <b>{% if stage > 4 %}All 4 steps done: the clinic is running{% else %}Step {{ stage }} of 4: {{ names[stage - 1] }}{% endif %}</b>
+  <span class="muted">{{ [stage - 1, 4]|min * 25 }}% done</span></div>
+<div class="progress"><span style="width:{{ [stage - 1, 4]|min * 25 }}%"></span></div>
+<div class="steps" style="margin:8px 0 0">
+{% for n in names %}<span class="step {{ 'done' if loop.index < stage else ('now' if loop.index == stage else '') }}"><span class="n">{{ '✓' if loop.index < stage else loop.index }}</span>{{ n }}</span>{% endfor %}
+</div>
+</div>

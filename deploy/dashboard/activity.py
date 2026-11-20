@@ -12,6 +12,7 @@ full lines (recorded in the audit log).
 import io
 import os
 import re
+from datetime import datetime
 import threading
 import tokenize
 
@@ -151,3 +152,55 @@ def redact(line, words=None):
     out = re.sub(r"[A-Za-z0-9À-ÿ'’]+", one, line)
     out = re.sub(r"…(\s*…)+", "…", out)
     return out.replace("\x01", "[email]").replace("\x02", "[phone]").replace("\x03", "[hidden]")
+
+
+# ── Friendly events for the Activity page ─────────────────────────────────────────────────────────────────────────
+# (pattern, kind, title). The first match wins. kind: "error" (something went wrong), "synced" (a change made in GHL or
+# the practice system) or "info" (the sync checking things: shown under All only).
+EVENTS = [
+    (r"Traceback|Exception|Error:|ERROR|FAILED|failed after|couldn't (update|create|add|move|book)", "error",
+     "Couldn't complete a change in GHL"),
+    (r"\b4\d\d Client Error|Bad Request|Unauthorized|Forbidden", "error", "GHL refused a change"),
+    (r"WARNING: couldn't|WARNING", "error", "Something needs a look"),
+    (r"marked as a duplicate", "info", "Skipped a duplicate record"),
+    (r"marketing win|is on lead", "synced", "Lead matched to a patient (marketing win)"),
+    (r"Created contact|created their own contact|Contact created", "synced", "Contact created in GHL"),
+    (r"moved to Treatment Started", "synced", "Card moved to Treatment Started"),
+    (r"moved to Appointment Booked|-> Appointment Booked", "synced", "Card moved to Appointment Booked"),
+    (r"moved to Existing Patient|-> Existing Patient", "synced", "Card moved to Existing Patient"),
+    (r"Added opportunity|new card|card created", "synced", "Card created in GHL"),
+    (r"added to .*opportunity|Updated opportunity", "synced", "Card updated"),
+    (r"cancel", "synced", "Appointment cancelled"),
+    (r"blocked on GHL calendar|blocked slot|Calendar: ", "synced", "Calendar updated"),
+    (r"linking it to the contact|already linked", "info", "Appointment checked"),
+    (r"Arrived check", "info", "Checked whether the patient arrived"),
+    (r"Pipeline count", "info", "Pipeline counted"),
+    (r"Incoming POST|Open Dental event|GHL event|sent \d+ appointment", "info", "Change received"),
+    (r"DEBUG", "info", "Technical detail"),
+]
+_EVENTS = [(re.compile(p, re.I), k, t) for p, k, t in EVENTS]
+ICONS = {"error": "⚠", "synced": "✓", "info": "·"}
+
+
+def event(line):
+    """One log line -> {"kind", "icon", "title", "at" (epoch or None), "raw"}. The raw line is shown under
+    "Show details" (already hidden / redacted by the caller)."""
+    m = STAMP.match(line)
+    at = None
+    if m:
+        try:
+            at = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+        except ValueError:
+            at = None
+    body = line[m.end():].strip() if m else line.strip()
+    for rx, kind, title in _EVENTS:
+        if rx.search(body):
+            break
+    else:
+        kind, title = "info", "Sync update"
+    return {"kind": kind, "icon": ICONS[kind], "title": title, "at": at, "raw": line}
+
+
+def keep(ev, show):
+    """The filter chips: "errors", "synced" or "all"."""
+    return show == "all" or (show == "errors" and ev["kind"] == "error") or (show == "synced" and ev["kind"] == "synced")

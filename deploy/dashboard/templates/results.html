@@ -1,41 +1,61 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Results{% endblock %}
+{% block head %}<style>
+.vchart{display:grid;grid-template-columns:56px 1fr;gap:8px;margin-top:10px}
+.vchart .yax{position:relative;height:200px;font-size:11px;color:var(--muted)}
+.vchart .yax span{position:absolute;right:0;transform:translateY(-50%)}
+.vchart .plot{position:relative;height:200px;border-bottom:1px solid var(--line)}
+.vchart .grid{position:absolute;left:0;right:0;border-top:1px dashed var(--line)}
+.vchart .cols{position:absolute;inset:0;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.vchart .col{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;position:relative}
+.vchart .bar{width:100%;max-width:46px;background:var(--bar);border-radius:6px 6px 0 0;min-height:2px}
+.vchart .col.pre .bar{background:transparent;border:1px dashed var(--line);border-bottom:0}
+.vchart .col:hover .bar{filter:brightness(1.2)}
+.vchart .col .val{display:none;position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.vchart .col:hover .val{display:block}
+.vchart .xax{grid-column:2;display:flex;gap:8px;padding:0 4px}.vchart .xax span{flex:1;text-align:center;font-size:11px;color:var(--muted)}
+</style>{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
 <p class="small muted" style="margin-top:-8px">Profound team only: clinics don't see these numbers.</p>
 <div class="tiles">
-  <div class="tile"><div class="k">Marketing wins</div><div class="v">{{ '{:,}'.format(r.total_wins) }}</div><div class="small muted">GHL leads who became patients</div></div>
-  <div class="tile"><div class="k">Treatment value</div><div class="v">C${{ '{:,.0f}'.format(r.total_value) }}</div><div class="small muted">{{ 'payments collected' if r.value_mode=='payments' else 'fees of completed visits' }} since the lead</div></div>
-  <div class="tile"><div class="k">Value per win</div><div class="v">C${{ '{:,.0f}'.format(r.per_win) }}</div></div>
+  <div class="tile"><div class="k">New patients from marketing</div><div class="v">{{ r.total_wins|num }}</div><div class="small muted">GHL leads who became patients</div></div>
+  <div class="tile"><div class="k">Treatment value</div><div class="v">{{ r.total_value|money }}</div><div class="small muted">{{ 'payments collected' if r.value_mode=='payments' else 'fees of completed visits' }} since the lead</div></div>
+  <div class="tile"><div class="k">Value per new patient</div><div class="v">{{ r.per_win|money }}</div></div>
   <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div>{% if not r.start_set %}<div class="small muted">guessed: set INTEGRATION_START for this clinic</div>{% endif %}</div>
 </div>
+<details class="how"><summary>How is this counted?</summary><div>
+<b>New patient from marketing:</b> someone who came to GHL as a lead (form, call, ad) and became a patient. "Already patients" were the clinic's patients when the lead came in. Counted from the day the lead came in; leads from before the integration started aren't counted.
+<b>Treatment value:</b> {{ 'payments they made after the lead' if r.value_mode=='payments' else 'fees of the visits they completed after the lead, not money collected' }}. Patients who came to the clinic directly aren't counted.</div></details>
 {% if r.months %}
 <div class="card">
-<h3 style="margin:0 0 4px">Treatment value by month</h3>
-<p class="small muted" style="margin:0 0 6px">Highest month: C${{ '{:,.0f}'.format(r.max_value) }}</p>
-<div class="bars" role="img" aria-label="Treatment value by month">
-{% for m in r.months %}
-  <div class="col" title="{{ m.label }}: C${{ '{:,.2f}'.format(m.value) }}, {{ m.wins }} win(s)">
-    <div class="bar" style="height:{{ (m.value / r.max_value * 100) if r.max_value else 0 }}%"></div>
+<h3 style="margin:0">Treatment value by month</h3>
+<div class="vchart" role="img" aria-label="Treatment value by month">
+  <div class="yax">{% for t in r.chart.ticks %}<span style="top:{{ 100 - t.pct }}%">{{ t.label }}</span>{% endfor %}</div>
+  <div class="plot">
+    {% for t in r.chart.ticks %}<div class="grid" style="top:{{ 100 - t.pct }}%"></div>{% endfor %}
+    <div class="cols">{% for m in r.chart.bars %}
+      <div class="col {{ 'pre' if m.pre }}" tabindex="0"><div class="bar" style="height:{{ m.h if not m.pre else 3 }}%"></div>
+        <div class="val"><b>{{ m.label }}</b><br>{% if m.pre %}before the integration started{% else %}C${{ '{:,.2f}'.format(m.value) }} · {{ m.wins }} new patient(s){% endif %}</div></div>
+    {% endfor %}</div>
   </div>
-{% endfor %}
+  <div class="xax">{% for m in r.chart.bars %}<span>{{ m.short }}</span>{% endfor %}</div>
 </div>
-<div class="xlbl">{% for m in r.months %}<span>{{ m.label[:3] }}</span>{% endfor %}</div>
 </div>
 <div class="card">
 <table>
-<tr><th>Month</th><th class="n">Marketing wins</th><th class="n">of them already patients</th><th class="n">{{ 'Payments' if r.value_mode=='payments' else 'Completed visits' }}</th><th class="n">Treatment value</th></tr>
+<tr><th>Month</th><th class="n">New patients from marketing</th><th class="n">of them already patients</th><th class="n">{{ 'Payments' if r.value_mode=='payments' else 'Completed visits' }}</th><th class="n">Treatment value</th></tr>
 {% for m in r.months|reverse %}
 <tr><td>{{ m.label }}</td><td class="n">{{ m.wins }}</td><td class="n">{{ m.lead_first }}</td>
-<td class="n">{{ m.visits if r.value_mode != 'payments' else '' }}</td><td class="n">C${{ '{:,.2f}'.format(m.value) }}</td></tr>
+<td class="n">{{ m.visits if r.value_mode != 'payments' else '' }}</td><td class="n">{{ m.value|money }}</td></tr>
 {% endfor %}
 {% if r.undated_wins or r.undated_value %}
-<tr><td class="muted">No date recorded</td><td class="n">{{ r.undated_wins }}</td><td></td><td></td><td class="n">C${{ '{:,.2f}'.format(r.undated_value) }}</td></tr>
+<tr><td class="muted">No date recorded</td><td class="n">{{ r.undated_wins }}</td><td></td><td></td><td class="n">{{ r.undated_value|money }}</td></tr>
 {% endif %}
-<tr><th>Total</th><th class="n">{{ r.total_wins }}</th><th></th><th></th><th class="n">C${{ '{:,.2f}'.format(r.total_value) }}</th></tr>
+<tr><th>Total</th><th class="n">{{ r.total_wins }}</th><th></th><th></th><th class="n">{{ r.total_value|money }}</th></tr>
 </table>
 </div>
 {% else %}
-<div class="card muted">No marketing wins recorded by the sync yet.</div>
+<div class="card muted">No new patients from marketing recorded by the sync yet.</div>
 {% endif %}
-<p class="small muted"><b>Marketing win:</b> a person who came to GHL as a lead (form, call, ad) and became a patient; "already patients" were patients when the lead came in. Counted from the day the lead came in; leads from before the integration started aren't counted. <b>Treatment value:</b> {{ 'payments they made after the lead' if r.value_mode=='payments' else 'fees of the visits they completed after the lead, not money collected' }}. Patients who came to the clinic directly aren't counted.</p>
 {% endblock %}
