@@ -92,6 +92,12 @@ def needs(screen=None):
             if u["role"] not in signin_roles() and not u.get("preview"):
                 return render_template("message.html", title="Not open yet",
                                        text="Clinic access isn't open yet. Profound will tell you when it is."), 403
+            if (u["role"] in CLINIC_ROLES and request.endpoint != "dashboard.password"
+                    and not visible(u, clinics.all_clinics())):
+                # their clinic was removed from this server (or never existed): say so instead of an empty page
+                return render_template("message.html", title="No clinic linked",
+                                       text="This account belongs to a clinic that isn't on the dashboard any more. "
+                                            "Ask a Profound admin to link your account to your clinic."), 403
             if screen and not can(screen, u):
                 abort(403)
             return fn(*a, **kw)
@@ -1058,6 +1064,7 @@ def users():
             error = str(e)[:1].upper() + str(e)[1:] + "."
     return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error,
                            log=store.read_audit(100), phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
+                           clinic_names={c["id"]: c["name"] for c in clinics.all_clinics()},
                            clinic_roles=CLINIC_ROLES, clinic_open=clinic_access_open())
 
 

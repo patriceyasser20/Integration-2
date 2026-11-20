@@ -122,5 +122,17 @@ print("ok  overview summary + warning states, tabs + Settings menu, Problems sev
 # static helpers load (show / hide, strength meter)
 assert b.get("/dashboard/static/ui.js").status_code == 200
 assert "data-meter" in b.get("/dashboard/password").get_data(as_text=True)
+# an account whose clinic was removed: a clear message (not an empty page), and Accounts flags it
+store.add_user("old@gone.ca", "clinic_admin", "od897308")
+u = json.load(open(f))
+u["old@gone.ca"].update(hash=generate_password_hash("pw-123456789"), must_change=False)
+json.dump(u, open(f, "w"))
+g = login("old@gone.ca")
+r = g.get("/dashboard/overview")
+assert r.status_code == 403 and "No clinic linked" in r.get_data(as_text=True)
+assert g.get("/dashboard/password").status_code == 200                       # can still change their password
+page = b.get("/dashboard/users").get_data(as_text=True)
+assert ">Clinic removed<" in page and "· Welland" in page and "· od897308" not in page
+print("ok  an account whose clinic was removed sees 'No clinic linked'; Accounts marks it 'clinic removed'")
 shutil.rmtree(ROOT, ignore_errors=True)
 print("\nALL UI TESTS PASSED")

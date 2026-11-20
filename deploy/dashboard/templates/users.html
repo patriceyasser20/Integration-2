@@ -32,7 +32,7 @@
 <table>
 <tr><th>Email</th><th>Role</th><th>State</th><th>Last sign-in</th><th></th></tr>
 {% for email, u in accounts %}
-<tr><td>{{ email }}</td><td>{{ roles.get(u.role, u.role) }}{% if u.clinic %} · {{ u.clinic }}{% endif %}</td>
+<tr><td>{{ email }}</td><td>{{ roles.get(u.role, u.role) }}{% if u.clinic %} · {% if u.clinic in clinic_names %}{{ clinic_names[u.clinic] }}{% else %}<span class="status amber" title="Its clinic ({{ u.clinic }}) isn't on the dashboard any more, so this account can't see anything. Remove it and add it again with the right clinic.">Clinic removed</span>{% endif %}{% endif %}</td>
 <td>{{ 'disabled' if u.disabled else ('must change password' if u.must_change else 'active') }}</td>
 <td class="small" style="white-space:nowrap">{% if u.last_login %}{{ u.last_login[:16]|replace('T', ' ') }} UTC{% else %}-{% endif %}</td>
 <td class="acts">{% include "_account_menu.html" %}</td></tr>
