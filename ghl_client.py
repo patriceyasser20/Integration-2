@@ -100,6 +100,24 @@ class GHLClient:
                 json=update_payload,
                 timeout=30,
             )
+            if resp.status_code == 400 and "duplicat" in resp.text.lower() and (phone or email):
+                # The phone or email belongs to SOMEONE ELSE's contact (e.g. a family member): GHL refuses the whole
+                # update. Update everything else and leave the taken field off, same as when creating a contact.
+                for drop in (("phone",), ("email",), ("phone", "email")):
+                    trimmed = {k: v for k, v in update_payload.items() if k not in drop}
+                    if trimmed == update_payload:
+                        continue
+                    retry = requests.put(f"{self.base_url}/contacts/{contact_id}", headers=self.headers,
+                                         json=trimmed, timeout=30)
+                    if retry.status_code < 400:
+                        resp = retry
+                        print(f"  NOTE - {first_name} {last_name}: their {' and '.join(drop)} already belongs to "
+                              f"another GHL contact; updated their contact without it.", flush=True)
+                        tag = self._family_tag()
+                        if tag and tag not in current_tags:      # tagged and noted once, not on every update
+                            family = self._family_members(first_name, last_name, phone, email)
+                            self._flag_family(resp, first_name, last_name, phone, email, family, drop)
+                        break
         else:
             # Who else already has this phone / email (a family member, or the same person under another name in
             # GHL), looked up before creating, so the second contact can be tagged and say who has them

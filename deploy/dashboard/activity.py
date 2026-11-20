@@ -158,7 +158,10 @@ def redact(line, words=None):
 # (pattern, kind, title). The first match wins. kind: "error" (something went wrong), "synced" (a change made in GHL or
 # the practice system) or "info" (the sync checking things: shown under All only).
 EVENTS = [
-    (r"Traceback|Exception|Error:|ERROR|FAILED|failed after|couldn't (update|create|add|move|book)", "error",
+    # First: GHL's raw answer, printed before the sync decides what to do with it. A "not found" there is often
+    # expected (a card deleted in GHL; the sync moves on to the current one); a real failure gets its own ERROR line.
+    (r"DEBUG", "info", "Technical detail"),
+    (r"Traceback|Exception|(?-i:Error:|ERROR|FAILED)|failed after|couldn't (update|create|add|move|book)", "error",
      "Couldn't complete a change in GHL"),
     (r"\b4\d\d Client Error|Bad Request|Unauthorized|Forbidden", "error", "GHL refused a change"),
     (r"WARNING: couldn't|WARNING", "error", "Something needs a look"),
@@ -176,7 +179,6 @@ EVENTS = [
     (r"Arrived check", "info", "Checked whether the patient arrived"),
     (r"Pipeline count", "info", "Pipeline counted"),
     (r"Incoming POST|Open Dental event|GHL event|sent \d+ appointment", "info", "Change received"),
-    (r"DEBUG", "info", "Technical detail"),
 ]
 _EVENTS = [(re.compile(p, re.I), k, t) for p, k, t in EVENTS]
 ICONS = {"error": "⚠", "synced": "✓", "info": "·"}

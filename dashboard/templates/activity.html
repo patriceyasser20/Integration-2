@@ -47,7 +47,7 @@
      data-url="{{ url_for('dashboard.activity_new', system=c.system_key, cid=c.id, q=q or None, full='1' if full else None, show=show if show != 'all' else None) }}">
 {% for e in events %}
 <div class="ev k-{{ e.kind }}"><span class="ic">{{ e.icon }}</span>
-  <div><div class="t">{{ e.title }}</div><details><summary>Show details</summary><div class="raw">{{ e.raw }}</div></details></div>
+  <div><div class="t">{{ e.title }}</div><details class="toggle"><summary><span class="s">Show details</span><span class="h">Hide details</span></summary><div class="raw">{{ e.raw }}</div></details></div>
   <span class="when" data-at="{{ e.at or '' }}">{{ e.at|ago if e.at else '' }}</span></div>
 {% endfor %}
 </div>

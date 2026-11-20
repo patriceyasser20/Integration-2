@@ -30,7 +30,8 @@
     row.appendChild(el("span", "ic", ev.icon));
     var mid = el("div");
     mid.appendChild(el("div", "t", ev.title));
-    var det = el("details"); det.appendChild(el("summary", null, "Show details")); det.appendChild(el("div", "raw", ev.raw));
+    var det = el("details", "toggle"), sm = el("summary");
+    sm.appendChild(el("span", "s", "Show details")); sm.appendChild(el("span", "h", "Hide details")); det.appendChild(sm); det.appendChild(el("div", "raw", ev.raw));
     mid.appendChild(det);
     row.appendChild(mid);
     var w = el("span", "when", ago(ev.at)); w.setAttribute("data-at", ev.at || "");

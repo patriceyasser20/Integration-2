@@ -26,7 +26,7 @@ table.probs .raw{font-family:ui-monospace,Consolas,monospace;font-size:12px;colo
 {% for r in rows %}
 <tr class="sev {{ r.severity }}"><td><span class="sevtag {{ r.severity }}">{{ kinds.get(r.kind, r.kind) }}</span></td>
 {% if names %}<td>{{ r.patient or '-' }}{% if r.pat_num %} <span class="small muted">#{{ r.pat_num }}</span>{% endif %}</td>{% endif %}
-<td class="small">{{ r.help or r.text }}{% if r.help %}<details><summary>Show details</summary><div class="raw">{{ r.text }}</div></details>{% endif %}</td>
+<td class="small">{{ r.help or r.text }}{% if r.help %}<details class="toggle"><summary><span class="s">Show details</span><span class="h">Hide details</span></summary><div class="raw">{{ r.text }}</div></details>{% endif %}</td>
 <td class="small" style="white-space:nowrap">{{ r.last|ago }}</td><td class="n">{{ r.count }}</td>
 <td class="acts small" style="white-space:nowrap;text-align:right">
 {% if r.ghl_url %}<a href="{{ r.ghl_url }}" target="_blank" rel="noopener">Open in GHL ↗</a>{% endif %}

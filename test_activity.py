@@ -159,6 +159,13 @@ d = b2.get(url + "/new?after=0&show=errors").get_json()
 assert [e["kind"] for e in d["events"]] == ["error"] and d["events"][0]["icon"] == "⚠"
 assert activity.event("[2026-11-19 09:22:46] x is on lead 'Mike' (C) -> the same person (marketing win)")["title"] \
     == "Lead matched to a patient (marketing win)"
+# GHL's raw answer ("error":"Not Found" inside) is a technical detail, not an error card; real failures still are
+ev = activity.event('[2026-11-20 00:01:02]   DEBUG - GHL response body: {"statusCode":404,"error":"Not Found",'
+                    '"message":"Opportunity not found","code":"OPPORTUNITY_NOT_FOUND"}')
+assert (ev["kind"], ev["title"]) == ("info", "Technical detail") and not activity.keep(ev, "errors")
+assert activity.event("[2026-11-20 00:01:03] ERROR: 400 Client Error: Bad Request for url: x")["kind"] == "error"
+assert activity.event("[2026-11-20 00:01:04] Oryx: couldn't add patient X to GHL: 400")["kind"] == "error"
+assert activity.event("[2026-11-20 00:01:05] Checked the error log: nothing new")["kind"] == "info"
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  Activity log: recorded per clinic, newest first, search, trimmed, patient details hidden, Profound only")
 print("\nALL ACTIVITY TESTS PASSED")
