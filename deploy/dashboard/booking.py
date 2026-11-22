@@ -32,7 +32,7 @@ HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
-NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_ALERT_EMAILS", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
+NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
          "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS")
 
 
@@ -106,11 +106,7 @@ def current(c):
     types = val("SCHEDULER_TYPES", DEFAULT_TYPES)
     cal = val("CALENDAR_MAP", [])
     clinic = val("SCHEDULER_CLINIC", {})
-    alerts = val("SCHEDULER_ALERT_EMAILS", [])
-    smtp = s.get("SMTP_HOST") or {}
     return {"clinic": clinic if isinstance(clinic, dict) else {},
-            "alerts": [str(a) for a in alerts] if isinstance(alerts, list) else [str(alerts)] if alerts else [],
-            "smtp": bool(smtp.get("value") or smtp.get("set")),
             "hours": hours, "closed": [str(x) for x in val("SCHEDULER_CLOSED_DATES", [])],
             "types": types if isinstance(types, list) else [], "types_default": "SCHEDULER_TYPES" not in s or
             (s.get("SCHEDULER_TYPES") or {}).get("value") in (None, ""),
@@ -178,16 +174,6 @@ def _clinic_details(form, cur):
     return out
 
 
-def _alert_emails(form):
-    out = []
-    for part in re.split(r"[\s,;]+", form.get("alerts", "")):
-        if part:
-            if not EMAIL.match(part):
-                raise ValueError(f"Alert emails: \"{part[:40]}\" doesn't look like an email")
-            out.append(part)
-    return out[:5]
-
-
 def parse(form, cur, bookable):
     """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person."""
     hours = {}
@@ -239,7 +225,7 @@ def parse(form, cur, bookable):
         types.append(t)
     if not types:
         raise ValueError("add at least one visit type")
-    return {"SCHEDULER_CLINIC": _clinic_details(form, cur), "SCHEDULER_ALERT_EMAILS": _alert_emails(form),
+    return {"SCHEDULER_CLINIC": _clinic_details(form, cur),
             "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_TYPES": types,
             "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
             "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),

@@ -120,19 +120,18 @@ assert vals["WELLAND__CFG_SCHEDULER_HOURS"] == {"0": [["09:00", "12:00"], ["13:0
 assert vals["WELLAND__CFG_SCHEDULER_TYPES"] == WELLAND_TYPES                # nothing lost on the first save
 assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
                                                  "logo": "https://welland.example/logo.png"}
-assert vals["WELLAND__CFG_SCHEDULER_ALERT_EMAILS"] == []
+assert "WELLAND__CFG_SCHEDULER_ALERT_EMAILS" not in vals                     # alerts come from GHL workflows
 # clinic details: the logo is optional (emptied = no logo), mistakes explained
-r = b.post(W, data=dict(f, c_logo="", c_email="desk@welland.example", alerts="a@welland.example, b@welland.example"))
+r = b.post(W, data=dict(f, c_logo="", c_email="desk@welland.example"))
 vals = {k: json.loads(html.unescape(v)) for k, v in
         re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r.get_data(as_text=True))}
 assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
                                                  "email": "desk@welland.example"}          # no "logo" at all
-assert vals["WELLAND__CFG_SCHEDULER_ALERT_EMAILS"] == ["a@welland.example", "b@welland.example"]
 for change, msg in [({"c_name": ""}, "name is needed"), ({"c_email": "nope"}, "doesn't look right"),
-                    ({"c_logo": "http://x.example/l.png"}, "starting with https://"), ({"c_phone": "call me"}, "may only use"),
-                    ({"alerts": "a@x.example, bad"}, "doesn't look like an email")]:
+                    ({"c_logo": "http://x.example/l.png"}, "starting with https://"), ({"c_phone": "call me"}, "may only use")]:
     assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
-assert "sending mailbox (SMTP)" in b.get(W).get_data(as_text=True)                  # no mailbox set up: said so
+page_w = b.get(W).get_data(as_text=True)
+assert "Customer Booked Appointment" in page_w and 'name="alerts"' not in page_w
 assert vals["WELLAND__CFG_SCHEDULER_STEP_MINUTES"] == 30 and vals["WELLAND__CFG_SCHEDULER_CLOSED_DATES"] == []
 assert "WELLAND__CFG_SCHEDULER_TYPES" not in os.environ
 
@@ -173,12 +172,12 @@ assert "WELLAND__CFG_SCHEDULER_CLOSED_DATES" in b.get(W + "?use=request").get_da
 # ── chairs for online booking (GHL calendars): only for clinics added from the dashboard ──
 from dashboard import app as dash_app, calendars  # noqa: E402
 
-assert "Chairs for online booking" not in b.get(W).get_data(as_text=True)          # Render clinics: as they are
+assert "Chairs: website form &amp; GHL calendars" not in b.get(W).get_data(as_text=True)          # Render clinics: as they are
 tok = csrf_of(b.get(W))
 assert b.post(W + "/chairs", data={"csrf": tok, "online_3": "1"}).status_code == 404
 n = client("admin@newsmile.ca")
 page = n.get(N).get_data(as_text=True)
-assert "Chairs for online booking" in page and "Connect GHL first" in page
+assert "Chairs: website form &amp; GHL calendars" in page and "Connect GHL first" in page
 dash_app._ghl_status = lambda cid: {"connected": True, "location_id": "LOC-N"}
 made, fail_on = [], [None]
 
@@ -250,7 +249,7 @@ assert [x["op"] for x in cmap] == [3, 5, 8]
 os.environ["NEWSMILE__CFG_CALENDAR_MAP"] = "[]"
 clinic_registry._FROM_REGISTRY.discard("NEWSMILE__CFG_CALENDAR_MAP")
 r = html.unescape(n.post(N + "/chairs", data={"csrf": tok, "online_9": "1", "ghl_user": "U1"}).get_data(as_text=True))
-assert "set on Render or in its Secret File" in r and len(made) == 3
+assert "set on Render, so they're managed there" in r and len(made) == 3
 os.environ.pop("NEWSMILE__CFG_CALENDAR_MAP")
 clinic_registry.merge_into(os.environ)
 assert "saved chairs for online booking" in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read()
@@ -264,7 +263,7 @@ f3 = form_of(page)
 assert "Follows the Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
 f3.update(t_op_0="3", open_4="", from_0="10:00")
 r = n.post(N, data=f3).get_data(as_text=True)
-assert "Saved." in r and "SCHEDULER_WINDOW_DAYS is also set on Render" in r
+assert "Saved." in r and "Booking form: days ahead is also set on Render" in r
 st = clinic_registry.get("newsmile")["settings"]
 types = json.loads(st["CFG_SCHEDULER_TYPES"])
 assert len(types) == 6 and types[0] == {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth", "op": 3}

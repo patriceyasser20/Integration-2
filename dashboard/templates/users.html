@@ -3,7 +3,7 @@
 {% block body %}
 <h1>Accounts &amp; audit log</h1>
 <p class="sub">Who can sign in to the dashboard. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">A new account gets a first password the person must change at sign-in. A clinic account sees only its own clinic: Overview, Pipeline and Problems (with patient names, so the front desk can fix them); a clinic admin also sees the Sync settings. Results stay Profound-only.</span></span>
-{% if not clinic_open %}<br><b>Clinic sign-in is not open yet</b> (DASHBOARD_CLINIC_ACCESS isn't 1): clinic accounts can be made now but can't sign in until it is.{% endif %}</p>
+{% if not clinic_open %}<br><b>Clinic sign-in is not open yet</b>: clinic accounts can be made now but can't sign in until clinic sign-in is turned on for the server.{% endif %}</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if new_pw %}<div class="flash"><b>First password for {{ new_pw[0] }}:</b> <code>{{ new_pw[1] }}</code><br>
 <span class="small">Shown only now. Give it to them in person or by phone, never by email or chat.</span></div>{% endif %}

@@ -4,7 +4,7 @@
 {% if keys %}
 <div class="card"><h3 style="margin:0 0 6px">Keys</h3>
 <p class="small muted" style="margin:0 0 8px">Where this clinic's keys come from (never shown). Copying them into the encrypted store lets you delete them from the Secret File; a Render variable or a Secret File line still wins while it's there.</p>
-<table>{% for n, src in keys %}<tr><td><code>{{ n }}</code></td><td><span class="dot {{ 'green' if src == 'encrypted store' else ('red' if src == 'missing' else 'amber') }}"></span>{{ src }}</td></tr>{% endfor %}</table>
+<table>{% for n, src in keys %}<tr><td title="{{ n }}">{{ n|label }}</td><td><span class="dot {{ 'green' if src == 'encrypted store' else ('red' if src == 'missing' else 'amber') }}"></span>{{ src }}</td></tr>{% endfor %}</table>
 {% if keys|selectattr(1, 'in', ['Secret File', 'Render variable'])|list %}
 <form method="post" action="{{ url_for('dashboard.keys_move', system=c.system_key, cid=c.id) }}" style="margin-top:8px">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Copy them into the encrypted store</button></form>
@@ -32,11 +32,11 @@
 </div></form>
 {% set evs = ghl.events or {} %}
 <details style="margin-top:10px"><summary class="small">GHL app events: {{ evs.counts.values()|sum if evs.counts else 0 }} received ·
-{% if ghl.events_on %}<b>passed on to the sync</b> ({{ evs.forwarded or 0 }} sent{% if evs.forward_failed %}, <span style="color:#c0392b">{{ evs.forward_failed }} failed</span>{% endif %}){% else %}observe only (set {{ c.id|upper }}__CFG_GHL_EVENTS = app to use them){% endif %}</summary>
+{% if ghl.events_on %}<b>passed on to the sync</b> ({{ evs.forwarded or 0 }} sent{% if evs.forward_failed %}, <span style="color:#c0392b">{{ evs.forward_failed }} failed</span>{% endif %}){% else %}<span title="Render setting: {{ c.id|upper }}__CFG_GHL_EVENTS = app">only counted, not used yet: Profound turns this on in Render</span>{% endif %}</summary>
 {% if evs.counts %}
-<table><tr><th>Event</th><th class="n">Received</th><th>Fields it has (names only)</th></tr>
-{% for k, n in evs.counts|dictsort %}<tr><td>{{ k }}</td><td class="n">{{ n }}</td><td class="small muted">{{ (evs.fields or {}).get(k, [])|join(', ') }}</td></tr>{% endfor %}</table>
-<p class="small muted">Last: {% for e in evs.last[:5] %}{{ e.at }} UTC {{ e.type }} ({{ e.checked }}){{ '; ' if not loop.last }}{% endfor %}</p>
+<table><tr><th>What happened in GHL</th><th class="n">Received</th></tr>
+{% for k, n in evs.counts|dictsort %}<tr><td title="{{ k }}">{{ k|event }}</td><td class="n">{{ n }}</td></tr>{% endfor %}</table>
+<p class="small muted">Last: {% for e in evs.last[:5] %}{{ e.at }} UTC {{ e.type|event }} ({{ e.checked }}){{ '; ' if not loop.last }}{% endfor %}</p>
 {% else %}<p class="small muted">None yet. They start once the app's webhook address is set in GHL's developer portal.</p>{% endif %}
 {% if ghl.events_unknown %}<p class="small muted">{{ ghl.events_unknown }} event(s) came from a sub-account no clinic has.</p>{% endif %}
 </details>
@@ -44,11 +44,10 @@
 {% if au.using == 'app' %}
 <p class="small" style="margin:8px 0 0"><span class="dot green"></span>The sync signs in with this connection.</p>
 {% elif au.wanted == 'app' %}
-<div class="err" style="margin-top:8px">The sync should use this connection (GHL_AUTH = app) but is using the private token from the
-settings meanwhile: {{ au.error or 'not started yet' }}.</div>
+<div class="err" style="margin-top:8px">The sync should use this connection but is still using the older private token meanwhile: {{ au.error or 'not started yet' }}.</div>
 {% else %}
-<p class="small muted" style="margin:8px 0 0">The sync still signs in with the private token from the settings below. To switch:
-set <code>{{ c.id|upper }}__CFG_GHL_AUTH</code> = <code>app</code> on Render and deploy.</p>
+<p class="small muted" style="margin:8px 0 0">The sync still signs in with the older private token. To switch it to this
+connection, Profound changes <span title="Render setting: {{ c.id|upper }}__CFG_GHL_AUTH = app" style="text-decoration:underline dotted">one Render setting</span> and deploys.</p>
 {% endif %}
 {% else %}
 <p style="margin:0 0 8px"><span class="dot red"></span>Not connected{% if ghl.error %}: {{ ghl.error }}{% endif %}.</p>
@@ -64,7 +63,7 @@ set <code>{{ c.id|upper }}__CFG_GHL_AUTH</code> = <code>app</code> on Render and
 <h3 style="margin:0 0 10px">{{ g.title }}</h3>
 <table>
 {% for row in g.rows %}
-<tr><td style="width:44%"><code>{{ row.name }}</code></td>
+<tr><td style="width:44%"{% if user and user.role == 'profound_admin' %} title="{{ row.name }}"{% endif %}>{{ row.name|label }}</td>
 <td>{% if row.secret %}{% if row.set %}<span class="dot green"></span>set{% elif row.name == 'GHL_PRIVATE_TOKEN' and app_auth %}<span class="dot unknown"></span><span class="muted">not needed (connected through the GHL app)</span>{% else %}<span class="dot red"></span><b>not set</b>{% endif %}
 {% elif row.value is none or row.value == '' %}<span class="muted">empty</span>
 {% elif row.value is sameas true %}yes{% elif row.value is sameas false %}no

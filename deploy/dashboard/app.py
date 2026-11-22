@@ -552,7 +552,7 @@ def booking_page(system, cid):
                 clinics._cache.pop(cid, None)
                 store.audit(me["email"], "saved online booking settings", cid)
                 note = ("Saved. " + _apply(cid)
-                        + (f" Note: {', '.join(over)} is also set on Render or in the clinic's Secret File, and that "
+                        + (f" Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and that "
                            f"one wins until it's removed there." if over else ""))
                 c = clinics.info(cid, fresh=True)
                 cur = booking.current(c)
@@ -575,7 +575,7 @@ def _calendar_card(cid, c, ch, registered):
     card = {"rows": calendars.rows(cid, ch), "users": [], "error": None, "blocked": None,
             "providers": ch.get("providers") or [], "inherited": calendars.own_map(cid) is None}
     if booking.overridden(cid, ("CALENDAR_MAP",)):
-        card["blocked"] = "This clinic's CALENDAR_MAP is set on Render or in its Secret File, so it's managed there."
+        card["blocked"] = "This clinic's chairs and calendars are set on Render, so they're managed there, not here."
         return card
     ghl = _ghl_status(cid)
     if not ghl.get("connected"):
@@ -662,9 +662,9 @@ def _ghl_status(cid):
     except Exception as e:
         return {"ready": False, "why": f"the connection code can't load ({str(e)[:120]})"}
     if not oauth.app_configured():
-        return {"ready": False, "why": "GHL_APP_CLIENT_ID / GHL_APP_CLIENT_SECRET aren't set on the server"}
+        return {"ready": False, "why": "Profound's GHL app isn't set up on the server"}
     if not vault.configured():
-        return {"ready": False, "why": "DATABASE_URL / VAULT_KEY aren't set on the server"}
+        return {"ready": False, "why": "the server's encrypted store isn't set up"}
     st = dict(oauth.status(cid), ready=True)
     st["auth"] = clinics.load_json(cid, "ghl_auth.json")       # which token the sync is using (ghl_auth.py)
     from .events import load as load_events

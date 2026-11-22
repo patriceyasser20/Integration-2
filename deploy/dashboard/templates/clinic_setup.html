@@ -60,7 +60,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <p class="small muted">Checked {{ chk.at }} UTC by {{ chk.by }}.</p>{% endif %}
 <form method="post" action="{{ url_for('dashboard.clinic_check', cid=cid) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if missing }} class="{{ 'ghost' if chk.ok }}">{{ 'Check again' if chk.get('items') else 'Check the connection' }}</button></form>
-{% if missing %}<span class="small muted">Still missing: {{ missing|join(', ') }}.</span>{% endif %}
+{% if missing %}<span class="small muted">Still missing: {{ missing|map('label')|join(', ') }}.</span>{% endif %}
 </div>
 
 

@@ -22,7 +22,7 @@
   <div class="tile"><div class="k">New patients from marketing</div><div class="v">{{ r.total_wins|num }}</div><div class="small muted">GHL leads who became patients</div></div>
   <div class="tile"><div class="k">Treatment value</div><div class="v">{{ r.total_value|money }}</div><div class="small muted">{{ 'payments collected' if r.value_mode=='payments' else 'fees of completed visits' }} since the lead</div></div>
   <div class="tile"><div class="k">Value per new patient</div><div class="v">{{ r.per_win|money }}</div></div>
-  <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div>{% if not r.start_set %}<div class="small muted">guessed: set INTEGRATION_START for this clinic</div>{% endif %}</div>
+  <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div>{% if not r.start_set %}<div class="small muted">guessed: this clinic's integration start date isn't set</div>{% endif %}</div>
 </div>
 <details class="how"><summary>How is this counted?</summary><div>
 <b>New patient from marketing:</b> someone who came to GHL as a lead (form, call, ad) and became a patient. "Already patients" were the clinic's patients when the lead came in. Counted from the day the lead came in; leads from before the integration started aren't counted.

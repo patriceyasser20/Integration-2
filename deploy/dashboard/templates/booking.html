@@ -6,6 +6,8 @@
 .bk input[type=number]{width:74px}.bk td{vertical-align:middle;padding:5px 6px}.bk .wide{width:100%;box-sizing:border-box}
 .bk .rules{display:flex;gap:22px;flex-wrap:wrap}.bk .rules label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .bk .scroll{overflow-x:auto}
+.bk h3 .pill{margin-left:8px;vertical-align:middle}.bk .pill.ghl{background:var(--green-soft);color:var(--green)}
+.bk .two{margin:0 0 10px;padding-left:0;list-style:none}.bk .two li{margin:0 0 6px}.bk .two .pill{margin-right:6px}
 </style>
 <p class="sub">What patients can book on the clinic's website. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">When the clinic is open, which visits people can book and how long each takes. {% if registered %}Saving applies the changes right away.{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</span></span></p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
@@ -23,17 +25,20 @@
 {% if cal %}
 <form method="post" action="{{ url_for('dashboard.booking_chairs', system=c.system_key, cid=c.id) }}" class="bk">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="card"><h3 style="margin:0 0 6px">Chairs for online booking</h3>
-<p class="small muted" style="margin:0 0 10px">Tick the chairs people can book from the website. A ticked chair without a GHL calendar gets one, made in this clinic's GHL and linked to the chair.
-Unticking a chair only stops online booking in it: its GHL calendar is kept and still shows the chair's appointments as busy. Nothing is deleted in GHL.</p>
-{% if cal.inherited and not cal.blocked %}<p class="small" style="color:var(--amber)">This clinic has no calendar list of its own yet, so the sync still uses the built-in one from config.py (Demo Dental's calendars). Saving the chairs below gives it its own.</p>{% endif %}
+<div class="card"><h3 style="margin:0 0 6px">Chairs: website form &amp; GHL calendars<span class="pill">Website form</span><span class="pill ghl">GHL</span></h3>
+<p class="small muted" style="margin:0 0 8px">Your Open Dental chairs. Each chair matters in two places:</p>
+<ul class="two small muted">
+<li><span class="pill">Website form</span><b>Bookable on the website form</b>: tick a chair to let patients book into it from your website. An unticked chair isn't offered, but its appointments still count as busy.</li>
+<li><span class="pill ghl">GHL</span><b>Its calendar in GHL</b>: every bookable chair has its own calendar in this clinic's GHL. Website bookings land on it (and the sync puts them in Open Dental), and the chair's Open Dental appointments show on it as busy, so a taken time is never offered. A ticked chair without one gets one when you save. Nothing is ever deleted in GHL.</li>
+</ul>
+{% if cal.inherited and not cal.blocked %}<p class="small" style="color:var(--amber)">This clinic has no calendar list of its own yet, so the sync still uses the built-in one (Demo Dental's calendars). Saving the chairs below gives it its own.</p>{% endif %}
 {% if cal_error %}<div class="err">{{ cal_error }}</div>{% endif %}
 {% if cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
 {% if cal.blocked %}<p class="small" style="color:var(--amber)">{{ cal.blocked }}</p>
 {% elif not cal.rows %}<p class="small muted">No chairs could be read from Open Dental{% if chairs_error %} ({{ chairs_error }}){% endif %}. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>
 {% else %}
 <div class="scroll"><table>
-<tr><th>Bookable online</th><th>Provider for its appointments</th><th>GHL calendar</th></tr>
+<tr><th>Bookable on the website form</th><th>Provider (in Open Dental)</th><th>Its calendar in GHL</th></tr>
 {% for r in cal.rows %}
 <tr><td><label><input type="checkbox" name="online_{{ r.num }}" value="1" {{ 'checked' if r.online }}> {{ r.name }}</label></td>
 <td>{% if cal.providers %}<select name="prov_{{ r.num }}"><option value="">The clinic's default provider</option>
@@ -86,13 +91,19 @@ Unticking a chair only stops online booking in it: its GHL calendar is kept and 
 <input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
 </div>
 
-<div class="card"><h3 style="margin:0 0 6px">Visit types</h3>
-<p class="small muted" style="margin:0 0 10px">One row per visit people can choose. Empty the name to remove a row.
-<b>Preferred chair</b>: the form tries that chair first, then any other free chair.
-<b>Procedure codes</b> (optional, separated by commas) are added to the Open Dental appointment.
+<div class="card"><h3 style="margin:0 0 6px">Visit types<span class="pill">Website form</span></h3>
+<p class="small muted" style="margin:0 0 8px">The visits patients choose from on your <b>website booking form</b>, before picking a day and a time.
+This list only changes the form: nothing changes in GHL or its calendars.
 {% if v.types_default %}These are the form's built-in visit types; saving makes them this clinic's own.{% endif %}</p>
+<ul class="two small muted">
+<li><b>Name</b>: what patients see. Empty a name to remove that visit; fill an empty row to add one.</li>
+<li><b>Minutes</b>: how long the visit is booked for.</li>
+<li><b>Preferred chair</b>: the form tries that chair first, then any other free chair.</li>
+<li><b>Procedure codes</b> (optional, separated by commas): added to the Open Dental appointment.</li>
+<li><b>Icon</b>: the picture shown next to the visit on the form.</li>
+</ul>
 {% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
-{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet (CALENDAR_MAP), so every type uses any free chair.</p>{% endif %}
+{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}
 <div class="scroll"><table>
 <tr><th>Name</th><th>Minutes</th><th>Preferred chair</th><th>Procedure codes</th><th>Icon</th></tr>
 {% for i in range(max_types) %}{% set t = v.types[i] if i < v.types|length else {} %}

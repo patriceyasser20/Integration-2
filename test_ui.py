@@ -134,5 +134,23 @@ assert g.get("/dashboard/password").status_code == 200                       # c
 page = b.get("/dashboard/users").get_data(as_text=True)
 assert ">Clinic removed<" in page and "· Welland" in page and "· od897308" not in page
 print("ok  an account whose clinic was removed sees 'No clinic linked'; Accounts marks it 'clinic removed'")
+# setting names in plain words: no code names on the pages
+assert ui.setting_label("GHL_STAGE_ID_NEW_APPOINTMENT") == "Column: Appointment Booked"
+assert ui.setting_label("GHL_STAGE_ID_LOST_LEAD") == "Column: Lost Lead"
+assert ui.setting_label("WELLAND__CFG_CALENDAR_MAP") == "Chairs and their GHL calendars"
+assert ui.setting_label("SOME_NEW_THING_ID") == "Some new thing ID" and ui.setting_label("Connect GHL") == "Connect GHL"
+assert ui.event_label("OpportunityStageUpdate") == "Card moved to another column"
+page = re.sub(r"<[^>]+>", " ", b.get("/dashboard/opendental/welland/config").get_data(as_text=True))
+assert "GHL sub-account" in page and not re.search(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", page), \
+    re.findall(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", page)[:5]
+assert 'title="GHL_LOCATION_ID"' in b.get("/dashboard/opendental/welland/config").get_data(as_text=True)  # Profound admin: the tip
+store.add_user("admin@welland.ca", "clinic_admin", "welland")
+u = json.load(open(f))
+u["admin@welland.ca"].update(hash=generate_password_hash("pw-123456789"), must_change=False)
+json.dump(u, open(f, "w"))
+raw = login("admin@welland.ca").get("/dashboard/opendental/welland/config").get_data(as_text=True)
+assert "GHL sub-account" in raw and not re.search(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", raw), \
+    re.findall(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", raw)[:5]                           # clinic admin: not even in a tip
+print("ok  settings shown in plain words, never their code names (the tip: Profound admins only)")
 shutil.rmtree(ROOT, ignore_errors=True)
 print("\nALL UI TESTS PASSED")
