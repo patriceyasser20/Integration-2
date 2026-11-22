@@ -29,6 +29,13 @@ if os.environ.get("SYNCDUP_CHILD") != "1":
         print(__doc__); sys.exit(1)
     sys.path.insert(0, os.getcwd())
     import launcher
+    try:
+        # keys copied into the encrypted store (and removed from the Secret File) are only in the SERVER's settings:
+        # a script run in the Shell reads them from the store itself, as the server does at start
+        import clinic_registry
+        clinic_registry.merge_into(os.environ)
+    except Exception as e:
+        print(f"Note: the encrypted store couldn't be read ({str(e)[:120]}); using Render's settings only.")
     ids = list(dict.fromkeys(launcher.clinic_ids(os.environ) + [CID]))
     env = launcher.child_environment(CID, ids, os.environ, 0, "/tmp/syncdup_data")
     env["SYNCDUP_CHILD"] = "1"
