@@ -177,6 +177,65 @@ def _carded_contact(oryx, ghl, a):
     return None
 
 
+def _patient_names(p):
+    return str(p.get("FName") or p.get("first") or "").strip(), str(p.get("LName") or p.get("last") or "").strip()
+
+
+def _known_contact(ghl, pid, first, last):
+    """The contact the sync ALREADY has for this Oryx patient: linked by an appointment (contact_map.json) or made
+    by the contacts import (oryx_contacts_done.json), if it still exists with this patient's name. None otherwise."""
+    for find in (getattr(handlers, "_linked_contact", None), getattr(handlers, "_imported_contact", None)):
+        cid = find(ghl, pid, first, last) if find else None
+        if cid:
+            return cid
+    return None
+
+
+def _lead_for(ghl, pid, first, last, phone, email):
+    """A LEAD holding this patient's phone (else email) under a close name: the same person (a marketing win, the
+    rule handlers.py uses). None otherwise."""
+    if not (phone or email) or not hasattr(ghl, "lead_holding"):
+        return None
+    belongs = getattr(handlers, "_belongs_to_other", None)
+    lead = ghl.lead_holding(phone, email, first, last, taken=(lambda c: belongs(c, pid)) if belongs else None)
+    return lead.get("id") if lead else None
+
+
+def _patient_sync_contact(oryx, ghl, a):
+    """The contact the PATIENT sync (sync_new_patients) made for this appointment's patient, when nothing else finds
+    it: a patient whose phone and email belong to another contact (a family member) got a contact WITHOUT them, so
+    the appointment code, which looks by phone / email, made a second one (Gule Ishtiaq, Nov 19). Only used when
+    the usual ways find nothing: the patient isn't linked yet, and no lead holds their phone / email (a lead stays
+    the marketing win). None otherwise."""
+    pid = str(a.get("PatNum") or "")
+    cid = (_state().get("patients") or {}).get(pid)
+    if not pid or not cid or cid == "done" or not hasattr(oryx, "get_patient") or not hasattr(ghl, "get_contact"):
+        return None
+    p = oryx.get_patient(pid) or {}
+    first, last = _patient_names(p)
+    if _known_contact(ghl, pid, first, last):
+        return None                    # the usual way finds it
+    phone, email = _phone(p.get("WirelessPhone") or p.get("HmPhone")), (str(p.get("Email") or "").strip().lower() or None)
+    if _lead_for(ghl, pid, first, last, phone, email):
+        return None                    # a lead: the usual way makes it the marketing win
+    try:
+        cur = ghl.get_contact(cid) or {}
+    except Exception as e:
+        r = getattr(e, "response", None)
+        if r is not None and (r.status_code == 404 or (r.status_code == 400 and "not found" in (r.text or "").lower())):
+            return None                # deleted / merged in GHL since
+        raise                          # GHL didn't answer: this appointment is tried again on the next look
+    if not isinstance(cur, dict) or not cur:
+        return None
+    if not ghl._names_match(cur, first, last):
+        return None                    # carries another name now
+    belongs = getattr(handlers, "_belongs_to_other", None)
+    if belongs and belongs(cid, pid):
+        return None                    # another patient's
+    log(f"Oryx patient {pid}: using contact {cid}, made by the patient sync (no second contact).")
+    return cid
+
+
 _waiting = set()   # appointments whose patient isn't in Oryx's patient list yet (logged once)
 
 
@@ -201,7 +260,11 @@ def _pipeline_event(a, oryx, ghl, baseline):
             return "skipped"
         handlers.od_appointment_event(key, oryx, ghl, contact_id=cid)
         return "linked"
-    handlers.od_appointment_event(key, oryx, ghl)
+    cid = _patient_sync_contact(oryx, ghl, a)
+    if cid:
+        handlers.od_appointment_event(key, oryx, ghl, contact_id=cid)
+    else:
+        handlers.od_appointment_event(key, oryx, ghl)
     return "done"
 
 
@@ -378,7 +441,10 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
 
 
 def sync_new_patients(oryx, ghl):
-    """New Oryx patients -> GHL contacts. Returns how many were added."""
+    """New Oryx patients -> GHL contacts. Returns how many were added. A patient the sync already has a contact
+    for (an appointment came first, or the contacts import made it) or whose phone / email a LEAD holds (the same
+    person) gets no new contact: a patient whose phone and email belong to someone else has a contact WITHOUT them,
+    which a search by phone / email can't find, so this used to make a second one (Gule Ishtiaq, Nov 19)."""
     st = _state()
     today = datetime.now(cs._tz()).date()
     since = st["patients_since"] or (today - timedelta(days=int(getattr(config, "ORYX_PATIENT_DAYS_BACK", 7)))).isoformat()
@@ -393,6 +459,12 @@ def sync_new_patients(oryx, ghl):
         if not (phone or email):
             continue
         try:
+            pid = str(p["id"])
+            have = _known_contact(ghl, pid, p["first"], p["last"]) or _lead_for(ghl, pid, p["first"], p["last"], phone, email)
+            if have:
+                st["patients"][p["id"]] = have
+                log(f"Oryx: patient {pid} already has GHL contact {have}; no second contact.")
+                continue
             res = ghl.upsert_contact(p["first"], p["last"], phone, email, tags=["Oryx patient"])
             cid = (res.get("contact") or res).get("id")
             st["patients"][p["id"]] = cid or "done"
