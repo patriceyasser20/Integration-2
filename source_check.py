@@ -36,18 +36,7 @@ def _granted(cid):
     return str(r.get("scope") or ""), str(r.get("connected_at") or "?")
 
 
-def _probe(cid, path, params, version):
-    """(HTTP status, GHL's answer) for one GET with a given API version: only to show why GHL refuses."""
-    import requests
-    from dashboard.app import _program
-    oauth, _ = _program()
-    r = requests.get(oauth.API + path, params=params, timeout=30,
-                     headers={"Authorization": f"Bearer {oauth.access_token(cid)}", "Version": version,
-                              "Accept": "application/json"})
-    return r.status_code, r.text
-
-
-GHL_GET, LOCATION, GRANTED, PROBE = _ghl_get, _location, _granted, _probe        # the test replaces these
+GHL_GET, LOCATION, GRANTED = _ghl_get, _location, _granted        # the test replaces these
 NEEDED = ("conversations.readonly", "conversations/message.readonly", "phonenumbers.read", "numberpools.read")
 
 
@@ -128,32 +117,12 @@ def main(argv):
                 print(f"  First incoming call: {str(m.get('dateAdded') or '?')[:16]}  to {to}  = {name}"
                       f"   -> {sources.number_category(name) if name[:1] != '(' else '-'}")
         except Exception as e:
-            print(f"  Couldn't read the calls: {str(e)[:120]}. The GHL app needs its call and phone permissions "
-                  f"(saved in the Marketplace) and a Connect GHL again for this clinic.")
-            print("  GHL's own answer to the conversation search, per API version:")
-            conv = None
-            for version in ("2021-07-28", "2021-04-15"):
-                try:
-                    code, body = PROBE(cid, "/conversations/search", {"locationId": loc, "contactId": contact_id}, version)
-                    msg = body if code >= 400 else "(answered)"
-                    print(f"    Version {version}: HTTP {code}  {str(msg)[:200]}")
-                    if code < 400 and conv is None:
-                        convs = (json.loads(body or "{}") or {}).get("conversations") or []
-                        conv = convs[0].get("id") if convs else ""
-                except Exception as e2:
-                    print(f"    Version {version}: {str(e2)[:120]}")
-            if conv:
-                print("  GHL's own answer to reading the messages of the contact's first conversation:")
-                for label, params in (("calls only", {"type": "TYPE_CALL", "limit": 100}), ("all types", {"limit": 100})):
-                    for version in ("2021-07-28", "2021-04-15"):
-                        try:
-                            code, body = PROBE(cid, f"/conversations/{conv}/messages", params, version)
-                            msg = body if code >= 400 else "(answered)"
-                            print(f"    Messages, {label}, Version {version}: HTTP {code}  {str(msg)[:200]}")
-                        except Exception as e2:
-                            print(f"    Messages, {label}, Version {version}: {str(e2)[:120]}")
-            elif conv == "":
-                print("  The search found no conversation for this contact.")
+            if sources.HIPAA in str(e):
+                print("  Couldn't read the calls: this GHL account has HIPAA mode on, so GHL doesn't let apps read "
+                      "calls or messages. The source comes from the call tag instead (the clinic's GHL workflow).")
+            else:
+                print(f"  Couldn't read the calls: {str(e)[:120]}. The GHL app needs its call and phone permissions "
+                      f"(saved in the Marketplace) and a Connect GHL again for this clinic.")
     stored = (sources.load(cid).get("sources") or {}).get(contact_id)
     if stored is not None and stored != raw:
         print(f"  Note: last night's read had \"{stored}\"; the dashboard shows that until the next read (or the button).")

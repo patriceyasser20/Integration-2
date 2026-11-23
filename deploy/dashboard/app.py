@@ -787,7 +787,11 @@ def _ghl_get(cid, path, params=None):
                      headers={"Authorization": f"Bearer {oauth.access_token(cid)}", "Version": "2021-07-28",
                               "Accept": "application/json"})
     if r.status_code >= 400:
-        raise RuntimeError(f"GHL answered HTTP {r.status_code}")
+        try:
+            code = (r.json() or {}).get("canonicalCode")
+        except Exception:
+            code = None
+        raise RuntimeError(f"GHL answered HTTP {r.status_code}" + (f" ({code})" if code else ""))
     return r.json() or {}
 
 

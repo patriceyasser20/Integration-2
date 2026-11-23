@@ -160,15 +160,21 @@ def first_inbound_call(cid, loc, contact_id, ghl_get):
     return first
 
 
+HIPAA = "CONVERSATIONS_HIPAA_RESTRICTED"     # GHL's no for an account with HIPAA mode on: it never gives apps messages
+
+
 def called_number_name(cid, loc, contact_id, names, ghl_get):
-    """The name of the number the contact FIRST called (its earliest incoming call), or None."""
+    """The name of the number the contact FIRST called (its earliest incoming call), or None.
+    GHL's HIPAA no is raised: it holds for every contact of the account."""
     try:
         first = first_inbound_call(cid, loc, contact_id, ghl_get)
         if not first:
             return None
         to = str(first.get("to") or "")
         return names.get(_digits(to)) or (to if to and not _digits(to) else None)   # a name instead of a number: itself
-    except Exception:
+    except Exception as e:
+        if HIPAA in str(e):
+            raise
         return None
 
 
@@ -209,7 +215,10 @@ def fetch(cid, ghl_get=None, location=None):
     if todo:
         names = number_names(cid, loc, ghl_get)
         for c in todo[:500]:
-            name = called_number_name(cid, loc, c["id"], names, ghl_get)
+            try:
+                name = called_number_name(cid, loc, c["id"], names, ghl_get)
+            except RuntimeError:                          # HIPAA mode on: no call can be read, stop asking
+                break
             if name:
                 out[c["id"]] = raw_source(c, name)
             time.sleep(0.1)

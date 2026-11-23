@@ -80,31 +80,16 @@ with redirect_stdout(out):
     source_check.main(["mississauga", "+16476711618", "--call"])
 t = out.getvalue()
 assert "connected 2026-11-23 16:05" in t and "missing: conversations.readonly, conversations/message.readonly" in t, t
-# when GHL refuses the calls, its own answer is shown for each API version (to find out why)
-probes = []
-source_check.PROBE = lambda cid, path, params, version: probes.append(version) or (401, '{"message":"not authorized"}') \
-    if version == "2021-07-28" else (200, '{"conversations":[]}')
-source_check.GHL_GET = lambda cid, path, params=None: (_ for _ in ()).throw(RuntimeError("GHL answered HTTP 401")) \
-    if path.startswith("/conversations") else CALLS.get(path) or base(cid, path, params)
+# a GHL account with HIPAA mode on: said plainly, the source comes from the call tag (no "Connect GHL again")
+source_check.GRANTED = lambda cid: (" ".join(source_check.NEEDED), "2026-11-23 16:05")
+source_check.GHL_GET = lambda cid, path, params=None: (_ for _ in ()).throw(
+    RuntimeError("GHL answered HTTP 401 (CONVERSATIONS_HIPAA_RESTRICTED)")) \
+    if path.endswith("/messages") else CALLS.get(path) or base(cid, path, params)
 out = io.StringIO()
 with redirect_stdout(out):
     source_check.main(["mississauga", "+16476711618", "--call"])
 t = out.getvalue()
-assert "Version 2021-07-28: HTTP 401" in t and "not authorized" in t and "Version 2021-04-15: HTTP 200" in t, t
-
-# the search answers, so the messages of the contact's first conversation are probed too (with and without the call filter)
-def probe2(cid, path, params, version):
-    if path == "/conversations/search":
-        return 200, '{"conversations":[{"id":"conv1"}]}'
-    assert path == "/conversations/conv1/messages", path
-    return (401, '{"message":"The token is not authorized for this scope."}') if params.get("type") else (200, "{}")
-source_check.PROBE = probe2
-out = io.StringIO()
-with redirect_stdout(out):
-    source_check.main(["mississauga", "+16476711618", "--call"])
-t = out.getvalue()
-assert "Messages, calls only, Version 2021-07-28: HTTP 401" in t and "not authorized for this scope" in t, t
-assert "Messages, all types, Version 2021-04-15: HTTP 200" in t, t
+assert "HIPAA mode on" in t and "call tag" in t and "Connect GHL again" not in t and "Version" not in t, t
 source_check.GHL_GET = base
 print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
 print("\nALL SOURCE CHECK TESTS PASSED")

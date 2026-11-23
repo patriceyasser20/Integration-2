@@ -77,4 +77,46 @@ out = s.fetch("miss", ghl_get=get, location="LOC1")
 assert out == {"C1": "Called: GMB Marketing", "C2": "facebook paid", "C3": ""}, out
 assert asked.count("/conversations/search") == 1
 print("ok  number called: first incoming call, its number's name (pools too); skipped without the permissions")
+
+# ── a GHL account with HIPAA mode on: GHL never gives apps the messages, so the read stops asking after the first no ──
+HIPAA_NO = "GHL answered HTTP 401 (CONVERSATIONS_HIPAA_RESTRICTED)"
+
+
+def hipaa(cid, path, params=None):
+    asked.append(path)
+    if path.endswith("/messages"):
+        raise RuntimeError(HIPAA_NO)
+    return calls[path] if path in calls else get(cid, path, params)
+
+
+json.dump({"A1": {"contact_id": "C1"}, "A3": {"contact_id": "C3"}}, open(os.path.join(ROOT, "miss", "apt_map.json"), "w"))
+asked.clear()
+out = s.fetch("miss", ghl_get=hipaa, location="LOC1")
+assert out == {"C1": "", "C2": "facebook paid", "C3": ""}, out
+assert sum(p.endswith("/messages") for p in asked) == 1, asked          # 2 booked unknowns, GHL asked once
+print("ok  HIPAA mode: the call lookup stops after GHL's first no (no wasted calls)")
+
+# ── _ghl_get puts GHL's reason code in its error (that is how the HIPAA no is told apart) ──
+import types  # noqa: E402
+from dashboard import app as dash_app  # noqa: E402
+import requests  # noqa: E402
+fake = types.SimpleNamespace(API="https://x", access_token=lambda cid: "T")
+dash_app._program = lambda: (fake, None)
+real_get = requests.get
+requests.get = lambda *a, **k: types.SimpleNamespace(
+    status_code=401, text='{"canonicalCode":"CONVERSATIONS_HIPAA_RESTRICTED","message":"Can not fetch messages"}',
+    json=lambda: {"canonicalCode": "CONVERSATIONS_HIPAA_RESTRICTED"})
+try:
+    dash_app._ghl_get("miss", "/conversations/CV1/messages")
+    raise AssertionError("no error")
+except RuntimeError as e:
+    assert str(e) == HIPAA_NO, e
+requests.get = lambda *a, **k: types.SimpleNamespace(status_code=404, text="Not Found", json=lambda: 1 / 0)
+try:
+    dash_app._ghl_get("miss", "/x")
+    raise AssertionError("no error")
+except RuntimeError as e:
+    assert str(e) == "GHL answered HTTP 404", e
+requests.get = real_get
+print("ok  GHL's errors carry its reason code when it gives one")
 print("\nALL SOURCE-FROM-CALL TESTS PASSED")
