@@ -91,6 +91,20 @@ with redirect_stdout(out):
     source_check.main(["mississauga", "+16476711618", "--call"])
 t = out.getvalue()
 assert "Version 2021-07-28: HTTP 401" in t and "not authorized" in t and "Version 2021-04-15: HTTP 200" in t, t
+
+# the search answers, so the messages of the contact's first conversation are probed too (with and without the call filter)
+def probe2(cid, path, params, version):
+    if path == "/conversations/search":
+        return 200, '{"conversations":[{"id":"conv1"}]}'
+    assert path == "/conversations/conv1/messages", path
+    return (401, '{"message":"The token is not authorized for this scope."}') if params.get("type") else (200, "{}")
+source_check.PROBE = probe2
+out = io.StringIO()
+with redirect_stdout(out):
+    source_check.main(["mississauga", "+16476711618", "--call"])
+t = out.getvalue()
+assert "Messages, calls only, Version 2021-07-28: HTTP 401" in t and "not authorized for this scope" in t, t
+assert "Messages, all types, Version 2021-04-15: HTTP 200" in t, t
 source_check.GHL_GET = base
 print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
 print("\nALL SOURCE CHECK TESTS PASSED")
