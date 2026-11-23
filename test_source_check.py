@@ -55,5 +55,25 @@ out = io.StringIO()
 with redirect_stdout(out):
     source_check.main(["mississauga", "+16476711618"])
 assert "Counted as: Google Business Profile / reviews" in out.getvalue() and "call tag" in out.getvalue(), out.getvalue()
+# --call: always reads the first incoming call, and says what it found (or why it couldn't)
+CALLS = {"/phone-system/numbers/location/LOC1": {"numbers": [{"phoneNumber": "+12892102382", "friendlyName": "Pool Line"}]},
+         "/phone-system/number-pools": {"data": []},
+         "/conversations/search": {"conversations": [{"id": "CV1"}]},
+         "/conversations/CV1/messages": {"messages": {"messages": [
+             {"messageType": "TYPE_CALL", "direction": "inbound", "to": "+12892102382", "dateAdded": "2026-11-21T17:09:00Z"}]}}}
+base = source_check.GHL_GET
+source_check.GHL_GET = lambda cid, path, params=None: CALLS[path] if path in CALLS else base(cid, path, params)
+out = io.StringIO()
+with redirect_stdout(out):
+    source_check.main(["mississauga", "+16476711618", "--call"])
+t = out.getvalue()
+assert "First incoming call: 2026-11-21" in t and "+12892102382" in t and "Pool Line" in t, t
+source_check.GHL_GET = lambda cid, path, params=None: (_ for _ in ()).throw(RuntimeError("GHL answered HTTP 401")) \
+    if path.startswith(("/conversations", "/phone-system")) else base(cid, path, params)
+out = io.StringIO()
+with redirect_stdout(out):
+    source_check.main(["mississauga", "+16476711618", "--call"])
+assert "HTTP 401" in out.getvalue() and "Connect GHL again" in out.getvalue(), out.getvalue()
+source_check.GHL_GET = base
 print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
 print("\nALL SOURCE CHECK TESTS PASSED")

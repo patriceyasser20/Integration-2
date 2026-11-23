@@ -144,20 +144,26 @@ def number_names(cid, loc, ghl_get):
     return out
 
 
+def first_inbound_call(cid, loc, contact_id, ghl_get):
+    """The contact's earliest incoming call (GHL's message), or None. GHL errors are raised (source_check shows them)."""
+    convs = (ghl_get(cid, "/conversations/search", {"locationId": loc, "contactId": contact_id}) or {}).get("conversations") or []
+    first = None
+    for cv in convs[:5]:
+        d = ghl_get(cid, f"/conversations/{cv['id']}/messages", {"type": "TYPE_CALL", "limit": 100}) or {}
+        msgs = d.get("messages") or []
+        if isinstance(msgs, dict):
+            msgs = msgs.get("messages") or []
+        for m in msgs:
+            if m.get("messageType") == "TYPE_CALL" and m.get("direction") == "inbound":
+                if first is None or str(m.get("dateAdded") or "") < str(first.get("dateAdded") or ""):
+                    first = m
+    return first
+
+
 def called_number_name(cid, loc, contact_id, names, ghl_get):
     """The name of the number the contact FIRST called (its earliest incoming call), or None."""
     try:
-        convs = (ghl_get(cid, "/conversations/search", {"locationId": loc, "contactId": contact_id}) or {}).get("conversations") or []
-        first = None
-        for cv in convs[:5]:
-            d = ghl_get(cid, f"/conversations/{cv['id']}/messages", {"type": "TYPE_CALL", "limit": 100}) or {}
-            msgs = d.get("messages") or []
-            if isinstance(msgs, dict):
-                msgs = msgs.get("messages") or []
-            for m in msgs:
-                if m.get("messageType") == "TYPE_CALL" and m.get("direction") == "inbound":
-                    if first is None or str(m.get("dateAdded") or "") < str(first.get("dateAdded") or ""):
-                        first = m
+        first = first_inbound_call(cid, loc, contact_id, ghl_get)
         if not first:
             return None
         to = str(first.get("to") or "")

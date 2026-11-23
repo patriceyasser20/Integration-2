@@ -1,8 +1,10 @@
 """Read-only check: how the dashboard decides one contact's source, and whether its appointments are counted.
 
-    python source_check.py <clinic> <phone, e.g. +16476711618 | GHL contact id> [--raw]
+    python source_check.py <clinic> <phone, e.g. +16476711618 | GHL contact id> [--raw] [--call]
 
 --raw also prints GHL's own attribution fields exactly as the API returns them (no name, phone or email).
+--call always reads the contact's first incoming call: the number it called and that number's name (to check the
+       GHL app's call and phone permissions after "Connect GHL again").
 
 Run in the Render Shell (deploy folder). Prints the contact's GHL source fields, the group the Appointments tab puts
 it in (and which rule), and the appointments the sync linked to it. Changes nothing.
@@ -45,8 +47,8 @@ def _attr(a):
 
 
 def main(argv):
-    raw_out = "--raw" in argv
-    argv = [a for a in argv if a != "--raw"]
+    raw_out, call_out = "--raw" in argv, "--call" in argv
+    argv = [a for a in argv if a not in ("--raw", "--call")]
     if len(argv) != 2:
         print(__doc__)
         return 2
@@ -80,6 +82,26 @@ def main(argv):
             print("  (couldn't read the clinic's numbers: the GHL app needs its call / phone permissions and a"
                   " Connect GHL again)")
     print(f"  Counted as: {group}   (rule: {rule}: \"{raw or '-'}\")")
+    if call_out:
+        loc = LOCATION(cid)
+        try:
+            names = {}
+            for path, params in ((f"/phone-system/numbers/location/{loc}", {"skipNumberPool": "false"}),
+                                 ("/phone-system/number-pools", {"locationId": loc})):
+                GHL_GET(cid, path, params)                     # raises if the permission is missing
+            names = sources.number_names(cid, loc, GHL_GET)
+            print(f"  The clinic's numbers: {len(names)} read from GHL.")
+            m = sources.first_inbound_call(cid, loc, contact_id, GHL_GET)
+            if not m:
+                print("  First incoming call: none found for this contact.")
+            else:
+                to = str(m.get("to") or "")
+                name = names.get(sources._digits(to)) or "(not one of the clinic's numbers)"
+                print(f"  First incoming call: {str(m.get('dateAdded') or '?')[:16]}  to {to}  = {name}"
+                      f"   -> {sources.number_category(name) if name[:1] != '(' else '-'}")
+        except Exception as e:
+            print(f"  Couldn't read the calls: {str(e)[:120]}. The GHL app needs its call and phone permissions "
+                  f"(saved in the Marketplace) and a Connect GHL again for this clinic.")
     stored = (sources.load(cid).get("sources") or {}).get(contact_id)
     if stored is not None and stored != raw:
         print(f"  Note: last night's read had \"{stored}\"; the dashboard shows that until the next read (or the button).")
