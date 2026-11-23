@@ -1,6 +1,8 @@
 """Read-only check: how the dashboard decides one contact's source, and whether its appointments are counted.
 
-    python source_check.py <clinic> <phone, e.g. +16476711618 | GHL contact id>
+    python source_check.py <clinic> <phone, e.g. +16476711618 | GHL contact id> [--raw]
+
+--raw also prints GHL's own attribution fields exactly as the API returns them (no name, phone or email).
 
 Run in the Render Shell (deploy folder). Prints the contact's GHL source fields, the group the Appointments tab puts
 it in (and which rule), and the appointments the sync linked to it. Changes nothing.
@@ -43,6 +45,8 @@ def _attr(a):
 
 
 def main(argv):
+    raw_out = "--raw" in argv
+    argv = [a for a in argv if a != "--raw"]
     if len(argv) != 2:
         print(__doc__)
         return 2
@@ -71,6 +75,11 @@ def main(argv):
     stored = (sources.load(cid).get("sources") or {}).get(contact_id)
     if stored is not None and stored != raw:
         print(f"  Note: last night's read had \"{stored}\"; the dashboard shows that until the next read (or the button).")
+    if raw_out:
+        keep = {k: c.get(k) for k in ("source", "attributionSource", "lastAttributionSource", "attributions",
+                                      "dateAdded", "type", "tags") if k in c}
+        print("  GHL's fields, as the API returns them:")
+        print("    " + json.dumps(keep, indent=2, default=str).replace("\n", "\n    "))
     root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or "/var/data"
     try:
         apts = json.load(open(os.path.join(root, cid, "apt_map.json")))
