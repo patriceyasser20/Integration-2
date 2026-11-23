@@ -108,11 +108,14 @@ tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
 r = d.post("/dashboard/opendental/welland/problems/resolve", data={"csrf": tok, "key": "failed:1", "last": stamp(600)})
 assert r.status_code == 302
 assert [x["key"] for x in clinics.problems("welland")] == ["refused:2"]
+o = clinics.overview("welland")                                     # Overview counts what the Problems tab shows
+assert (o["problems"], o["failing"], o["health_label"]) == (1, 0, "Running"), (o["problems"], o["failing"], o["health_label"])
 assert "marked a problem resolved" in [e["action"] for e in store.read_audit()]
 p = json.load(open(os.path.join(ROOT, "welland", "problems.json")))
 p["failed:1"]["last"] = stamp(5)                                     # the sync runs into it again
 json.dump(p, open(os.path.join(ROOT, "welland", "problems.json"), "w"))
 assert [x["key"] for x in clinics.problems("welland")] == ["failed:1", "refused:2"]
+assert clinics.overview("welland")["problems"] == 2                  # back on the Overview too
 d.post("/dashboard/opendental/welland/problems/resolve", data={"csrf": tok, "key": "not-a-key", "last": "x"})
 assert "not-a-key" not in json.dumps(clinics.resolved("welland"))
 r = d.post("/dashboard/opendental/aroma/problems/resolve", data={"csrf": tok, "key": "failed:1"})

@@ -379,7 +379,9 @@ def overview(cid):
             health, health_label, health_note = "amber", "Delayed", f"No sign of life for {int(age // 60)} min."
         else:
             health, health_label, health_note = "red", "Stopped", f"No sign of life for {int(age // 3600)} h."
-    probs = [e for e in _load(cid, "problems.json").values() if isinstance(e, dict)]
+    done = resolved(cid)                 # the same open problems the Problems tab lists (not the ones marked resolved)
+    probs = [e for k, e in _load(cid, "problems.json").items()
+             if isinstance(e, dict) and not (k in done and done[k] == e.get("last"))]
     day_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 86400))
     failing = sum(1 for e in probs if e.get("kind") == "failed" and str(e.get("last") or "") >= day_ago)
     if failing and health == "green":
