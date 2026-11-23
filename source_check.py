@@ -28,7 +28,16 @@ def _location(cid):
     return _ghl_status(cid).get("location_id")
 
 
-GHL_GET, LOCATION = _ghl_get, _location        # the test replaces these
+def _granted(cid):
+    """(the permissions GHL granted at this clinic's last Connect GHL, when) - from the saved connection, no token."""
+    from dashboard.app import _program
+    oauth, vault = _program()
+    r = vault.get(cid, oauth.VAULT_NAME) or {}
+    return str(r.get("scope") or ""), str(r.get("connected_at") or "?")
+
+
+GHL_GET, LOCATION, GRANTED = _ghl_get, _location, _granted        # the test replaces these
+NEEDED = ("conversations.readonly", "conversations/message.readonly", "phonenumbers.read", "numberpools.read")
 
 
 def _phone(s):
@@ -83,6 +92,14 @@ def main(argv):
                   " Connect GHL again)")
     print(f"  Counted as: {group}   (rule: {rule}: \"{raw or '-'}\")")
     if call_out:
+        try:
+            scope, when = GRANTED(cid)
+            missing = [n for n in NEEDED if n not in scope.split()]
+            print(f"  GHL connection: connected {when}; " +
+                  (f"missing: {', '.join(missing)} (save them in the Marketplace, then Connect GHL again)" if missing
+                   else "all 4 call / phone permissions granted"))
+        except Exception as e:
+            print(f"  GHL connection: couldn't read it ({str(e)[:100]})")
         loc = LOCATION(cid)
         try:
             names = {}

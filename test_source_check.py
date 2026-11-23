@@ -74,6 +74,12 @@ out = io.StringIO()
 with redirect_stdout(out):
     source_check.main(["mississauga", "+16476711618", "--call"])
 assert "HTTP 401" in out.getvalue() and "Connect GHL again" in out.getvalue(), out.getvalue()
+source_check.GRANTED = lambda cid: ("contacts.readonly phonenumbers.read numberpools.read", "2026-11-23 16:05")
+out = io.StringIO()
+with redirect_stdout(out):
+    source_check.main(["mississauga", "+16476711618", "--call"])
+t = out.getvalue()
+assert "connected 2026-11-23 16:05" in t and "missing: conversations.readonly, conversations/message.readonly" in t, t
 source_check.GHL_GET = base
 print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
 print("\nALL SOURCE CHECK TESTS PASSED")
