@@ -3,6 +3,22 @@
 //  * [data-meter] password fields: a strength meter
 //  * [data-match] fields: says whether they match the field they repeat
 (function () {
+  // [data-copy="<id>"]: copies that box's text (the key link, the customer key); selects it if copying is blocked
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-copy]") : null;
+    if (!b) return;
+    e.preventDefault();
+    var box = document.getElementById(b.getAttribute("data-copy"));
+    if (!box) return;
+    var text = box.value !== undefined ? box.value : box.textContent;
+    var done = function () { var t = b.textContent; b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = t; }, 1800); };
+    var pick = function () {
+      if (box.select) { box.select(); } else { var r = document.createRange(); r.selectNodeContents(box); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+      b.textContent = "Press Ctrl+C";
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, pick); } else { pick(); }
+  });
+
   document.addEventListener("click", function (e) {
     var b = e.target.closest ? e.target.closest("[data-show]") : null;
     if (!b) return;

@@ -18,7 +18,32 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="field" style="margin:0;flex:1;min-width:200px"><span>Clinic name</span><input name="name" value="{{ e.name }}" maxlength="80" required></label>
 <button class="ghost">Rename</button></form>
-<p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p></div>
+<p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p>
+{% if is_od and has_key %}
+<div class="keylink" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+<b class="small">Link for the clinic</b>
+<span class="info" tabindex="0" aria-label="About the link">i<span class="tip">A page the clinic opens without signing in: their customer key, how to add it in Open Dental (with pictures), how to keep the eConnector running, and a button to test the key. Works for 48 hours.</span></span>
+{% if key_link_url %}
+<div class="flash" style="margin:8px 0">Link made: copy it now, it isn't shown again.</div>
+<div style="display:flex;gap:8px"><input id="keylink-url" class="wide" readonly value="{{ key_link_url }}" style="flex:1;font:12px ui-monospace,monospace;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)">
+<button type="button" class="ghost" data-copy="keylink-url">Copy</button></div>
+{% endif %}
+{% if key_link and key_link.live %}
+<p class="small" style="margin:8px 0 4px">Works until {{ key_link.expires|until }}{% if not key_link_url %} (made {{ key_link.made|ago }}){% endif %} ·
+{% if key_link.opened %}<b>Opened</b> {{ key_link.opened|ago }}{% else %}not opened yet{% endif %}
+{% if key_link.tested %} · last test {{ key_link.tested|ago }}: <span style="color:var(--{{ 'green' if key_link.test_ok else 'red' }})">{{ key_link.test_msg }}</span>{% endif %}</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<form method="post" action="{{ url_for('dashboard.key_link_make', cid=cid) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Make a new link</button></form>
+<form method="post" action="{{ url_for('dashboard.key_link_cancel', cid=cid) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Cancel link</button></form>
+</div>
+{% else %}
+{% if key_link and key_link.tested %}<p class="small" style="margin:8px 0 4px">Last test {{ key_link.tested|ago }}: <span style="color:var(--{{ 'green' if key_link.test_ok else 'red' }})">{{ key_link.test_msg }}</span></p>{% endif %}
+<form method="post" action="{{ url_for('dashboard.key_link_make', cid=cid) }}" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}">
+<button>Make a link for the clinic</button></form>
+{% endif %}
+</div>
+{% endif %}
+</div>
 
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if ghl.connected else 'red' }}"></span>2. GHL sub-account</h3>
 {% if ghl.connected %}

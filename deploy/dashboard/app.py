@@ -17,10 +17,10 @@ import sys
 import time
 from functools import wraps
 
-from flask import (Blueprint, Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session,
+from flask import (Blueprint, Flask, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, calendars, clinics, contacts_scan, golive, store
+from . import booking, calendars, clinics, contacts_scan, golive, keylinks, odkey, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -125,7 +125,7 @@ def _session_rules():
 def _headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers.setdefault("Referrer-Policy", "same-origin")      # the key guide page sets no-referrer itself
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                                "img-src 'self' data:; frame-ancestors 'none'")
@@ -817,7 +817,7 @@ def clinic_new():
     return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f)
 
 
-def _setup_page(cid, error=None, note=None):
+def _setup_page(cid, error=None, note=None, key_link_url=None):
     reg = _registry()
     e = reg.get(cid)
     if not e:
@@ -846,7 +846,10 @@ def _setup_page(cid, error=None, note=None):
         missing = [str(ex)[:120]]
     if not ghl.get("connected") and "Connect GHL" not in missing:
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
-    return render_template("clinic_setup.html", cid=cid, e=e, s=s, ghl=ghl, pipelines=pipelines, pipelines_error=perr,
+    is_od = e.get("pms") == "opendental"
+    return render_template("clinic_setup.html", cid=cid, e=e, s=s, ghl=ghl,
+                           key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
+                           has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
                            location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
@@ -1008,6 +1011,8 @@ def clinic_remove(cid):
         return _setup_page(cid, error=f"Not removed: {why}.")
     clinics._cache.pop(cid, None)
     golive.reset(cid)
+    if keylinks.cancel(cid):                     # its key link stops at once (an id is never reused while it could work)
+        store.audit(current_user()["email"], "cancelled a key link", f"{cid} (clinic removed)")
     store.audit(current_user()["email"], "removed clinic", cid)
     return render_template("message.html", title="Clinic removed",
                            text=f"{cid} was removed: its settings, keys and GHL connection are deleted. Its saved files "
@@ -1025,6 +1030,97 @@ def clinic_new_secret(cid):
         else "the one on Render (a variable or the Secret File), which wins"
     return _setup_page(cid, note=f"A new webhook secret was made. This clinic uses {used}. {_apply(cid)} Nothing else "
                                  f"to change: Open Dental's events and the GHL app don't use it.")
+
+
+# ── the customer key link: a 48-hour page that shows a new Open Dental clinic its key and how to add it ──
+
+def _customer_key(cid):
+    """The Open Dental customer key this dashboard clinic really uses: one set on Render (a variable or the Secret
+    File) wins, else the one saved here (read fresh, so a key changed after the link was made shows the new one)."""
+    reg, name = _registry(), "OPENDENTAL_CUSTOMER_KEY"
+    try:
+        env_name = reg._prefix(cid) + name
+        if env_name in os.environ and env_name not in reg._FROM_REGISTRY:
+            return os.environ[env_name]
+        if name in reg._file_names(cid, os.environ):
+            return reg.effective(cid, name)
+        return (reg.settings_of(cid) or {}).get(name, "") or ""
+    except Exception:
+        return ""
+
+
+def _developer_key(cid):
+    try:
+        return _registry().effective(cid, "OPENDENTAL_DEVELOPER_KEY") or os.environ.get("OPENDENTAL_DEVELOPER_KEY", "")
+    except Exception:
+        return os.environ.get("OPENDENTAL_DEVELOPER_KEY", "")
+
+
+def _key_link_ok(cid):
+    e = _registry().get(cid) if _added_here(cid) else None
+    return bool(e and e.get("pms") == "opendental" and _customer_key(cid))
+
+
+@bp.route("/clinics/<cid>/key-link", methods=["POST"])
+@needs("connect")
+def key_link_make(cid):
+    if not _key_link_ok(cid):
+        abort(404)
+    code = keylinks.make(cid, current_user()["email"])
+    store.audit(current_user()["email"], "made a key link", cid)
+    # shown in this answer only: never kept in the session (its cookie is signed, not hidden)
+    return _setup_page(cid, key_link_url=golive.public_base(request) + url_for("dashboard.key_guide", code=code))
+
+
+@bp.route("/clinics/<cid>/key-link/cancel", methods=["POST"])
+@needs("connect")
+def key_link_cancel(cid):
+    if keylinks.cancel(cid):
+        store.audit(current_user()["email"], "cancelled a key link", cid)
+    return redirect(url_for("dashboard.clinic_setup", cid=cid))
+
+
+def _key_page(code, test=False):
+    cid = keylinks.find(code)
+    e = None
+    try:
+        e = _registry().get(cid) if cid and _added_here(cid) else None
+    except Exception:
+        e = None
+    key = _customer_key(cid) if e and e.get("pms") == "opendental" else ""
+    if not key:
+        resp = make_response(render_template("key_expired.html"), 404)
+    else:
+        result = None
+        if test:
+            if keylinks.allow_test(cid):
+                ok, msg = odkey.check(_developer_key(cid), key)
+                keylinks.record_test(cid, ok, msg)
+                store.audit("clinic (key link)", "key tested", f"{cid}: {'ok' if ok else 'failed'}")
+                result = {"ok": ok, "msg": msg}
+            else:
+                result = {"ok": False, "msg": "Too many tries: wait a minute."}
+        elif not (keylinks.state(cid) or {}).get("opened"):     # once per link: reloads and link previews don't add more
+            keylinks.mark_opened(cid)
+            store.audit("clinic (key link)", "key link opened", cid)
+        st = keylinks.state(cid) or {}
+        resp = make_response(render_template("key_guide.html", name=e.get("name") or cid, key=key, code=code,
+                                             expires_text=_ui.date_time(st.get("expires") or time.time()), result=result))
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+@bp.route("/key/<code>")
+def key_guide(code):
+    return _key_page(code)
+
+
+@bp.route("/key/<code>/test", methods=["GET", "POST"])
+def key_test(code):
+    if request.method == "GET":                # a reload or a bookmark of the test address: back to the page
+        return redirect(url_for("dashboard.key_guide", code=code))
+    return _key_page(code, test=True)
 
 
 @bp.route("/users", methods=["GET", "POST"])

@@ -65,6 +65,32 @@ def ago(v, empty="–"):
     return Markup(f'<time title="{escape(full)}" datetime="{escape(full)}">{escape(relative(ts))}</time>')
 
 
+def until_text(ts, now=None):
+    """A time still ahead: 'in a moment', 'in 30 min', 'in 47 h', or the date."""
+    now = time.time() if now is None else now
+    d = max(0, float(ts) - now)
+    if d < 60:
+        return "in a moment"
+    if d < 3600:
+        return f"in {int(d // 60)} min"
+    if d < 72 * 3600:
+        return f"in {int(d // 3600)} h"
+    return "on " + datetime.fromtimestamp(ts, _tz()).strftime("%b %d")
+
+
+def until(v, empty="–"):
+    ts = to_epoch(v)
+    if ts is None:
+        return Markup(escape(empty))
+    full = datetime.fromtimestamp(ts, _tz()).strftime("%Y-%m-%d %H:%M")
+    return Markup(f'<time title="{escape(full)}">{escape(until_text(ts))}</time>')
+
+
+def date_time(ts):
+    """'Nov 25, 1:47 PM EST' in the clinics' time zone."""
+    return datetime.fromtimestamp(float(ts), _tz()).strftime("%b %d, %I:%M %p %Z").replace(" 0", " ")
+
+
 def short_money(v):
     v = float(v or 0)
     a = abs(v)
@@ -191,5 +217,6 @@ def event_label(name):
 
 
 def register(bp):
-    for name, fn in (("ago", ago), ("money", money), ("num", num), ("label", setting_label), ("event", event_label)):
+    for name, fn in (("ago", ago), ("money", money), ("num", num), ("label", setting_label), ("event", event_label),
+                     ("until", until)):
         bp.add_app_template_filter(fn, name)

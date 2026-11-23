@@ -1,0 +1,67 @@
+{% extends "_key_head.html" %}
+{% block page %}
+<h1>Connect {{ name }}'s Open Dental to Profound</h1>
+<p class="sub">About 5 minutes, at the computer where Open Dental runs. Sign in to Open Dental as an administrator. This page works until {{ expires_text }}.</p>
+
+<div class="card">
+<h2>Your customer key</h2>
+<p class="note" style="margin:0 0 10px">You'll paste this in step 3. Keep it private: it's only for your office.</p>
+<div class="key"><code id="custkey">{{ key }}</code><button type="button" data-copy="custkey">Copy</button></div>
+</div>
+
+<div class="card">
+<h2>Add the key in Open Dental</h2>
+<p class="note" style="margin:0 0 6px">The pictures are simplified drawings: your screen may look a little different.</p>
+<ol class="steps">
+<li><div><b>Open the API window</b><p>In Open Dental's top menu, click <b>Setup</b>, then <b>Advanced Setup</b>, then <b>API</b>.</p></div>
+<img src="{{ url_for('dashboard.static', filename='keyguide/01-setup-menu.svg') }}" alt="Setup menu, Advanced Setup, API" loading="lazy"></li>
+<li><div><b>Tick Enabled</b><p>In the API window, tick <b>Enabled</b> at the top. Without it, Open Dental won't answer Profound.</p></div>
+<img src="{{ url_for('dashboard.static', filename='keyguide/02-enabled.svg') }}" alt="The Enabled box ticked" loading="lazy"></li>
+<li><div><b>Add the key</b><p>Click <b>Add Key</b> (lower left). Paste the key from the top of this page (<kbd>Ctrl</kbd>+<kbd>V</kbd>), then click <b>OK</b>.</p></div>
+<img src="{{ url_for('dashboard.static', filename='keyguide/03-add-key.svg') }}" alt="Add Key, paste the key, OK" loading="lazy"></li>
+<li><div><b>Accept and save</b><p>Open Dental shows a licence agreement: click <b>Accept</b>. Back in the API window, click <b>Save</b>. The key now shows in the list.</p></div>
+<img src="{{ url_for('dashboard.static', filename='keyguide/04-license.svg') }}" alt="Accept the licence, then Save" loading="lazy"></li>
+</ol>
+</div>
+
+<div class="card">
+<h2>Test my key</h2>
+<p class="note" style="margin:0 0 12px">Checks with Open Dental that the key works. Profound sees the result too.</p>
+<form method="post" action="{{ url_for('dashboard.key_test', code=code) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+<button>Test my key</button></form>
+{% if result %}<div class="{{ 'ok' if result.ok else 'bad' }}">{{ '✓ ' if result.ok }}{{ result.msg }}</div>{% endif %}
+</div>
+
+<div class="card" id="econnector">
+<h2>Keep the eConnector running</h2>
+<p style="margin:4px 0 12px">The <b>eConnector</b> is the Open Dental program that links your office to Open Dental's servers; Profound's
+connection goes through it. It runs on <b>one</b> computer, usually your server, which must stay <b>on</b>: not asleep, not hibernating.</p>
+<div class="warn"><b>While it's down:</b> new or changed appointments don't reach Profound, and the booking form on your website
+can't read your schedule, and Profound's dashboard shows your clinic with problems. Once it's working again, tell
+Profound so we can check nothing was missed.</div>
+<ol class="steps" style="margin-top:12px">
+<li><div><b>Check it</b><p>In Open Dental's top menu, click <b>eServices</b>, then <b>eConnector Service</b>.</p></div>
+<img src="{{ url_for('dashboard.static', filename='keyguide/05-eservices-menu.svg') }}" alt="eServices menu, eConnector Service" loading="lazy"></li>
+<li><div><b>Read the status</b><p>Next to <b>Current eConnector Service Status</b>:</p>
+<div class="status">
+<div><span class="tag t-ok">Working</span>All good: nothing to do.
+<img class="pic" style="margin-top:10px" src="{{ url_for('dashboard.static', filename='keyguide/06-working.svg') }}" alt="Status: Working" loading="lazy"></div>
+<div><span class="tag t-bad">Stopped</span>Click <b>Start</b>.
+<img class="pic" style="margin-top:10px" src="{{ url_for('dashboard.static', filename='keyguide/07-stopped.svg') }}" alt="Status: Stopped, click Start" loading="lazy"></div>
+<div><span class="tag t-bad">An error</span>Click <b>Ack</b> (it acknowledges the error), then <b>Refresh</b>. If it doesn't say Working after a minute, go to the next step.
+<img class="pic" style="margin-top:10px" src="{{ url_for('dashboard.static', filename='keyguide/08-error.svg') }}" alt="An error: click Ack, then Refresh" loading="lazy"></div>
+<div><span class="tag t-grey">None</span>The eConnector isn't installed. On the server, run Open Dental as an administrator, open this
+window again and click <b>Install</b>. Your IT person may need to help.
+<img class="pic" style="margin-top:10px" src="{{ url_for('dashboard.static', filename='keyguide/10-install.svg') }}" alt="Status: None, click Install" loading="lazy"></div>
+</div></div></li>
+<li><div><b>Still not working?</b><p>On the eConnector computer: <b>Tools</b>, then <b>Misc Tools</b>, then <b>Service Manager</b>.
+Click <b>OpenDentalEConnector</b> and <b>Start</b>. If that fails, restart that computer and wait a few minutes. Still down?
+Call Open Dental support.</p></div>
+<img src="{{ url_for('dashboard.static', filename='keyguide/09-service-manager.svg') }}" alt="Tools, Misc Tools, Service Manager, Start" loading="lazy"></li>
+</ol>
+<p class="note" style="margin:12px 0 0">Also check that every computer in the office shows the same time: a wrong clock can make the
+eConnector look down when it isn't.</p>
+</div>
+
+<footer>Questions? Contact Profound Marketing. This page stops working on {{ expires_text }}.</footer>
+{% endblock %}
