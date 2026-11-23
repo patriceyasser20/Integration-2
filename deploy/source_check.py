@@ -1,0 +1,90 @@
+"""Read-only check: how the dashboard decides one contact's source, and whether its appointments are counted.
+
+    python source_check.py <clinic> <phone, e.g. +16476711618 | GHL contact id>
+
+Run in the Render Shell (deploy folder). Prints the contact's GHL source fields, the group the Appointments tab puts
+it in (and which rule), and the appointments the sync linked to it. Changes nothing.
+"""
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+
+def _ghl_get(cid, path, params=None):
+    from dashboard.app import _ghl_get as get
+    return get(cid, path, params)
+
+
+def _location(cid):
+    from dashboard.app import _ghl_status
+    return _ghl_status(cid).get("location_id")
+
+
+GHL_GET, LOCATION = _ghl_get, _location        # the test replaces these
+
+
+def _phone(s):
+    d = re.sub(r"\D", "", s)
+    if len(d) == 10:
+        d = "1" + d
+    return "+" + d if len(d) >= 11 else None
+
+
+def _attr(a):
+    if not isinstance(a, dict) or not a:
+        return "(none)"
+    parts = [f"{k}={a[k]}" for k in ("utmSessionSource", "sessionSource", "medium", "utmSource", "utmMedium",
+                                       "utmCampaign", "referrer") if a.get(k)]
+    return ", ".join(parts) or "(none)"
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__)
+        return 2
+    cid, who = argv[0].strip().lower(), argv[1].strip()
+    from dashboard import sources
+    phone = _phone(who) if re.search(r"\d{7}", re.sub(r"\D", "", who)) else None
+    if phone:
+        found = (GHL_GET(cid, "/contacts/search/duplicate", {"locationId": LOCATION(cid), "number": phone}) or {}).get("contact")
+        contact_id = (found or {}).get("id")
+    else:
+        contact_id = who
+    if not contact_id:
+        print(f"No GHL contact with the phone {phone} in {cid}'s sub-account.")
+        return 1
+    c = (GHL_GET(cid, f"/contacts/{contact_id}") or {}).get("contact") or {}
+    first = c.get("attributionSource") or (c.get("attributions") or [{}])[0]
+    print(f"Contact {contact_id} in {cid}")
+    print(f"  Contact source: {c.get('source') or '(empty)'}")
+    print(f"  First attribution: {(first or {}).get('sessionSource') or (first or {}).get('utmSessionSource') or '(none)'}"
+          f"   [{_attr(first)}]")
+    print(f"  Last attribution:  {_attr(c.get('lastAttributionSource'))}")
+    raw = sources.raw_source(c)
+    rule = ("its Contact source" if str(c.get("source") or "").strip() else
+            "Contact source is empty, so its first attribution" if raw else "nothing to go on")
+    print(f"  Counted as: {sources.category(raw)}   (rule: {rule}: \"{raw or '-'}\")")
+    stored = (sources.load(cid).get("sources") or {}).get(contact_id)
+    if stored is not None and stored != raw:
+        print(f"  Note: last night's read had \"{stored}\"; the dashboard shows that until the next read (or the button).")
+    root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or "/var/data"
+    try:
+        apts = json.load(open(os.path.join(root, cid, "apt_map.json")))
+    except (OSError, ValueError):
+        apts = {}
+    mine = sorted(((k, v) for k, v in apts.items() if isinstance(v, dict) and v.get("contact_id") == contact_id),
+                  key=lambda kv: str(kv[1].get("datetime") or ""))
+    print(f"  {len(mine)} appointment(s) linked to this contact by the sync"
+          + ("" if mine else ": it isn't counted on the Appointments tab (no booking reached GHL)."))
+    for k, v in mine:
+        state = "came in" if v.get("arrived") else ("no-show" if v.get("noshow") else "booked")
+        print(f"    appointment {k}: {str(v.get('datetime') or '?')[:16]}  {state}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

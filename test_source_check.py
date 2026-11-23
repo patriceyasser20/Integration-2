@@ -1,0 +1,50 @@
+"""Test for source_check.py (read-only):  python test_source_check.py"""
+import io
+import json
+import os
+import sys
+import tempfile
+from contextlib import redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+ROOT = tempfile.mkdtemp()
+os.environ.update(DATA_ROOT=ROOT, DATA_DIR=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"))
+os.makedirs(os.path.join(ROOT, "mississauga"))
+json.dump({"A1": {"contact_id": "C9", "datetime": "2026-11-24 10:00:00", "arrived": False},
+           "A2": {"contact_id": "OTHER", "datetime": "2026-11-24 11:00:00"}},
+          open(os.path.join(ROOT, "mississauga", "apt_map.json"), "w"))
+json.dump({"C9": {"status": "new", "pat_num": "18400"}}, open(os.path.join(ROOT, "mississauga", "contact_map.json"), "w"))
+
+import source_check  # noqa: E402
+
+CONTACT = {"id": "C9", "firstName": "", "lastName": "", "phone": "+16476711618", "source": "",
+           "attributionSource": {"sessionSource": "Paid Search", "medium": "call"}, "lastAttributionSource": {}}
+asked = []
+
+
+def ghl(cid, path, params=None):
+    asked.append((path, params))
+    if path == "/contacts/search/duplicate":
+        return {"contact": {"id": "C9"}} if params.get("number") == "+16476711618" else {}
+    if path == "/contacts/C9":
+        return {"contact": CONTACT}
+    raise AssertionError(path)
+
+
+source_check.GHL_GET = ghl
+source_check.LOCATION = lambda cid: "LOC1"
+out = io.StringIO()
+with redirect_stdout(out):
+    assert source_check.main(["mississauga", "+1 (647) 671-1618"]) == 0
+text = out.getvalue()
+assert "Contact source: (empty)" in text and "First attribution: Paid Search" in text
+assert "Counted as: Google ads" in text and "rule:" in text
+assert "1 appointment(s) linked" in text and "2026-11-24" in text and "A2" not in text
+assert asked[0] == ("/contacts/search/duplicate", {"locationId": "LOC1", "number": "+16476711618"})
+out = io.StringIO()
+with redirect_stdout(out):
+    assert source_check.main(["mississauga", "+19999999999"]) == 1
+assert "No GHL contact" in out.getvalue()
+print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
+print("\nALL SOURCE CHECK TESTS PASSED")
