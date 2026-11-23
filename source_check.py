@@ -68,10 +68,18 @@ def main(argv):
     print(f"  First attribution: {(first or {}).get('sessionSource') or (first or {}).get('utmSessionSource') or '(none)'}"
           f"   [{_attr(first)}]")
     print(f"  Last attribution:  {_attr(c.get('lastAttributionSource'))}")
-    raw = sources.raw_source(c)
-    rule = ("its Contact source" if str(c.get("source") or "").strip() else
-            "Contact source is empty, so its first attribution" if raw else "nothing to go on")
-    print(f"  Counted as: {sources.category(raw)}   (rule: {rule}: \"{raw or '-'}\")")
+    group, rule, raw = sources.explain(c)
+    called = None
+    if rule == "nothing to go on":       # the number it called (needs the app's call / phone permissions)
+        loc = LOCATION(cid)
+        names = sources.number_names(cid, loc, GHL_GET)
+        called = sources.called_number_name(cid, loc, contact_id, names, GHL_GET)
+        if called:
+            group, rule, raw = sources.explain(c, called)
+        elif not names:
+            print("  (couldn't read the clinic's numbers: the GHL app needs its call / phone permissions and a"
+                  " Connect GHL again)")
+    print(f"  Counted as: {group}   (rule: {rule}: \"{raw or '-'}\")")
     stored = (sources.load(cid).get("sources") or {}).get(contact_id)
     if stored is not None and stored != raw:
         print(f"  Note: last night's read had \"{stored}\"; the dashboard shows that until the next read (or the button).")

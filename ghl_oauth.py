@@ -25,7 +25,9 @@ VAULT_NAME = "ghl_oauth"
 REFRESH_BEFORE = 600          # seconds left when the token is refreshed ahead of time
 SCOPES = ("contacts.readonly contacts.write opportunities.readonly opportunities.write calendars.readonly "
           "calendars.write calendars/events.readonly calendars/events.write locations.readonly "
-          "locations/customFields.readonly locations/customFields.write users.readonly").split()
+          "locations/customFields.readonly locations/customFields.write users.readonly "
+          # the calls and numbers: where a contact with no source came from (the number it called)
+          "conversations.readonly conversations/message.readonly phonenumbers.read numberpools.read").split()
 
 
 _CACHE = {}                   # clinic -> (access token, expires_at), in this process only

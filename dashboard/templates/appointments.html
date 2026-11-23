@@ -19,7 +19,7 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 
 <div class="card">
 <h3 style="margin:0 0 4px">Where the patients came from</h3>
-<p class="small muted" style="margin:0 0 10px">From each patient's GHL contact: its "Contact source", else how its first visit was attributed.
+<p class="small muted" style="margin:0 0 10px">From each patient's GHL contact: its "Contact source", else how its first visit was attributed, else the number they called (its call tag, or their first call).
 {% if a.sources.at %}Read from GHL {{ a.sources.at }} UTC (every night, or with the button).{% else %}Not read from GHL yet: use the button.{% endif %}
 {% if a.sources.state == 'running' %}<b>Reading now…</b>{% elif a.sources.state == 'error' %}<span style="color:var(--red)">Last read failed: {{ a.sources.error }}</span>{% endif %}</p>
 <form method="get" class="srcf">

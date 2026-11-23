@@ -29,8 +29,24 @@ COLORS = dict(zip(ORDER, ["#2563eb", "#7c3aed", "#16a34a", "#65a30d", "#0d9488",
                           "#0891b2", "#a3a3a3", "#d4d4d4"]))
 
 
+WEAK = {"", "other", "unknown", "none", "-"}       # GHL's "we don't know": the next clue decides
+CALL_TAG = re.compile(r"^[^:]*\bcall\b[^:]*:\s*(.+)$", re.I)   # "call source: x", "website call: x" (not "recall")
+CALLED = "Called: "                                 # stored for a source taken from the number the contact called
+
+
+def number_category(name):
+    """The group for a number's name ("GMB Marketing", "... Number Pool", "Google Ads Extension")."""
+    n = str(name or "").lower()
+    if "number pool" in n or "website" in n:
+        return "Website"
+    g = category(n)
+    return "Phone call" if g in (OTHER, UNKNOWN) else g
+
+
 def category(raw):
     raw = str(raw or "").strip()
+    if raw[:len(CALLED)].lower() == CALLED.lower():
+        return number_category(raw[len(CALLED):])
     if "," in raw and not raw.startswith("|"):     # several answers ("Google search, Review websites, Instagram"):
         raw = raw.split(",")[0]                      # the first one counts
     s = " " + re.sub(r"[_/|]+", " ", raw.lower()).strip() + " "
@@ -67,11 +83,7 @@ def _write(cid, d):
     os.replace(p + ".tmp", p)
 
 
-def raw_source(c):
-    """The contact's own "Contact source", else how its first visit was attributed."""
-    s = str(c.get("source") or "").strip()
-    if s:
-        return s
+def _attribution(c):
     for a in [c.get("attributionSource") or {}] + list(c.get("attributions") or []):
         if isinstance(a, dict):
             v = a.get("utmSessionSource") or a.get("sessionSource") or a.get("medium") or a.get("utmSource")
@@ -80,24 +92,121 @@ def raw_source(c):
     return ""
 
 
-def fetch(cid):
-    """{contact_id: raw source} for every contact of the clinic's GHL sub-account."""
-    from .app import _ghl_get, _ghl_status
-    loc = _ghl_status(cid).get("location_id")
+def explain(c, number_name=None):
+    """(group, rule, raw) for a GHL contact: its Contact source, else its first attribution, else its call tag
+    ("call source: google ads extension"), else the name of the number it first called (when known). GHL's
+    "Other" / "Unknown" count as nothing."""
+    src = str(c.get("source") or "").strip()
+    if src.lower() not in WEAK:
+        return category(src), "its Contact source", src
+    att = _attribution(c)
+    if att.strip().lower() not in WEAK:
+        return category(att), "its first attribution", att
+    for t in c.get("tags") or []:
+        m = CALL_TAG.match(str(t).strip())
+        if m:
+            raw = CALLED + m.group(1).strip()
+            return category(raw), f"its call tag \"{t}\"", raw
+    if number_name:
+        raw = CALLED + str(number_name).strip()
+        return category(raw), "the number it called", raw
+    raw = src or att
+    return category(raw), "nothing to go on", raw
+
+
+def raw_source(c, number_name=None):
+    """What is kept for the contact (and grouped with category())."""
+    return explain(c, number_name)[2]
+
+
+def _digits(n):
+    d = re.sub(r"\D", "", str(n or ""))
+    return d[-10:] if len(d) >= 10 else ""
+
+
+def number_names(cid, loc, ghl_get):
+    """{last 10 digits: name} for the clinic's GHL numbers, pool numbers by their pool's name. Needs the app's
+    phonenumbers.read / numberpools.read permissions: {} without them (the step is then skipped)."""
+    out = {}
+    try:
+        for n in (ghl_get(cid, f"/phone-system/numbers/location/{loc}", {"skipNumberPool": "false"}) or {}).get("numbers") or []:
+            if _digits(n.get("phoneNumber")) and n.get("friendlyName"):
+                out[_digits(n["phoneNumber"])] = n["friendlyName"]
+    except Exception:
+        pass
+    try:
+        for pool in (ghl_get(cid, "/phone-system/number-pools", {"locationId": loc}) or {}).get("data") or []:
+            for n in pool.get("numbers") or []:
+                if _digits(n.get("phoneNumber")) and pool.get("name"):
+                    out[_digits(n["phoneNumber"])] = pool["name"]
+    except Exception:
+        pass
+    return out
+
+
+def called_number_name(cid, loc, contact_id, names, ghl_get):
+    """The name of the number the contact FIRST called (its earliest incoming call), or None."""
+    try:
+        convs = (ghl_get(cid, "/conversations/search", {"locationId": loc, "contactId": contact_id}) or {}).get("conversations") or []
+        first = None
+        for cv in convs[:5]:
+            d = ghl_get(cid, f"/conversations/{cv['id']}/messages", {"type": "TYPE_CALL", "limit": 100}) or {}
+            msgs = d.get("messages") or []
+            if isinstance(msgs, dict):
+                msgs = msgs.get("messages") or []
+            for m in msgs:
+                if m.get("messageType") == "TYPE_CALL" and m.get("direction") == "inbound":
+                    if first is None or str(m.get("dateAdded") or "") < str(first.get("dateAdded") or ""):
+                        first = m
+        if not first:
+            return None
+        to = str(first.get("to") or "")
+        return names.get(_digits(to)) or (to if to and not _digits(to) else None)   # a name instead of a number: itself
+    except Exception:
+        return None
+
+
+def fetch(cid, ghl_get=None, location=None):
+    """{contact_id: raw source} for every contact of the clinic's GHL sub-account. Contacts with nothing to go on
+    that have an appointment are looked up once more: the number they called."""
+    if ghl_get is None:
+        from .app import _ghl_get as ghl_get
+    if location is None:
+        from .app import _ghl_status
+        location = _ghl_status(cid).get("location_id")
+    loc = location
+    _ghl_get = ghl_get
     if not loc:
         raise RuntimeError("this clinic isn't connected to Profound's GHL app")
-    out, params = {}, {"locationId": loc, "limit": 100}
+    out, params, unknown = {}, {"locationId": loc, "limit": 100}, []
     for _ in range(500):                                  # at most 50,000 contacts
         d = _ghl_get(cid, "/contacts/", params)
         rows = d.get("contacts") or []
         for c in rows:
             if c.get("id"):
                 out[c["id"]] = raw_source(c)
+                if explain(c)[1] == "nothing to go on":
+                    unknown.append(c)
         meta = d.get("meta") or {}
         if len(rows) < 100 or not meta.get("startAfterId"):
             break
         params = dict(params, startAfterId=meta["startAfterId"], startAfter=meta.get("startAfter"))
         time.sleep(0.15)
+    booked = set()
+    try:
+        root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or "."
+        with open(os.path.join(root, cid, "apt_map.json")) as f:
+            booked = {e.get("contact_id") for e in json.load(f).values() if isinstance(e, dict)}
+    except (OSError, ValueError):
+        pass
+    todo = [c for c in unknown if c["id"] in booked]
+    if todo:
+        names = number_names(cid, loc, ghl_get)
+        for c in todo[:500]:
+            name = called_number_name(cid, loc, c["id"], names, ghl_get)
+            if name:
+                out[c["id"]] = raw_source(c, name)
+            time.sleep(0.1)
     return out
 
 

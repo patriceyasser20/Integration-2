@@ -50,5 +50,10 @@ out = io.StringIO()
 with redirect_stdout(out):
     assert source_check.main(["mississauga", "+16476711618", "--raw"]) == 0
 assert '"attributionSource"' in out.getvalue() and '"Paid Search"' in out.getvalue() and "+16476711618" not in out.getvalue()
+CONTACT.update(attributionSource={"sessionSource": "Other", "medium": "other"}, tags=["website call: gmb marketing"])
+out = io.StringIO()
+with redirect_stdout(out):
+    source_check.main(["mississauga", "+16476711618"])
+assert "Counted as: Google Business Profile / reviews" in out.getvalue() and "call tag" in out.getvalue(), out.getvalue()
 print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
 print("\nALL SOURCE CHECK TESTS PASSED")
