@@ -32,6 +32,28 @@ COLORS = dict(zip(ORDER, ["#2563eb", "#7c3aed", "#16a34a", "#65a30d", "#0d9488",
 WEAK = {"", "other", "unknown", "none", "-"}       # GHL's "we don't know": the next clue decides
 CALL_TAG = re.compile(r"^[^:]*\bcall\b[^:]*:\s*(.+)$", re.I)   # "call source: x", "website call: x" (not "recall")
 CALLED = "Called: "                                 # stored for a source taken from the number the contact called
+TAG = " (tag)"                                      # stored for a source taken from a call tag: "email phone (tag)"
+EXTRA = ["#4f46e5", "#be123c", "#15803d", "#b45309", "#0e7490", "#9333ea", "#c2410c", "#047857"]   # tag groups
+
+
+def is_group(k):
+    """A group the Appointments tab can show: a fixed one, or a call tag no group knows ("email phone (tag)")."""
+    return k in ORDER or (str(k).endswith(TAG) and len(str(k)) > len(TAG))
+
+
+def rank(k):
+    """Where a group sits: the fixed groups, then the tag groups (A-Z), then Other and Not recorded."""
+    if k in ORDER:
+        i = ORDER.index(k)
+        return (i if i < len(GROUPS) else i + 1, "")
+    return (len(GROUPS), str(k))
+
+
+def color(k):
+    """A group's colour; a tag group always gets the same one."""
+    if k in COLORS:
+        return COLORS[k]
+    return EXTRA[sum(map(ord, str(k))) % len(EXTRA)]
 
 
 def number_category(name):
@@ -45,6 +67,10 @@ def number_category(name):
 
 def category(raw):
     raw = str(raw or "").strip()
+    if raw.lower().endswith(TAG) and len(raw) > len(TAG):     # a call tag: its group if one knows it, else its own
+        name = raw[:-len(TAG)].strip()
+        g = number_category(name)
+        return g if g != "Phone call" else name.lower() + TAG
     if raw[:len(CALLED)].lower() == CALLED.lower():
         return number_category(raw[len(CALLED):])
     if "," in raw and not raw.startswith("|"):     # several answers ("Google search, Review websites, Instagram"):
@@ -105,7 +131,7 @@ def explain(c, number_name=None):
     for t in c.get("tags") or []:
         m = CALL_TAG.match(str(t).strip())
         if m:
-            raw = CALLED + m.group(1).strip()
+            raw = m.group(1).strip().lower() + TAG
             return category(raw), f"its call tag \"{t}\"", raw
     if number_name:
         raw = CALLED + str(number_name).strip()

@@ -319,11 +319,11 @@ def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
     for r in past:
         for k, n in r["by"].items():
             by_total[k] += n
-    cats = [c for c in src.ORDER if any(c in r["by"] for r in out)]
+    cats = sorted({k for r in out for k in r["by"]}, key=src.rank)
     return {"weeks": out, "cats": cats, "by_total": dict(by_total),
             "totals": {k: sum(r[k] for r in past) for k in ("total", "came", "noshow", "cancelled")},
             "peak": max([r["total"] for r in out] + [1]), "this_week": monday.isoformat(),
-            "raw": sorted(((c, s, n) for (c, s), n in raws.items()), key=lambda x: (src.ORDER.index(x[0]), -x[2])),
+            "raw": sorted(((c, s, n) for (c, s), n in raws.items()), key=lambda x: (src.rank(x[0]), -x[2])),
             "sources": {k: v for k, v in src.load(cid).items() if k != "sources"}}
 
 

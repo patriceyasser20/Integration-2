@@ -86,6 +86,17 @@ assert "The sources as they're written in GHL" in _h.unescape(page) and "Show th
 f = c.get("/dashboard/opendental/welland/appointments?src=Phone+call").get_data(as_text=True)     # the filter
 assert "From the sources picked below" in f and "Show the 1 source<" in f and 'value="Phone call" checked' in f
 assert "<th class=\"n\">Phone call</th>" in f and "<th class=\"n\">Facebook / Instagram / social</th>" not in f
+# a source from a call tag: shown as the tag's name + " (tag)"; a tag no group knows is its own group, with a colour
+sources.FETCH = lambda cid: {"C1": "email phone (tag)", "C4": "gmb marketing (tag)"}
+assert sources.refresh("welland", "test", wait=True) == ""
+a = clinics.appointments("welland", today=today)
+assert a["cats"] == [GB, "email phone (tag)", "Not recorded"], a["cats"]
+assert (GB, "gmb marketing (tag)", 1) in a["raw"] and ("email phone (tag)", "email phone (tag)", 1) in a["raw"]
+t = c.get("/dashboard/opendental/welland/appointments").get_data(as_text=True)
+assert re.search(r'value="email phone \(tag\)" ?><span class="sw" style="background:#[0-9a-f]{6}"', t), t
+assert "gmb marketing (tag)" in t
+f = c.get("/dashboard/opendental/welland/appointments?src=email+phone+(tag)").get_data(as_text=True)   # its filter
+assert 'value="email phone (tag)" checked' in f and "Show the 1 source<" in f
 calls = []
 sources.FETCH = lambda cid: calls.append(cid) or {}
 tok2 = re.search(r'name="csrf" value="([^"]+)"', page).group(1)

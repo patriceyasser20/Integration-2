@@ -23,12 +23,19 @@ for tags, group in [(["call source: google ads extension"], "Google ads"),
                     (["website call: gmb marketing"], "Google Business Profile / reviews"),
                     (["call source: website none"], "Website"),
                     (["Call Source: Facebook Ads"], "Facebook / Instagram / social"),
-                    (["call source: something new"], "Phone call")]:
+                    (["call source: meta number"], "Facebook / Instagram / social"),
+                    (["call source: email phone"], "email phone (tag)"),          # a tag no group knows: its own group
+                    (["call source: Something New"], "something new (tag)")]:
     c = {"source": "", "attributionSource": {"sessionSource": "Other", "medium": "other"}, "tags": ["oryx patient"] + tags}
     grp, rule, raw = s.explain(c)
-    assert grp == group and "tag" in rule and raw.startswith("Called: "), (tags, grp, rule, raw)
+    assert grp == group and "tag" in rule and raw.endswith(" (tag)") and ":" not in raw, (tags, grp, rule, raw)
     assert s.category(s.raw_source(c)) == group                                                # what's stored and counted
 assert s.explain({"tags": ["recall due"]})[0] == "Not recorded"                               # "recall": not a call tag
+assert s.raw_source({"tags": ["website call: gmb marketing"]}) == "gmb marketing (tag)"        # shown as written
+assert s.category("Called: website none") == "Website"                    # last night's stored form still counts
+assert s.is_group("email phone (tag)") and s.is_group("Website") and not s.is_group("nonsense")
+assert s.color("email phone (tag)").startswith("#") and s.color("email phone (tag)") == s.color("email phone (tag)")
+assert s.rank("Clinic (walk-in / existing)") < s.rank("email phone (tag)") < s.rank("Other") < s.rank("Not recorded")
 # the number called, when there's no tag
 c = {"source": "", "tags": []}
 assert s.explain(c, number_name="GMB Marketing")[:2] == ("Google Business Profile / reviews", "the number it called")

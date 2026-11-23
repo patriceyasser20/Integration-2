@@ -294,13 +294,14 @@ def appointments(system, cid):
     c = _clinic_or_404(system, cid)
     from . import sources
     a = clinics.appointments(cid)
-    picked = [k for k in request.args.getlist("src") if k in sources.ORDER]       # the filter (none = every source)
+    picked = [k for k in request.args.getlist("src") if sources.is_group(k)]      # the filter (none = every source)
     shown = [k for k in a["cats"] if not picked or k in picked]
     a["shown_total"] = sum(a["by_total"].get(k, 0) for k in shown)
     for w in a["weeks"]:
         w["shown"] = sum(w["by"].get(k, 0) for k in shown)
     a["shown_peak"] = max([w["shown"] for w in a["weeks"]] + [1])
-    return render_template("appointments.html", c=c, a=a, tab="appointments", colors=sources.COLORS,
+    colors = {k: sources.color(k) for k in set(a["cats"]) | {cat for cat, _r, _n in a["raw"]}}
+    return render_template("appointments.html", c=c, a=a, tab="appointments", colors=colors,
                            picked=picked, shown=shown)
 
 
