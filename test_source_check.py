@@ -80,6 +80,17 @@ with redirect_stdout(out):
     source_check.main(["mississauga", "+16476711618", "--call"])
 t = out.getvalue()
 assert "connected 2026-11-23 16:05" in t and "missing: conversations.readonly, conversations/message.readonly" in t, t
+# when GHL refuses the calls, its own answer is shown for each API version (to find out why)
+probes = []
+source_check.PROBE = lambda cid, path, params, version: probes.append(version) or (401, '{"message":"not authorized"}') \
+    if version == "2021-07-28" else (200, '{"conversations":[]}')
+source_check.GHL_GET = lambda cid, path, params=None: (_ for _ in ()).throw(RuntimeError("GHL answered HTTP 401")) \
+    if path.startswith("/conversations") else CALLS.get(path) or base(cid, path, params)
+out = io.StringIO()
+with redirect_stdout(out):
+    source_check.main(["mississauga", "+16476711618", "--call"])
+t = out.getvalue()
+assert "Version 2021-07-28: HTTP 401" in t and "not authorized" in t and "Version 2021-04-15: HTTP 200" in t, t
 source_check.GHL_GET = base
 print("ok  source_check: finds the contact, shows each source step, the group, and its appointments")
 print("\nALL SOURCE CHECK TESTS PASSED")
