@@ -173,4 +173,11 @@ ev = activity.event("[2026-11-24 01:39:18] WARNING: Open Dental isn't answering 
 assert (ev["kind"], ev["title"]) == ("error", "Open Dental not answering"), ev
 ev = activity.event("[2026-11-24 02:05:00] Open Dental answers again (it didn't for 26 min) -> checking what was missed.")
 assert (ev["kind"], ev["title"]) == ("synced", "Open Dental is back, catching up"), ev
+# a check that changed nothing is not "Appointment cancelled", even if its sentence says "cancelled"
+ev = activity.event("[2026-11-24 09:56:21] Arrived check: appointment 38392 isn't linked to a card (or is cancelled); nothing to move.")
+assert (ev["kind"], ev["title"]) == ("info", "Checked whether the patient arrived"), ev
+ev = activity.event("[2026-11-24 09:56:22] Opportunity X: 2026-11-20 10:00:00 was already booked and cancelled; set a new date to rebook.")
+assert (ev["kind"], ev["title"]) == ("info", "Card checked"), ev
+ev = activity.event("[2026-11-24 09:56:23] Opportunity X is lost -> appointment 5 cancelled.")
+assert (ev["kind"], ev["title"]) == ("synced", "Appointment cancelled"), ev     # a real cancellation still is
 print("\nALL ACTIVITY TESTS PASSED")

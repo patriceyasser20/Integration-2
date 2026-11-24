@@ -175,10 +175,12 @@ EVENTS = [
     (r"moved to Existing Patient|-> Existing Patient", "synced", "Card moved to Existing Patient"),
     (r"Added opportunity|new card|card created", "synced", "Card created in GHL"),
     (r"added to .*opportunity|Updated opportunity", "synced", "Card updated"),
+    # checks that changed nothing, though their sentence says "cancelled": before the cancel rule
+    (r"Arrived check", "info", "Checked whether the patient arrived"),
+    (r"already booked and cancelled", "info", "Card checked"),
     (r"cancel", "synced", "Appointment cancelled"),
     (r"blocked on GHL calendar|blocked slot|Calendar: ", "synced", "Calendar updated"),
     (r"linking it to the contact|already linked", "info", "Appointment checked"),
-    (r"Arrived check", "info", "Checked whether the patient arrived"),
     (r"Pipeline count", "info", "Pipeline counted"),
     (r"Incoming POST|Open Dental event|GHL event|sent \d+ appointment", "info", "Change received"),
 ]
