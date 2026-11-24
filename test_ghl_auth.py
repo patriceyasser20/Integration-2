@@ -73,5 +73,12 @@ assert ghl_auth._private() == ""                                       # a clini
 os.environ["GHL_PRIVATE_TOKEN"] = "OWN"
 assert ghl_auth._private() == "OWN"
 del os.environ["CLINIC_CHILD"], os.environ["GHL_PRIVATE_TOKEN"]
+
+# the private token was removed (app only) and the app connection fails: said plainly, no "private token meanwhile"
+os.environ["CLINIC_CHILD"] = "1"
+assert ghl_auth.current() == ("", "none")
+assert "no private token" in logs[-1] and "Connect GHL again" in logs[-1] and "meanwhile" not in logs[-1], logs[-1]
+assert state()["using"] == "none" and state()["wanted"] == "app"
+del os.environ["CLINIC_CHILD"]
 print("ok  GHL sign-in: private by default; app when connected; back to private (with one warning) when it fails")
 print("\nALL GHL SIGN-IN TESTS PASSED")

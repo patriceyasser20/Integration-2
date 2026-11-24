@@ -137,6 +137,23 @@ assert (o["contacts"], o["new"], o["existing"], o["leads"], o["appointments"]) =
 assert o["health"] == "unknown"
 print("ok  overview counts")
 
+# the GHL app sign-in fails: the Overview says so (amber), with what to do
+import time as _t  # noqa: E402
+write("mississauga", "heartbeat.json", {"at": _t.time()})
+assert clinics.overview("mississauga")["health"] == "green"
+write("mississauga", "ghl_auth.json", {"wanted": "app", "using": "private", "error": "GHL refused the renewal"})
+o = clinics.overview("mississauga")
+assert o["health"] == "amber" and "GHL app connection" in o["health_note"] and "Connect GHL again" in o["health_note"], o
+assert "older private token" in o["health_note"] and "GHL refused the renewal" in o["health_note"], o
+write("mississauga", "ghl_auth.json", {"wanted": "app", "using": "none", "error": "x"})
+o = clinics.overview("mississauga")
+assert o["health"] == "amber" and "can't reach GHL" in o["health_note"], o
+write("mississauga", "ghl_auth.json", {"wanted": "app", "using": "app", "error": None})
+assert clinics.overview("mississauga")["health"] == "green"
+os.remove(os.path.join(clinics.data_dir("mississauga"), "ghl_auth.json"))
+os.remove(os.path.join(clinics.data_dir("mississauga"), "heartbeat.json"))
+print("ok  overview: a failing GHL app sign-in turns the clinic amber, with the reason")
+
 g = {x["title"]: [r["name"] for r in x["rows"]] for x in clinics.config_groups(clinics.info("welland"))}
 assert "Open Dental connection" in g and "ORYX_BASE_URL" not in sum(g.values(), []), g
 g2 = {x["title"]: [r["name"] for r in x["rows"]] for x in clinics.config_groups(clinics.info("mississauga"))}

@@ -387,6 +387,14 @@ def overview(cid):
     if failing and health == "green":
         health, health_label = "amber", "Errors"
         health_note = f"Running, but {failing} change(s) failed in the last 24 h: see Problems."
+    auth = _load(cid, "ghl_auth.json")          # which GHL sign-in the sync uses (ghl_auth.py)
+    if auth.get("wanted") == "app" and auth.get("using") != "app" and health in ("green", "amber"):
+        why = str(auth.get("error") or "not started yet")[:150]
+        health, health_label = "amber", "GHL sign-in"
+        health_note = ((f"The GHL app connection isn't working ({why}) and there's no private token: the sync can't "
+                        f"reach GHL." if auth.get("using") == "none" else
+                        f"The GHL app connection isn't working ({why}); the sync uses the older private token "
+                        f"meanwhile.") + " Connect GHL again on the clinic's Settings tab.")
     return {
         "contacts": sum(st.values()),
         "leads": open_leads(cid),

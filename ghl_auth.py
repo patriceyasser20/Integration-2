@@ -55,7 +55,8 @@ def _app_token():
 
 
 def current():
-    """(token, mode) to use right now; mode is "app" or "private" (also when "app" was wanted but failed)."""
+    """(token, mode) to use right now; mode is "app" or "private" (also when "app" was wanted but failed), or "none"
+    ("app" failed and there is no private token)."""
     if not wanted():
         _note("private", None)
         return _private(), "private"
@@ -64,6 +65,9 @@ def current():
         _note("app", None)
         return tok, "app"
     except Exception as e:
+        if not _private():          # app only (no private token kept): nothing to fall back on
+            _note("none", str(e)[:200])
+            return "", "none"
         _note("private", str(e)[:200])
         return _private(), "private"
 
@@ -74,7 +78,10 @@ def _note(mode, error):
         if (_STATE["mode"], _STATE["error"]) == (mode, error):
             return
         _STATE.update(mode=mode, error=error)
-    if wanted() and error:
+    if wanted() and error and mode == "none":
+        log(f"WARNING: GHL sign-in: the Connect GHL token can't be used ({error}) and there's no private token: "
+            f"this clinic can't reach GHL. Connect GHL again on the dashboard (the clinic's Settings tab).")
+    elif wanted() and error:
         log(f"WARNING: GHL sign-in: the Connect GHL token can't be used ({error}). Using the private token "
             f"from the settings meanwhile.")
     elif wanted():

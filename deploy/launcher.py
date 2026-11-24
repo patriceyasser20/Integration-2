@@ -163,7 +163,10 @@ def missing_settings(own):
     """Names of the per-clinic settings this clinic hasn't set itself."""
     def has(name):
         return bool(str(own.get(name) or own.get("CFG_" + name) or "").strip())
-    miss = [n for n in PER_CLINIC_REQUIRED if not has(n)]
+    # connected through Profound's GHL app (GHL_AUTH = app): it signs in with Connect GHL, no private token needed.
+    # Here, not only in clinic_registry.install: that one is missing when the dashboard's clinic list can't load.
+    app_auth = str(own.get("CFG_GHL_AUTH") or own.get("GHL_AUTH") or "").strip().lower() == "app"
+    miss = [n for n in PER_CLINIC_REQUIRED if not has(n) and not (app_auth and n == "GHL_PRIVATE_TOKEN")]
     import pms
     kind = pms.name(own.get("CFG_PMS") or own.get("PMS") or "opendental")
     if kind not in pms.REQUIRED_SETTINGS:
