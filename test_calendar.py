@@ -93,10 +93,11 @@ class GHL:
     def get_custom_field_ids(self, model):
         return {"procedures": "PID", "appointment_date_time": "FID"} if model == "opportunity" else {"procedures": "CPID"}
     def ensure_dropdown_options(self, fid, labels): return []
-    def search_opportunities_by_contact(self, cid, pipeline_id=None):
+    def search_opportunities_by_contact(self, cid, pipeline_id=None, status=None):
         return [o for o in (self.opps or {}).values() if o["contactId"] == cid]
     def get_opportunity(self, oid): return self.opps[oid]
-    def update_opportunity(self, oid, name=None, monetary_value=None, custom_fields=None, stage_id=None):
+    def update_opportunity(self, oid, name=None, monetary_value=None, custom_fields=None, stage_id=None,
+                           pipeline_id=None, source=None):
         o = self.opps[oid]
         if stage_id: o["pipelineStageId"] = stage_id
         if monetary_value is not None: o["monetaryValue"] = monetary_value

@@ -131,13 +131,17 @@ def worker(q):
                 handlers.catch_up(od, ghl)
                 calendar_sync.catch_up(od, ghl)
             elif kind == "payments":
-                handlers.check_leads(od, ghl)
-                handlers.check_all_payments(od, ghl)
-                calendar_sync.catch_up_ghl(od, ghl)  # GHL bookings still missing in Open Dental
-                try:
-                    calendar_sync.overlap_sweep(od, ghl)  # two appointments in one slot: the later one yields
-                except Exception as e2:
-                    log(f"Overlap sweep failed: {e2}")
+                state = handlers.od_outage_check(od)   # one small read: is the office's Open Dental answering?
+                if state == "back":                    # it was asleep / off: catch up on what changed meanwhile
+                    enqueue("catchup", "back")         # its own job (own retries); same key as the webhook's: once
+                if state != "down":                    # not answering: skipped (said once), not one error per lead
+                    handlers.check_leads(od, ghl)
+                    handlers.check_all_payments(od, ghl)
+                    calendar_sync.catch_up_ghl(od, ghl)  # GHL bookings still missing in Open Dental
+                    try:
+                        calendar_sync.overlap_sweep(od, ghl)  # two appointments in one slot: the later one yields
+                    except Exception as e2:
+                        log(f"Overlap sweep failed: {e2}")
         except Exception as e:
             if attempt < MAX_ATTEMPTS:
                 log(f"FAILED {kind} {key}: {e} -- retrying in {RETRY_DELAY_SECONDS}s "
@@ -304,6 +308,8 @@ def opendental_webhook(extra=""):
     deleted = "deleted" in event_type.lower() or "deleted" in extra.lower()
 
     scheduler.invalidate()   # open booking forms refresh their times right away
+    if handlers.od_event_received():   # Open Dental was not answering and now sends a change: catch up at once
+        enqueue("catchup", "back")
     if DEBUG_PAYLOADS:
         log(f"  raw payload: {str(payload)[:2000]}")
 

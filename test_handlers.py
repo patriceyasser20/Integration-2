@@ -252,8 +252,15 @@ class FakeGHL:
             raise http_error(404)
         return self.opps[oid]
 
-    def search_opportunities_by_contact(self, contact_id, pipeline_id=None):
+    def search_opportunities_by_contact(self, contact_id, pipeline_id=None, status=None):
+        # (status="all": the real code also looks at lost / abandoned cards; the fake keeps every card anyway)
         return [o for o in self.opps.values() if o["contactId"] == contact_id]
+
+    def is_dup_record(self, first, last):
+        return False   # no records marked as a duplicate ("..._dup2") in these tests
+
+    def lead_holding(self, phone, email, first, last, taken=None):
+        return None    # these tests find the lead through upsert_contact (same email), as before
 
     # helpers for the test
     def new_card(self, oid, contact_id, date=None, codes=(), stage="S_LEAD1"):

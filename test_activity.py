@@ -168,4 +168,9 @@ assert activity.event("[2026-11-20 00:01:04] Oryx: couldn't add patient X to GHL
 assert activity.event("[2026-11-20 00:01:05] Checked the error log: nothing new")["kind"] == "info"
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  Activity log: recorded per clinic, newest first, search, trimmed, patient details hidden, Profound only")
+ev = activity.event("[2026-11-24 01:39:18] WARNING: Open Dental isn't answering (400 Client Error: Bad Request). "
+                    "The office computer that runs the eConnector may be asleep or turned off.")
+assert (ev["kind"], ev["title"]) == ("error", "Open Dental not answering"), ev
+ev = activity.event("[2026-11-24 02:05:00] Open Dental answers again (it didn't for 26 min) -> checking what was missed.")
+assert (ev["kind"], ev["title"]) == ("synced", "Open Dental is back, catching up"), ev
 print("\nALL ACTIVITY TESTS PASSED")

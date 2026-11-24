@@ -161,6 +161,8 @@ EVENTS = [
     # First: GHL's raw answer, printed before the sync decides what to do with it. A "not found" there is often
     # expected (a card deleted in GHL; the sync moves on to the current one); a real failure gets its own ERROR line.
     (r"DEBUG", "info", "Technical detail"),
+    (r"Open Dental isn't answering", "error", "Open Dental not answering"),
+    (r"Open Dental answers again", "synced", "Open Dental is back, catching up"),
     (r"Traceback|Exception|(?-i:Error:|ERROR|FAILED)|failed after|couldn't (update|create|add|move|book)", "error",
      "Couldn't complete a change in GHL"),
     (r"\b4\d\d Client Error|Bad Request|Unauthorized|Forbidden", "error", "GHL refused a change"),
