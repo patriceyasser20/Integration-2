@@ -123,6 +123,7 @@ SETTING_LABELS = {
     "PMS": "Practice system",
     "OPENDENTAL_BASE_URL": "Open Dental address", "OPENDENTAL_DEVELOPER_KEY": "Open Dental developer key (Profound's)",
     "OPENDENTAL_CUSTOMER_KEY": "Open Dental customer key (this clinic's)",
+    "OPENDENTAL_WORKSTATION": "Open Dental: the computer that sends its changes (found by itself when empty)",
     "OPENDENTAL_DEFAULT_PROV_NUM": "Default provider for bookings made in GHL",
     "OPENDENTAL_DEFAULT_OPERATORY": "Default chair for bookings made in GHL",
     "OPENDENTAL_DEFAULT_PROC_CODE": "Default procedure code", "OPENDENTAL_DEFAULT_APPT_PATTERN": "Default appointment length",

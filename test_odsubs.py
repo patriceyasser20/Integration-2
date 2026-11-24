@@ -20,6 +20,7 @@ SUBS = [{"SubscriptionNum": 4, "WatchTable": "Appointment", "PollingSeconds": 10
         {"SubscriptionNum": 5, "WatchTable": "Appointment", "PollingSeconds": 5,
          "EndPointUrl": "https://someone-else.example/hook/"}]
 CALLS = []
+LOGS = []          # Open Dental's securitylogs of OUR API calls: CompName = the clinic's eConnector computer
 
 
 class R:
@@ -36,7 +37,18 @@ class R:
 
 def get(url, headers, timeout):
     assert headers["Authorization"] == "ODFHIR DEV/CUST"
+    if url.endswith("/securitylogs"):
+        return R(200, [dict(x) for x in LOGS])
     return R(200, [dict(s) for s in SUBS])
+
+
+def put(url, headers, json, timeout):
+    num = int(url.rsplit("/", 1)[1])
+    CALLS.append(("put", num, json))
+    for s in SUBS:
+        if s["SubscriptionNum"] == num:
+            s.update(json)
+    return R(200, {})
 
 
 def post(url, headers, json, timeout):
@@ -52,7 +64,7 @@ def delete(url, headers, timeout):
     return R(200, {})
 
 
-sys.modules["requests"] = types.SimpleNamespace(get=get, post=post, delete=delete)
+sys.modules["requests"] = types.SimpleNamespace(get=get, post=post, delete=delete, put=put)
 from dashboard import odsubs  # noqa: E402
 
 BASE = "https://profound-connector.onrender.com"
@@ -88,6 +100,33 @@ assert kinds(r) == ["another clinic on this server", "another server", "this cli
 r = run("drop")
 assert len(CALLS[3:]) == 2 and all(c[0] == "delete" for c in CALLS[3:]) and not r["ok"]  # a removed clinic: only its own two addresses
 assert kinds(r) == ["another clinic on this server", "another server", "this server, no clinic in the address"]
+
+# ── only ONE computer sends the changes (Workstation): without it every computer with Open Dental open sends a copy ──
+cfg = sys.modules["config"]
+mine = lambda: [s for s in SUBS if "/c/od714653/" in s["EndPointUrl"]]
+LOGS[:] = [{"CompName": "WDC-SRV1", "LogSource": "API"}] * 2 + [{"CompName": "FRONT-1", "LogSource": "OpenDental"}]
+n = len(CALLS)
+r = run("add")                                                    # found: the computer our API calls went through
+assert r["ok"] and (r["workstation"], r["workstation_from"]) == ("WDC-SRV1", "found"), r
+assert [c[1].get("Workstation") for c in CALLS[n:] if c[0] == "post"] == ["WDC-SRV1", "WDC-SRV1"]
+assert all(x["workstation"] == "WDC-SRV1" for x in r["rows"] if x["kind"] == "this clinic"), r["rows"]
+for s in mine():
+    s["Workstation"] = ""                                         # made before this version: blank
+n = len(CALLS)
+run("add")
+assert sorted(c[1] for c in CALLS[n:] if c[0] == "put") == sorted(s["SubscriptionNum"] for s in mine())
+assert all(c[2] == {"Workstation": "WDC-SRV1"} for c in CALLS[n:] if c[0] == "put") and len(CALLS[n:]) == 2
+n = len(CALLS); run("add"); assert len(CALLS) == n                # already right: nothing sent
+cfg.OPENDENTAL_WORKSTATION = "SRV"                                # the clinic's setting wins over what was found
+r = run("add")
+assert r["workstation_from"] == "setting" and all(s["Workstation"] == "SRV" for s in mine())
+del cfg.OPENDENTAL_WORKSTATION
+LOGS[:] = []                                                      # nothing to go on: what is there is never blanked
+n = len(CALLS)
+r = run("add")
+assert r["workstation"] == "" and len(CALLS) == n and all(s["Workstation"] == "SRV" for s in mine())
+print("ok  Open Dental events: one computer sends them (setting, else the eConnector computer found in Open Dental's "
+      "API log); blank ones are updated; never blanked")
 print("ok  Open Dental events: added once; only a REMOVED clinic's old address is cleaned (never a running clinic's,"
       " never without the full list); a removed clinic drops its own")
 print("\nALL OPEN DENTAL EVENTS TESTS PASSED")

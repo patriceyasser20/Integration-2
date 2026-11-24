@@ -912,7 +912,11 @@ def clinic_start(cid):
     ev = ""
     if not why and (reg.get(cid).get("settings") or {}).get("CFG_PMS", "opendental") == "opendental":
         res = golive.od_events_auto(cid, golive.public_base(request))   # Open Dental -> this clinic, automatic
-        ev = (" Open Dental now sends its appointment changes here." if res.get("ok") else
+        ev = (" Open Dental now sends its appointment changes here." + (
+                  "" if res.get("workstation") else
+                  " Its eConnector computer isn't known yet, so for now every computer with Open Dental open sends a "
+                  "copy of each change (the sync ignores the copies). It's set by itself once Open Dental names it "
+                  "(checked after each deploy and every night).") if res.get("ok") else
               " Open Dental's instant updates couldn't be set up yet: changes still arrive, a few minutes later. "
               "It's tried again automatically after the next deploy and every night.")
         store.audit(current_user()["email"], "set Open Dental events", f"{cid}: {'ok' if res.get('ok') else 'failed'}")

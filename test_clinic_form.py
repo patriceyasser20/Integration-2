@@ -266,6 +266,8 @@ OD_SUBS.append(("Appointment", "https://someone-else.example/hook/"))           
 os.environ["RENDER_EXTERNAL_URL"] = B
 r = a.post("/dashboard/clinics/newsmile/start", data={"csrf": tok})
 assert "Open Dental now sends its appointment changes here" in r.get_data(as_text=True)
+# its eConnector computer isn't known yet (a brand-new clinic): said, and fixed by itself at the nightly check
+assert "every computer with Open Dental open sends a copy of each change" in r.get_data(as_text=True)
 assert ("Appointment", f"{B}/c/newsmile/opendental/appointments/") in OD_SUBS
 assert ODSUBS_CALLS == ["add", "clean"]                                          # automatic: nothing to click
 assert not any("/c/od111111/" in u for _, u in OD_SUBS)                          # the removed clinic's address: gone

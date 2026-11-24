@@ -12,6 +12,11 @@ changed / deleted appointments to the sync). Prints one JSON object. Never print
 <live>: the ids of the clinics this server runs, comma separated.
 
 <base> is the server's public address, e.g. https://profound-connector.onrender.com
+
+Workstation: the ONE computer that sends the changes. Left blank, every computer with Open Dental open sends its own
+copy of each change (Welland: ~97% of the messages were copies, Nov 24), and from Open Dental 26.2.1 a blank one is
+refused. It is the clinic's setting OPENDENTAL_WORKSTATION, else the clinic's eConnector computer as Open Dental's log
+of OUR API calls names it (securitylogs, CompName), else left as it is (never blanked).
 """
 import json
 import re
@@ -23,9 +28,28 @@ POLLING_SECONDS = 10
 WANTED = (("Appointment", "opendental/appointments/"), ("AppointmentDeleted", "opendental/deleted/"))
 
 
-def wanted(base, cid):
-    return [{"WatchTable": t, "EndPointUrl": f"{base.rstrip('/')}/c/{cid}/{p}", "PollingSeconds": POLLING_SECONDS}
+def wanted(base, cid, workstation=""):
+    return [dict({"WatchTable": t, "EndPointUrl": f"{base.rstrip('/')}/c/{cid}/{p}", "PollingSeconds": POLLING_SECONDS},
+                 **({"Workstation": workstation} if workstation else {}))
             for t, p in WANTED]
+
+
+def workstation(requests, base_url, headers, config):
+    """(computer name, "setting" | "found" | "") -- see the top of this file."""
+    name = str(getattr(config, "OPENDENTAL_WORKSTATION", "") or "").strip()
+    if name:
+        return name, "setting"
+    try:
+        r = requests.get(f"{base_url}/securitylogs", headers=headers, timeout=120)
+        logs = r.json() if r.status_code < 400 else []
+    except Exception:
+        logs = []
+    seen = {}
+    for x in logs if isinstance(logs, list) else []:
+        comp = str((x or {}).get("CompName") or "").strip()
+        if comp and str((x or {}).get("LogSource") or "").upper() == "API":
+            seen[comp] = seen.get(comp, 0) + 1
+    return (max(seen, key=seen.get), "found") if seen else ("", "")
 
 
 def clinic_of(url):
@@ -54,13 +78,20 @@ def main():
         return d if isinstance(d, list) else []
     host = urlsplit(base).netloc.lower()
     mine = {(w["WatchTable"], w["EndPointUrl"]) for w in wanted(base, cid)}
-    done, failed = [], []
+    done, failed, ws, ws_from = [], [], "", ""
     try:
         subs = current()
         if action == "add":
-            have = {(s.get("WatchTable"), s.get("EndPointUrl")) for s in subs}
-            for w in wanted(base, cid):
-                if (w["WatchTable"], w["EndPointUrl"]) in have:
+            ws, ws_from = workstation(requests, config.OPENDENTAL_BASE_URL, H, config)
+            have = {(s.get("WatchTable"), s.get("EndPointUrl")): s for s in subs}
+            for w in wanted(base, cid, ws):
+                s = have.get((w["WatchTable"], w["EndPointUrl"]))
+                if s is not None:
+                    if ws and str(s.get("Workstation") or "") != ws and s.get("SubscriptionNum") is not None:
+                        r = requests.put(f"{url}/{s['SubscriptionNum']}", headers=H, json={"Workstation": ws}, timeout=60)
+                        (done if r.status_code < 400 else failed).append(
+                            f"{w['WatchTable']}: sent by {ws}" + ("" if r.status_code < 400 else
+                                                                  f" (HTTP {r.status_code}: {r.text[:120]})"))
                     continue
                 r = requests.post(url, headers=H, json=w, timeout=60)
                 (done if r.status_code < 400 else failed).append(
@@ -86,13 +117,14 @@ def main():
     for s in subs:
         ep = str(s.get("EndPointUrl") or "")
         rows.append({"num": s.get("SubscriptionNum"), "table": s.get("WatchTable") or s.get("UiEventType") or "?",
-                     "every": s.get("PollingSeconds"), "url": ep,
+                     "every": s.get("PollingSeconds"), "url": ep, "workstation": str(s.get("Workstation") or ""),
                      "kind": "this clinic" if (s.get("WatchTable"), ep) in mine else
                              "another server" if urlsplit(ep).netloc.lower() != host else
                              "another clinic on this server" if clinic_of(ep) in live else
                              "a removed clinic (old address)" if clinic_of(ep) else "this server, no clinic in the address"})
     ok = all(any((r["table"], r["url"]) == m for r in rows) for m in mine)
-    print(json.dumps({"rows": rows, "ok": ok, "done": done, "failed": failed}))
+    print(json.dumps({"rows": rows, "ok": ok, "done": done, "failed": failed, "workstation": ws,
+                      "workstation_from": ws_from}))
     return 0
 
 
