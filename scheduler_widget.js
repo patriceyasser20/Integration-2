@@ -74,7 +74,11 @@
       "hr{border:0;border-top:1px solid var(--line);width:250px;margin:24px auto}h3{text-align:center;font-size:19px;margin:0 0 22px}" +
       ".mrow{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.mrow b{font-size:23px;font-weight:600}" +
       ".strip{display:flex;align-items:center;justify-content:space-between;gap:6px}.arr{width:30px;height:30px;border-radius:50%;border:1px solid var(--main);background:#fff;color:var(--main);flex:none;display:grid;place-items:center}.arr:disabled{opacity:.35;cursor:default}" +
-      ".day{flex:1;border:1px solid transparent;background:transparent;border-radius:10px;padding:10px 0;color:var(--ink);min-width:0}.day span{display:block;font-size:17px}.day.no{color:#b9bcc1;cursor:default}.day.on{background:var(--main);color:#fff}.day.today{border-color:var(--line)}" +
+      ".day{flex:1;border:1px solid transparent;background:transparent;border-radius:10px;padding:10px 0;color:var(--ink);min-width:0;min-height:52px}.day span{display:block;font-size:17px}.day.no{color:#c3c6ca;cursor:default}" +
+      ".day.ok{background:var(--soft);color:var(--main);font-weight:700;border-color:color-mix(in srgb,var(--main) 25%,#fff)}.day.ok:hover{border-color:var(--main)}.day.on,.day.ok.on{background:var(--main);color:#fff;border-color:var(--main)}.day.today{border-color:var(--line)}" +
+      ".wkh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}.wkh b{font-size:19px;font-weight:600;text-align:center}.wkh .arr,.mon .arr{width:38px;height:38px;font-size:20px}" +
+      ".tools{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-top:12px}.lnk{background:none;border:0;color:var(--main);font-weight:700;padding:8px 4px;font-size:16px}.lnk:hover{text-decoration:underline}" +
+      ".grp{color:var(--mut);font-size:15px;font-weight:600;margin:18px 0 0}.grp+.times{margin-top:10px}" +
       ".more{display:grid;place-items:center;margin:16px auto 0;width:30px;height:30px;border-radius:50%;border:1px solid var(--main);background:#fff;color:var(--main)}" +
       ".mon{margin-top:14px}.mon .strip{margin-bottom:6px}.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}.grid .h{color:var(--mut);font-size:14px;padding:4px 0}.grid .day{padding:8px 0}" +
       ".dl{border-top:1px solid var(--line);margin-top:18px;padding-top:18px;font-size:23px;font-weight:600}.times{display:flex;flex-wrap:wrap;gap:14px;margin-top:16px}" +
@@ -106,7 +110,8 @@
     if (S.step === 0 && !S.type && onlyType()) {   // one appointment type only: nothing to choose, show its times
       S.type = onlyType();
       S.date = null; S.time = null; S.days = null; S.error = ""; S.notice = ""; S.ver = null; S.loading = true; S.monthOpen = false;
-      setTimeout(function () { load(); }, 0);
+      var one = S.type;
+      setTimeout(function () { if (PRE[one.id] && !S.list.length) PRE[one.id].then(function (j) { if (S.type === one) shown(j); }, function () { load(); }); else load(); }, 0);
     }
     var h = '<style>' + css(main) + '</style><div class="w">';
     h += '<div class="logo">' + (cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : esc(cl.name || "Book an appointment")) + '</div>';
@@ -150,24 +155,43 @@
 
   function dayBtn(s, today) {
     var d = parse(s), ok = has(s);
-    return '<button class="day' + (ok ? "" : " no") + (S.date === s ? " on" : "") + (s === today ? " today" : "") + '" data-day="' + s + '"' + (ok ? "" : " disabled") +
+    return '<button class="day' + (ok ? " ok" : " no") + (S.date === s ? " on" : "") + (s === today ? " today" : "") + '" data-day="' + s + '"' + (ok ? "" : " disabled") +
       ' aria-label="' + longDate(s) + (ok ? "" : ", no times") + '"><span>' + DAYS[d.getDay()] + '</span><span>' + d.getDate() + '</span></button>';
+  }
+
+  function rangeLabel(a, b) {   // "Nov 22 – 28, 2026", "Nov 29 – Dec 5, 2026", "Dec 27, 2026 – Jan 2, 2027"
+    var ma = MONTHS[a.getMonth()].slice(0, 3), mb = MONTHS[b.getMonth()].slice(0, 3);
+    if (a.getFullYear() !== b.getFullYear()) return ma + " " + a.getDate() + ", " + a.getFullYear() + " \u2013 " + mb + " " + b.getDate() + ", " + b.getFullYear();
+    return ma + " " + a.getDate() + " \u2013 " + (a.getMonth() === b.getMonth() ? "" : mb + " ") + b.getDate() + ", " + b.getFullYear();
+  }
+  function nextAvail(after) { return Object.keys(S.days || {}).sort().filter(function (s) { return s > after && has(s); })[0]; }
+
+  function timesHtml(list) {   // grouped: Morning (before 12), Afternoon (12 to 5 pm), Evening
+    var g = [["Morning", []], ["Afternoon", []], ["Evening", []]];
+    list.forEach(function (t) { var hr = +t.split(":")[0]; g[hr < 12 ? 0 : hr < 17 ? 1 : 2][1].push(t); });
+    return g.filter(function (x) { return x[1].length; }).map(function (x) {
+      return '<div class="grp">' + x[0] + '</div><div class="times">' + x[1].map(function (t) {
+        return '<button class="tm' + (S.time === t ? " on" : "") + '" data-time="' + t + '" aria-pressed="' + (S.time === t) + '">' + t12(t) + '</button>';
+      }).join("") + '</div>';
+    }).join("");
   }
 
   function calendar() {
     var keys = Object.keys(S.days || {}).sort();
     if (!keys.some(has)) return '<p class="none" style="text-align:center">There are no online times for this appointment right now. Please contact us and we\'ll find one for you.</p>';
     var today = keys[0], ws = S.weekStart, h = "";
-    h += '<div class="mrow"><b>' + MONTHS[ws.getMonth()].slice(0, 3) + ' ' + ws.getFullYear() + '</b></div>';
-    h += '<div class="strip"><button class="arr" data-act="prevw" aria-label="Previous week"' + (iso(ws) <= iso(sundayOf(parse(today))) ? " disabled" : "") + '>&#8249;</button>';
-    for (var i = 0; i < 7; i++) { var s = iso(addDays(ws, i)); h += S.days[s] ? dayBtn(s, today) : '<button class="day no" disabled><span>' + DAYS[i] + '</span><span>' + addDays(ws, i).getDate() + '</span></button>'; }
-    h += '<button class="arr" data-act="nextw" aria-label="Next week"' + (iso(addDays(ws, 7)) > lastDay() ? " disabled" : "") + '>&#8250;</button></div>';
-    h += '<button class="more" data-act="month" aria-label="' + (S.monthOpen ? "Hide" : "Show") + ' month view" aria-expanded="' + S.monthOpen + '">' + (S.monthOpen ? "&#8963;" : "&#8964;") + '</button>';
-    if (S.monthOpen) h += monthGrid(today);
-    if (S.date) {
-      h += '<div class="dl">' + longDate(S.date) + '</div><div class="times">' +
-        S.days[S.date].map(function (t) { return '<button class="tm' + (S.time === t ? " on" : "") + '" data-time="' + t + '" aria-pressed="' + (S.time === t) + '">' + t12(t) + '</button>'; }).join("") + '</div>';
-    } else h += '<p class="hint" style="text-align:center">Choose a day to see the times.</p>';
+    if (S.monthOpen) h += monthGrid(today);   // the month REPLACES the week strip
+    else {
+      h += '<div class="wkh"><button class="arr" data-act="prevw" aria-label="Previous week"' + (iso(ws) <= iso(sundayOf(parse(today))) ? " disabled" : "") + '>&#8249;</button>' +
+        '<b>' + rangeLabel(ws, addDays(ws, 6)) + '</b><button class="arr" data-act="nextw" aria-label="Next week"' + (iso(addDays(ws, 7)) > lastDay() ? " disabled" : "") + '>&#8250;</button></div><div class="strip">';
+      for (var i = 0; i < 7; i++) { var s = iso(addDays(ws, i)); h += S.days[s] ? dayBtn(s, today) : '<button class="day no" disabled><span>' + DAYS[i] + '</span><span>' + addDays(ws, i).getDate() + '</span></button>'; }
+      h += '</div>';
+    }
+    var nx = nextAvail(S.date || iso(addDays(ws, -1)));
+    h += '<div class="tools"><button class="lnk" data-act="month" aria-expanded="' + S.monthOpen + '">' + (S.monthOpen ? "Week view" : "Month view") + '</button>' +
+      (nx ? '<button class="lnk" data-act="nexta">Next available &#8594;</button>' : '') + '</div>';
+    if (S.date) h += '<div class="dl">' + longDate(S.date) + '</div>' + timesHtml(S.days[S.date]);
+    else h += '<p class="hint" style="text-align:center">Choose a day to see the times.</p>';
     return h;
   }
 
@@ -180,7 +204,7 @@
     var n = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
     for (var d = 1; d <= n; d++) {
       var s = iso(new Date(m.getFullYear(), m.getMonth(), d)), ok = has(s);
-      h += '<button class="day' + (ok ? "" : " no") + (S.date === s ? " on" : "") + '" data-day="' + s + '"' + (ok ? "" : " disabled") + '><span>' + d + '</span></button>';
+      h += '<button class="day' + (ok ? " ok" : " no") + (S.date === s ? " on" : "") + '" data-day="' + s + '"' + (ok ? "" : " disabled") + '><span>' + d + '</span></button>';
     }
     return h + '</div></div>';
   }
@@ -292,7 +316,8 @@
   function act(a) {
     if (a === "prevw") S.weekStart = addDays(S.weekStart, -7);
     else if (a === "nextw") S.weekStart = addDays(S.weekStart, 7);
-    else if (a === "month") { S.monthOpen = !S.monthOpen; S.month = S.month || S.weekStart; }
+    else if (a === "month") { S.monthOpen = !S.monthOpen; S.month = S.date ? parse(S.date) : S.weekStart; }
+    else if (a === "nexta") { var nx = nextAvail(S.date || iso(addDays(S.weekStart, -1))); if (nx) { S.date = nx; S.time = null; S.weekStart = sundayOf(parse(nx)); S.month = parse(nx); } }
     else if (a === "prevm") S.month = new Date(S.month.getFullYear(), S.month.getMonth() - 1, 1);
     else if (a === "nextm") S.month = new Date(S.month.getFullYear(), S.month.getMonth() + 1, 1);
     else if (a === "next0" && S.time) { S.step = 1; S.error = ""; }
@@ -313,15 +338,36 @@
   function pickType(id) {
     S.type = S.cfg.types.filter(function (t) { return t.id === id; })[0];
     S.date = null; S.time = null; S.days = null; S.error = ""; S.notice = ""; S.ver = null; S.loading = true; S.monthOpen = false;
+    if (S.list.length || !PRE[id]) { render(); load(); return; }   // another patient's times are held: ask fresh
+    var type = S.type;
+    PRE[id].then(function (j) { if (S.type === type) shown(j); }, function () { if (S.type === type) load(); });
+    setTimeout(function () { if (S.type === type && S.loading) render(); }, 0);   // "Loading…" only if still waiting
+  }
+
+  /* Pre-load: as soon as the form opens, every appointment type's times are asked for in the background, so picking
+     a type shows them at once. The live check below (tick) still swaps in newer times within a few seconds. */
+  var PRE = {};
+  function times(type, hold) {
+    return fetch(API + "/availability?type=" + encodeURIComponent(type.id) + (hold ? "&hold=" + encodeURIComponent(hold) : ""))
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Couldn't load times."); return j; }); });
+  }
+  function preload() {
+    (S.cfg.types || []).forEach(function (t) { PRE[t.id] = times(t, ""); PRE[t.id].catch(function () { delete PRE[t.id]; }); });
+  }
+  function shown(j) {   // a fresh list of times for the chosen type: on screen, first bookable day chosen
+    S.ver = j.version; S.days = j.days; S.loading = false; S.error = ""; S.notice = "";
+    var first = Object.keys(j.days).sort().filter(has)[0];
+    if (first) { S.date = first; S.weekStart = sundayOf(parse(first)); S.month = parse(first); }
+    else { S.weekStart = sundayOf(parse(firstDay())); S.month = parse(firstDay()); }
     render();
-    load();
   }
 
   function load(silent) {
     var type = S.type;
     var hold = S.list.map(function (p) { return p.date + " " + p.time + "|" + p.type.minutes; }).join(";");
-    return fetch(API + "/availability?type=" + encodeURIComponent(type.id) + (hold ? "&hold=" + encodeURIComponent(hold) : ""))
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Couldn't load times."); return j; }); })
+    var got = times(type, hold);
+    if (!hold) PRE[type.id] = got;   // the newest list is the one a later pick uses
+    return got
       .then(function (j) {
         if (S.type !== type) return;
         S.ver = j.version;
@@ -331,11 +377,7 @@
           if (S.time && (S.days[S.date] || []).indexOf(S.time) < 0) { S.time = null; S.notice = "That time was just taken. Please pick another one."; }
           render(); return;
         }
-        S.days = j.days; S.loading = false; S.error = ""; S.notice = "";
-        var first = Object.keys(j.days).sort().filter(has)[0];
-        if (first) { S.date = first; S.weekStart = sundayOf(parse(first)); S.month = parse(first); }
-        else { S.weekStart = sundayOf(parse(firstDay())); S.month = parse(firstDay()); }
-        render();
+        shown(j);
       })
       .catch(function (e) { if (silent) return; S.loading = false; S.error = e.message || "Couldn't load times. Please try again."; render(); });
   }
@@ -377,6 +419,6 @@
   }
 
   root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">Loading…</div>';
-  fetch(API + "/config").then(function (r) { return r.json(); }).then(function (c) { S.cfg = c; render(); })
+  fetch(API + "/config").then(function (r) { return r.json(); }).then(function (c) { S.cfg = c; preload(); render(); })
     .catch(function () { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#b42318">Online booking is unavailable right now. Please call the clinic.</div>'; });
 })();

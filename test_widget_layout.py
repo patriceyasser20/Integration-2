@@ -14,4 +14,13 @@ phone = src.split("@media(max-width:640px){", 1)[1]
 assert ".types{gap:12px}" in phone and ".ty{flex-basis:calc((100% - 12px) / 2)" in phone, phone[:300]
 assert "function onlyType()" in src and "S.type = onlyType();" in src   # one type: straight to its times
 print("ok  booking form: type boxes centred and sized to their number; one type skips the page")
+
+# the calendar (option B): week header, bookable days marked, Next available, month view instead of the week,
+# times grouped; every type's times pre-loaded when the form opens
+for piece in ('function rangeLabel(', 'class="wkh"', '" ok" : " no"', 'data-act="nexta"', 'Next available',
+              '"Week view" : "Month view"', 'if (S.monthOpen) h += monthGrid(today);', '"Morning"', '"Afternoon"', '"Evening"',
+              'function preload()', 'S.cfg = c; preload(); render();', 'if (S.list.length || !PRE[id])'):
+    assert piece in src, piece
+assert 'data-act="month" aria-label=' not in src, "the old round month button is gone"
+print("ok  booking form: clearer week calendar, Next available, month view, times by part of day; times pre-loaded")
 print("\nALL WIDGET LAYOUT TESTS PASSED")
