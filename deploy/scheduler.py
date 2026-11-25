@@ -174,6 +174,7 @@ def init(app, enqueue=None):
     if not _watch_started[0]:
         _watch_started[0] = True
         threading.Thread(target=_watch_loop, name="scheduler-watch", daemon=True).start()
+        threading.Thread(target=_safe_warm_up, name="scheduler-warm-up", daemon=True).start()
     try:   # an out-of-date ghl_client.py is the usual reason a booking fails: say so at startup
         import inspect
         from ghl_client import GHLClient
@@ -209,49 +210,133 @@ def _od_schedule_days():
         return set()
 
 
+class _NoDateRange(Exception):
+    """This Open Dental doesn't understand dateStart / dateEnd on /schedules (an older version)."""
+
+
+def _schedule_rows(od, params, first=None, last=None):
+    """Every /schedules row for these parameters, a page at a time (Open Dental answers 100 a page). With first /
+    last (a date range): _NoDateRange when Open Dental refuses the range or ignores it (rows outside it)."""
+    out, off = [], 0
+    for _ in range(200):
+        r = requests.get(f"{od.base_url}/schedules", headers=od.headers, timeout=30, params=dict(params, Offset=off))
+        if r.status_code == 404:
+            break   # Open Dental answers 404 when nothing is scheduled
+        if first and r.status_code == 400:
+            raise _NoDateRange()
+        r.raise_for_status()
+        page = r.json() if isinstance(r.json(), list) else []
+        if first and any(not first <= str(x.get("SchedDate") or "")[:10] <= last for x in page):
+            raise _NoDateRange()
+        out += page
+        if len(page) < 100:
+            break
+        off += len(page)
+    return out
+
+
 def _read_od_schedules(dates):
     """{"YYYY-MM-DD": [(open minute, close minute), ...]} of the providers scheduled in Open Dental on those dates
-    (GET /schedules, SchedType Provider). Only SCHEDULER_OD_SCHEDULE_PROVS count, when that is set."""
+    (GET /schedules, SchedType Provider). Only SCHEDULER_OD_SCHEDULE_PROVS count, when that is set.
+    All the dates in ONE date-range read (page by page): asking one Saturday at a time took about 0.65 s each, 6 s
+    for a 60-day window, and the patient waited for it. An Open Dental too old for date ranges is asked a day at a
+    time, as before."""
     od, _ghl = _clients()
     provs = {str(x) for x in (_cfg("SCHEDULER_OD_SCHEDULE_PROVS", []) or [])}
     out = {d: [] for d in dates}
-    for d in dates:
-        r = requests.get(f"{od.base_url}/schedules", headers=od.headers, timeout=30,
-                         params={"date": d, "SchedType": "Provider"})
-        if r.status_code == 404:
-            continue   # Open Dental answers 404 when nothing is scheduled that day
-        r.raise_for_status()
-        rows = r.json() if isinstance(r.json(), list) else []
-        for row in rows:
-            if provs and str(row.get("ProvNum")) not in provs:
-                continue
-            try:
-                a, b = _hm(str(row["StartTime"])[:5]), _hm(str(row["StopTime"])[:5])
-            except (KeyError, ValueError):
-                continue
-            if b > a:
-                out.setdefault(str(row.get("SchedDate") or d)[:10], []).append((a, b))
+    if not dates:
+        return out
+    try:
+        rows = _schedule_rows(od, {"dateStart": min(dates), "dateEnd": max(dates), "SchedType": "Provider"},
+                              min(dates), max(dates))
+    except _NoDateRange:
+        rows = []
+        for d in dates:
+            rows += [dict(x, SchedDate=x.get("SchedDate") or d)
+                     for x in _schedule_rows(od, {"date": d, "SchedType": "Provider"})]
+    wanted = set(dates)
+    for row in rows:
+        day = str(row.get("SchedDate") or "")[:10]
+        if day not in wanted or (provs and str(row.get("ProvNum")) not in provs):
+            continue   # the range also brings the weekdays in between: only the asked dates count
+        try:
+            a, b = _hm(str(row["StartTime"])[:5]), _hm(str(row["StopTime"])[:5])
+        except (KeyError, ValueError):
+            continue
+        if b > a:
+            out[day].append((a, b))
     return out
+
+
+_od_lock = threading.Lock()          # one read of the Open Dental hours at a time
+_od_refreshing = threading.Lock()    # held while a background refresh is running
+
+
+def _refresh_od_schedules():
+    """Reads the Open Dental hours for the whole booking window. On failure the hours already known are kept (none:
+    those days are closed online, never a time that isn't really open) and it is tried again after 2 minutes."""
+    today = _now().date()
+    wanted = _od_schedule_days()
+    dates = [(today + timedelta(days=i)).isoformat()
+             for i in range(int(_cfg("SCHEDULER_WINDOW_DAYS", 60)) + 1)
+             if (today + timedelta(days=i)).weekday() in wanted]
+    try:
+        days = _read_od_schedules(dates)
+        _od_sched["days"], _od_sched["at"] = days, time.time()
+    except Exception as e:
+        _od_sched["failed_at"] = time.time()
+        log(f"Scheduler: couldn't read the Open Dental schedule ({str(e)[:150]}); those days are closed online "
+            f"for now.")
+
+
+def _od_due():
+    now = time.time()
+    return now - _od_sched["at"] > 600 and now - _od_sched["failed_at"] > 120
+
+
+def _refresh_in_background():
+    if not _od_refreshing.acquire(blocking=False):
+        return   # one is already running
+
+    def run():
+        try:
+            with _od_lock:
+                if _od_due():
+                    _refresh_od_schedules()
+        finally:
+            _od_refreshing.release()
+    threading.Thread(target=run, name="scheduler-od-hours", daemon=True).start()
+
+
+def _safe_warm_up():
+    try:
+        warm_up()
+    except Exception as e:   # never stops the server: the first patient simply reads them
+        log(f"Scheduler: couldn't read the Open Dental hours ahead ({str(e)[:150]}).")
+
+
+def warm_up():
+    """Reads the Open Dental hours ahead of the first patient (at start, in the background), so nobody waits for
+    them. Nothing to do for a clinic whose hours are all in SCHEDULER_HOURS."""
+    if not _od_schedule_days():
+        return
+    with _od_lock:
+        if _od_due():
+            _refresh_od_schedules()
 
 
 def _od_windows(day):
     """Opening hours of `day` from the Open Dental schedule, as [(open, close)] minutes (merged). Read for the whole
-    booking window at once and kept 10 minutes. If Open Dental can't be read, the day is closed (never a time that
-    isn't really open) and it is tried again after 2 minutes."""
-    now = time.time()
-    if now - _od_sched["at"] > 600 and now - _od_sched["failed_at"] > 120:
-        today = _now().date()
-        wanted = _od_schedule_days()
-        dates = [(today + timedelta(days=i)).isoformat()
-                 for i in range(int(_cfg("SCHEDULER_WINDOW_DAYS", 60)) + 1)
-                 if (today + timedelta(days=i)).weekday() in wanted]
-        try:
-            _od_sched["days"] = _read_od_schedules(dates)
-            _od_sched["at"] = now
-        except Exception as e:
-            _od_sched["failed_at"] = now
-            log(f"Scheduler: couldn't read the Open Dental schedule ({str(e)[:150]}); those days are closed online "
-                f"for now.")
+    booking window at once and kept 10 minutes; after that the known hours are still shown at once while the new
+    ones are read in the background (only the very first read is waited for). If Open Dental can't be read, the day
+    is closed (never a time that isn't really open) and it is tried again after 2 minutes."""
+    if _od_due():
+        if _od_sched["at"]:
+            _refresh_in_background()
+        else:
+            with _od_lock:            # several forms at once: one read, the others wait for it
+                if _od_due():
+                    _refresh_od_schedules()
     spans = sorted(_od_sched["days"].get(day.isoformat(), []))
     merged = []
     for a, b in spans:
@@ -318,22 +403,72 @@ def _ms(dt):
     return int(datetime.fromisoformat(cs._iso(dt)).timestamp() * 1000)
 
 
+_busy_locks = {}                 # (first, last) -> lock: forms opening together share one read
+_busy_locks_guard = threading.Lock()
+
+
 def _busy(first, last, fresh=False):
-    """{calendar_id: [(start, end), ...]} between two dates, from Open Dental and from the GHL calendar."""
+    """{calendar_id: [(start, end), ...]} between two dates, from Open Dental and from the GHL calendar.
+    Kept SCHEDULER_CACHE_SECONDS. Forms that ask at the same moment (the form pre-loads every visit type at once)
+    wait for one read instead of each doing its own; fresh=True (the watcher, a booking) always reads again."""
     key = (first, last)
     ttl = int(_cfg("SCHEDULER_CACHE_SECONDS", 3 if _polled() else 20))
     hit = _busy_cache.get(key)
     if not fresh and hit and time.time() - hit[0] < ttl:
         return hit[1]
+    with _busy_locks_guard:
+        if len(_busy_locks) > 200:
+            for k in [k for k, lk in _busy_locks.items() if not lk.locked()]:
+                del _busy_locks[k]
+        lock = _busy_locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = _busy_cache.get(key)
+        if not fresh and hit and time.time() - hit[0] < ttl:
+            return hit[1]   # another form read it while this one waited
+        busy = _read_busy(first, last)
+        _busy_cache[key] = (time.time(), busy)
+        return busy
+
+
+def _read_busy(first, last):
+    """The reads behind _busy. Every chair (Open Dental) and every calendar (GHL) is read AT THE SAME TIME: one after
+    another they added up to about 3 s before a patient saw any time; together it is about the slowest single read."""
+    from concurrent.futures import ThreadPoolExecutor
     od, ghl = _clients()
     start = datetime.combine(first, datetime.min.time())
     end = datetime.combine(last + timedelta(days=1), datetime.min.time())
-    ops = _booking_ops()
-    if ops:   # only the chairs the form books into: fast, and no limit even for a clinic with thousands of visits
-        od_apts = [a for op in ops for a in cs._all_appointments(od, first.isoformat(), last.isoformat(), op=op)]
-    else:
-        od_apts = cs._all_appointments(od, first.isoformat(), last.isoformat())
-    busy, read_from_ghl = {}, set()
+    # only the chairs the form books into: fast, and no limit even for a clinic with thousands of visits
+    ops = _booking_ops() or [None]
+    cals = list(dict.fromkeys(c["ghl_calendar_id"] for c in config.CALENDAR_MAP))
+
+    def od_read(op):
+        kw = {} if op is None else {"op": op}
+        return cs._all_appointments(od, first.isoformat(), last.isoformat(), **kw)
+
+    def ghl_read(cid):
+        spans = []
+        try:
+            cur = start
+            while cur < end:
+                nxt = min(cur + timedelta(days=31), end)
+                for ev in ghl.get_calendar_events(cid, _ms(cur), _ms(nxt)):
+                    if cs._event_status(ev) in ("cancelled", "canceled", "invalid", "noshow", "no_show"):
+                        continue
+                    try:
+                        spans.append((cs._local(ev["startTime"]), cs._local(ev["endTime"])))
+                    except (KeyError, ValueError):
+                        pass
+                cur = nxt
+        except Exception as e:   # still offer times from Open Dental; the sync double-checks every booking
+            log(f"Scheduler: couldn't read the GHL calendar {cid}: {e}")
+        return spans
+
+    with ThreadPoolExecutor(max_workers=min(8, len(ops) + len(cals))) as pool:
+        od_jobs = [pool.submit(od_read, op) for op in ops]
+        ghl_jobs = {cid: pool.submit(ghl_read, cid) for cid in cals}
+        od_apts = [a for job in od_jobs for a in job.result()]   # Open Dental unreadable: the whole read fails, as before
+        from_ghl = {cid: job.result() for cid, job in ghl_jobs.items()}
+    busy = {}
     for cal in config.CALENDAR_MAP:
         cid = cal["ghl_calendar_id"]
         spans = busy.setdefault(cid, [])   # several chairs can share one GHL calendar (a single-calendar clinic)
@@ -352,24 +487,8 @@ def _busy(first, last, fresh=False):
                 spans.append(cs._od_span(a))
             except (KeyError, ValueError):
                 pass
-        if cid in read_from_ghl:
-            continue
-        read_from_ghl.add(cid)
-        try:
-            cur = start
-            while cur < end:
-                nxt = min(cur + timedelta(days=31), end)
-                for ev in ghl.get_calendar_events(cid, _ms(cur), _ms(nxt)):
-                    if cs._event_status(ev) in ("cancelled", "canceled", "invalid", "noshow", "no_show"):
-                        continue
-                    try:
-                        spans.append((cs._local(ev["startTime"]), cs._local(ev["endTime"])))
-                    except (KeyError, ValueError):
-                        pass
-                cur = nxt
-        except Exception as e:   # still offer times from Open Dental; the sync double-checks every booking
-            log(f"Scheduler: couldn't read the GHL calendar {cid}: {e}")
-    _busy_cache[key] = (time.time(), busy)
+    for cid in cals:
+        busy[cid].extend(from_ghl[cid])
     return busy
 
 

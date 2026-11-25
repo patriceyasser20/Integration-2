@@ -292,10 +292,15 @@ _sat_closed = _sat_open + timedelta(days=7)
 asked = []
 def _fake_get(url, headers=None, params=None, timeout=None):
     asked.append(params)
-    if params["date"] == _sat_open.isoformat():
-        return _R(200, [{"SchedDate": params["date"], "StartTime": "09:00:00", "StopTime": "15:00:00", "SchedType": "Provider", "ProvNum": "22"},
-                        {"SchedDate": params["date"], "StartTime": "12:00:00", "StopTime": "13:00:00", "SchedType": "Provider", "ProvNum": "49"}])
-    return _R(404, {"error": "none"})
+    if "date" in params:
+        days = [params["date"]]
+    else:                                              # a date range (dateStart .. dateEnd), like the real Open Dental
+        a, b = date.fromisoformat(params["dateStart"]), date.fromisoformat(params["dateEnd"])
+        days = [(a + timedelta(days=i)).isoformat() for i in range((b - a).days + 1)]
+    rows = [r for dd in days if dd == _sat_open.isoformat() for r in (
+        {"SchedDate": dd, "StartTime": "09:00:00", "StopTime": "15:00:00", "SchedType": "Provider", "ProvNum": "22"},
+        {"SchedDate": dd, "StartTime": "12:00:00", "StopTime": "13:00:00", "SchedType": "Provider", "ProvNum": "49"})]
+    return _R(200, rows) if rows else _R(404, {"error": "none"})
 od.base_url, od.headers = "https://od.test", {}
 _orig_get = scheduler.requests.get
 scheduler.requests.get = _fake_get
@@ -306,7 +311,8 @@ dd = _days()
 assert dd[_sat_open.isoformat()][0] == "09:00" and dd[_sat_open.isoformat()][-1] == "14:30", dd[_sat_open.isoformat()]
 assert dd[_sat_closed.isoformat()] == [], "no one scheduled in Open Dental: closed online"
 assert dd[DAY] and dd[DAY][0] == "08:30", "weekdays still use SCHEDULER_HOURS"
-assert all(p["SchedType"] == "Provider" and date.fromisoformat(p["date"]).weekday() == 5 for p in asked), "only Saturdays are asked"
+assert all(p["SchedType"] == "Provider" and all(date.fromisoformat(p[k]).weekday() == 5 for k in ("dateStart", "dateEnd") if k in p)
+           and ("date" not in p or date.fromisoformat(p["date"]).weekday() == 5) for p in asked), "only Saturdays are asked"
 n_asked = len(asked); _days(); assert len(asked) == n_asked, "kept 10 minutes, not read on every look"
 print("    ... only the listed providers' schedules count")
 config.SCHEDULER_OD_SCHEDULE_PROVS = [24]
