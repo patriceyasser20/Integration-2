@@ -99,6 +99,9 @@ def g_put(url, headers=None, json=None, timeout=None):
     cid = url.rsplit("/", 1)[1]; book[cid].update(json); return GR(200, {"contact": {"id": cid}})
 gc.requests.get, gc.requests.post, gc.requests.put = g_get, g_post, g_put
 g = gc.GHLClient()
+flags = []   # the tag / note the front desk would get (recorded here, never sent)
+g.add_contact_note = lambda cid, text: flags.append(("note", cid, text))
+g.add_contact_tags = lambda cid, tags: flags.append(("tag", cid, tags))
 # Justin's Open Dental record: pawlo ricko's email, his own phone -> HIS contact (B), pawlo ricko untouched
 r = g.upsert_contact("Justin", "Pawlo", "+12266378617", "pawlo@gmail.com", tags=["Open Dental Patient"])
 assert r["contact"]["id"] == "B", r
@@ -111,18 +114,21 @@ assert (book["A"]["firstName"], book["A"]["email"]) == ("pawlo", "pawlo@gmail.co
 r = g.upsert_contact("PAWLO", "Ricko", "+12266396699", "pawlo@gmail.com")
 assert r["contact"]["id"] == "A"
 # FAMILY_CHECK_TAG: a new contact sharing a phone / email with someone else is tagged and noted for the front desk
-flags = []
-g.add_contact_note = lambda cid, text: flags.append(("note", cid, text))
-g.add_contact_tags = lambda cid, tags: flags.append(("tag", cid, tags))
-assert not getattr(config, "FAMILY_CHECK_TAG", ""), "off by default"
+flags.clear()
+assert not getattr(config, "FAMILY_CHECK_TAG", ""), "not set: the standard tag is used"
 r = g.upsert_contact("Leo", "Ricko", "+14165550001", "pawlo@gmail.com")
-assert flags == [], "setting off: nothing tagged, as before"
+assert ("tag", r["contact"]["id"], [gc.GHLClient.SHARED_DETAILS_TAG]) in flags, "on by default"
+flags.clear()
+config.FAMILY_CHECK_TAG = "off"
+r = g.upsert_contact("Lia", "Ricko", "+14165550003", "pawlo@gmail.com")
+assert flags == [], "switched off: nothing tagged"
+flags.clear()
 config.FAMILY_CHECK_TAG = "sync check family"
 r = g.upsert_contact("Ava", "Ricko", "+14165550002", "pawlo@gmail.com")
 nid = r["contact"]["id"]
 notes = [f for f in flags if f[0] == "note"]; tags = [f for f in flags if f[0] == "tag"]
 assert tags == [("tag", nid, ["sync check family"])], flags
-assert len(notes) == 1 and notes[0][1] == nid and "pawlo ricko" in notes[0][2].lower() and "email pawlo@gmail.com" in notes[0][2] \
+assert len(notes) == 1 and notes[0][1] == nid and "pawlo ricko" in notes[0][2].lower() and "this email: pawlo@gmail.com" in notes[0][2] \
     and "WITHOUT it" in notes[0][2] and "(contact A)" in notes[0][2], notes
 assert "email" not in book[nid] or not book[nid]["email"], "still created without the taken email"
 print("    ... a location that ALLOWS duplicates: still flagged, the note says both have it")
@@ -134,7 +140,8 @@ def g_post_allow(url, headers=None, json=None, timeout=None):
     return GR(201, {"contact": {"id": nid}})
 gc.requests.post = g_post_allow
 r = g.upsert_contact("Zoe", "Pawlo", "+12266378617", "zoe@x.com")
-assert [f[0] for f in flags] == ["note", "tag"] and "justin pawlo" in flags[0][2].lower() and "Both contacts now have it" in flags[0][2], flags
+assert [f[0] for f in flags] == ["note", "tag"] and "justin pawlo" in flags[0][2].lower() \
+    and "already has this phone: +12266378617" in flags[0][2] and "WITHOUT it" not in flags[0][2], flags
 gc.requests.post = _strict
 print("    ... the same person (name matches) is never flagged")
 flags.clear()

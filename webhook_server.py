@@ -92,9 +92,31 @@ def enqueue(kind, key, attempt=1):
     (slow_work if kind in BACKGROUND_KINDS else work).put((kind, key, attempt))
 
 
+WORKER_RETRY_SECONDS = 60
+
+
+def _connect():
+    """(od, ghl) for a worker. If that fails at start (a wrong or missing key, the practice system not answering),
+    the worker must not die silently while the clinic's pages keep answering: it says so once, tries again every
+    WORKER_RETRY_SECONDS, and the changes that arrive meanwhile wait in the queue until it can connect."""
+    failed = False
+    while True:
+        try:
+            od = pms.make_client() if TWO_WAY else None
+            ghl = GHLClient()
+            if failed:
+                log("The sync connected again: doing the changes that were waiting.")
+            return od, ghl
+        except Exception as e:
+            if not failed:
+                log(f"ERROR: the sync couldn't connect ({str(e)[:200]}). Nothing is synced until it can: trying "
+                    f"again every {WORKER_RETRY_SECONDS:g} s. Check the clinic's keys.")
+                failed = True
+            time.sleep(WORKER_RETRY_SECONDS)
+
+
 def worker(q):
-    od = pms.make_client() if TWO_WAY else None
-    ghl = GHLClient()
+    od, ghl = _connect()
     while True:
         kind, key, attempt = q.get()
         with pending_lock:

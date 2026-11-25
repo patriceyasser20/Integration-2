@@ -1,6 +1,6 @@
 """TEST on Demo: does GHL let us set a contact's "Date added" (dateAdded) to an older date? Run on the Render Shell.
 
-    python test_date_added.py demo
+    python date_added_probe.py demo
 
 Makes ONE test contact "Zz DateTest" (no phone, no email, so no workflow can message anyone), tries to give it
 2020-01-15 10:30 three ways, prints what GHL kept, then DELETES the test contact. Nothing else is touched.
