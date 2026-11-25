@@ -104,7 +104,7 @@ BLOCK_DETAIL = "full"   # or "minimal" for just "Busy (Open Dental)"
 
 GHL_STAGE_ID_EXISTING_PATIENT = "94d7e7d3-5ee1-4257-8474-9a15fd1a103e"    # stage id of your Existing Patient column
 GHL_STAGE_ID_TREATMENT_STARTED = "731f8f5d-8508-40e7-a732-02d1234d99b9"   # stage id of Treatment Started
-PAYMENT_CHECK_MINUTES = 1
+PAYMENT_CHECK_MINUTES = 15
 VALUE_MODE = "fees"        # "payments" = Value is the cash collected in Open Dental
 GHL_STAGE_ID_NO_SHOW = "654e0391-56da-49a2-9d1b-d00f5a59dfaf"
 
