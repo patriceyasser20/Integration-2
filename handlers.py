@@ -234,77 +234,37 @@ def fees_mode():
     return getattr(config, "VALUE_MODE", "fees") != "payments"
 
 
-# ── Patient status kept in GHL (so a restart never forgets it) ──────
-# The server's own notes (contact_map.json) are lost whenever the host wipes its files. The status is therefore
-# also written as a tag on the GHL contact, and read back from there whenever the notes don't have it.
+# ── Patient status kept in GHL (so a restart never forgets it): moved to patient_status.py ──
+# (handlers.<name> still works for every caller; patient_status.py is loaded when first used)
 
 def _status_tag(status):
-    return {"lead": getattr(config, "GHL_TAG_LEAD", "od lead"),
-            "new": getattr(config, "GHL_TAG_NEW_PATIENT", "od new patient"),
-            "existing": getattr(config, "GHL_TAG_EXISTING_PATIENT", "od existing patient")}.get(status)
-
-
-_DEFAULT_STATUS_TAGS = {"lead": "od lead", "new": "od new patient", "existing": "od existing patient"}
+    """See patient_status.py."""
+    import patient_status
+    return patient_status._status_tag(status)
 
 
 def _tagged_statuses(tags):
-    """The statuses a contact's tags show. A clinic can rename the tags (CFG_GHL_TAG_LEAD / CFG_GHL_TAG_NEW_PATIENT /
-    CFG_GHL_TAG_EXISTING_PATIENT); the original "od ..." names are still recognised, so no contact loses its status."""
-    have = {str(t).strip().lower() for t in (tags or [])}
-    return {st for st in ("lead", "new", "existing")
-            if str(_status_tag(st) or "").strip().lower() in have or _DEFAULT_STATUS_TAGS[st] in have}
+    """See patient_status.py."""
+    import patient_status
+    return patient_status._tagged_statuses(tags)
 
 
 def _merge_status(local, tagged):
-    """What the patient really is, from our notes (local) and the contact's tags (tagged, a set).
-    Once a lead or a new patient, always a new patient: the tags of a lead or new patient win over a note saying
-    "existing" (that note is what a restart produces when a new patient is found already in Open Dental)."""
-    if "new" in tagged:
-        return "new"
-    if "lead" in tagged:
-        return "new" if local in ("new", "existing") else (local or "lead")
-    if "existing" in tagged:
-        return local or "existing"
-    return local
+    """See patient_status.py."""
+    import patient_status
+    return patient_status._merge_status(local, tagged)
 
 
 def remember_status(ghl, contact_id, status, tags=None):
-    """Write the status as a tag on the GHL contact (skipped when tags shows it's already there)."""
-    tag = _status_tag(status)
-    if not tag or ghl is None or not contact_id or not hasattr(ghl, "add_contact_tags"):
-        return
-    if tags is not None and status in _tagged_statuses(tags):
-        return
-    try:
-        ghl.add_contact_tags(contact_id, [tag])
-    except Exception as e:
-        log(f"WARNING: couldn't tag contact {contact_id} '{tag}' ({e}); the status is only in the server's notes.")
+    """See patient_status.py."""
+    import patient_status
+    return patient_status.remember_status(ghl, contact_id, status, tags)
 
 
 def contact_status(ghl, contact_id, tags=None):
-    """lead / new / existing for a contact: our notes, corrected or restored from the contact's tags in GHL.
-    Saves what it found, so the notes are right again after a restart."""
-    contacts = load_contacts()
-    known = contacts.get(contact_id) or {}
-    local = known.get("status")
-    if tags is None and ghl is not None and contact_id:
-        try:
-            tags = (ghl.get_contact(contact_id) or {}).get("tags")
-        except Exception:
-            tags = None
-    if tags is None:
-        return local
-    merged = _merge_status(local, _tagged_statuses(tags))
-    if merged and merged != local:
-        known["status"] = merged
-        if merged == "new":
-            known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))   # the day we learned it's a win
-        contacts[contact_id] = known
-        save_contacts(contacts)
-        log(f"Contact {contact_id}: status restored from GHL -> {merged} (the server's notes said {local or 'nothing'}).")
-    if merged:
-        remember_status(ghl, contact_id, merged, tags)
-    return merged
+    """See patient_status.py."""
+    import patient_status
+    return patient_status.contact_status(ghl, contact_id, tags)
 
 
 # ── Card value worked out from Open Dental itself ───────────────────
@@ -2123,101 +2083,25 @@ def ghl_opportunity_event(opp_id, ghl, od):
         _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, field_ids)
 
 
-# ── Payments -> card Value and Treatment Started ───────────────────
+# ── Payments -> card Value and Treatment Started, open leads: moved to payments.py ──
+# (handlers.<name> still works for every caller; payments.py is loaded when first used)
 
 def check_payments_for_contact(contact_id, od, ghl):
-    """Payments of a NEW patient from Open Dental (cumulative; refunds subtract).
-    The first positive payment moves the card forward to Treatment Started.
-    In VALUE_MODE "payments" the card Value is set to the total collected; in the
-    default "fees" mode the Value is left to the procedure fees. Existing
-    patients and leads are skipped: no revenue is credited to them."""
-    if fees_mode():
-        return  # Value comes from fees and Treatment Started from "Complete": no payment lookup needed
-    with LOCK:
-        contacts = load_contacts()
-        c = contacts.get(contact_id)
-        if not c or c.get("status") != "new" or not c.get("pat_num"):
-            return
-        paid, paid_on = {}, {}
-        since = c.get("since") or ""
-        for p in od.get_payments(c["pat_num"]) or []:
-            if since and str(p.get("PayDate") or "")[:10] and str(p.get("PayDate"))[:10] < since:
-                continue   # a patient who was already the clinic's: what they paid before the lead isn't the win's
-            paid[str(p.get("PayNum"))] = float(p.get("PayAmt") or 0)
-            paid_on[str(p.get("PayNum"))] = str(p.get("PayDate") or "")[:10]   # the dashboard's month-by-month
-        dates_new = paid_on != c.get("payment_dates")
-        if dates_new:
-            c["payment_dates"] = paid_on
-        total = round(sum(paid.values()), 2)
-        if paid == c.get("counted_payments", {}) and c.get("paid_total") is not None:
-            if dates_new:
-                save_contacts(contacts)   # first time the dates are kept (the dashboard's months)
-            return  # nothing new
-        m = load_map()
-        opp = _opportunity_for_contact(ghl, m, contact_id)
-        if not opp or not opp.get("id"):
-            return  # no card yet: try again next time
-        if (opp.get("status") or "").lower() in CLOSED_OPP_STATUSES:
-            return
-        stage = config.GHL_STAGE_ID_TREATMENT_STARTED
-        if total > 0 and not stage:
-            log("WARNING: GHL_STAGE_ID_TREATMENT_STARTED isn't set in config.py, so the card "
-                "can't move to Treatment Started (the Value is still updated).")
-        value = None
-        if not fees_mode() and total != float(opp.get("monetaryValue") or 0):
-            value = total
-        moved = move_forward(ghl, opp, stage if total > 0 else None, monetary_value=value)
-        c["counted_payments"] = paid
-        c["paid_total"] = total
-        save_contacts(contacts)
-        log(
-            f"Payments for contact {contact_id}: ${total:.2f} collected"
-            + (" -> moved to Treatment Started." if moved else ".")
-        )
+    """See payments.py."""
+    import payments
+    return payments.check_payments_for_contact(contact_id, od, ghl)
 
 
 def check_all_payments(od, ghl):
-    """Timer: payments of every new patient that has a card (payments mode only)."""
-    if fees_mode():
-        return
-    for cid, c in list(load_contacts().items()):
-        if c.get("status") == "new" and c.get("pat_num"):
-            try:
-                check_payments_for_contact(cid, od, ghl)
-            except Exception as e:
-                log(f"Payment check for contact {cid} failed: {e}")
+    """See payments.py."""
+    import payments
+    return payments.check_all_payments(od, ghl)
 
 
 def check_leads(od, ghl):
-    """Timer: has the clinic added any open lead to Open Dental since?
-    If so (and they have an upcoming appointment) the lead becomes a new
-    patient and the card moves to Appointment Booked. Leads can be weeks old."""
-    leads = [cid for cid, c in load_contacts().items() if c.get("status") == "lead"]
-    if not leads:
-        return
-    start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    end = (datetime.now() + timedelta(days=90)).strftime("%Y-%m-%d")
-    appts = None
-    for cid in leads:
-        try:
-            contact = ghl.get_contact(cid)
-            found = od.find_patient_by_phone_or_email(
-                phone=contact.get("phone", ""), email=contact.get("email", ""),
-                first_name=contact.get("firstName", ""), last_name=contact.get("lastName", ""),
-            )
-            if not found:
-                continue
-            if appts is None:
-                appts = od.get_appointments(date_start=start, date_end=end)
-            mine = [a for a in appts if str(a.get("PatNum")) == str(found.get("PatNum"))
-                    and a.get("AptStatus") not in CANCELLED_APT_STATUSES]
-            if not mine:
-                continue
-            log(f"Lead {cid} now has an appointment in Open Dental -> linking it.")
-            for a in mine:
-                od_appointment_event(a.get("AptNum"), od, ghl, contact_id=cid)
-        except Exception as e:
-            log(f"Lead check for contact {cid} failed: {e}")
+    """See payments.py."""
+    import payments
+    return payments.check_leads(od, ghl)
 
 
 # ── Moved to their own files (handlers.<name> still works for every caller) ──────────────────────────────────

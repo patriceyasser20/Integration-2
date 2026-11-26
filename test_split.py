@@ -2,6 +2,7 @@
 
 A. the start-up catch-up does exactly what it did before it moved to its own file (catchup.py)
 B. the moved parts live in their own files, and the old names in handlers still work for every caller
+   (piece 1: od_outage.py, catchup.py; piece 2: payments.py, patient_status.py)
 C. every program file the server gets can find, on the server, every module it imports (also imports inside a
    function): a new file left off prepare_deploy.py's list would otherwise only fail on Render, at the moment it's used
 """
@@ -105,6 +106,25 @@ calls = setup()
 catchup.catch_up(OD(), GHL())                       # the same, called on the new file directly
 assert calls["od"] == [1, 4] and calls["ghl"] == ["O1", "O2"] and (calls["leads"], calls["payments"]) == (1, 1)
 assert calls["log"][-1] == "Catch-up done."
+
+print("--- B2. payments and patient status live in their own files; every old name in handlers hands over to them")
+MOVED2 = {"patient_status": ["_status_tag", "_tagged_statuses", "_merge_status", "remember_status", "contact_status"],
+          "payments": ["check_payments_for_contact", "check_all_payments", "check_leads"]}
+tree = ast.parse(src)
+defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+assert "_DEFAULT_STATUS_TAGS = " not in src, "the patient-status part is still in handlers.py"
+for mod, names in MOVED2.items():
+    m = __import__(mod)
+    for name in names:
+        assert callable(getattr(m, name)), f"{mod}.{name} missing"
+        d = defs.get(name)
+        assert d is not None, f"handlers.{name} is gone: it is used from outside"
+        hands_over = any(isinstance(x, ast.Import) and any(a.name == mod for a in x.names) for x in ast.walk(d))
+        assert hands_over and len(d.body) <= 3, f"handlers.{name} still holds the code instead of handing over to {mod}.py"
+import patient_status  # noqa: E402
+assert handlers._merge_status("existing", {"lead"}) == patient_status._merge_status("existing", {"lead"}) == "new"
+assert handlers._tagged_statuses(["od new patient"]) == patient_status._tagged_statuses(["od new patient"]) == {"new"}
+assert handlers._status_tag("lead") == patient_status._status_tag("lead") == "od lead"
 
 print("--- C. every program file the server gets finds every module it imports, on the server")
 work = tempfile.mkdtemp()
