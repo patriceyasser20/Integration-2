@@ -5,8 +5,9 @@ Builds a SAFE copy of the project for GitHub / Render, in a new folder called  d
 
 What it does
   * copies the program files (not the tests, not your saved data, not scratch scripts),
-  * copies config.py but REMOVES every secret it contains (the Open Dental keys, the GHL token, the webhook
-    secret): they must be entered on the host as environment variables instead,
+  * writes the server's config.py from config_defaults.py (in git, what the server really runs). Your own config.py
+    is only for your computer: its values (Demo's ids, a "1 minute" while testing, keys) never reach the server.
+    Keys are entered on the host as environment variables,
   * writes requirements.txt and .gitignore,
   * prints the list of environment variables to enter on the host, with the real values of the secrets
     left for you to paste yourself (this script never prints a secret).
@@ -77,7 +78,7 @@ def main():
     os.makedirs(OUT)
     missing = []
     for name in PROGRAM_FILES + OPTIONAL_FILES:
-        src = os.path.join(HERE, name)
+        src = os.path.join(HERE, "config_defaults.py" if name == "config.py" else name)
         if not os.path.exists(src):
             if name in PROGRAM_FILES:
                 missing.append(name)
