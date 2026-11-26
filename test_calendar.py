@@ -517,6 +517,7 @@ assert len(ghl.blocks) == _n, "no second slot"
 assert cs._state()["od"]["820"]["block_id"] == _id820, "the existing slot was taken back"
 # and a copy made by another server in the meantime is cleaned up by the dedupe script's finder too
 ghl.blocks["ZZ"] = ghl.blocks[_id820]; ghl.titles["ZZ"] = ghl.titles[_id820]
+import sys as _sys20; _sys20.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))   # the script is tools/dedupe_blocks.py
 import dedupe_blocks as _dd
 _d = _dd.find_extras(ghl, days_back=3000, days_ahead=3000)
 assert any(x[0] == "ZZ" and x[4] == "duplicate" for x in _d), _d

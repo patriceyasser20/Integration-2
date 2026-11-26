@@ -3,7 +3,7 @@
 It runs run_tests.py on a made-up folder of tests (never on the real ones, so it can't call itself):
 1. every test_*.py is run, each in its own Python; one line each and a summary; exit code 1 when one fails
 2. a failing test shows the end of its output (the error), a test that hangs is stopped (TIMEOUT)
-3. a file NOT named test_ is never run (live scripts like date_added_probe.py touch real accounts)
+3. a file NOT named test_ is never run (the scripts in tools/ can touch real accounts)
 4. a known, harmless failure (test_launcher on Windows) is listed apart and doesn't fail the run
 5. a word after the command runs only the tests with that word in their name
 """

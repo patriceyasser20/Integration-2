@@ -24,7 +24,7 @@ import sys
 from urllib.parse import urlsplit
 
 POLLING_SECONDS = 10
-# (Open Dental table, path on the clinic's address), as set_od_subscription.py does; the address must end with "/"
+# (Open Dental table, path on the clinic's address), as tools/set_od_subscription.py does; the address must end with "/"
 WANTED = (("Appointment", "opendental/appointments/"), ("AppointmentDeleted", "opendental/deleted/"))
 
 

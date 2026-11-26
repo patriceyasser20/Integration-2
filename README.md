@@ -29,9 +29,10 @@ happen instead of polling.
 | `scheduler.py`, `scheduler_widget.js` | The online booking form (server side and the embeddable widget) |
 | `opendental_client.py`, `ghl_client.py` | API clients for Open Dental and GoHighLevel |
 | `reverse_sync.py` | Helpers for the GHL to Open Dental direction |
-| `config.example.py` | Settings template: copy to `config.py` |
-| `list_ids.py`, `show_appointment.py`, `inspect_appointments.py`, `debug_*.py` | Small helper scripts for looking up ids and checking data |
-| `test_*.py` | Automated tests (no real Open Dental or GHL needed) |
+| `config_defaults.py` | The server's settings (what Render runs when a clinic doesn't set its own) |
+| `config.example.py` | Settings template for your own computer: copy to `config.py` (never reaches the server) |
+| `tools/` | Helper scripts run by hand (checking a clinic, looking up ids, fixing cards): see `tools/README.md` |
+| `test_*.py` | Automated tests (no real Open Dental or GHL needed): run them all with `python run_tests.py` |
 
 ## Setup
 
@@ -40,7 +41,7 @@ happen instead of polling.
    pip install -r requirements.txt
    ```
 2. Copy `config.example.py` to `config.py` and fill in your Open Dental key, GHL token and location id,
-   pipeline and stage ids (`python list_ids.py` prints them), calendar map and `WEBHOOK_SECRET`.
+   pipeline and stage ids (`python tools/list_ids.py` prints them), calendar map and `WEBHOOK_SECRET`.
    `config.py` is ignored by git on purpose, because it holds secrets.
 3. Start the server:
    ```

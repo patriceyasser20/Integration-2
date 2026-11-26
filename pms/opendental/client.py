@@ -478,7 +478,7 @@ class OpenDentalClient:
             raise RuntimeError(
                 f"don't know Open Dental's number for the status '{status_name}'. Add it in config.py, e.g. "
                 f"OPENDENTAL_CONFIRMED_DEFNUMS = {{'{status_name}': 22}} (the number shows as \"Confirmed\" "
-                f"on an appointment that already has that status, see show_appointment.py)")
+                f"on an appointment that already has that status, see tools/show_appointment.py)")
         got = None
         for body in ({"Confirmed": defnum}, {"confirmed": defnum}):
             resp = requests.put(

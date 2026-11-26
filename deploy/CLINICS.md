@@ -57,7 +57,7 @@ A shared value doesn't count for these. A clinic missing one is **not started**:
 |---|---|
 | `<ID>__GHL_PRIVATE_TOKEN` | GHL sub-account → Settings → Private Integrations |
 | `<ID>__GHL_LOCATION_ID` | GHL sub-account → Settings → Business Profile (Location ID) |
-| `<ID>__GHL_PIPELINE_ID`, `<ID>__GHL_STAGE_ID_NEW_APPOINTMENT` | `python list_ids.py` |
+| `<ID>__GHL_PIPELINE_ID`, `<ID>__GHL_STAGE_ID_NEW_APPOINTMENT` | `python tools/list_ids.py` |
 | `<ID>__WEBHOOK_SECRET` | Make one up: long and random, different for each clinic |
 | `<ID>__OPENDENTAL_CUSTOMER_KEY` | Open Dental developer portal. Not needed for an Oryx clinic. |
 
@@ -72,7 +72,7 @@ If one of these isn't set, the clinic uses the value in config.py, which is Demo
 ## Adding a new clinic
 
 1. In Open Dental at the clinic, enter the Customer Key (Setup → Advanced Setup → API).
-2. Run `list_clinic_setup.py` and `list_ids.py` against that clinic to get its operatory, provider, calendar, pipeline and stage ids.
+2. Run `tools/list_clinic_setup.py` and `tools/list_ids.py` against that clinic to get its operatory, provider, calendar, pipeline and stage ids.
 3. On Render, add the clinic's id to `CLINICS` (for example `demo,smile`). Then add its required settings and the ones it should set (see above), plus anything from the guide below that it wants different.
 4. Save. Render restarts the service. In the log, check for `[smile] Listening on port ...` and no `NOT STARTED` line.
 5. Point the clinic's systems at its own address:
@@ -233,7 +233,7 @@ Off by default. `"CFG_ORYX_PIPELINE": true` runs every Oryx appointment through 
 - **Phones and emails** come from Oryx's patients report, read once a day plus the newest patients every 10 minutes. They stay in memory only. A booking whose patient was created minutes ago waits until the patient list has them, so no contact is made without phone and email.
 - **Card value** = every checked-out visit since the card was created, up to 60 days back (`CFG_ORYX_PROC_LOOKBACK_DAYS`), including visits from before the pipeline was switched on. It is filled in at checkout (Oryx lists a visit's procedures once they're completed).
 - New contacts get the tag `Oryx patient`. Check the clinic's GHL workflows first (contact created / tag added).
-- `python oryx_check_fees.py` checks against the real Oryx that each appointment's procedures and value are found.
+- `python tools/oryx_check_fees.py` checks against the real Oryx that each appointment's procedures and value are found.
 - The busy blocks can be switched off with `"CFG_ORYX_BLOCKS": false`; our blocks are then taken off the calendar.
 - **Follow-up pipelines** (any clinic): if the clinic's workflows move a lead's card to another pipeline (e.g. "No Answer (Follow-up)"), list it in `"CFG_GHL_FOLLOWUP_PIPELINE_IDS": ["<pipeline id>"]`. When that lead books, their card is found there and moved back to Appointment Booked in the main pipeline, instead of a second card being made.
 
@@ -281,7 +281,7 @@ Each adapter declares what its system can do: whether it can write appointments,
 
 **Adding another system later** (Dentrix, Eaglesoft, …) means adding one folder `pms/<name>/`, plus its name and required settings in `pms/__init__.py`. `pms/base.py` lists what an adapter must provide. Nothing else changes.
 
-The old file names (`opendental_client.py`, `oryx_client.py`, `oryx_sync.py`, `oryx_probe.py`) still work, so scripts like `list_ids.py` run as before.
+The old file names (`opendental_client.py`, `oryx_client.py`, `oryx_sync.py`, `oryx_probe.py`) still work, so scripts like `tools/list_ids.py` run as before.
 
 ## Oryx: how quickly changes appear
 

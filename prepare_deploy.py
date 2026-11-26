@@ -25,11 +25,12 @@ PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "ca
                  "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "launcher.py", "config.py",
                  "problems.py", "snapshots.py"]
 # whole folders: the practice-system adapters (pms/opendental, pms/oryx, ...)
-PROGRAM_DIRS = ["pms", "dashboard"]   # dashboard/: the Profound dashboard (pages + templates)
+PROGRAM_DIRS = ["pms", "dashboard", "tools"]   # dashboard/: the Profound dashboard (pages + templates)
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
-OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "clinic_preflight.py", "fix_card_source.py","first_run_preview.py","oryx_dir_check.py","fill_creation_date.py","oryx_date_fields.py","import_cards.py","find_split_contacts.py","import_appointments.py","count_split_by_phone.py","oryx_no_details.py","fill_contact_source.py","restore_merged_cards.py","cards_recent.py","import_oryx_contacts.py","fill_patient_created.py","backup_cards.py","shared_details_check.py","dedupe_import_contacts.py","fix_claim_conflicts.py","merge_sync_dupes.py","same_name_report.py","cleanup_nonpatients.py","fix_lead_win.py","cards_check.py","sync_dupes_since.py","results_check.py","win_dates.py","win_dates_job.py","patient_check.py","vault.py", "ghl_oauth.py","ghl_auth.py","clinic_registry.py",
-                  "oryx_client.py", "oryx_sync.py", "oryx_probe.py", "list_ids.py",
-                  "list_clinic_setup.py", "show_appointment.py", "inspect_appointments.py"]
+OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "first_run_preview.py", "fill_creation_date.py", "import_appointments.py", "win_dates.py", "win_dates_job.py", "vault.py", "ghl_oauth.py", "ghl_auth.py", "clinic_registry.py", "oryx_client.py", "oryx_sync.py", "oryx_probe.py"]
+# tools/ (scripts run by hand on the Render Shell) is copied as a whole folder: see PROGRAM_DIRS. Scripts that
+# are only for your own computer (count_split_by_phone.py, oryx_no_details.py, ...) stay out of tools/ and never
+# reach the server.
 SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_TOKEN", "WEBHOOK_SECRET",
            "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME"]
 

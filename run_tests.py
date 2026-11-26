@@ -7,7 +7,7 @@ Each test runs in its own Python (they set settings for themselves and must not 
 other. A passing test is one line; a failing one also shows the end of its output, so you see the error. The full
 output of every test is kept in test_logs/ (not in git).
 
-Only files named test_*.py are run: a one-off script that changes real accounts (date_added_probe.py) never is.
+Only files named test_*.py are run: a script that changes real accounts (the ones in tools/) never is.
 Exit code 0 = everything passed, 1 = something failed.
 """
 import os

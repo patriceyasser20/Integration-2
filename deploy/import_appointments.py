@@ -499,7 +499,7 @@ def main():
     except (OSError, ValueError):
         cm = {}
     linked = {str(v["pat_num"]): cid for cid, v in cm.items() if isinstance(v, dict) and v.get("pat_num")}
-    # The contacts import (import_oryx_contacts.py) noted which contact it made / named for each patient. A family
+    # The contacts import (tools/import_oryx_contacts.py) noted which contact it made / named for each patient. A family
     # member was created WITHOUT the shared phone / email, so a phone / email search can't find them: without this
     # list, a new duplicate contact would be made for them.
     try:
@@ -616,7 +616,7 @@ def main():
     # The value of every patient that matters for the decision: the fees of every visit they came to, from their
     # first appointment up to TO. Cards already in Treatment Started keep theirs, so they aren't counted.
     def made_by_import(s):
-        """A card OUR earlier import (import_cards.py) made: on a contact tagged "<system> import", named after the
+        """A card OUR earlier import (tools/import_cards.py) made: on a contact tagged "<system> import", named after the
         patient (the sync names its cards "Appointment - ..."), and with OUR source - the patient source or
         "<system> Sync". The contacts import also tagged call leads it named "<system> import": THEIR cards carry GHL's
         attribution ("Phone Call", "Invisalign Lead Campaign", ...) and are leads' cards (marketing wins), not ours."""

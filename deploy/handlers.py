@@ -1621,7 +1621,7 @@ IMPORTED_CONTACTS_FILE = "oryx_contacts_done.json"   # the contacts import's lis
 
 
 def _imported_contact(ghl, pat_num, first, last):
-    """The contact the one-time contacts import (import_oryx_contacts.py) made or named for this patient, if it still
+    """The contact the one-time contacts import (tools/import_oryx_contacts.py) made or named for this patient, if it still
     exists in GHL with this patient's name. A family member whose phone / email belongs to another contact was made
     WITHOUT them, so a search by phone / email can't find it: without this, their first appointment after the import
     made a second contact (Prinson Dsouza, Nov 12). None when there is no such list (Open Dental clinics), the patient
