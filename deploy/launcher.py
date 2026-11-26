@@ -79,6 +79,20 @@ def log(msg):
 
 # ── Reading the clinic list and each clinic's settings ──────────────
 
+def load_encrypted_store(environ=None):
+    """For a script run by hand (Render Shell): the keys kept in the encrypted store (a clinic's Open Dental key, its
+    webhook secret, the clinics added from the dashboard) are put in the SERVER's settings when it starts. A script
+    loads them itself, the same way, before it looks up a clinic, or every check it makes fails for want of a key.
+    Never stops the script: without the store (no database), Render's settings are used alone."""
+    environ = os.environ if environ is None else environ
+    try:
+        import clinic_registry
+        return clinic_registry.merge_into(environ)
+    except Exception as e:
+        print(f"Note: the encrypted store couldn't be read ({str(e)[:120]}); using Render's settings only.", flush=True)
+        return []
+
+
 def clinic_ids(environ):
     """The clinic ids from CLINICS ("demo, smile" or "demo smile"), lower-cased, in order, without repeats."""
     raw = str(environ.get("CLINICS", "") or "")

@@ -7,8 +7,8 @@
     add --type emergency                           ... only for that visit type
 
 What it checks, each line PASS / WARN / FAIL:
-  1. settings          everything a clinic must set itself, and nothing left empty (an empty key silently falls
-                       back to config.py's values, which are Demo's)
+  1. settings          everything a clinic must set itself, and nothing left empty (an empty key means
+                       the clinic has none: the server holds no other clinic's values)
   2. GoHighLevel       the token works; the pipeline, all four stages, the calendars and the team member exist
   3. practice system   Open Dental keys (or the Oryx login) work
   4. chairs            every chair and provider in CFG_CALENDAR_MAP exists and isn't hidden
@@ -46,6 +46,7 @@ if CID and os.environ.get("PREFLIGHT_CHILD") != "1" and os.path.exists(os.path.j
     sys.path.insert(0, os.getcwd())
     try:
         import launcher
+        launcher.load_encrypted_store(os.environ)   # the keys kept in the encrypted store, as the server loads them
         ids = launcher.clinic_ids(os.environ)
     except Exception:
         ids = []
@@ -118,7 +119,7 @@ def check_settings():
               "WEBHOOK_SECRET"] + pms.REQUIRED_SETTINGS.get(kind, [])
     for n in needed:
         v = str(cfg(n, "") or "").strip()
-        say(bool(v), f"{n} is set", "" if v else "EMPTY: the clinic would use config.py's value (Demo's)")
+        say(bool(v), f"{n} is set", "" if v else "EMPTY: not set for this clinic (the server has no value for it)")
     say(bool(str(cfg("GHL_TIMEZONE", "") or "").strip()), "GHL_TIMEZONE is set", cfg("GHL_TIMEZONE", ""))
     print(f"  practice system: {kind}")
     for n in ("GHL_STAGE_ID_TREATMENT_STARTED", "GHL_STAGE_ID_EXISTING_PATIENT", "GHL_STAGE_ID_NO_SHOW"):

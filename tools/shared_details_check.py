@@ -25,6 +25,7 @@ if os.environ.get("SHARED_CHILD") != "1":
         print(__doc__); sys.exit(1)
     sys.path.insert(0, os.getcwd())
     import launcher
+    launcher.load_encrypted_store(os.environ)   # the keys kept in the encrypted store, as the server loads them
     ids = list(dict.fromkeys(launcher.clinic_ids(os.environ) + [CID]))
     env = launcher.child_environment(CID, ids, os.environ, 0, "/tmp/shared_data")
     env["SHARED_CHILD"] = "1"

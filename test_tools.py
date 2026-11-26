@@ -120,4 +120,41 @@ for rel in sorted(set(tracked) | set(new_files)):
             stale.append(f"{rel}: {m}.py")
 assert not stale, sorted(set(stale))
 
+print("--- 5. every script run by hand loads the encrypted store before it builds a clinic's settings")
+# (the server and the dashboard load it at start; a script started on the Render Shell must do it itself, or the
+#  keys kept there -- a clinic's Open Dental key, its webhook secret -- are missing and every check fails)
+by_hand = [os.path.join("tools", f) for f in os.listdir(TOOLS) if f.endswith(".py")] + \
+          ["win_dates.py", "fill_creation_date.py", "import_appointments.py", "first_run_preview.py"]
+gaps = []
+for rel in by_hand:
+    src = open(os.path.join(HERE, rel), encoding="utf-8").read()
+    build = src.find("child_environment(")
+    if build < 0:
+        continue
+    load = min([i for i in (src.find("load_encrypted_store("), src.find("merge_into(")) if i >= 0] or [len(src)])
+    first_ids = src.find("clinic_ids(")
+    if not load < build or (first_ids >= 0 and not load < first_ids):
+        gaps.append(rel)
+assert not gaps, f"these don't load the encrypted store first: {gaps}"
+print("    ... and loading it never stops a script: without the store, Render's settings are used alone")
+import types, io, contextlib
+sys.path.insert(0, HERE)
+import launcher
+fake = types.ModuleType("clinic_registry")
+fake.merge_into = lambda env: (env.update({"WELLAND__OPENDENTAL_CUSTOMER_KEY": "from-store"}), ["welland"])[1]
+saved = sys.modules.get("clinic_registry")
+sys.modules["clinic_registry"] = fake
+env = {"CLINICS": "welland"}
+assert launcher.load_encrypted_store(env) == ["welland"] and env["WELLAND__OPENDENTAL_CUSTOMER_KEY"] == "from-store"
+def boom(env): raise RuntimeError("no database")
+fake.merge_into = boom
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    assert launcher.load_encrypted_store({}) == []
+assert "encrypted store couldn't be read" in out.getvalue() and "no database" in out.getvalue(), out.getvalue()
+if saved is not None:
+    sys.modules["clinic_registry"] = saved
+else:
+    del sys.modules["clinic_registry"]
+
 print("\nTOOLS TESTS PASSED")
