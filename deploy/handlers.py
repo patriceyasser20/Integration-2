@@ -2220,76 +2220,24 @@ def check_leads(od, ghl):
             log(f"Lead check for contact {cid} failed: {e}")
 
 
-# ── Open Dental not answering (the office computer running the eConnector asleep / off) ──
-_OD_DOWN = {"since": None}     # when the 15-minute check first found Open Dental not answering (None = answering)
-
+# ── Moved to their own files (handlers.<name> still works for every caller) ──────────────────────────────────
+#   od_outage.py   Open Dental not answering (the office computer that runs the eConnector asleep / off)
+#   catchup.py     the start-up catch-up
+# Each is loaded when first used, so the files can never get in each other's way while the program starts.
 
 def od_outage_check(od):
-    """Start of the 15-minute check: one small read of today's appointments. Returns
-      "up"    Open Dental answers (as usual): the check runs as usual;
-      "down"  it doesn't: said ONCE per outage, and the check is skipped (not one error per lead every 15 minutes);
-      "back"  it answers again after an outage: the caller runs the full catch-up first (what changed meanwhile)."""
-    today = datetime.now().strftime("%Y-%m-%d")
-    try:
-        od.get_appointments(date_start=today, date_end=today)
-    except Exception as e:
-        if _OD_DOWN["since"] is None:
-            _OD_DOWN["since"] = datetime.now()
-            log(f"WARNING: Open Dental isn't answering ({str(e)[:120]}). The office computer that runs the eConnector "
-                f"may be asleep or turned off. When it's back on, the sync checks what it missed and does it.")
-        return "down"
-    return "back" if _od_back("the 15-minute check") else "up"
+    """See od_outage.py."""
+    import od_outage
+    return od_outage.od_outage_check(od)
 
 
 def od_event_received():
-    """An Open Dental change just arrived. During an outage that means it is back: True once (the caller starts the
-    catch-up then, instead of waiting for the next 15-minute check). False otherwise."""
-    return _od_back("an Open Dental change arrived")
+    """See od_outage.py."""
+    import od_outage
+    return od_outage.od_event_received()
 
-
-def _od_back(how):
-    since = _OD_DOWN["since"]
-    if since is None:
-        return False
-    _OD_DOWN["since"] = None
-    mins = max(1, int((datetime.now() - since).total_seconds() // 60))
-    log(f"Open Dental answers again (it didn't for {mins} min; {how}) -> checking what was missed.")
-    return True
-
-
-# ── Startup catch-up ────────────────────────────────────────────────
 
 def catch_up(od, ghl):
-    """Run once when the server starts, to pick up anything that
-    changed while it was off. This is not polling -- it never repeats."""
-    log("Catch-up: checking for changes made while the server was offline...")
-    m = load_map()
-    done = synced_apt_nums()
-    start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    end = (datetime.now() + timedelta(days=60)).strftime("%Y-%m-%d")
-    # One bad record must not stop the rest, so each item has its own try.
-    try:
-        appts = od.get_appointments(date_start=start, date_end=end)
-    except Exception as e:
-        appts = []
-        log(f"Catch-up (Open Dental side) failed: {e}")
-    for appt in appts:
-        apt_num = appt.get("AptNum")
-        if str(apt_num) not in m and apt_num not in done:
-            try:
-                od_appointment_event(apt_num, od, ghl)
-            except Exception as e:
-                log(f"Catch-up: appointment {apt_num} failed: {e}")
-    try:
-        opps = ghl.get_opportunities(pipeline_id=config.GHL_PIPELINE_ID)
-    except Exception as e:
-        opps = []
-        log(f"Catch-up (GHL side) failed: {e}")
-    for opp in opps:
-        try:
-            ghl_opportunity_event(opp.get("id"), ghl, od)
-        except Exception as e:
-            log(f"Catch-up: opportunity {opp.get('id')} failed: {e}")
-    check_leads(od, ghl)
-    check_all_payments(od, ghl)
-    log("Catch-up done.")
+    """See catchup.py."""
+    import catchup
+    return catchup.catch_up(od, ghl)

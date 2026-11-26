@@ -23,7 +23,7 @@ OUT = os.path.join(HERE, "deploy")
 
 PROGRAM_FILES = ["webhook_server.py", "scheduler.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
                  "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "launcher.py", "config.py",
-                 "problems.py", "snapshots.py"]
+                 "problems.py", "snapshots.py", "od_outage.py", "catchup.py"]
 # whole folders: the practice-system adapters (pms/opendental, pms/oryx, ...)
 PROGRAM_DIRS = ["pms", "dashboard", "tools"]   # dashboard/: the Profound dashboard (pages + templates)
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)
