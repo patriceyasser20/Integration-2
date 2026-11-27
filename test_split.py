@@ -2,7 +2,7 @@
 
 A. the start-up catch-up does exactly what it did before it moved to its own file (catchup.py)
 B. the moved parts live in their own files, and the old names in handlers still work for every caller
-   (piece 1: od_outage.py, catchup.py; piece 2: payments.py, patient_status.py)
+   (piece 1: od_outage.py, catchup.py; piece 2: payments.py, patient_status.py; piece 3: card_value.py)
 C. every program file the server gets can find, on the server, every module it imports (also imports inside a
    function): a new file left off prepare_deploy.py's list would otherwise only fail on Render, at the moment it's used
 """
@@ -125,6 +125,32 @@ import patient_status  # noqa: E402
 assert handlers._merge_status("existing", {"lead"}) == patient_status._merge_status("existing", {"lead"}) == "new"
 assert handlers._tagged_statuses(["od new patient"]) == patient_status._tagged_statuses(["od new patient"]) == {"new"}
 assert handlers._status_tag("lead") == patient_status._status_tag("lead") == "od lead"
+
+print("--- B3. card value and stage moves live in card_value.py; every old name in handlers hands over to it")
+MOVED3 = ["_arrived_total_from_od", "_value_after_arrivals", "check_stage_settings", "_no_show_stage", "_stage_order",
+          "_should_move", "move_forward", "_in_other_pipeline", "_in_lead_stage", "_is_past", "_apt_span",
+          "_default_minutes", "_patient_overlaps", "_ghl_booked_apts"]
+import card_value  # noqa: E402
+for name in MOVED3:
+    assert callable(getattr(card_value, name)), f"card_value.{name} missing"
+    d = defs.get(name)
+    assert d is not None, f"handlers.{name} is gone"
+    hands_over = any(isinstance(x, ast.Import) and any(a.name == "card_value" for a in x.names) for x in ast.walk(d))
+    assert hands_over and len(d.body) <= 3, f"handlers.{name} still holds the code instead of handing over to card_value.py"
+# the two constants stay in handlers (other code there uses them while the program is still starting)
+assert handlers.APT_FMT == "%Y-%m-%d %H:%M:%S" and "GHL_STAGE_ID_NEW_APPOINTMENT" in handlers.STAGE_SETTINGS
+assert not hasattr(card_value, "APT_FMT") and not hasattr(card_value, "STAGE_SETTINGS"), "one copy only: in handlers"
+same_stage = {"pipelineStageId": "S1"}   # already in that stage: never moved again (needs no GHL)
+assert handlers._should_move(None, same_stage, "S1") is card_value._should_move(None, same_stage, "S1") is False
+assert handlers._default_minutes() == card_value._default_minutes()
+print("    ... move_forward passes the extra values (the card's value, its fields) through to GHL")
+class _G:
+    def __init__(self): self.updates = []
+    def update_opportunity(self, opp_id, **kw): self.updates.append((opp_id, kw))
+g = _G()
+card = {"id": "OPP1", "pipelineStageId": "S1", "pipelineId": "PIPE"}
+assert handlers.move_forward(g, card, "S1", monetary_value=250.0) is False, "already there: not moved"
+assert g.updates == [("OPP1", {"stage_id": None, "monetary_value": 250.0})], g.updates
 
 print("--- C. every program file the server gets finds every module it imports, on the server")
 work = tempfile.mkdtemp()
