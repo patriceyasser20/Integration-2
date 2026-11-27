@@ -3,6 +3,8 @@ A two-way sync between **Open Dental** (practice software) and **GoHighLevel (GH
 online booking form for the clinic's website. It runs as one small web server and reacts to changes as they
 happen instead of polling.
 
+How the parts fit together, and where to look when something goes wrong: [docs/how-it-works.md](docs/how-it-works.md).
+
 ## What it does
 
 - **Leads and cards:** a new lead sits in a lead stage at $0. When the patient books, a new patient's card moves
