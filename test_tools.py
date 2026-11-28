@@ -22,6 +22,7 @@ MOVED = ["clinic_preflight", "patient_check", "show_appointment", "inspect_appoi
          "import_cards", "oryx_date_fields", "oryx_dir_check", "shared_details_check", "oryx_statuses", "oryx_visits",
          "oryx_check_fees", "run_dashboard_local", "fix_lead_win"]
 ALREADY = ["make_keyguide_svgs"]   # was in tools/ before: draws the customer-key guide's pictures (no program files)
+ADDED = ["oryx_production_fields"]   # new tools written in tools/ since the move (Nov 28: production field check)
 DELETED = ["debug_by_patient", "restore_merged_cards", "fix_claim_conflicts", "cleanup_nonpatients",
            "dedupe_import_contacts", "date_added_probe", "debug_ghl_fields", "debug_proc_codes"]
 STAY = ["clinic_notify", "clinic_registry", "vault", "ghl_auth", "ghl_oauth", "win_dates", "win_dates_job",
@@ -31,14 +32,14 @@ LOCAL_ONLY = ["count_split_by_phone", "oryx_no_details"]
 
 print("--- 1. one-off scripts in tools/, finished ones gone, the program's modules at the top")
 assert os.path.isdir(TOOLS), "no tools/ folder"
-assert sorted(f[:-3] for f in os.listdir(TOOLS) if f.endswith(".py")) == sorted(MOVED + ALREADY), \
-    set(f[:-3] for f in os.listdir(TOOLS) if f.endswith(".py")) ^ set(MOVED + ALREADY)
+assert sorted(f[:-3] for f in os.listdir(TOOLS) if f.endswith(".py")) == sorted(MOVED + ALREADY + ADDED), \
+    set(f[:-3] for f in os.listdir(TOOLS) if f.endswith(".py")) ^ set(MOVED + ALREADY + ADDED)
 assert not [m for m in MOVED if os.path.exists(os.path.join(HERE, m + ".py"))], "left at the top as well"
 assert not [m for m in DELETED if os.path.exists(os.path.join(HERE, m + ".py")) or os.path.exists(os.path.join(TOOLS, m + ".py"))]
 assert not [m for m in STAY if not os.path.exists(os.path.join(HERE, m + ".py"))], "a program module was moved"
 assert os.path.isfile(os.path.join(TOOLS, "README.md"))
 readme = open(os.path.join(TOOLS, "README.md"), encoding="utf-8").read()
-assert not [m for m in MOVED + ALREADY if m + ".py" not in readme], [m for m in MOVED + ALREADY if m + ".py" not in readme]
+assert not [m for m in MOVED + ALREADY + ADDED if m + ".py" not in readme], [m for m in MOVED + ALREADY + ADDED if m + ".py" not in readme]
 
 print("--- 2. every tool finds the program's files from tools/, whatever folder it is started from")
 
@@ -65,7 +66,7 @@ missing = [n for n in names if importlib.util.find_spec(n) is None]
 print(json.dumps(missing))
 '''
 import json
-for m in MOVED + ALREADY:
+for m in MOVED + ALREADY + ADDED:
     path = os.path.join(TOOLS, m + ".py")
     src = open(path, encoding="utf-8").read()
     needed = sorted(imported(path) & project)
@@ -93,7 +94,7 @@ for m in LOCAL_ONLY + DELETED:                     # as if they were still in yo
 r = subprocess.run([sys.executable, os.path.join(work, "prepare_deploy.py")], capture_output=True, text=True, cwd=work)
 assert r.returncode == 0, r.stdout + r.stderr
 dep = os.path.join(work, "deploy")
-assert sorted(f[:-3] for f in os.listdir(os.path.join(dep, "tools")) if f.endswith(".py")) == sorted(MOVED + ALREADY)
+assert sorted(f[:-3] for f in os.listdir(os.path.join(dep, "tools")) if f.endswith(".py")) == sorted(MOVED + ALREADY + ADDED)
 assert os.path.isfile(os.path.join(dep, "tools", "README.md"))
 shipped = set(os.listdir(dep))
 assert not [m for m in LOCAL_ONLY + DELETED + MOVED if m + ".py" in shipped], \

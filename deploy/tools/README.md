@@ -41,6 +41,7 @@ it. Never paste their output into chat when it shows patient names.
 - `import_cards.py`: gives the imported patients a card in the pipeline
 - `oryx_date_fields.py`, `oryx_dir_check.py`, `shared_details_check.py`: read-only checks of what Oryx sends
 - `oryx_statuses.py`, `oryx_visits.py`, `oryx_check_fees.py`: read-only checks of statuses, visits and fees
+- `oryx_production_fields.py`: read-only: which procedure field gives the month a procedure was done (total production)
 
 ## On your own computer
 - `run_dashboard_local.py`: the dashboard with made-up sample clinics (no real patients, no keys)
