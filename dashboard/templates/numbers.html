@@ -1,0 +1,32 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Numbers{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<div class="tiles">
+  <div class="tile"><div class="k">Total production</div><div class="v">{{ n.production_total|money }}</div>
+    <div class="small muted">{% if n.production_total is none %}not available yet{% else %}since {{ n.started or (n.months[0].label if n.months else '') }}{% endif %}</div></div>
+  <div class="tile"><div class="k">Production this month</div><div class="v">{{ (n.this_month.production if n.this_month else none)|money }}</div>
+    <div class="small muted">{{ n.this_month.label if n.this_month else '' }}{% if n.this_month and n.this_month.production is not none %} so far{% endif %}</div></div>
+  <div class="tile"><div class="k">From our marketing</div><div class="v">{{ n.marketing_total|money }}</div>
+    <div class="small muted">{{ n.wins_total|num }} new patient(s) from marketing</div></div>
+  <div class="tile"><div class="k">Marketing investment</div><div class="v" id="investment">–</div></div>
+  <div class="tile"><div class="k">Return on investment</div><div class="v" id="roi">–</div></div>
+</div>
+{% if n.production_total is none %}
+<div class="card muted">Production isn't available yet for this clinic.</div>
+{% endif %}
+{% if n.months %}
+<div class="card">
+<table>
+<tr><th>Month</th><th class="n">Production</th><th class="n">Procedures done</th><th class="n">New patients from marketing</th>
+<th class="n">Treatment value from marketing</th><th class="n">Investment</th><th class="n">ROI</th></tr>
+{% for m in n.months|reverse %}
+<tr><td>{{ m.label }}</td><td class="n">{{ m.production|money }}</td><td class="n">{{ m.procedures|num }}</td>
+<td class="n">{{ m.wins|num }}</td><td class="n">{{ m.marketing|money }}</td><td class="n">–</td><td class="n">–</td></tr>
+{% endfor %}
+<tr><th>Total</th><th class="n">{{ n.production_total|money }}</th><th></th><th class="n">{{ n.wins_total|num }}</th>
+<th class="n">{{ n.marketing_total|money }}</th><th class="n">–</th><th class="n">–</th></tr>
+</table>
+{% if n.production_updated %}<p class="small muted" style="margin-bottom:0">Production updated {{ n.production_updated|ago }}.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

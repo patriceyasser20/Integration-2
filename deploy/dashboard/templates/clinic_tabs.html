@@ -9,6 +9,7 @@
 {% if can('config') %}{% set _ = more.append(('config', 'Sync settings', url_for('dashboard.config', system=c.system_key, cid=c.id))) %}{% endif %}
 <div class="tabs">
   {% if can('results') %}<a class="{{ 'on' if tab=='results' }}" href="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}">Results</a>{% endif %}
+  {% if can('numbers') %}<a class="{{ 'on' if tab=='numbers' }}" href="{{ url_for('dashboard.numbers', system=c.system_key, cid=c.id) }}">Numbers</a>{% endif %}
   {% if can('pipeline') %}<a class="{{ 'on' if tab=='pipeline' }}" href="{{ url_for('dashboard.pipeline', system=c.system_key, cid=c.id) }}">Pipeline</a>{% endif %}
   {% if can('appointments') %}<a class="{{ 'on' if tab=='appointments' }}" href="{{ url_for('dashboard.appointments', system=c.system_key, cid=c.id) }}">Appointments</a>{% endif %}
   {% if can('contacts') %}<a class="{{ 'on' if tab=='contacts' }}" href="{{ url_for('dashboard.contacts_page', system=c.system_key, cid=c.id) }}">Contacts</a>{% endif %}

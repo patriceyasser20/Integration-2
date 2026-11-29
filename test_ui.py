@@ -93,7 +93,7 @@ assert 'class="status amber"' in page and "From marketing" in page
 page = b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 tabs = page.split('class="tabs"')[1].split("</div>\n</details>")[0]
 assert [t for t in re.findall(r'>([A-Za-z ]+)</a>', tabs.split("<details")[0])] == \
-    ["Results", "Pipeline", "Appointments", "Contacts", "Problems"]
+    ["Results", "Numbers", "Pipeline", "Appointments", "Contacts", "Problems"]
 assert "⚙ Settings ▾" in page and "Activity log</a>" in page and "Sync settings</a>" in page
 assert "Open Dental configuration" not in page and 'class="crumbs"' in page and "Open Dental clinics</a> › Welland" in page
 page = b.get("/dashboard/opendental/welland/config").get_data(as_text=True)

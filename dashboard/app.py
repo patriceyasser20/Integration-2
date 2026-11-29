@@ -30,6 +30,7 @@ bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="
 SCREENS = {
     "overview": set(store.ROLES),                                 # clinic users: their own clinic only (phase 2)
     "results": store.PROFOUND,                                    # instructor: the clinic numbers are Profound-only
+    "numbers": set(store.ROLES),                                  # Nov 28: the clinic's own production and marketing
     "pipeline": set(store.ROLES),                                 # proposal: everyone (their own clinic)
     "appointments": set(store.ROLES),
     "contacts": set(store.ROLES),                                 # proposal: everyone (their own clinic); names as Problems                             # proposal: everyone (their own clinic), counts only
@@ -166,6 +167,18 @@ def _ctx():
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
+    return _sign_in()
+
+
+@bp.route("/login/<cid>", methods=["GET", "POST"])
+def clinic_login(cid):
+    """The clinic's own sign-in page (its name on it); afterwards straight to that clinic's Numbers."""
+    if cid not in clinics.clinic_ids():
+        abort(404)
+    return _sign_in(clinics.info(cid))
+
+
+def _sign_in(clinic=None):
     if request.method == "POST":
         email = request.form.get("email", "")
         u, why = store.check_login(email, request.form.get("password", ""))
@@ -173,16 +186,18 @@ def login():
             store.audit(store.norm_email(email), "sign-in failed", why)
             msg = ("Too many wrong passwords. Try again in a few minutes." if why == "locked"
                    else "Wrong email or password.")
-            return render_template("login.html", error=msg, email=email), 401
+            return render_template("login.html", error=msg, email=email, clinic=clinic), 401
         csrf = session.get("csrf")
         session.clear()
         session.update(email=u["email"], last=time.time(), csrf=csrf or secrets.token_urlsafe(24))
-        store.audit(u["email"], "signed in")
+        store.audit(u["email"], "signed in", clinic["id"] if clinic else "")
         nxt = request.args.get("next") or ""
+        if clinic and not nxt:
+            nxt = url_for("dashboard.numbers", system=clinic["system_key"], cid=clinic["id"])
         if not nxt.startswith("/dashboard") or nxt.startswith("//"):
             nxt = url_for("dashboard.home")
         return redirect(url_for("dashboard.password") if u.get("must_change") else nxt)
-    return render_template("login.html")
+    return render_template("login.html", clinic=clinic)
 
 
 @bp.route("/logout", methods=["POST"])
@@ -216,6 +231,10 @@ def password():
 @bp.route("/")
 @needs()
 def home():
+    u = current_user()
+    if u["role"] in CLINIC_ROLES:                 # a clinic account starts on its own Numbers
+        for c in visible(u, clinics.all_clinics()):
+            return redirect(url_for("dashboard.numbers", system=c["system_key"], cid=c["id"]))
     if can("overview"):
         return redirect(url_for("dashboard.overview"))
     for c in visible(current_user(), clinics.all_clinics()):
@@ -278,6 +297,15 @@ def clinic(system, cid):
     r = clinics.results(cid, c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))
     store.audit(current_user()["email"], "opened results", cid)
     return render_template("results.html", c=c, r=r, tab="results")
+
+
+@bp.route("/<system>/<cid>/numbers")
+@needs("numbers")
+def numbers(system, cid):
+    c = _clinic_or_404(system, cid)
+    n = clinics.numbers(cid, c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))
+    store.audit(current_user()["email"], "opened numbers", cid)
+    return render_template("numbers.html", c=c, n=n, tab="numbers")
 
 
 @bp.route("/<system>/<cid>/pipeline")

@@ -69,6 +69,9 @@ def info(cid, fresh=False):
     data.setdefault("settings", {})
     data["id"] = cid
     data["name"] = cid.replace("_", " ").replace("-", " ").title()
+    named = setting(data, "CLINIC_NAME")       # e.g. MISSISSAUGA__CFG_CLINIC_NAME = Mississauga Smiles Dentistry
+    if isinstance(named, str) and named.strip():
+        data["name"] = named.strip()[:80]
     try:                                       # a clinic added from the dashboard has its own name
         import clinic_registry
         e = clinic_registry.get(cid) if clinic_registry.available() else None
@@ -276,6 +279,44 @@ def results(cid, value_mode="fees", today=None, start=None):
         "max_value": max([r["value"] for r in months] or [0]),
         "chart": value_chart(months),
     }
+
+
+def production(cid):
+    """The clinic's production per month, as production_job.py saved it (production.json), or None."""
+    d = _load(cid, "production.json")
+    months = d.get("months")
+    if not isinstance(months, dict) or not months:
+        return None
+    out = {}
+    for k, v in months.items():
+        if _month(k) and isinstance(v, dict):
+            try:
+                out[k] = {"count": int(v.get("count") or 0), "total": round(float(v.get("total") or 0), 2)}
+            except (TypeError, ValueError):
+                continue
+    return {"updated": d.get("updated"), "months": out} if out else None
+
+
+def numbers(cid, value_mode="fees", start=None, today=None):
+    """The clinic's "Numbers" page: production per month (production.json) next to what came from marketing (the
+    same counting as results()). The marketing investment isn't known yet, so investment and ROI are None."""
+    r = results(cid, value_mode, today=today, start=start)
+    p = production(cid)
+    mk = {m["month"]: m for m in r["months"]}
+    pm = p["months"] if p else {}
+    rows = []
+    for k in sorted(set(mk) | set(pm)):
+        rows.append({"month": k, "label": datetime.strptime(k, "%Y-%m").strftime("%b %Y"),
+                     "production": pm[k]["total"] if k in pm else None,
+                     "procedures": pm[k]["count"] if k in pm else None,
+                     "wins": (mk.get(k) or {}).get("wins", 0), "marketing": (mk.get(k) or {}).get("value", 0.0),
+                     "investment": None, "roi": None})
+    return {"months": rows,
+            "this_month": rows[-1] if rows else None,
+            "production_total": round(sum(v["total"] for v in pm.values()), 2) if p else None,
+            "production_updated": p["updated"] if p else None,
+            "marketing_total": r["total_value"], "wins_total": r["total_wins"],
+            "investment": None, "roi": None, "started": r["started"]}
 
 
 def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
