@@ -297,9 +297,14 @@ def clinic(system, cid):
 @needs("numbers")
 def numbers(system, cid):
     c = _clinic_or_404(system, cid)
-    n = clinics.numbers(cid, c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))
+    start = clinics.setting(c, "INTEGRATION_START")
+    frm, to, choice = clinics.date_range(request.args.get("range", ""), request.args.get("from", ""),
+                                         request.args.get("to", ""), start)
+    n = clinics.numbers(cid, c.get("value_mode", "fees"), start=start, frm=frm, to=to,
+                        group=request.args.get("by", "month"))
     store.audit(current_user()["email"], "opened numbers", cid)
-    return render_template("numbers.html", c=c, n=n, tab="numbers")
+    return render_template("numbers.html", c=c, n=n, choice=choice, ranges=clinics.RANGES, groups=clinics.GROUPS,
+                           tab="numbers")
 
 
 @bp.route("/<system>/<cid>/pipeline")

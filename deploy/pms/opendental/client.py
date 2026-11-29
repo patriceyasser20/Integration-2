@@ -190,31 +190,38 @@ class OpenDentalClient:
         procs = resp.json()
         return procs if isinstance(procs, list) else []
 
-    def production_by_month(self, since):
-        """The clinic's production per month from `since` ("YYYY-MM-DD") on: {"YYYY-MM": {"count", "total"}}.
-        One READ-ONLY query (PUT /queries/ShortQuery; Open Dental screens it to be read-only): completed procedures
-        (ProcStatus 2), fee x units, by procedure date -- the "Production" column of Open Dental's Production and
-        Income report (checked on the Demo clinic, Oct 2026: $539.00 both). Scheduled work isn't counted. Used by
-        production_job.py. No patient columns are read."""
+    def production_by_day(self, since):
+        """The clinic's production per day from `since` ("YYYY-MM-DD") on: {"YYYY-MM-DD": {"count", "total"}}.
+        A READ-ONLY query (PUT /queries/ShortQuery; Open Dental screens it to be read-only), read 100 rows a page:
+        completed procedures (ProcStatus 2), fee x units, by procedure date -- the "Production" column of Open Dental's
+        Production and Income report (checked on the Demo clinic, Oct 2026: $539.00 both). Scheduled work isn't
+        counted. Used by production_job.py. No patient columns are read."""
         since = str(since or "")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
             raise ValueError(f"not a date: {since[:20]!r}")
-        sql = ("SELECT DATE_FORMAT(ProcDate,'%Y-%m') AS Mon, COUNT(*) AS Procs, "
+        sql = ("SELECT DATE_FORMAT(ProcDate,'%Y-%m-%d') AS ProdDay, COUNT(*) AS Procs, "
                "ROUND(SUM(ProcFee*(UnitQty+BaseUnits)),2) AS Gross FROM procedurelog "
-               f"WHERE ProcStatus=2 AND ProcDate >= '{since}' GROUP BY Mon ORDER BY Mon")
-        resp = requests.put(f"{self.base_url}/queries/ShortQuery", headers=self.headers,
-                            json={"SqlCommand": sql}, timeout=120)
-        self._raise_for_status(resp)
-        rows = resp.json()
-        out = {}
-        for r in rows if isinstance(rows, list) else []:
-            mon = str((r or {}).get("Mon") or "")
-            if not re.fullmatch(r"\d{4}-\d{2}", mon):
-                continue
-            try:
-                out[mon] = {"count": int(float(r.get("Procs") or 0)), "total": round(float(r.get("Gross") or 0), 2)}
-            except (TypeError, ValueError):
-                continue
+               f"WHERE ProcStatus=2 AND ProcDate >= '{since}' GROUP BY ProdDay ORDER BY ProdDay")
+        out, offset = {}, 0
+        for _ in range(100):                      # 100 pages x 100 days: far more than any clinic needs
+            url = f"{self.base_url}/queries/ShortQuery" + (f"?Offset={offset}" if offset else "")
+            resp = requests.put(url, headers=self.headers, json={"SqlCommand": sql}, timeout=120)
+            self._raise_for_status(resp)
+            rows = resp.json()
+            rows = rows if isinstance(rows, list) else []
+            for r in rows:
+                day = str((r or {}).get("ProdDay") or "")
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                    continue
+                try:
+                    v = out.setdefault(day, {"count": 0, "total": 0.0})
+                    v["count"] += int(float(r.get("Procs") or 0))
+                    v["total"] = round(v["total"] + float(r.get("Gross") or 0), 2)
+                except (TypeError, ValueError):
+                    continue
+            if len(rows) < 100:
+                break
+            offset += len(rows)
         return out
 
     @staticmethod

@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from .store import DATA_ROOT
 
@@ -177,23 +177,13 @@ def value_chart(months, minimum=6):
     return {"bars": bars, "ticks": ticks}
 
 
-def results(cid, value_mode="fees", today=None, start=None):
-    """Marketing wins and their treatment value, by month, since the integration started.
-
-    Marketing win: a contact the sync marked "new" - a GHL lead (form, call, ad) who became a patient, including a lead
-    who was already a patient when they came in (the sync's lead-first rule). Its month is the day the sync linked
-    them ("since").
-    Treatment value: fees mode (default) - the fees of the visits the patient COMPLETED (arrived) after that, by the
-    visit's month; payments mode (Open Dental clinics set to payments) - what they paid after that, by payment month.
-    Existing patients (came to the clinic directly) are never counted.
-    start: the day the clinic's integration went live (its INTEGRATION_START setting). Only leads that came in on or
-    after it count (Patrice, Nov 15: leads from before the integration aren't shown at all, nor their value). A win's
-    date is its GHL lead date from win_dates.json (win_dates.py) when that is earlier than the day the sync linked it. Without the setting,
-    the start is guessed from the sync's files (and can be too early)."""
+def _marketing(cid, value_mode="fees", start=None):
+    """The marketing wins and their treatment value, each with its day (the counting rules of results(), below).
+    Returns (wins, win_days, values, contacts): win_days = [day or "" per win]; values = [(day or "", amount, visit)]
+    where visit is True for a completed visit (fees mode) and False for a payment (payments mode)."""
     contacts = _load(cid, "contact_map.json")
     apts = _load(cid, "apt_map.json")
     lead_days = _load(cid, "win_dates.json")
-    today = today or date.today()
     start_day = _day(start)
     wins = {}
     for k, v in contacts.items():
@@ -212,28 +202,15 @@ def results(cid, value_mode="fees", today=None, start=None):
     def from_day(c):
         """The first day this win's visits count: the lead's day, never before the integration started."""
         return max(_day(c.get("since")), start_day) if (_day(c.get("since")) or start_day) else ""
-    by_m = defaultdict(lambda: {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0})
-    undated_wins = 0
-    for c in wins.values():
-        m = _month(c.get("since"))
-        if not m:
-            undated_wins += 1
-            continue
-        by_m[m]["wins"] += 1
-        if c.get("lead_first"):
-            by_m[m]["lead_first"] += 1
-    undated_value = 0.0
+    win_days = [_day(c.get("since")) or "" for c in wins.values()]
+    values = []
     if value_mode == "payments":
         for c in wins.values():
             dates = c.get("payment_dates") or {}
             for pay, amt in (c.get("counted_payments") or {}).items():
                 if start_day and _day(dates.get(pay)) and _day(dates.get(pay)) < start_day:
                     continue
-                m = _month(dates.get(pay))
-                if m:
-                    by_m[m]["value"] += float(amt or 0)
-                else:
-                    undated_value += float(amt or 0)
+                values.append((_day(dates.get(pay)) or "", float(amt or 0), False))
     else:
         for e in apts.values():
             if not isinstance(e, dict) or e.get("cancelled") or not e.get("arrived"):
@@ -245,12 +222,45 @@ def results(cid, value_mode="fees", today=None, start=None):
             if since and when and when < since:
                 continue        # before the lead (or before the integration started): not the win's
             fee = float(e.get("counted_fee") if e.get("counted_fee") is not None else e.get("fee") or 0)
-            m = _month(when)
-            if m:
-                by_m[m]["value"] += fee
+            values.append((_day(when) or "", fee, True))
+    return wins, win_days, values, contacts
+
+
+def results(cid, value_mode="fees", today=None, start=None):
+    """Marketing wins and their treatment value, by month, since the integration started.
+
+    Marketing win: a contact the sync marked "new" - a GHL lead (form, call, ad) who became a patient, including a lead
+    who was already a patient when they came in (the sync's lead-first rule). Its month is the day the sync linked
+    them ("since").
+    Treatment value: fees mode (default) - the fees of the visits the patient COMPLETED (arrived) after that, by the
+    visit's month; payments mode (Open Dental clinics set to payments) - what they paid after that, by payment month.
+    Existing patients (came to the clinic directly) are never counted.
+    start: the day the clinic's integration went live (its INTEGRATION_START setting). Only leads that came in on or
+    after it count (Patrice, Nov 15: leads from before the integration aren't shown at all, nor their value). A win's
+    date is its GHL lead date from win_dates.json (win_dates.py) when that is earlier than the day the sync linked it. Without the setting,
+    the start is guessed from the sync's files (and can be too early)."""
+    today = today or date.today()
+    start_day = _day(start)
+    wins, _days, values, contacts = _marketing(cid, value_mode, start)
+    by_m = defaultdict(lambda: {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0})
+    undated_wins = 0
+    for c in wins.values():
+        m = _month(c.get("since"))
+        if not m:
+            undated_wins += 1
+            continue
+        by_m[m]["wins"] += 1
+        if c.get("lead_first"):
+            by_m[m]["lead_first"] += 1
+    undated_value = 0.0
+    for day, amount, visit in values:
+        m = _month(day)
+        if m:
+            by_m[m]["value"] += amount
+            if visit:
                 by_m[m]["visits"] += 1
-            else:
-                undated_value += fee
+        else:
+            undated_value += amount
     now_m = f"{today.year:04d}-{today.month:02d}"
     # the months run from the integration's start: the INTEGRATION_START setting, else a guess from the files
     if start_day:
@@ -282,41 +292,107 @@ def results(cid, value_mode="fees", today=None, start=None):
 
 
 def production(cid):
-    """The clinic's production per month, as production_job.py saved it (production.json), or None."""
+    """The clinic's production as production_job.py saved it (production.json): {"updated", "days"} with days
+    {"YYYY-MM-DD": {"count", "total"}}, or None (no file, a broken one, or an older one with months only)."""
     d = _load(cid, "production.json")
-    months = d.get("months")
-    if not isinstance(months, dict) or not months:
+    days = d.get("days")
+    if not isinstance(days, dict):
         return None
     out = {}
-    for k, v in months.items():
-        if _month(k) and isinstance(v, dict):
+    for k, v in days.items():
+        if _day(k) == k and isinstance(v, dict):
             try:
                 out[k] = {"count": int(v.get("count") or 0), "total": round(float(v.get("total") or 0), 2)}
             except (TypeError, ValueError):
                 continue
-    return {"updated": d.get("updated"), "months": out} if out else None
+    return {"updated": d.get("updated"), "days": out}
 
 
-def numbers(cid, value_mode="fees", start=None, today=None):
-    """The clinic's "Numbers" page: production per month (production.json) next to what came from marketing (the
-    same counting as results()). The marketing investment isn't known yet, so investment and ROI are None."""
-    r = results(cid, value_mode, today=today, start=start)
+RANGES = [("all", "Since the start"), ("this_month", "This month"), ("last_month", "Last month"),
+          ("last_3_months", "Last 3 months"), ("this_year", "This year"), ("custom", "From / To")]
+GROUPS = [("day", "By day"), ("week", "By week"), ("month", "By month")]
+MAX_DAY_ROWS = 92          # longer day-by-day lists are shown by week
+
+
+def _month_start(d, back=0):
+    y, m = d.year, d.month - back
+    while m < 1:
+        y, m = y - 1, m + 12
+    return date(y, m, 1)
+
+
+def date_range(choice, frm, to, start, today=None):
+    """(from, to, choice) for the Numbers page. A ready-made choice gives its own dates; dates typed in (different
+    from the choice's own) win and make it "custom"; unreadable ones fall back to "all" (since the start)."""
+    today = today or date.today()
+    first = _day(start) or _month_start(today, 5).isoformat()
+    first = first[:8] + "01"
+    presets = {
+        "all": (first, today.isoformat()),
+        "this_month": (_month_start(today).isoformat(), today.isoformat()),
+        "last_month": (_month_start(today, 1).isoformat(), (_month_start(today) - timedelta(days=1)).isoformat()),
+        "last_3_months": (_month_start(today, 2).isoformat(), today.isoformat()),
+        "this_year": (date(today.year, 1, 1).isoformat(), today.isoformat()),
+    }
+    f, t = _day(frm), _day(to)
+    if f and t and (choice == "custom" or (f, t) != presets.get(choice)):
+        f, t = sorted((f, t))
+        return f, min(t, today.isoformat()), "custom"
+    if choice in presets:
+        return presets[choice] + (choice,)
+    return presets["all"] + ("all",)
+
+
+def _bucket(day, group):
+    """(key, label) of the row a day belongs to: the day, its week (from Monday) or its month."""
+    d = date.fromisoformat(day)
+    if group == "day":
+        return day, d.strftime("%a %b ") + str(d.day)
+    if group == "week":
+        mon = d - timedelta(days=d.weekday())
+        return mon.isoformat(), "Week of " + mon.strftime("%b ") + str(mon.day)
+    return day[:7], d.strftime("%b %Y")
+
+
+def numbers(cid, value_mode="fees", start=None, frm=None, to=None, group="month"):
+    """The clinic's Numbers for a date range (from/to, "YYYY-MM-DD", both included), in rows by day, week or month:
+    production (production.json, per day) next to what came from marketing (the counting of results()). The marketing
+    investment isn't known yet, so investment and ROI are None. Production is None when it isn't known (no
+    production.json, or an older one without days) -- never shown as $0."""
+    group = group if group in dict(GROUPS) else "month"
+    f, t = _day(frm), _day(to)
+    if not f or not t:
+        f, t, _choice = date_range("all", "", "", start)
+    if group == "day" and (date.fromisoformat(t) - date.fromisoformat(f)).days >= MAX_DAY_ROWS:
+        group = "week"
     p = production(cid)
-    mk = {m["month"]: m for m in r["months"]}
-    pm = p["months"] if p else {}
-    rows = []
-    for k in sorted(set(mk) | set(pm)):
-        rows.append({"month": k, "label": datetime.strptime(k, "%Y-%m").strftime("%b %Y"),
-                     "production": pm[k]["total"] if k in pm else None,
-                     "procedures": pm[k]["count"] if k in pm else None,
-                     "wins": (mk.get(k) or {}).get("wins", 0), "marketing": (mk.get(k) or {}).get("value", 0.0),
-                     "investment": None, "roi": None})
-    return {"months": rows,
-            "this_month": rows[-1] if rows else None,
-            "production_total": round(sum(v["total"] for v in pm.values()), 2) if p else None,
-            "production_updated": p["updated"] if p else None,
-            "marketing_total": r["total_value"], "wins_total": r["total_wins"],
-            "investment": None, "roi": None, "started": r["started"]}
+    wins, win_days, values, _contacts = _marketing(cid, value_mode, start)
+    rows = {}
+    d = date.fromisoformat(f)
+    while d.isoformat() <= t:
+        k, label = _bucket(d.isoformat(), group)
+        rows.setdefault(k, {"key": k, "label": label, "production": 0.0 if p else None, "procedures": 0 if p else None,
+                            "wins": 0, "marketing": 0.0, "investment": None, "roi": None})
+        d += timedelta(days=1)
+    if p:
+        for day, v in p["days"].items():
+            if f <= day <= t:
+                r = rows[_bucket(day, group)[0]]
+                r["production"] = round(r["production"] + v["total"], 2)
+                r["procedures"] += v["count"]
+    for day in win_days:
+        if day and f <= day <= t:
+            rows[_bucket(day, group)[0]]["wins"] += 1
+    for day, amount, _visit in values:
+        if day and f <= day <= t:
+            r = rows[_bucket(day, group)[0]]
+            r["marketing"] = round(r["marketing"] + amount, 2)
+    out = list(rows.values())
+    return {"rows": out, "from": f, "to": t, "group": group,
+            "production": round(sum(r["production"] for r in out), 2) if p else None,
+            "procedures": sum(r["procedures"] for r in out) if p else None,
+            "marketing": round(sum(r["marketing"] for r in out), 2), "wins": sum(r["wins"] for r in out),
+            "investment": None, "roi": None, "production_updated": p["updated"] if p else None}
 
 
 def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):

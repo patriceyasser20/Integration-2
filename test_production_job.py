@@ -66,7 +66,7 @@ check("at start-up with no saved numbers", j.due({}, datetime(2026, 11, 28, 19, 
 check("at start-up with numbers older than a day",
       j.due({"updated": "2026-11-27T01:00:00"}, datetime(2026, 11, 28, 19, 0), startup=True))
 check("not at start-up with fresh numbers",
-      not j.due({"updated": "2026-11-28T02:00:00"}, datetime(2026, 11, 28, 19, 0), startup=True))
+      not j.due({"updated": "2026-11-28T02:00:00", "version": j.VERSION}, datetime(2026, 11, 28, 19, 0), startup=True))
 check("every night at the night hour", j.due({"updated": "2026-11-28T02:00:00"}, night, startup=False))
 check("only once that night", not j.due({"updated": "2026-11-29T02:00:00"}, night, startup=False))
 check("not during the day", not j.due({"updated": "2026-11-27T02:00:00"}, datetime(2026, 11, 29, 14, 0), startup=False))
@@ -103,6 +103,8 @@ with tempfile.TemporaryDirectory() as d:
         check("saves when and from what", saved["updated"] == "2026-11-28T19:00:00" and saved["since"] == "2026-08-01"
               and saved["source"])
         check("no temporary file left behind", sorted(os.listdir(d)) == [j.FILE])
+        check("saves the days too, and its version", saved["version"] == j.VERSION
+              and saved["days"]["2026-10-08"] == {"count": 1, "total": 2633.1})
         before = open(j.FILE).read()
         check("a failed read returns None and keeps the last numbers",
               j.run_once(FakeOryx(boom=True), "2026-08-14", datetime(2026, 11, 29, 2, 0)) is None
@@ -163,26 +165,31 @@ sys.path.insert(0, HERE)
 import prepare_deploy  # noqa: E402
 check("prepare_deploy ships production_job.py", "production_job.py" in prepare_deploy.PROGRAM_FILES)
 
-print("--- 8. Open Dental: production per month from one read-only query (checked against Open Dental's own report)")
+print("--- 8. Open Dental: production per DAY from one read-only query, every page (checked against its own report)")
 
 
 class FakeOpenDentalProd:
-    def __init__(self, months):
-        self.months, self.asked = months, []
+    def __init__(self, days):
+        self.days, self.asked = days, []
 
-    def production_by_month(self, since):
+    def production_by_day(self, since):
         self.asked.append(since)
-        return self.months
+        return self.days
 
 
 with tempfile.TemporaryDirectory() as d:
     os.chdir(d)
     try:
-        fake = FakeOpenDentalProd({"2026-10": {"count": 24, "total": 539.0}, "2026-07": {"count": 1, "total": 5.0}})
+        fake = FakeOpenDentalProd({"2026-10-19": {"count": 2, "total": 55.0}, "2026-10-27": {"count": 20, "total": 272.0},
+                                   "2026-10-28": {"count": 2, "total": 212.0}, "2026-07-01": {"count": 1, "total": 5.0},
+                                   "2026-12-01": {"count": 1, "total": 9.0}})
         n = j.run_once(fake, "2026-09-02", datetime(2026, 11, 29, 2, 0))
         saved = json.load(open(j.FILE))
         check("asks for production from the start month", fake.asked == ["2026-09-01"])
-        check("saves the months it gives, empty months at 0, nothing before the start",
+        check("saves the days it gives (nothing before the start or after today)",
+              saved["days"] == {"2026-10-19": {"count": 2, "total": 55.0}, "2026-10-27": {"count": 20, "total": 272.0},
+                                "2026-10-28": {"count": 2, "total": 212.0}})
+        check("and the months added up from them, empty months at 0",
               n == 3 and saved["months"] == {"2026-09": {"count": 0, "total": 0.0},
                                              "2026-10": {"count": 24, "total": 539.0},
                                              "2026-11": {"count": 0, "total": 0.0}})
@@ -195,36 +202,56 @@ with tempfile.TemporaryDirectory() as d:
 
 from pms.opendental import client as odc  # noqa: E402
 sent = []
+PAGES = [[{"ProdDay": f"2026-09-{(i % 30) + 1:02d}", "Procs": "1", "Gross": "1.00"} for i in range(100)],
+         [{"ProdDay": "2026-10-27", "Procs": "20", "Gross": "272.00"}, {"ProdDay": "2026-10-28", "Procs": 2, "Gross": 212},
+          {"ProdDay": None, "Procs": 1, "Gross": 9}]]
 
 
 class Resp:
     status_code, ok, headers, text = 200, True, {}, ""
 
+    def __init__(self, rows):
+        self.rows = rows
+
     def raise_for_status(self):
         pass
 
     def json(self):
-        return [{"Mon": "2026-10", "Procs": "24", "Gross": "539.00"}, {"Mon": "2026-11", "Procs": 3, "Gross": 1.5},
-                {"Mon": None, "Procs": 1, "Gross": 9}]
+        return self.rows
 
 
 real_put = odc.requests.put
-odc.requests.put = lambda url, **kw: (sent.append((url, kw)), Resp())[1]
+odc.requests.put = lambda url, **kw: (sent.append((url, kw)), Resp(PAGES[len(sent) - 1] if len(sent) <= 2 else []))[1]
 try:
     o = object.__new__(odc.OpenDentalClient)
     o.base_url, o.headers = "https://od.example/api/v1", {"Authorization": "x"}
-    got = o.production_by_month("2026-09-01")
+    got = o.production_by_day("2026-09-01")
 finally:
     odc.requests.put = real_put
 sql = sent[0][1]["json"]["SqlCommand"] if sent else ""
-check("runs one read-only ShortQuery", len(sent) == 1 and sent[0][0].endswith("/queries/ShortQuery")
-      and sql.lstrip().upper().startswith("SELECT"))
-check("completed procedures, fee x units, by procedure date, from the start",
-      "ProcStatus=2" in sql and "ProcFee*(UnitQty+BaseUnits)" in sql and "ProcDate >= '2026-09-01'" in sql)
+check("runs a read-only ShortQuery, and reads the next page while a page is full (100 rows)",
+      len(sent) == 2 and sent[0][0].endswith("/queries/ShortQuery")
+      and sent[1][0].endswith("/queries/ShortQuery?Offset=100") and sql.lstrip().upper().startswith("SELECT")
+      and sent[1][1]["json"]["SqlCommand"] == sql)
+check("completed procedures, fee x units, by procedure date (day), from the start",
+      "ProcStatus=2" in sql and "ProcFee*(UnitQty+BaseUnits)" in sql and "ProcDate >= '2026-09-01'" in sql
+      and "'%Y-%m-%d'" in sql)
 check("no patient columns are asked for", not any(w in sql for w in ("PatNum", "LName", "FName")))
-check("months, counts and totals parsed", got == {"2026-10": {"count": 24, "total": 539.0},
-                                                   "2026-11": {"count": 3, "total": 1.5}})
-check("a bad start date is refused (nothing sent)", _raises(lambda: o.production_by_month("2026-09-01'; x")))
+check("days, counts and totals parsed and added up across pages",
+      got["2026-10-27"] == {"count": 20, "total": 272.0} and got["2026-10-28"] == {"count": 2, "total": 212.0}
+      and sum(v["count"] for k, v in got.items() if k.startswith("2026-09")) == 100 and None not in got)
+check("a bad start date is refused (nothing sent)", _raises(lambda: o.production_by_day("2026-09-01'; x")))
+
+print("--- 9. Oryx: per day too; an older production.json (months only) is counted again at start-up")
+dd = j.day_totals(ROWS, "2026-08-01", "2026-11-28")
+check("Oryx days by completedDate", dd.get("2026-10-08") == {"count": 1, "total": 2633.1}
+      and dd.get("2026-10-09") == {"count": 1, "total": 1365.9} and dd.get("2026-09-30") == {"count": 1, "total": 498.0}
+      and "2026-07-31" not in dd and "2026-12-01" not in dd and "2026-10-02" not in dd)
+check("months are the days added up", j.months_of(dd, "2026-08-01", "2026-11-28") == m)
+check("a file without days (the first version) is counted again at start-up",
+      j.due({"updated": "2026-11-28T18:00:00", "months": {}}, datetime(2026, 11, 28, 19, 0), startup=True))
+check("a fresh file of this version is not",
+      not j.due({"updated": "2026-11-28T18:00:00", "version": j.VERSION}, datetime(2026, 11, 28, 19, 0), startup=True))
 
 if failed:
     print(f"{failed} failed")

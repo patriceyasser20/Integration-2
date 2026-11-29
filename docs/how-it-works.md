@@ -97,7 +97,8 @@ and the whole booking window every 300 s (`ORYX_FULL_SECONDS`), and mirrors what
   At start-up if missing or over a day old, then every night at 2 AM. Oryx: completed procedures by the month of
   their completed date, adding up their total (charge + lab fee), as Oryx's reporting API gives it. Open Dental: one
   read-only query (completed procedures, fee x units, by procedure date: the "Production" column of Open Dental's
-  Production and Income report). Shown on each clinic's Numbers tab.
+  Production and Income report). Saved per day and per month. Shown on each clinic's Numbers tab, for any dates
+  (This month, Last month, Last 3 months, This year, since the start, or From/To), by day, week or month.
 - **Keep-alive**: calls `/health` every 10 minutes (`KEEPALIVE_MINUTES`) so Render doesn't put the
   service to sleep.
 
