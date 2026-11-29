@@ -50,6 +50,7 @@ if __name__ == "__main__" and os.environ.get("CLINICS", "").strip() and not os.e
     launcher.main()
     raise SystemExit(0)
 
+import requests
 from flask import Flask, jsonify, request
 
 import config
@@ -68,6 +69,22 @@ WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET") or getattr(config, "WEBHOOK_SE
 DEBUG_PAYLOADS = os.environ.get("DEBUG_PAYLOADS") == "1"
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 30
+# Open Dental's short outages (its server or the office's eConnector, often at night): tried again later, never
+# shown as "Sync failed" on the dashboard. Seen Nov 24: 400 "An unexpected error occurred" for ~2 minutes.
+OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running")
+OD_OUTAGE_DELAYS = (120, 300, 900)      # seconds: 2, 5 and 15 minutes
+
+
+def od_unavailable(e):
+    """True when Open Dental itself answered that it can't serve the request right now (an outage, not our error)."""
+    resp = getattr(e, "response", None)
+    if not isinstance(e, requests.HTTPError) or resp is None:
+        return False
+    try:
+        text = (resp.text or "").lower()
+    except Exception:
+        return False
+    return any(t in text for t in OD_OUTAGE_TEXTS)
 
 app = Flask(__name__)
 work = queue.Queue()        # live changes (Open Dental / GHL events)
@@ -165,7 +182,16 @@ def worker(q):
                     except Exception as e2:
                         log(f"Overlap sweep failed: {e2}")
         except Exception as e:
-            if attempt < MAX_ATTEMPTS:
+            if od_unavailable(e):
+                if attempt <= len(OD_OUTAGE_DELAYS):
+                    wait = OD_OUTAGE_DELAYS[attempt - 1]
+                    log(f"Open Dental isn't answering for {kind} {key} ({str(e)[:120]}) -- trying again in "
+                        f"{wait // 60} min (try {attempt}/{len(OD_OUTAGE_DELAYS)}).")
+                    threading.Timer(wait, enqueue, args=(kind, key, attempt + 1)).start()
+                else:
+                    log(f"Open Dental still isn't answering for {kind} {key}: left for the catch-up and the "
+                        f"appointment's next change.")
+            elif attempt < MAX_ATTEMPTS:
                 log(f"FAILED {kind} {key}: {e} -- retrying in {RETRY_DELAY_SECONDS}s "
                     f"(attempt {attempt}/{MAX_ATTEMPTS})")
                 threading.Timer(

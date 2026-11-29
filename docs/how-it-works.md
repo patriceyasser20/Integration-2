@@ -103,7 +103,10 @@ and the whole booking window every 300 s (`ORYX_FULL_SECONDS`), and mirrors what
 
 Two queues: live changes go on `work`; the catch-up and the 15-minute check go on `slow_work`, so a
 long job never holds up a live change. A failed job is retried 2 more times, 30 s apart; after that
-the log says `GAVE UP`. If a worker can't sign in at start, it retries every 60 s.
+the log says `GAVE UP` and it shows as "Sync failed" on the dashboard. When Open Dental itself answers "An
+unexpected error occurred" or "eConnector is not running" (short outages, often at night), the job is tried
+again after 2, 5 and 15 minutes instead, and never shows on the dashboard. If a worker can't sign in at
+start, it retries every 60 s.
 
 ## File map
 
@@ -172,6 +175,7 @@ git.
 Search the Render log for:
 
 - `FAILED` / `GAVE UP`: a job failed (retried 2 more times, then given up).
+- `Open Dental isn't answering`: a short Open Dental outage; the job is tried again later by itself.
 - `No module named`: a file is missing on the server (step 3 above).
 - `Catch-up done.`: the catch-up finished after a restart.
 - `Stage check`: the pipeline stages found in GHL.
