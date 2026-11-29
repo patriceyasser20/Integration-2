@@ -68,3 +68,23 @@
     }
   });
 })();
+
+// ☰ on phones: opens / closes the menu drawer (the close button, the shade, Escape and a link also close it)
+(function () {
+  var btn = document.querySelector(".burger"), nav = document.getElementById("sidenav");
+  if (!btn || !nav) return;
+  function set(open) {
+    document.body.classList.toggle("nav-open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) { var first = nav.querySelector("a, button"); if (first) first.focus(); } else { btn.focus(); }
+  }
+  btn.addEventListener("click", function () { set(!document.body.classList.contains("nav-open")); });
+  document.addEventListener("click", function (e) {
+    if (!document.body.classList.contains("nav-open")) return;
+    if (e.target.closest(".navclose") || e.target.closest(".navshade")) set(false);
+  });
+  nav.addEventListener("click", function (e) { if (e.target.closest("a")) document.body.classList.remove("nav-open"); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && document.body.classList.contains("nav-open")) set(false);
+  });
+})();

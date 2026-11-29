@@ -149,11 +149,52 @@ nav.side svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stro
 .chip.on{background:var(--btn);border-color:var(--btn);color:#fff;text-decoration:none;font-weight:600}
 .chip:hover{text-decoration:none;border-color:var(--accent)}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
-@media (max-width:760px){.layout{grid-template-columns:1fr}nav.side{border-right:0;border-bottom:1px solid var(--line)}main{padding:20px 16px}}
+main{min-width:0}
+/* the date selector on the Numbers page */
+form.range{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
+form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
+/* the ☰ menu button and the drawer (phones only) */
+.burger,.navshade,.navclose{display:none}
+.burger{width:40px;height:40px;padding:0;place-items:center;border-radius:10px;background:transparent;border:1px solid var(--line);color:var(--ink);flex:none}
+.burger:hover:not(:disabled){background:var(--accent-soft);border-color:var(--line)}
+.burger svg,.navclose svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+@media (max-width:760px){
+  .top{padding:10px 14px;gap:10px;position:sticky;top:0;z-index:40}
+  .burger{display:grid}
+  .brand{font-size:15px;gap:8px;min-width:0}.brand img{height:28px;width:28px}.brand small{display:none}
+  .top .who{gap:8px}.top .who>span:first-child,.top .who .pill{display:none}
+  .top .who button{padding:6px 10px;font-size:13px}
+  .layout{display:block;min-height:0}
+  nav.side{position:fixed;top:0;left:0;bottom:0;width:min(300px,86vw);z-index:60;overflow-y:auto;border-right:1px solid var(--line);
+    transform:translateX(-102%);transition:transform .2s ease;box-shadow:0 0 40px rgba(0,0,0,.25);padding-top:10px;visibility:hidden}
+  body.nav-open nav.side{transform:none;visibility:visible}
+  body.nav-open{overflow:hidden}
+  .navshade{position:fixed;inset:0;z-index:55;background:rgba(10,12,16,.45)}
+  body.nav-open .navshade{display:block}
+  .navclose{display:flex;margin:0 0 4px auto;width:40px;height:40px;padding:0;place-items:center;justify-content:center;align-items:center;
+    background:transparent;border:0;color:var(--muted)}
+  .navclose:hover:not(:disabled){background:var(--accent-soft);color:var(--ink)}
+  nav.side a{padding:10px 10px}
+  main{padding:18px 14px}
+  h1{font-size:21px}.sub{margin-bottom:16px}
+  .card{padding:14px}
+  .card:has(table){overflow-x:auto}
+  th,td{padding:7px 8px}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .tile{padding:12px}.tile .v{font-size:21px}
+  .tabs{flex-wrap:wrap;row-gap:2px;margin-bottom:16px}.tabs a,details.tabmenu>summary{padding:7px 8px;font-size:14px}
+  details.tabmenu{margin-left:0}
+  form.range label{flex:1 1 calc(50% - 7px)}form.range input,form.range select{width:100%}
+  form.range button{flex:1 1 100%}
+  .filters{gap:6px}
+}
+@media (max-width:380px){.tiles{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){nav.side{transition:none}}
 </style>
 </head>
 <body>
 <div class="top">
+  {% if user and nav is defined and nav %}<button class="burger" type="button" aria-label="Menu" aria-controls="sidenav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>{% endif %}
   <div class="brand"><img src="{{ url_for('dashboard.static', filename='profound-tile.png') }}" alt="">Profound Connector<small>Dashboard</small></div>
   {% if user %}
   <div class="who"><span>{{ user.email }}</span><span class="pill">{{ roles[user.role] }}{{ ' (preview)' if user.preview }}</span>
@@ -163,7 +204,9 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 </div>
 {% if user and nav is defined and nav %}
 <div class="layout">
-<nav class="side">
+<div class="navshade" aria-hidden="true"></div>
+<nav class="side" id="sidenav" aria-label="Menu">
+  <button class="navclose" type="button" aria-label="Close the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>{% endif %}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
