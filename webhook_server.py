@@ -569,6 +569,11 @@ def main():
         win_dates_job.start()    # the dashboard's win dates: new wins every night, all wins every 30 days
     except Exception as e:       # never stops the sync
         log(f"WARNING: the nightly win dates check didn't start ({str(e)[:150]}).")
+    try:
+        import production_job
+        production_job.start()   # the clinic's production per month for the dashboard (start-up + every night)
+    except Exception as e:       # never stops the sync
+        log(f"WARNING: the production count didn't start ({str(e)[:150]}).")
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()

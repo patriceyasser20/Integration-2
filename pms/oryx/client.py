@@ -671,6 +671,19 @@ class OryxClient:
         self._proc_index = (time.time(), str(day)[:10], fresh)
         return fresh
 
+    def procedures_changed_since(self, since):
+        """Every row of Oryx's procedures report changed on or after `since` ("YYYY-MM-DD"), all pages. READ-ONLY.
+        Used by production_job.py (the clinic's production per month): a procedure done in a month always changed
+        in that month or later, so reading since the 1st of a month covers everything done from then on."""
+        rows, page = [], 1
+        while True:
+            got = _rows(self._get(f"/api/dso/v2/report/procedures/{str(since)[:10]}", {"json": "true", "page": page}))
+            rows.extend(got)
+            if len(got) < 100000 or page >= 20:
+                break
+            page += 1
+        return rows
+
     def get_procedures_for_appointment(self, apt_num):
         """Open Dental-style procedures of one appointment ({"ProcFee","ProcCode","descript"}): the appointment's
         procedure ids, looked up in the procedures report of its day. Which ones count: see _proc_counts."""

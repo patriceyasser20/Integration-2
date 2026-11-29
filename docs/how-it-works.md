@@ -93,6 +93,9 @@ and the whole booking window every 300 s (`ORYX_FULL_SECONDS`), and mirrors what
   a wrong one is named in the log.
 - **Heartbeat**: every minute `heartbeat.json` says the clinic's copy is alive.
 - **Win dates** (`win_dates_job.py`): new wins every night, all wins every 30 days.
+- **Production** (`production_job.py`): the clinic's total production per month, saved in `production.json`.
+  At start-up if missing or over a day old, then every night at 2 AM. Oryx only for now: completed procedures by
+  the month of their completed date, adding up their total (charge + lab fee), as Oryx's reporting API gives it.
 - **Keep-alive**: calls `/health` every 10 minutes (`KEEPALIVE_MINUTES`) so Render doesn't put the
   service to sleep.
 
@@ -117,7 +120,8 @@ The server's program:
 - `opendental_client.py` and `ghl_client.py`: the two APIs. `ghl_auth.py`: which GHL token to use.
 - `pms/base.py`, `pms/opendental/client.py`, `pms/oryx/client.py`, `pms/oryx/sync.py`: one folder
   per practice system.
-- `snapshots.py` (pipeline counts), `problems.py` (what the sync couldn't do), `win_dates_job.py`.
+- `snapshots.py` (pipeline counts), `problems.py` (what the sync couldn't do), `win_dates_job.py`,
+  `production_job.py` (production per month).
 - `config_defaults.py`: the server's settings. `envconfig.py`: lets Render change any setting.
   `clinic_registry.py` and `vault.py`: clinics added from the dashboard, and their encrypted keys.
 
@@ -134,7 +138,7 @@ Not part of the server:
 
 `contact_map.json` (GHL contact ↔ patient, with status), `apt_map.json`, `block_map.json` (blocked
 slots and GHL bookings), `heartbeat.json`, `problems.json`, `pipeline_last.json`,
-`pipeline_daily.json`, `ghl_auth.json`, `reverse_sync_state.json`, `win_dates_job.json`; for Oryx,
+`pipeline_daily.json`, `production.json`, `ghl_auth.json`, `reverse_sync_state.json`, `win_dates_job.json`; for Oryx,
 `oryx_state.json` and `oryx_contacts_done.json`. Backups go in `backups/`. None of these ever go into
 git.
 
