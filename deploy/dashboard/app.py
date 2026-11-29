@@ -172,7 +172,7 @@ def login():
 
 @bp.route("/login/<cid>", methods=["GET", "POST"])
 def clinic_login(cid):
-    """The clinic's own sign-in page (its name on it); afterwards straight to that clinic's Numbers."""
+    """The clinic's own sign-in page (its name on it); afterwards the Overview, like every sign-in."""
     if cid not in clinics.clinic_ids():
         abort(404)
     return _sign_in(clinics.info(cid))
@@ -192,8 +192,6 @@ def _sign_in(clinic=None):
         session.update(email=u["email"], last=time.time(), csrf=csrf or secrets.token_urlsafe(24))
         store.audit(u["email"], "signed in", clinic["id"] if clinic else "")
         nxt = request.args.get("next") or ""
-        if clinic and not nxt:
-            nxt = url_for("dashboard.numbers", system=clinic["system_key"], cid=clinic["id"])
         if not nxt.startswith("/dashboard") or nxt.startswith("//"):
             nxt = url_for("dashboard.home")
         return redirect(url_for("dashboard.password") if u.get("must_change") else nxt)
@@ -231,10 +229,6 @@ def password():
 @bp.route("/")
 @needs()
 def home():
-    u = current_user()
-    if u["role"] in CLINIC_ROLES:                 # a clinic account starts on its own Numbers
-        for c in visible(u, clinics.all_clinics()):
-            return redirect(url_for("dashboard.numbers", system=c["system_key"], cid=c["id"]))
     if can("overview"):
         return redirect(url_for("dashboard.overview"))
     for c in visible(current_user(), clinics.all_clinics()):

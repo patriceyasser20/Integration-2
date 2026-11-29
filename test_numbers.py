@@ -118,6 +118,8 @@ fd = app.test_client()
 lp = fd.get("/dashboard/login/mississauga")
 check("shows the clinic's name", lp.status_code == 200 and "Mississauga Smiles Dentistry" in lp.get_data(as_text=True))
 check("an unknown clinic is 404", fd.get("/dashboard/login/nope").status_code == 404)
+wl = fd.get("/dashboard/login/welland").get_data(as_text=True)
+check("every clinic has its page (no CLINIC_NAME: its id as the name)", "<h1>Welland</h1>" in wl)
 os.environ["DASHBOARD_CLINIC_ACCESS"] = "1"
 try:
     r = sign_in(fd, "office@msd.ca", office_pw, "/dashboard/login/mississauga")
@@ -128,12 +130,15 @@ try:
     check("never another clinic's", fd.get("/dashboard/opendental/welland/numbers").status_code == 404)
     check("still no Results for a clinic", fd.get("/dashboard/oryx/mississauga").status_code == 403)
     home = fd.get("/dashboard/")
-    check("a clinic account's home is its Numbers", home.status_code == 302
-          and home.headers["Location"].endswith("/dashboard/oryx/mississauga/numbers"))
+    check("a clinic account's home is the Overview", home.status_code == 302
+          and home.headers["Location"].endswith("/dashboard/overview"))
+    ov = fd.get("/dashboard/overview").get_data(as_text=True)
+    check("their Overview shows only their own clinic", "Mississauga Smiles Dentistry" in ov and "Welland" not in ov)
     fd.post("/dashboard/logout", data={"csrf": csrf_of(fd.get("/dashboard/oryx/mississauga/numbers"))})
     again = sign_in(fd, "office@msd.ca", "front-desk-password-9", "/dashboard/login/mississauga")
-    check("signing in on the clinic's page goes to its Numbers", again.status_code == 302
-          and again.headers["Location"].endswith("/dashboard/oryx/mississauga/numbers"))
+    hop = fd.get(again.headers["Location"]) if again.status_code == 302 else None
+    check("signing in on the clinic's page goes to the Overview (through the home page, like every sign-in)",
+          hop is not None and hop.status_code == 302 and hop.headers["Location"].endswith("/dashboard/overview"))
     wrong = sign_in(app.test_client(), "office@msd.ca", "nope", "/dashboard/login/mississauga")
     check("a wrong password stays on the clinic's page", wrong.status_code == 401
           and "Mississauga Smiles Dentistry" in wrong.get_data(as_text=True))
@@ -144,7 +149,7 @@ sign_in(closed, "office@msd.ca", "front-desk-password-9", "/dashboard/login/miss
 check("clinic access closed: kept out", closed.get("/dashboard/oryx/mississauga/numbers").status_code == 403)
 pa = app.test_client()
 sign_in(pa, "admin@profoundmarketing.com", "admin-password-123", "/dashboard/login/mississauga")
-check("a Profound account on a clinic's page goes to that clinic's Numbers",
+check("a Profound account signed in on a clinic's page can open that clinic's Numbers",
       pa.get("/dashboard/oryx/mississauga/numbers").status_code == 200)
 
 if failed:

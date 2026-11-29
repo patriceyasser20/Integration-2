@@ -15,6 +15,14 @@ import production_job as j  # noqa: E402
 failed = 0
 
 
+def _raises(fn):
+    try:
+        fn()
+    except ValueError:
+        return True
+    return False
+
+
 def check(name, ok):
     global failed
     print(("PASS " if ok else "FAIL ") + name)
@@ -154,6 +162,69 @@ check("webhook_server.main starts production_job inside a try", len(guarded) == 
 sys.path.insert(0, HERE)
 import prepare_deploy  # noqa: E402
 check("prepare_deploy ships production_job.py", "production_job.py" in prepare_deploy.PROGRAM_FILES)
+
+print("--- 8. Open Dental: production per month from one read-only query (checked against Open Dental's own report)")
+
+
+class FakeOpenDentalProd:
+    def __init__(self, months):
+        self.months, self.asked = months, []
+
+    def production_by_month(self, since):
+        self.asked.append(since)
+        return self.months
+
+
+with tempfile.TemporaryDirectory() as d:
+    os.chdir(d)
+    try:
+        fake = FakeOpenDentalProd({"2026-10": {"count": 24, "total": 539.0}, "2026-07": {"count": 1, "total": 5.0}})
+        n = j.run_once(fake, "2026-09-02", datetime(2026, 11, 29, 2, 0))
+        saved = json.load(open(j.FILE))
+        check("asks for production from the start month", fake.asked == ["2026-09-01"])
+        check("saves the months it gives, empty months at 0, nothing before the start",
+              n == 3 and saved["months"] == {"2026-09": {"count": 0, "total": 0.0},
+                                             "2026-10": {"count": 24, "total": 539.0},
+                                             "2026-11": {"count": 0, "total": 0.0}})
+        before = open(j.FILE).read()
+        check("an empty answer keeps the last numbers",
+              j.run_once(FakeOpenDentalProd({}), "2026-09-02", datetime(2026, 11, 30, 2, 0)) is None
+              and open(j.FILE).read() == before)
+    finally:
+        os.chdir(old)
+
+from pms.opendental import client as odc  # noqa: E402
+sent = []
+
+
+class Resp:
+    status_code, ok, headers, text = 200, True, {}, ""
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return [{"Mon": "2026-10", "Procs": "24", "Gross": "539.00"}, {"Mon": "2026-11", "Procs": 3, "Gross": 1.5},
+                {"Mon": None, "Procs": 1, "Gross": 9}]
+
+
+real_put = odc.requests.put
+odc.requests.put = lambda url, **kw: (sent.append((url, kw)), Resp())[1]
+try:
+    o = object.__new__(odc.OpenDentalClient)
+    o.base_url, o.headers = "https://od.example/api/v1", {"Authorization": "x"}
+    got = o.production_by_month("2026-09-01")
+finally:
+    odc.requests.put = real_put
+sql = sent[0][1]["json"]["SqlCommand"] if sent else ""
+check("runs one read-only ShortQuery", len(sent) == 1 and sent[0][0].endswith("/queries/ShortQuery")
+      and sql.lstrip().upper().startswith("SELECT"))
+check("completed procedures, fee x units, by procedure date, from the start",
+      "ProcStatus=2" in sql and "ProcFee*(UnitQty+BaseUnits)" in sql and "ProcDate >= '2026-09-01'" in sql)
+check("no patient columns are asked for", not any(w in sql for w in ("PatNum", "LName", "FName")))
+check("months, counts and totals parsed", got == {"2026-10": {"count": 24, "total": 539.0},
+                                                   "2026-11": {"count": 3, "total": 1.5}})
+check("a bad start date is refused (nothing sent)", _raises(lambda: o.production_by_month("2026-09-01'; x")))
 
 if failed:
     print(f"{failed} failed")

@@ -9,8 +9,9 @@ CompletedArchived, in the month of its completedDate, adding up its total (proce
 shown is exactly what the practice system's reporting API gives. Every month from the 1st of the integration's start
 month (INTEGRATION_START; without it, the last 6 months) is counted again each run, so later edits are picked up.
 
-Only for a practice system whose client can list its procedures (procedures_changed_since): Oryx today. It only
-READS the practice system and only writes production.json. A failure is one log line and never stops the sync;
+Open Dental: one read-only query adds up the same thing (completed procedures, fee x units, by procedure date; the
+"Production" column of Open Dental's Production and Income report). Oryx: its procedures report, added up here.
+A practice system whose client can do neither is skipped. It only READS the practice system and only writes production.json. A failure is one log line and never stops the sync;
 the last saved numbers stay. The log never shows amounts.
 """
 import json
@@ -100,6 +101,16 @@ def month_totals(rows, since, today):
     return out
 
 
+def filled(by_month, since, today):
+    """Months the practice system already added up ({"YYYY-MM": {"count", "total"}}), with every month from `since`
+    to today's month listed (empty ones at 0) and nothing outside that range."""
+    out = {k: {"count": 0, "total": 0.0} for k in _months(since, today)}
+    for k, v in (by_month or {}).items():
+        if k in out and isinstance(v, dict):
+            out[k] = {"count": int(v.get("count") or 0), "total": round(float(v.get("total") or 0), 2)}
+    return out
+
+
 def load():
     try:
         with open(FILE) as f:
@@ -121,20 +132,21 @@ def due(state, now, startup):
 
 def run_once(client, start, now):
     """Reads the procedures, saves production.json. Returns the number of months saved, or None (nothing saved)."""
-    read = getattr(client, "procedures_changed_since", None)
-    if read is None:
+    by_month = getattr(client, "production_by_month", None)          # Open Dental: one read-only query
+    read = getattr(client, "procedures_changed_since", None)          # Oryx: the procedures report
+    if by_month is None and read is None:
         return None
     today = now.strftime("%Y-%m-%d")
     since = since_date(start, today)
     try:
-        rows = read(since)
+        got = by_month(since) if by_month else read(since)
     except Exception as e:
         log(f"Production: couldn't read the procedures ({str(e)[:150]}); the last numbers stay. Trying again later.")
         return None
-    if not rows:
+    if not got:
         log("Production: the practice system returned no procedures; the last numbers stay.")
         return None
-    months = month_totals(rows, since, today)
+    months = filled(got, since, today) if by_month else month_totals(got, since, today)
     data = {"updated": now.strftime("%Y-%m-%dT%H:%M:%S"), "since": since,
             "source": "practice system reporting API: completed procedures by completed date (charge + lab fee)",
             "months": months}

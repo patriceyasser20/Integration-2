@@ -94,8 +94,10 @@ and the whole booking window every 300 s (`ORYX_FULL_SECONDS`), and mirrors what
 - **Heartbeat**: every minute `heartbeat.json` says the clinic's copy is alive.
 - **Win dates** (`win_dates_job.py`): new wins every night, all wins every 30 days.
 - **Production** (`production_job.py`): the clinic's total production per month, saved in `production.json`.
-  At start-up if missing or over a day old, then every night at 2 AM. Oryx only for now: completed procedures by
-  the month of their completed date, adding up their total (charge + lab fee), as Oryx's reporting API gives it.
+  At start-up if missing or over a day old, then every night at 2 AM. Oryx: completed procedures by the month of
+  their completed date, adding up their total (charge + lab fee), as Oryx's reporting API gives it. Open Dental: one
+  read-only query (completed procedures, fee x units, by procedure date: the "Production" column of Open Dental's
+  Production and Income report). Shown on each clinic's Numbers tab.
 - **Keep-alive**: calls `/health` every 10 minutes (`KEEPALIVE_MINUTES`) so Render doesn't put the
   service to sleep.
 
