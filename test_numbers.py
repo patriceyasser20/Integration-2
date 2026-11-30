@@ -171,6 +171,44 @@ wp = a.get("/dashboard/opendental/welland/numbers").get_data(as_text=True)
 check("a clinic without production says so", "isn't available yet" in wp)
 check("opening it is in the audit log", any(e["action"] == "opened numbers" for e in store.read_audit()))
 
+print("--- 4b. adding an account shows a ready message to send them, with the one-time password")
+os.environ["RENDER_EXTERNAL_URL"] = "https://profound-connector.onrender.com"
+try:
+    tok = csrf_of(a.get("/dashboard/users"))
+    added = a.post("/dashboard/users", data={"csrf": tok, "action": "add", "email": "frontdesk@msd.ca",
+                                              "role": "clinic_viewer", "clinic": "mississauga"})
+    body = added.get_data(as_text=True)
+    box = re.search(r'<textarea id="welcome"[^>]*>(.*?)</textarea>', body, re.S)
+    msg = box.group(1) if box else ""
+    pw_shown = re.search(r"<code>([^<]+)</code>", body)
+    check("a message box with a copy button", box is not None and 'data-copy="welcome"' in body)
+    check("it names the clinic, the email and the clinic's sign-in address",
+          "Mississauga Smiles Dentistry" in msg and "frontdesk@msd.ca" in msg
+          and "https://profound-connector.onrender.com/dashboard/login/mississauga" in msg)
+    check("it explains the one-time password and changing it",
+          "one-time password" in msg and "choose your own password" in msg)
+    check("no 'reply to this message' line", "reply to this message" not in msg)
+    check("the password itself is in the message (Patrice, Nov 30)", pw_shown is not None and
+          f"One-time password: {pw_shown.group(1)}" in msg)
+    check("the password is also shown to the admin, once", pw_shown is not None)
+    tok = csrf_of(a.get("/dashboard/users"))
+    reset = a.post("/dashboard/users", data={"csrf": tok, "action": "reset", "email": "frontdesk@msd.ca"}).get_data(as_text=True)
+    rbox = re.search(r'<textarea id="welcome"[^>]*>(.*?)</textarea>', reset, re.S)
+    rpw = re.search(r"<code>([^<]+)</code>", reset)
+    check("a new first password gets a message too, with the new password and the clinic's address",
+          rbox is not None and rpw is not None and f"One-time password: {rpw.group(1)}" in rbox.group(1)
+          and "/dashboard/login/mississauga" in rbox.group(1) and rpw.group(1) != pw_shown.group(1))
+    tok = csrf_of(a.get("/dashboard/users"))
+    staff = a.post("/dashboard/users", data={"csrf": tok, "action": "add", "email": "new@profoundmarketing.com",
+                                              "role": "profound_staff"}).get_data(as_text=True)
+    sm = re.search(r'<textarea id="welcome"[^>]*>(.*?)</textarea>', staff, re.S)
+    check("a Profound account gets the general sign-in address",
+          sm is not None and "https://profound-connector.onrender.com/dashboard/login" in sm.group(1)
+          and "/dashboard/login/" not in sm.group(1))
+    check("no message on a plain visit", 'id="welcome"' not in a.get("/dashboard/users").get_data(as_text=True))
+finally:
+    os.environ.pop("RENDER_EXTERNAL_URL", None)
+
 print("--- 5. the clinic's own sign-in page")
 fd = app.test_client()
 lp = fd.get("/dashboard/login/mississauga")

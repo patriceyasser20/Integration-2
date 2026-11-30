@@ -1159,11 +1159,43 @@ def key_test(code):
     return _key_page(code, test=True)
 
 
+def _sign_in_url(clinic=None):
+    """The full sign-in address: the clinic's own page for a clinic account, the general one otherwise."""
+    base = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or request.url_root).rstrip("/")
+    path = url_for("dashboard.clinic_login", cid=clinic) if clinic else url_for("dashboard.login")
+    return base + path
+
+
+def welcome_message(email, role, clinic=None, password=""):
+    """A message the admin can copy and send to the new account's owner: the sign-in address (the clinic's own page
+    for a clinic account), the email and the one-time password (Patrice, Nov 30: in the message). The password
+    works once: at the first sign-in they must choose their own."""
+    url = _sign_in_url(clinic)
+    if clinic:
+        name = clinics.info(clinic)["name"]
+        return (f"Hi {name} team,\n\n"
+                f"You now have access to the Profound dashboard, where you can see your clinic's numbers: your "
+                f"production and what came from our marketing.\n\n"
+                f"Sign in here: {url}\n"
+                f"Email: {email}\n"
+                f"One-time password: {password}\n\n"
+                f"This password works only for your first sign-in. When you sign in, you'll be asked to choose your "
+                f"own password, and the one-time password stops working.\n\n"
+                f"Profound Marketing")
+    return (f"Hi,\n\n"
+            f"You now have an account on the Profound Connector dashboard.\n\n"
+            f"Sign in here: {url}\n"
+            f"Email: {email}\n"
+            f"One-time password: {password}\n\n"
+            f"This password works only for your first sign-in. When you sign in, you'll be asked to choose your own "
+            f"password, and the one-time password stops working.")
+
+
 @bp.route("/users", methods=["GET", "POST"])
 @needs("users")
 def users():
     me = current_user()
-    new_pw, error = None, None
+    new_pw, error, welcome = None, None, None
     if request.method == "POST":
         action, email = request.form.get("action"), request.form.get("email", "")
         try:
@@ -1177,10 +1209,13 @@ def users():
                 elif role not in PHASE1_ROLES:
                     raise ValueError("unknown role")
                 new_pw = (store.norm_email(email), store.add_user(email, role, clinic=clinic))
+                welcome = welcome_message(new_pw[0], role, clinic, new_pw[1])
                 store.audit(me["email"], "added account",
                             f"{store.norm_email(email)} ({role}{', ' + clinic if clinic else ''})")
             elif action == "reset":
                 new_pw = (store.norm_email(email), store.reset_password(email))
+                acct = dict(store.list_users()).get(new_pw[0]) or {}
+                welcome = welcome_message(new_pw[0], acct.get("role"), acct.get("clinic"), new_pw[1])
                 store.audit(me["email"], "reset password", store.norm_email(email))
             elif action == "remove":
                 if store.norm_email(email) == me["email"]:
@@ -1194,7 +1229,7 @@ def users():
                 store.audit(me["email"], f"{action}d account", store.norm_email(email))
         except ValueError as e:
             error = str(e)[:1].upper() + str(e)[1:] + "."
-    return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error,
+    return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error, welcome=welcome,
                            log=store.read_audit(100), phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
                            clinic_names={c["id"]: c["name"] for c in clinics.all_clinics()},
                            clinic_roles=CLINIC_ROLES, clinic_open=clinic_access_open())

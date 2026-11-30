@@ -6,7 +6,11 @@
 {% if not clinic_open %}<br><b>Clinic sign-in is not open yet</b>: clinic accounts can be made now but can't sign in until clinic sign-in is turned on for the server.{% endif %}</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if new_pw %}<div class="flash"><b>First password for {{ new_pw[0] }}:</b> <code>{{ new_pw[1] }}</code><br>
-<span class="small">Shown only now. Give it to them in person or by phone, never by email or chat.</span></div>{% endif %}
+<span class="small">Shown only now. It's in the message below; it works once, then they choose their own.</span></div>{% endif %}
+{% if welcome %}<div class="card"><h3 style="margin:0 0 6px">Message to send them</h3>
+<p class="small muted" style="margin-top:0">Copy it into an email or a text. It has the sign-in address, the email and the one-time password.{% if not clinic_open %} Clinic sign-in is switched off for now, so a clinic account can't sign in until it's turned on.{% endif %}</p>
+<textarea id="welcome" readonly rows="14" style="width:100%;font:inherit">{{ welcome }}</textarea>
+<p style="margin-bottom:0"><button type="button" data-copy="welcome">Copy message</button></p></div>{% endif %}
 <div class="card">
 <form method="post" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
