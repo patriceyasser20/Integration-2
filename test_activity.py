@@ -180,4 +180,22 @@ ev = activity.event("[2026-11-24 09:56:22] Opportunity X: 2026-11-20 10:00:00 wa
 assert (ev["kind"], ev["title"]) == ("info", "Card checked"), ev
 ev = activity.event("[2026-11-24 09:56:23] Opportunity X is lost -> appointment 5 cancelled.")
 assert (ev["kind"], ev["title"]) == ("synced", "Appointment cancelled"), ev     # a real cancellation still is
+# Nov 30 (Patrice): two appointments in one chair is allowed, and a clinic may not want a Procedures field in GHL:
+# neither is an error -- old log lines (WARNING ...) and new ones are notes.
+for line in ("[2026-11-30 11:04:36] WARNING: appointments 38221 and 38222 overlap at 2027-01-28 15:30:00 (same chair). "
+             "Delete or move one of them in Open Dental.",
+             "[2026-11-30 11:04:49] WARNING: no 'Procedures' custom field found on opportunities -- skipping it "
+             "(the card's Value is still set).",
+             "[2026-11-30 11:04:50] WARNING: no 'Existing Patient' custom field found on opportunities; can't tick it.",
+             "[2026-11-30 11:05:00] Note: appointments 38221 and 38222 share the time 2027-01-28 15:30:00 (same chair).",
+             "[2026-11-30 11:05:01] Note: no 'Procedures' field on this clinic's GHL cards, so procedures aren't written "
+             "(the card's Value is still set)."):
+    ev = activity.event(line)
+    assert ev["kind"] == "info" and ev["title"] == "Note (nothing wrong)", (line, ev)
+ev = activity.event("[2026-11-30 11:06:00] WARNING: couldn't set Procedures for appointment 5: 400")
+assert ev["kind"] == "error", ev                                   # a real failure to write still is one
+import calendar_sync, handlers  # noqa: E402
+src = open(calendar_sync.__file__).read() + open(handlers.__file__).read()
+assert "WARNING: appointments" not in src and "WARNING: no 'Procedures'" not in src \
+    and "WARNING: no 'Existing Patient'" not in src, "the sync still writes these as WARNING"
 print("\nALL ACTIVITY TESTS PASSED")

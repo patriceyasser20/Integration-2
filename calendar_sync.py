@@ -393,8 +393,8 @@ def overlap_sweep(od, ghl, days=60):
 
 
 def report_overlaps(appts):
-    """Log pairs of existing appointments that share a slot (same chair or same patient), so staff
-    can delete the extra one. Nothing is changed."""
+    """Note pairs of existing appointments that share a slot (same chair or same patient). Clinics do this on purpose
+    sometimes (Patrice, Nov 30), so it's a note, not a warning. Nothing is changed."""
     act = []
     for a in appts:
         if a.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
@@ -406,9 +406,9 @@ def report_overlaps(appts):
     for i, (a, s1, e1) in enumerate(act):
         for b, s2, e2 in act[i + 1:]:
             if s1 < e2 and e1 > s2 and (str(a.get("Op")) == str(b.get("Op")) or str(a.get("PatNum")) == str(b.get("PatNum"))):
-                log(f"WARNING: appointments {a.get('AptNum')} and {b.get('AptNum')} overlap at {_fmt(s1)} "
+                log(f"Note: appointments {a.get('AptNum')} and {b.get('AptNum')} share the time {_fmt(s1)} "
                     f"({'same patient' if str(a.get('PatNum')) == str(b.get('PatNum')) else 'same chair'}). "
-                    f"Delete or move one of them in Open Dental.")
+                    f"Allowed; nothing changed.")
 
 
 # ── Open Dental -> GHL: block busy times ────────────────────────────

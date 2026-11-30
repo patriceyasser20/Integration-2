@@ -161,6 +161,10 @@ EVENTS = [
     # First: GHL's raw answer, printed before the sync decides what to do with it. A "not found" there is often
     # expected (a card deleted in GHL; the sync moves on to the current one); a real failure gets its own ERROR line.
     (r"DEBUG", "info", "Technical detail"),
+    # Nov 30 (Patrice): allowed situations, not errors -- two appointments sharing a time (clinics do that on purpose)
+    # and a clinic without a Procedures / Existing Patient field in GHL. Old lines said WARNING; new ones say Note.
+    (r"appointments \d+ and \d+ (overlap at|share the time)|no '(Procedures|Existing Patient)' (custom )?field",
+     "info", "Note (nothing wrong)"),
     (r"Open Dental isn't answering", "error", "Open Dental not answering"),
     (r"Open Dental answers again", "synced", "Open Dental is back, catching up"),
     (r"Traceback|Exception|(?-i:Error:|ERROR|FAILED)|failed after|couldn't (update|create|add|move|book)", "error",

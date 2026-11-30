@@ -417,6 +417,7 @@ def _ghl_values(opp, contact, ids):
 
 
 _WARNED_NO_PROC_FIELD = []
+_WARNED_NO_EXISTING_FIELD = []
 
 
 def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=True,
@@ -471,8 +472,8 @@ def _opportunity_fields(od, ghl, apt_num, apt_dt, include_date, include_procs=Tr
                 log(f"WARNING: couldn't set Procedures for appointment {apt_num}: {e}")
         elif not _WARNED_NO_PROC_FIELD:
             _WARNED_NO_PROC_FIELD.append(True)   # once: a clinic without this field would see it on every update
-            log("WARNING: no 'Procedures' custom field found on opportunities -- skipping it (the card's Value is "
-                "still set).")
+            log("Note: no 'Procedures' field on this clinic's GHL cards, so procedures aren't written (the card's "
+                "Value is still set).")
 
     existing_id = ids.get(_field_key("GHL_CUSTOM_FIELD_EXISTING_PATIENT", "existing_patient"))
     if is_new_patient is not None and existing_id:
@@ -1781,7 +1782,9 @@ def _sync_existing_checkbox(ghl, opp, opp_id, existing, field_ids):
         _field_key("GHL_CUSTOM_FIELD_EXISTING_PATIENT", "existing_patient")
     )
     if not existing_id:
-        log("WARNING: no 'Existing Patient' custom field found on opportunities; can't tick it.")
+        if not _WARNED_NO_EXISTING_FIELD:
+            _WARNED_NO_EXISTING_FIELD.append(True)   # once: a clinic may not want this field (Patrice, Nov 30)
+            log("Note: no 'Existing Patient' field on this clinic's GHL cards, so it isn't ticked.")
         return
     want = [_existing_label()] if existing else []
     if _field_list(opp, existing_id) == want:
