@@ -9,7 +9,7 @@
 <span class="small">Shown only now. It's in the message below; it works once, then they choose their own.</span></div>{% endif %}
 {% if welcome %}<div class="card"><h3 style="margin:0 0 6px">Message to send them</h3>
 <p class="small muted" style="margin-top:0">Copy it into an email or a text. It has the sign-in address, the email and the one-time password.{% if not clinic_open %} Clinic sign-in is switched off for now, so a clinic account can't sign in until it's turned on.{% endif %}</p>
-<textarea id="welcome" readonly rows="14" style="width:100%;font:inherit">{{ welcome }}</textarea>
+<textarea id="welcome" readonly rows="14" style="width:100%;box-sizing:border-box;background:var(--bg)">{{ welcome }}</textarea>
 <p style="margin-bottom:0"><button type="button" data-copy="welcome">Copy message</button></p></div>{% endif %}
 <div class="card">
 <form method="post" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">

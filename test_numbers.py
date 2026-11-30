@@ -188,6 +188,8 @@ try:
     check("it explains the one-time password and changing it",
           "one-time password" in msg and "choose your own password" in msg)
     check("no 'reply to this message' line", "reply to this message" not in msg)
+    check("the message box uses the dashboard's colours (dark mode too), not a white box",
+          re.search(r"input,select,textarea\{[^}]*background:var\(--panel\);color:var\(--ink\)", body) is not None)
     check("the password itself is in the message (Patrice, Nov 30)", pw_shown is not None and
           f"One-time password: {pw_shown.group(1)}" in msg)
     check("the password is also shown to the admin, once", pw_shown is not None)
