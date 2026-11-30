@@ -102,6 +102,17 @@ def calendar_by_id(cal_id):
     return None
 
 
+def _undated(appt):
+    """True for an Open Dental appointment without a real date: a patient note or an unscheduled entry comes with
+    AptDateTime "0001-01-01 00:00:00" (or none). It has no time on the book, so it never gets a blocked slot and the
+    calendar never asks GHL about it (Nov 30: Aroma's note 40721 made GHL answer 422 for the year 1)."""
+    when = str((appt or {}).get("AptDateTime") or "")
+    try:
+        return datetime.strptime(when[:19], "%Y-%m-%d %H:%M:%S").year < 1900
+    except ValueError:
+        return True
+
+
 def _od_span(appt):
     start = datetime.strptime(appt["AptDateTime"], "%Y-%m-%d %H:%M:%S")
     minutes = max(5, 5 * len(appt.get("Pattern") or "")) if appt.get("Pattern") else 60
@@ -270,7 +281,7 @@ def od_overlap_guard(apt_num, od, ghl):
             raise
         if isinstance(appt, list):
             appt = appt[0] if appt else None
-        if not appt or appt.get("AptStatus") != "Scheduled":
+        if not appt or appt.get("AptStatus") != "Scheduled" or _undated(appt):
             return False
         try:
             start, end = _od_span(appt)
@@ -532,7 +543,7 @@ def od_block_event(apt_num, od, ghl):
             raise
         if isinstance(appt, list):
             appt = appt[0] if appt else None
-        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES or _undated(appt):
             return _remove_block(key, st, ghl)
         cal = calendar_for_op(appt.get("Op"))
         if not cal:
@@ -640,7 +651,7 @@ def _follow_od_change(key, st, od, ghl):
             raise
         if isinstance(appt, list):
             appt = appt[0] if appt else None
-        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES:
+        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES or _undated(appt):
             return
         if v.get("noshow"):
             # it was shown as No Show; the appointment is back on the book -> confirmed again
