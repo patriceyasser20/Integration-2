@@ -77,7 +77,11 @@ OD_OUTAGE_DELAYS = (120, 300, 900)      # seconds: 2, 5 and 15 minutes
 
 
 def od_unavailable(e):
-    """True when Open Dental itself answered that it can't serve the request right now (an outage, not our error)."""
+    """True when Open Dental can't serve the request right now (an outage, not our error): it answered so, or it
+    didn't answer in time / couldn't be reached (Dec 1: "api.opendental.com ... Read timed out" at two clinics)."""
+    if isinstance(e, (requests.Timeout, requests.ConnectionError)):
+        req = getattr(e, "request", None)
+        return "opendental.com" in (getattr(req, "url", "") or str(e)).lower()
     resp = getattr(e, "response", None)
     if not isinstance(e, requests.HTTPError) or resp is None:
         return False

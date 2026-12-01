@@ -744,7 +744,7 @@ PROBLEM_KINDS = {"no_details": "Missing phone & email",
                  "failed": "Sync failed"}
 PROBLEM_HELP = {"no_details": "The patient has no phone and no email, so GHL can't take them. Add one in the practice system.",
                 "refused_detail": "GHL refused the phone or email (a typo?). Fix it in the practice system.",
-                "failed": "A change couldn't reach GHL, even after retrying. It's tried again at the patient's next change."}
+                "failed": "A change didn't go through, even after retrying (its details say which side refused). It's tried again at the patient's next change."}
 PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber"}
 
 

@@ -92,6 +92,27 @@ check("an error that isn't from Open Dental: shown as before", len(recorded) == 
 run(requests.HTTPError("400 Client Error", response=None), 3)
 check("an Open Dental error without an answer: shown as before", len(recorded) == 1)
 
+print("--- 4. Open Dental too slow to answer (Dec 1: Welland 221263, 224925 and Aroma 40211, 40766, 11:37-11:53,")
+print("        \"api.opendental.com ... Read timed out. (read timeout=30)\") is an outage too")
+
+
+def timeout(host, kind=requests.exceptions.ReadTimeout):
+    return kind(f"HTTPSConnectionPool(host='{host}', port=443): Read timed out. (read timeout=30)")
+
+
+run(timeout("api.opendental.com"), 1)
+check("Open Dental timed out: again in 2 min, nothing on the dashboard",
+      timers == [(120, ("od_apt", "224116", 2))] and recorded == [])
+run(timeout("api.opendental.com"), 4)
+check("Open Dental timed out on the last try: left for the catch-up, nothing on the dashboard",
+      timers == [] and recorded == [] and any("catch-up" in l for l in logged))
+run(timeout("api.opendental.com", requests.exceptions.ConnectionError), 1)
+check("Open Dental couldn't be reached at all: an outage too", timers == [(120, ("od_apt", "224116", 2))] and recorded == [])
+run(timeout("services.leadconnectorhq.com"), 1)
+check("GHL timing out: the normal retry in 30 s (not Open Dental's outage)", timers == [(30, ("od_apt", "224116", 2))])
+run(timeout("services.leadconnectorhq.com"), 3)
+check("GHL timing out after 3 tries: shown on the dashboard as before", len(recorded) == 1)
+
 if failed:
     print(f"{failed} failed")
     sys.exit(1)
