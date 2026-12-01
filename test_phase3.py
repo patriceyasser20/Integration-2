@@ -80,7 +80,7 @@ class FakeGHL:
     """Plays GHL's token endpoint: each refresh token works once (like the real one)."""
 
     def __init__(self):
-        self.calls, self.valid, self.n, self.lock = [], {"R0"}, 0, threading.Lock()
+        self.calls, self.valid, self.n, self.lock = [], {"ref-0-fake-token"}, 0, threading.Lock()
 
     def post(self, url, data=None, headers=None, timeout=None):
         assert url == ghl_oauth.TOKEN_URL and data["client_secret"] == "csecret-1"
@@ -91,16 +91,16 @@ class FakeGHL:
                 if data["code"] != "good-code":
                     return Resp(400, {"error": "invalid_grant", "error_description": "bad code"})
                 self.n += 1
-                self.valid.add(f"R{self.n}")
-                return Resp(200, {"access_token": f"A{self.n}", "refresh_token": f"R{self.n}", "expires_in": 86399,
+                self.valid.add(f"ref-{self.n}-fake-token")
+                return Resp(200, {"access_token": f"acc-{self.n}-fake-token", "refresh_token": f"ref-{self.n}-fake-token", "expires_in": 86399,
                                   "locationId": self.location, "companyId": "co1", "userType": "Location"})
             rt = data["refresh_token"]
             if rt not in self.valid:
                 return Resp(400, {"error": "invalid_grant", "error_description": "refresh token already used"})
             self.valid.discard(rt)
             self.n += 1
-            self.valid.add(f"R{self.n}")
-            return Resp(200, {"access_token": f"A{self.n}", "refresh_token": f"R{self.n}", "expires_in": 86399})
+            self.valid.add(f"ref-{self.n}-fake-token")
+            return Resp(200, {"access_token": f"acc-{self.n}-fake-token", "refresh_token": f"ref-{self.n}-fake-token", "expires_in": 86399})
 
     def get(self, url, headers=None, timeout=None):
         return Resp(200, {"location": {"name": "Welland Test Sub-account"}})
@@ -108,20 +108,20 @@ class FakeGHL:
 
 g = FakeGHL()
 g.location = "LOC-WELLAND"
-vault.put("welland", "ghl_oauth", {"access_token": "A0", "refresh_token": "R0", "expires_at": time.time() - 5,
+vault.put("welland", "ghl_oauth", {"access_token": "acc-0-fake-token", "refresh_token": "ref-0-fake-token", "expires_at": time.time() - 5,
                                    "location_id": "LOC-WELLAND"})
 got = []
 threads = [threading.Thread(target=lambda: got.append(ghl_oauth.access_token("welland", http=g))) for _ in range(5)]
 [t.start() for t in threads]
 [t.join() for t in threads]
 refreshes = [c for c in g.calls if c["grant_type"] == "refresh_token"]
-assert len(refreshes) == 1 and set(got) == {"A1"}, (refreshes, got)    # 5 at once: ONE refresh, all get A1
-assert vault.get("welland", "ghl_oauth")["refresh_token"] == "R1"        # the new single-use token is kept
-assert ghl_oauth.access_token("welland", http=g) == "A1" and len(g.calls) == 1   # still fresh: no call at all
+assert len(refreshes) == 1 and set(got) == {"acc-1-fake-token"}, (refreshes, got)    # 5 at once: ONE refresh, all get A1
+assert vault.get("welland", "ghl_oauth")["refresh_token"] == "ref-1-fake-token"        # the new single-use token is kept
+assert ghl_oauth.access_token("welland", http=g) == "acc-1-fake-token" and len(g.calls) == 1   # still fresh: no call at all
 ghl_oauth._CACHE.clear()
 r = vault.get("welland", "ghl_oauth")
 vault.put("welland", "ghl_oauth", dict(r, expires_at=time.time() + 60))  # 1 minute left: refreshed ahead of time
-assert ghl_oauth.access_token("welland", http=g) == "A2"
+assert ghl_oauth.access_token("welland", http=g) == "acc-2-fake-token"
 ghl_oauth._CACHE.clear()
 r = vault.get("welland", "ghl_oauth")
 vault.put("welland", "ghl_oauth", dict(r, expires_at=0, refresh_token="R-used"))
