@@ -158,8 +158,8 @@ check("phones: the menu button's script (opens, closes on the shade / Escape / a
       ".burger" in js and "nav-open" in js and "Escape" in js and "aria-expanded" in js)
 
 print("--- 4. choosing dates and grouping on the page")
-lm = a.get("/dashboard/oryx/mississauga/numbers?range=last_month&by=week").get_data(as_text=True)
-check("last month by week", "Week of Oct 19" in lm and "345.8K" in lm and "311.5K" not in lm
+lm = a.get("/dashboard/oryx/mississauga/numbers?range=custom&from=2026-10-01&to=2026-10-31&by=week").get_data(as_text=True)
+check("October by week (fixed dates: the test must not depend on today)", "Week of Oct 19" in lm and "345.8K" in lm and "311.5K" not in lm
       and 'value="2026-10-01"' in lm and re.search(r'<option value="week" selected', lm) is not None)
 cd = a.get("/dashboard/oryx/mississauga/numbers?range=all&from=2026-10-18&to=2026-10-21&by=day").get_data(as_text=True)
 check("From/To by day: the dates win and From/To is picked", "Tue Oct 20" in cd

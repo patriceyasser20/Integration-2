@@ -81,6 +81,14 @@ the cache, so open forms refresh.
 **Oryx (Mississauga).** `pms/oryx/sync.py` reads the next 14 days every 5 s (`ORYX_POLL_SECONDS`)
 and the whole booking window every 300 s (`ORYX_FULL_SECONDS`), and mirrors what changed into GHL.
 
+**A clinic with no practice system (booking-only, `PMS=ghl_only`).** Nothing is synced: bookings
+stay in GHL and the clinic enters them in its own system. `pms/ghl_only/__init__.py` is an empty
+practice system. The form's free times are the hours set for it (`SCHEDULER_HOURS`) minus the
+bookings already on the GHL calendar. Every booking gets the contact's card in the pipeline, in
+Appointment Booked (`booking_card.py`): a form booking at once, a booking made in the GHL calendar
+through a `ghl_card` job. An open card the contact already has is reused. Catch-up, the 15-minute
+timer, win dates and production don't run, and `/opendental` and `/pms` answer 404.
+
 ## Background jobs
 
 - **Catch-up**: once at start-up, and when Open Dental comes back after not answering.
@@ -122,7 +130,8 @@ The server's program:
 - `calendar_sync.py`: GHL calendar ↔ Open Dental (blocked slots, GHL bookings, overlaps).
 - `reverse_sync.py`: helpers for reading booking details off a GHL card (used by `handlers.py` and
   `calendar_sync.py`).
-- `scheduler.py` and `scheduler_widget.js`: the online booking form.
+- `scheduler.py` and `scheduler_widget.js`: the online booking form. `booking_card.py`: the card for
+  each booking at a booking-only clinic.
 - `opendental_client.py` and `ghl_client.py`: the two APIs. `ghl_auth.py`: which GHL token to use.
 - `pms/base.py`, `pms/opendental/client.py`, `pms/oryx/client.py`, `pms/oryx/sync.py`: one folder
   per practice system.

@@ -42,3 +42,4 @@ class Capabilities:
     label: str                   # shown to people: "Open Dental", "Oryx"
     writes_appointments: bool    # GHL / website bookings are created, moved and cancelled in the PMS
     pushes_events: bool          # the PMS tells us about changes itself (webhooks); otherwise we poll it
+    has_pms: bool = True         # False: no practice system at all (pms/ghl_only: booking form + GHL only)

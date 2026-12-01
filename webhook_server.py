@@ -56,6 +56,7 @@ from flask import Flask, jsonify, request
 import config
 import envconfig
 envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
+import booking_card
 import calendar_sync
 import handlers
 import problems
@@ -162,6 +163,8 @@ def worker(q):
                 calendar_sync.od_block_deleted(int(key), ghl)
             elif kind == "ghl_appt":
                 calendar_sync.ghl_appointment_event(key, ghl, od)
+            elif kind == "ghl_card":
+                booking_card.card_for_event(ghl, key)
             elif kind == "ghl_opp":
                 handlers.ghl_opportunity_event(key, ghl, od)
             elif kind == "ghl_contact":
@@ -346,6 +349,8 @@ def calendar_version():
 @app.post("/opendental", strict_slashes=False)
 @app.post("/opendental/<path:extra>", strict_slashes=False)
 def opendental_webhook(extra=""):
+    if not PMS.has_pms:
+        return jsonify(error="this clinic has no practice system"), 404
     if not od_auth_ok():
         log("  Rejected: Open Dental's Authorization header didn't match our Customer Key.")
         return jsonify(error="unauthorized"), 401
@@ -405,6 +410,15 @@ def ghl_webhook(extra=""):
         log(f"  raw payload: {str(data)[:2000]}")
     if opp_id or contact_id:
         snapshots.changed("ghl webhook")   # a card may have changed: the dashboard's count follows
+
+    if not PMS.has_pms:
+        # A booking-only clinic (no practice system): a booking made in the GHL calendar gets its card in the
+        # pipeline; nothing else to sync.
+        if appt_id:
+            scheduler.invalidate()
+            log(f"GHL event -> calendar appointment {appt_id} (no practice system: making sure it has its card)")
+            enqueue("ghl_card", appt_id)
+        return "", 200
 
     if not TWO_WAY:
         # A read-only PMS (Oryx) can't be written to, so there is nothing to book or move there: just refresh the
@@ -590,16 +604,17 @@ def main():
     start_heartbeat()   # after the chdir: heartbeat.json goes in the clinic's own folder
     snapshots.watch(GHLClient)   # every card the sync creates / moves / changes triggers a pipeline count
     snapshots.start(GHLClient)   # the dashboard's Pipeline count: at start, after each change, and each night
-    try:
-        import win_dates_job
-        win_dates_job.start()    # the dashboard's win dates: new wins every night, all wins every 30 days
-    except Exception as e:       # never stops the sync
-        log(f"WARNING: the nightly win dates check didn't start ({str(e)[:150]}).")
-    try:
-        import production_job
-        production_job.start()   # the clinic's production per month for the dashboard (start-up + every night)
-    except Exception as e:       # never stops the sync
-        log(f"WARNING: the production count didn't start ({str(e)[:150]}).")
+    if PMS.has_pms:   # both read the practice system: a booking-only clinic has none
+        try:
+            import win_dates_job
+            win_dates_job.start()    # the dashboard's win dates: new wins every night, all wins every 30 days
+        except Exception as e:       # never stops the sync
+            log(f"WARNING: the nightly win dates check didn't start ({str(e)[:150]}).")
+        try:
+            import production_job
+            production_job.start()   # the clinic's production per month for the dashboard (start-up + every night)
+        except Exception as e:       # never stops the sync
+            log(f"WARNING: the production count didn't start ({str(e)[:150]}).")
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
@@ -610,7 +625,8 @@ def main():
         t.start()
     if not PMS.pushes_events:
         pms.start(GHLClient())   # a polled PMS (Oryx): read every few seconds and mirrored into GHL
-    log(f"Practice system: {PMS.label}" + ("" if TWO_WAY else " (read-only: bookings stay in GHL)") + ".")
+    log(f"Practice system: {PMS.label}" + ("" if TWO_WAY else " (read-only: bookings stay in GHL)" if PMS.has_pms
+                                             else " (booking-only: bookings stay in GHL, each gets its card)") + ".")
 
     def _stage_check():
         try:

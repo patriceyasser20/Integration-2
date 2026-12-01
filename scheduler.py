@@ -201,6 +201,8 @@ _od_sched = {"at": 0.0, "days": {}, "failed_at": 0.0}
 
 def _od_schedule_days():
     """The weekdays whose hours come from the Open Dental schedule (SCHEDULER_OD_SCHEDULE_DAYS): a set of 0-6."""
+    if not _caps().has_pms:
+        return set()      # no practice system (a booking-only clinic): its hours are the set hours, always
     v = _cfg("SCHEDULER_OD_SCHEDULE_DAYS", []) or []
     if str(v).strip().lower() == "all":
         return set(range(7))
@@ -438,7 +440,7 @@ def _read_busy(first, last):
     start = datetime.combine(first, datetime.min.time())
     end = datetime.combine(last + timedelta(days=1), datetime.min.time())
     # only the chairs the form books into: fast, and no limit even for a clinic with thousands of visits
-    ops = _booking_ops() or [None]
+    ops = (_booking_ops() or [None]) if _caps().has_pms else []   # no practice system: only the GHL calendars
     cals = list(dict.fromkeys(c["ghl_calendar_id"] for c in config.CALENDAR_MAP))
 
     def od_read(op):
@@ -789,6 +791,8 @@ def scheduler_book():
             f"their own contact and flagged for the front desk.")
     if event_id and _enqueue and not _oryx():
         _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
+    if event_id:
+        _card_for_booking(ghl, contact_id, f)
     try:
         import clinic_notify
         clinic_notify.send_in_background([{"name": f"{f['first']} {f['last']}".strip(), "type": t["name"],
@@ -898,6 +902,8 @@ def scheduler_book_many():
                     log(f"Scheduler: couldn't save the patient's note: {e}")
                 if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
+                if event_id:
+                    _card_for_booking(ghl, contact_id, f)
             except Exception as e:
                 log(f"Scheduler: couldn't book {row['name']}: {e}")
                 row["error"] = "We couldn't book this one. Please call us."
@@ -914,6 +920,15 @@ def scheduler_book_many():
     if not any(r["ok"] for r in results):
         return jsonify(error="We couldn't complete your booking. Please try again, or call us.", appointments=results), 502
     return jsonify(ok=True, appointments=results)
+
+
+def _card_for_booking(ghl, contact_id, f):
+    """A booking-only clinic (no practice system): the booking's card in Appointment Booked (booking_card.py).
+    The other clinics get theirs from the sync, as before."""
+    if _caps().has_pms:
+        return None
+    import booking_card
+    return booking_card.ensure_card(ghl, contact_id, f"{f.get('first', '')} {f.get('last', '')}".strip())
 
 
 def _when(dt):

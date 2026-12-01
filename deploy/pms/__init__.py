@@ -3,6 +3,7 @@ The practice management systems (PMS) the sync can work with, one folder each:
 
     pms/opendental/   two-way: Open Dental sends events, bookings are written into it
     pms/oryx/         read-only: Oryx is read every few seconds, bookings stay in GHL
+    pms/ghl_only/     no practice system: booking form + GHL calendar only (a "booking-only" clinic)
 
 Which one a clinic uses is config.PMS ("opendental" by default; CFG_PMS=oryx for an Oryx clinic). See pms/base.py
 for what an adapter must provide and how to add another PMS.
@@ -10,18 +11,20 @@ for what an adapter must provide and how to add another PMS.
 
 import importlib
 
-ADAPTERS = {"opendental": "pms.opendental", "oryx": "pms.oryx"}
+ADAPTERS = {"opendental": "pms.opendental", "oryx": "pms.oryx", "ghl_only": "pms.ghl_only"}
 
 # Settings a clinic must give ITSELF (never shared with other clinics) for its PMS. Kept here, as plain names, so the
 # multi-clinic front door can check them without loading any PMS code.
 REQUIRED_SETTINGS = {
     "opendental": ["OPENDENTAL_CUSTOMER_KEY"],
     "oryx": ["ORYX_OFFICE", "ORYX_USERNAME", "ORYX_PASSWORD"],
+    "ghl_only": [],                       # no practice system: no keys
 }
 
 
 # Other ways people write the same system (case, spaces, "_" and "-" are ignored).
-ALIASES = {"od": "opendental", "opendentalsoftware": "opendental", "oryxdental": "oryx"}
+ALIASES = {"od": "opendental", "opendentalsoftware": "opendental", "oryxdental": "oryx",
+           "ghlonly": "ghl_only", "nopms": "ghl_only", "nopracticesystem": "ghl_only", "bookingonly": "ghl_only"}
 
 
 def name(value=None):
