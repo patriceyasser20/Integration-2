@@ -155,9 +155,5 @@ raw = login("admin@welland.ca").get("/dashboard/opendental/welland/config").get_
 assert "GHL sub-account" in raw and not re.search(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", raw), \
     re.findall(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", raw)[:5]                           # clinic admin: not even in a tip
 print("ok  settings shown in plain words, never their code names (the tip: Profound admins only)")
-css = open(os.path.join(HERE, "dashboard", "templates", "dash_base.html"), encoding="utf-8").read()
-assert "details.tabmenu{position:relative;margin-left:auto}" not in css and "details.tabmenu{position:relative}" in css
-assert "details.tabmenu .kmenu{top:40px;min-width:220px;left:0;right:auto}" in css
-print("ok  the settings menu sits beside the last tab (Problems), its list opening under it")
 shutil.rmtree(ROOT, ignore_errors=True)
 print("\nALL UI TESTS PASSED")

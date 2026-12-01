@@ -15,8 +15,8 @@
   {% if can('contacts') and c.system_key != 'ghl_only' %}<a class="{{ 'on' if tab=='contacts' }}" href="{{ url_for('dashboard.contacts_page', system=c.system_key, cid=c.id) }}">Contacts</a>{% endif %}
   {% if can('bookings') and c.system_key == 'ghl_only' %}<a class="{{ 'on' if tab=='bookings' }}" href="{{ url_for('dashboard.bookings_page', system=c.system_key, cid=c.id) }}">Bookings</a>{% endif %}
   {% if can('problems') %}<a class="{{ 'on' if tab=='problems' }}" href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">Problems</a>{% endif %}
-  {% if more|length == 1 %}
-  <a class="{{ 'on' if tab==more[0][0] }}" href="{{ more[0][2] }}">{{ more[0][1] }}</a>
+  {% if c.system_key == 'ghl_only' or more|length == 1 %}{# booking-only: plain tabs, no drop-down #}
+  {% for key, label, href in more %}<a class="{{ 'on' if tab==key }}" href="{{ href }}">{{ label }}</a>{% endfor %}
   {% elif more %}
   {% set cur = more|selectattr(0, 'equalto', tab)|first %}
   <details class="tabmenu kebab {{ 'on' if cur }}"><summary aria-label="Settings and tools">⚙ {{ cur[1] if cur else 'Settings' }} ▾</summary>

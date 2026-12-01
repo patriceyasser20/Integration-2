@@ -244,6 +244,12 @@ check("booking-only: the Online booking tab opens, without chairs or procedure c
       and "Procedure codes" not in page and "Chairs for online booking" not in page and read_chairs == [])
 tabs_html = a.get(base + "/pipeline").get_data(as_text=True)
 check("booking-only: the clinic's tabs offer Online booking", "Online booking" in tabs_html)
+bar = tabs_html[tabs_html.index('<div class="tabs">'):]
+bar = bar[:bar.index("\n</div>")]
+check("booking-only: no ⚙ drop-down; Activity log, Online booking, Setup, Sync settings are plain tabs after Problems",
+      "<details" not in bar and "⚙" not in bar
+      and re.findall(r'>([A-Za-z ]+)</a>', bar)[-5:] == ["Problems", "Activity log", "Online booking", "Setup",
+                                                          "Sync settings"])
 form = {"csrf": csrf_of(a.get(base + "/booking")), "c_name": "Bright Smile", "open_0": "1", "from_0": "13:00",
         "to_0": "17:00", "open_5": "1", "from_5": "13:00", "to_5": "17:00", "t_name_0": "Cleaning", "t_min_0": "60",
         "t_icon_0": "tooth", "step": "60", "notice": "4", "window": "60"}
