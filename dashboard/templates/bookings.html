@@ -7,8 +7,8 @@
 <div class="card"><h3 style="margin:0 0 10px">{{ title }} <span class="pill">{{ rows|length }}</span></h3>
 {% if rows %}
 <div class="scroll"><table>
-<tr><th>Date and time</th><th>Visit</th>{% if names %}<th>Patient</th>{% endif %}<th>Booked on</th></tr>
-{% for r in rows %}<tr><td>{{ r.when|replace('T', ' ') }}</td><td>{{ r.type }}</td>{% if names %}<td>{{ r.name }}</td>{% endif %}<td class="small muted">{{ r.at }}</td></tr>{% endfor %}
+<tr><th>Date and time</th><th>Visit</th><th>Form</th>{% if names %}<th>Patient</th>{% endif %}<th>Booked on</th></tr>
+{% for r in rows %}<tr><td>{{ r.when|replace('T', ' ') }}</td><td>{{ r.type }}</td><td>{{ r.form or '' }}</td>{% if names %}<td>{{ r.name }}</td>{% endif %}<td class="small muted">{{ r.at }}</td></tr>{% endfor %}
 </table></div>
 {% else %}<p class="small muted" style="margin:0">{{ 'No upcoming online bookings.' if title == 'Coming up' else 'No past online bookings yet.' }}</p>{% endif %}
 </div>

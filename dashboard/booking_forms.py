@@ -1,0 +1,134 @@
+"""Booking-only clinics: several booking forms (the "Forms" section of the Online booking tab). It only builds
+settings; the Forms screen (app.py) saves them and scheduler.py uses them:
+
+    CFG_SCHEDULER_FORMS   [{"id", "name", "title", "color", "types": [ids], "calendar": {"ghl_calendar_id", "name",
+                            "ghl_user_id"}, "hours": null (the clinic's hours) | {"0": [["08:00", "11:00"]], ...}}]
+    CFG_SCHEDULER_TYPES   the clinic's services (a service on two forms is one service)
+    CFG_CALENDAR_MAP      the forms' calendars, each once, as {"op": "*", ...} (what the busy-time reads use)
+
+Spec: docs/superpowers/specs/2026-12-01-booking-forms-design.md
+"""
+import json
+import re
+
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+ICONS = [("tooth", "Tooth"), ("user-plus", "New patient"), ("alert", "Emergency"), ("clipboard", "Consultation")]
+# the pictures exactly as the booking form draws them (scheduler_widget.js ICONS), for choosing a service's icon
+ICON_SVG = {
+    "tooth": '<path d="M7 4c-2.5 0-4 2-4 4.5 0 2 1 3.5 1.5 6 .4 2.2.8 5.5 2.5 5.5 1.4 0 1.5-3 2-4.5.3-.9.7-1.5 1.5-1.5s1.2.6 '
+             '1.5 1.5c.5 1.5.6 4.5 2 4.5 1.7 0 2.1-3.3 2.5-5.5.5-2.5 1.5-4 1.5-6C21 6 19.5 4 17 4c-1.8 0-2.5 1-5 1S8.8 4 7 4z"/>',
+    "alert": '<path d="M5 20v-6a7 7 0 0 1 14 0v6"/><path d="M3 20h18"/><path d="M12 3v2M4.5 6.5l1.4 1.4M19.5 6.5l-1.4 1.4"/>',
+    "clipboard": '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.5h6V4"/>',
+    "user-plus": '<circle cx="10" cy="8" r="4"/><path d="M3 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/><path d="M19 4v6M16 7h6"/>',
+}
+
+
+def icon_svg(name, size=22):
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{ICON_SVG.get(name, ICON_SVG["tooth"])}</svg>')
+
+
+HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+NEW_ROWS = 3   # empty rows for typing new services in the editor
+
+
+def make_id(name, taken):
+    """A form's / service's id from its name: a-z, 0-9 and "-", at most 30 characters, unique among `taken`."""
+    base = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:30] or "form"
+    out, n = base, 2
+    while out in taken:
+        out, n = f"{base}-{n}", n + 1
+    return out
+
+
+def load(settings):
+    """The clinic's saved forms ([] when none, or when the setting can't be read)."""
+    try:
+        forms = json.loads(settings.get("CFG_SCHEDULER_FORMS") or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [f for f in forms if isinstance(f, dict) and f.get("id")] if isinstance(forms, list) else []
+
+
+def parse(form, catalog, calendars, old, taken):
+    """The posted editor -> (form record, the clinic's services, None) or (None, None, the reason for the person).
+    catalog: the clinic's services. calendars: {calendar id: {"name", "user", "team"}} of the clinic's GHL.
+    old: the form being edited (None for a new one). taken: the ids of the clinic's other forms."""
+    name = " ".join((form.get("name") or "").split())[:60]
+    if not name:
+        return None, None, "Give the form a name."
+    title = " ".join((form.get("title") or "").split())[:80]
+    color = (form.get("color") or "").strip()
+    if color and not COLOR.match(color):
+        return None, None, "The colour must look like #1f3a68."
+    catalog = [dict(t) for t in catalog]
+    types = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
+    for i in range(NEW_ROWS):   # services typed in for this form
+        nm = " ".join((form.get(f"new_name_{i}") or "").split())[:60]
+        if not nm:
+            continue
+        same = next((t for t in catalog if t["name"].lower() == nm.lower()), None)
+        if same:   # already a service of the clinic: use it (one service, not two)
+            if same["id"] not in types:
+                types.append(same["id"])
+            continue
+        try:
+            minutes = int(form.get(f"new_min_{i}") or 0)
+        except ValueError:
+            minutes = 0
+        if not 5 <= minutes <= 480:
+            return None, None, f"\"{nm}\": minutes must be between 5 and 480."
+        icon = form.get(f"new_icon_{i}") or ""
+        if icon not in dict(ICONS):
+            return None, None, f"\"{nm}\": pick one of the pictures."
+        t = {"id": make_id(nm, {x["id"] for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
+        catalog.append(t)
+        types.append(t["id"])
+    if not types:
+        return None, None, "Tick at least one service (or type a new one)."
+    cal_id = (form.get("calendar") or "").strip()
+    if not cal_id:
+        return None, None, "Pick the form's GHL calendar."
+    cal = calendars.get(cal_id)
+    if not cal:
+        return None, None, "That calendar isn't in this clinic's GHL any more: pick another calendar."
+    if not cal.get("user"):
+        return None, None, (f"The calendar \"{cal['name']}\" has no team member, so GHL would refuse its bookings. "
+                            f"In GHL: Calendars › that calendar › Team members: add one.")
+    hours = None
+    if form.get("hours_mode") == "own":
+        hours = {}
+        for d in range(7):
+            if not form.get(f"open_{d}"):
+                continue
+            a, b = (form.get(f"from_{d}") or "").strip(), (form.get(f"to_{d}") or "").strip()
+            if not (HM.match(a) and HM.match(b)) or a >= b:
+                return None, None, f"{DAYS[d]}: opening must be before closing (hh:mm)."
+            hours[str(d)] = [[a, b]]
+        if not hours:
+            return None, None, "Its own hours: at least one day must be open."
+    fid = old["id"] if old else make_id(name, set(taken))
+    return ({"id": fid, "name": name, "title": title, "color": color, "types": types,
+             "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": cal["user"]},
+             "hours": hours}, catalog, None)
+
+
+def settings_for(forms, catalog):
+    """The settings to save for these forms and services."""
+    cmap, seen = [], set()
+    for f in forms:
+        c = f.get("calendar") or {}
+        if c.get("ghl_calendar_id") and c["ghl_calendar_id"] not in seen:
+            seen.add(c["ghl_calendar_id"])
+            cmap.append({"op": "*", "name": c.get("name", ""), "ghl_calendar_id": c["ghl_calendar_id"],
+                         "ghl_user_id": c.get("ghl_user_id", "")})
+    return {"CFG_SCHEDULER_FORMS": json.dumps(forms), "CFG_SCHEDULER_TYPES": json.dumps(catalog),
+            "CFG_CALENDAR_MAP": json.dumps(cmap)}
+
+
+def embed(base, cid, form_id):
+    """The form's own page, and the two lines to paste into the clinic's website."""
+    root = f"{base.rstrip('/')}/c/{cid}/scheduler"
+    return {"link": f"{root}?form={form_id}",
+            "code": f'<div id="od-scheduler-{form_id}"></div>\n<script src="{root}/widget.js?form={form_id}"></script>'}

@@ -253,6 +253,10 @@ check("booking-only: no ⚙ drop-down; Activity log, Online booking, Setup, Sync
 form = {"csrf": csrf_of(a.get(base + "/booking")), "c_name": "Bright Smile", "open_0": "1", "from_0": "13:00",
         "to_0": "17:00", "open_5": "1", "from_5": "13:00", "to_5": "17:00", "t_name_0": "Cleaning", "t_min_0": "60",
         "t_icon_0": "tooth", "step": "60", "notice": "4", "window": "60"}
+# Dec 1 (booking forms): the clinic's hours go to the calendars of the forms that use them
+clinic_registry.update_settings("bk100001", {"CFG_SCHEDULER_FORMS": json.dumps([
+    {"id": "main", "name": "Main", "title": "", "color": "", "types": ["cleaning"],
+     "calendar": {"ghl_calendar_id": "CAL-1", "name": "Online Booking", "ghl_user_id": "U-1"}, "hours": None}])})
 puts.clear()
 r = a.post(base + "/booking", data=form).get_data(as_text=True)
 st = clinic_registry.get("bk100001")["settings"]

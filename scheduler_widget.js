@@ -9,12 +9,14 @@
   var script = document.currentScript;
   // The address the widget was loaded from, minus "/widget.js": "https://server/scheduler" for one clinic,
   // "https://server/c/<clinic>/scheduler" on a server shared by several clinics.
-  var API = "/scheduler";
+  var API = "/scheduler", FORM = "";
   if (script && script.src) {
     var u = new URL(script.src);
     API = u.origin + u.pathname.replace(/\/widget\.js$/, "");
+    // widget.js?form=<id>: one of the clinic's booking forms (booking-only clinics can have several on one site)
+    FORM = (u.searchParams.get("form") || "").toLowerCase().replace(/[^a-z0-9-]/g, "");
   }
-  var host = document.getElementById("od-scheduler");
+  var host = (FORM && document.getElementById("od-scheduler-" + FORM)) || document.getElementById("od-scheduler");
   if (!host) return;
   var root = host.attachShadow({ mode: "open" });
 
@@ -115,6 +117,7 @@
     }
     var h = '<style>' + css(main) + '</style><div class="w">';
     h += '<div class="logo">' + (cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : esc(cl.name || "Book an appointment")) + '</div>';
+    if (c.title) h += '<div style="text-align:center;font-size:20px;font-weight:600;color:' + esc(main) + ';margin:-4px 0 14px">' + esc(c.title) + '</div>';
     if (S.step < 3) {
       var names = ["Appointment", "Patient Info", "Review"];
       h += '<div class="steps"><div class="trk"><b style="width:' + (S.step * 50) + '%"></b></div>' + names.map(function (n, i) {
@@ -348,7 +351,8 @@
      a type shows them at once. The live check below (tick) still swaps in newer times within a few seconds. */
   var PRE = {};
   function times(type, hold) {
-    return fetch(API + "/availability?type=" + encodeURIComponent(type.id) + (hold ? "&hold=" + encodeURIComponent(hold) : ""))
+    return fetch(API + "/availability?type=" + encodeURIComponent(type.id) + (hold ? "&hold=" + encodeURIComponent(hold) : "") +
+      (FORM ? "&form=" + encodeURIComponent(FORM) : ""))
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Couldn't load times."); return j; }); });
   }
   function preload() {
@@ -397,7 +401,7 @@
     if (S.busy) return;
     S.busy = true; S.error = ""; render();
     var all = people();
-    var body = { website: S.hp || "", appointments: all.map(function (p) {
+    var body = { website: S.hp || "", form: FORM, appointments: all.map(function (p) {
       return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone) });
     }) };
     fetch(API + "/book_many", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
@@ -419,6 +423,9 @@
   }
 
   root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">Loading…</div>';
-  fetch(API + "/config").then(function (r) { return r.json(); }).then(function (c) { S.cfg = c; preload(); render(); })
+  fetch(API + "/config" + (FORM ? "?form=" + encodeURIComponent(FORM) : "")).then(function (r) { return r.json(); }).then(function (c) {
+    if (c.error) { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">' + esc(c.error) + '</div>'; return; }
+    S.cfg = c; preload(); render();
+  })
     .catch(function () { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#b42318">Online booking is unavailable right now. Please call the clinic.</div>'; });
 })();

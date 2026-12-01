@@ -81,7 +81,7 @@ BOOKINGS_FILE = "bookings.json"
 MAX_BOOKINGS = 500
 
 
-def record(start, type_name, name):
+def record(start, type_name, name, form_name=""):
     """Adds one online booking to the list: its time, visit type and the patient's name (nothing else). Keeps the
     latest MAX_BOOKINGS. Never raises: the booking stands either way."""
     import json
@@ -96,6 +96,8 @@ def record(start, type_name, name):
             rows = rows if isinstance(rows, list) else []
             rows.append({"when": start.strftime("%Y-%m-%dT%H:%M"), "type": str(type_name or "")[:60],
                          "name": str(name or "")[:80], "at": datetime.now().strftime("%Y-%m-%d %H:%M")})
+            if form_name:   # which booking form (booking-only clinics with several forms)
+                rows[-1]["form"] = str(form_name)[:60]
             with open(BOOKINGS_FILE + ".tmp", "w") as f:
                 json.dump(rows[-MAX_BOOKINGS:], f)
             os.replace(BOOKINGS_FILE + ".tmp", BOOKINGS_FILE)

@@ -95,7 +95,14 @@ calendar(s) and who bookings are assigned to. GHL tells the clinic about each bo
 calendar's own notifications, set up in GHL).
 It has no Results, Numbers, Appointments or Contacts tabs. Its Online booking tab sets the form's
 hours and also sets them on the GHL booking calendar (`dashboard/calendars.py`). Its Bookings tab
-lists the form's bookings (`bookings.json` in its folder: time, visit type and name only).
+lists the form's bookings (`bookings.json` in its folder: time, visit type, name and form only).
+
+Such a clinic can have several booking forms (`SCHEDULER_FORMS`), made by the Profound admin in
+the Forms section of its Online booking tab (`dashboard/booking_forms.py`). Each form has its own
+services, GHL calendar, title, colour, and either the clinic's hours or its own. The website code
+names its form (`widget.js?form=<id>`), and the booking form then offers only that form's services,
+in its hours, from its calendar's free times, and books into that calendar. An old link with no
+form opens the first form; a clinic with no form yet shows "Online booking isn't set up yet."
 
 ## Background jobs
 

@@ -174,8 +174,10 @@ def _clinic_details(form, cur):
     return out
 
 
-def parse(form, cur, bookable):
-    """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person."""
+def parse(form, cur, bookable, with_types=True):
+    """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person.
+    with_types=False: a booking-only clinic, whose services are edited on its booking forms: SCHEDULER_TYPES is left
+    out (kept as it is)."""
     hours = {}
     for d in range(7):
         if d in cur.get("od_days", []):
@@ -197,6 +199,13 @@ def parse(form, cur, bookable):
             if not DATE.match(part):
                 raise ValueError(f"closed date \"{part[:12]}\" must look like 2026-12-25")
             closed.append(part)
+    rules = {"SCHEDULER_CLINIC": _clinic_details(form, cur),
+             "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed,
+             "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
+             "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
+             "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}
+    if not with_types:
+        return rules
     old = {str(t.get("id")): t for t in cur["types"] if isinstance(t, dict)}
     taken, types = set(), []
     for i in range(MAX_TYPES):
@@ -225,11 +234,7 @@ def parse(form, cur, bookable):
         types.append(t)
     if not types:
         raise ValueError("add at least one visit type")
-    return {"SCHEDULER_CLINIC": _clinic_details(form, cur),
-            "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_TYPES": types,
-            "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
-            "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
-            "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}
+    return dict(rules, SCHEDULER_TYPES=types)
 
 
 def as_settings(values):

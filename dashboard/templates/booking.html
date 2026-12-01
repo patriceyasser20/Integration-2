@@ -6,6 +6,8 @@
 .bk input[type=number]{width:74px}.bk td{vertical-align:middle;padding:5px 6px}.bk .wide{width:100%;box-sizing:border-box}
 .bk .rules{display:flex;gap:22px;flex-wrap:wrap}.bk .rules label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .bk .scroll{overflow-x:auto}
+.bk a.btnlink{display:inline-block;padding:8px 14px;border-radius:8px;border:1px solid var(--btn);background:var(--btn);color:#fff;font-weight:600;text-decoration:none}
+.bk a.btnlink.ghost{background:transparent;color:var(--accent);border-color:var(--accent);font-weight:500}
 .bk h3 .pill{margin-left:8px;vertical-align:middle}.bk .pill.ghl{background:var(--green-soft);color:var(--green)}
 .bk .two{margin:0 0 10px;padding-left:0;list-style:none}.bk .two li{margin:0 0 6px}.bk .two .pill{margin-right:6px}
 </style>
@@ -91,7 +93,7 @@
 <input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
 </div>
 
-<div class="card"><h3 style="margin:0 0 6px">Visit types<span class="pill">Website form</span></h3>
+{% if c.system_key != 'ghl_only' %}<div class="card"><h3 style="margin:0 0 6px">Visit types<span class="pill">Website form</span></h3>
 <p class="small muted" style="margin:0 0 8px">The visits patients choose from on your <b>website booking form</b>, before picking a day and a time.
 This list only changes the form: nothing changes in GHL or its calendars.
 {% if v.types_default %}These are the form's built-in visit types; saving makes them this clinic's own.{% endif %}</p>
@@ -121,6 +123,28 @@ This list only changes the form: nothing changes in GHL or its calendars.
 </table></div>
 </div>
 
+{% else %}<div class="card" id="forms"><h3 style="margin:0 0 6px">Forms<span class="pill">Website</span></h3>
+<p class="small muted" style="margin:0 0 10px">Each form has its own services, its own GHL calendar and its own look. Paste a form's code into the clinic's website where that form should appear; a page can hold several forms.</p>
+{% if session_role == 'profound_admin' and registered %}<p style="margin:0 0 12px"><a class="btnlink" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id) }}">+ Add form</a></p>{% endif %}
+{% for fm in forms %}
+<div id="form-{{ fm.id }}" style="border:1px solid {{ 'var(--accent)' if made == fm.id else 'var(--line)' }};border-radius:10px;padding:12px 14px;margin:0 0 10px">
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+<span style="width:12px;height:12px;border-radius:50%;background:{{ fm.color or '#1f3a68' }}" aria-hidden="true"></span>
+<b>{{ fm.name }}</b><span class="small muted">calendar: {{ fm.calendar.name }} · {{ 'its own hours' if fm.hours else "the clinic's hours" }} · {{ fm.types|length }} service{{ '' if fm.types|length == 1 else 's' }}</span>
+{% if session_role == 'profound_admin' %}<span style="margin-left:auto;display:flex;gap:8px">
+<a class="btnlink ghost" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id, fid=fm.id) }}">Edit</a>
+<button class="ghost" formaction="{{ url_for('dashboard.booking_form_delete', system=c.system_key, cid=c.id, fid=fm.id) }}" formnovalidate>Delete</button></span>{% endif %}
+</div>
+{% if made == fm.id %}<div class="flash" style="margin:8px 0">Saved. Paste the code below into the clinic's website.</div>{% endif %}
+<p class="small" style="margin:10px 0 4px">Link</p>
+<div style="display:flex;gap:8px"><input type="text" id="link-{{ fm.id }}" class="wide" style="flex:1" readonly value="{{ fm.embed.link }}"><button type="button" class="ghost" data-copy="link-{{ fm.id }}">Copy</button></div>
+<p class="small" style="margin:10px 0 4px">Website code</p>
+<div style="display:flex;gap:8px;align-items:flex-start"><textarea id="code-{{ fm.id }}" class="wide" rows="2" readonly>{{ fm.embed.code }}</textarea><button type="button" class="ghost" data-copy="code-{{ fm.id }}">Copy</button></div>
+</div>
+{% else %}<p class="small muted" style="margin:0">No forms yet: patients can't book online until a form is added.</p>{% endfor %}
+</div>
+{% endif %}
+
 <div class="card"><h3 style="margin:0 0 10px">Booking rules</h3>
 <div class="rules">
 <label>Start times every (minutes)<input type="number" name="step" min="5" max="120" step="5" value="{{ f.get('step') if f else v.step }}"></label>
@@ -132,4 +156,5 @@ This list only changes the form: nothing changes in GHL or its calendars.
 
 <button>{% if registered %}Save{% elif session_role == 'profound_admin' %}Make the settings to paste{% else %}Send to Profound{% endif %}</button>
 </form>
+
 {% endblock %}

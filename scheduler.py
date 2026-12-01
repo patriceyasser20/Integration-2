@@ -125,7 +125,52 @@ def _cfg(name, default):
 
 
 def _types():
-    return _cfg("SCHEDULER_TYPES", DEFAULT_TYPES)
+    """The services offered: all of the clinic's, or only the current booking form's (in the form's order)."""
+    types = _cfg("SCHEDULER_TYPES", DEFAULT_TYPES)
+    f = _cur_form()
+    if f is None:
+        return types
+    by_id = {t["id"]: t for t in types}
+    return [by_id[i] for i in f.get("types") or [] if i in by_id]
+
+
+# ── Several booking forms (booking-only clinics): SCHEDULER_FORMS ────────────────────────────────────────────
+# Each form: {"id", "name", "title", "color", "types": [ids], "calendar": {"ghl_calendar_id", "name",
+# "ghl_user_id"}, "hours": null (the clinic's SCHEDULER_HOURS) or {"0": [["08:00", "11:00"]], ...}}. The widget
+# names its form (widget.js?form=<id>) and sends it on every call; the form limits services, hours and calendar.
+NOT_SET_UP = "Online booking isn't set up yet."
+
+
+def _forms():
+    """The clinic's booking forms ([] for a clinic with a practice system: those have one form, as before)."""
+    if _caps().has_pms:
+        return []
+    fs = _cfg("SCHEDULER_FORMS", [])
+    return [f for f in fs if isinstance(f, dict) and f.get("id")] if isinstance(fs, list) else []
+
+
+def _form(form_id=None):
+    """The form with that id, else the clinic's first form (an old or mistyped link still works); None: no forms."""
+    fs = _forms()
+    if not fs:
+        return None
+    return next((f for f in fs if f["id"] == form_id), fs[0])
+
+
+def _use_form(form_id):
+    """Makes `form_id` the form for the rest of this request."""
+    from flask import g
+    g.booking_form = _form(form_id)
+
+
+def _cur_form():
+    from flask import g, has_request_context
+    return g.get("booking_form") if has_request_context() else None
+
+
+def _not_set_up():
+    """True for a booking-only clinic with no form yet (nothing can be booked)."""
+    return not _caps().has_pms and not _forms()
 
 
 def _type(type_id):
@@ -354,6 +399,10 @@ def _windows(day):
     weekdays in SCHEDULER_OD_SCHEDULE_DAYS."""
     if day.weekday() in _od_schedule_days():
         return _od_windows(day)
+    f = _cur_form()
+    if f is not None and f.get("hours"):   # a booking form with its own hours (keys "0".."6" from the dashboard)
+        spans = f["hours"].get(str(day.weekday()), f["hours"].get(day.weekday(), []))
+        return [(_hm(o), _hm(c)) for o, c in spans or []]
     return [(_hm(o), _hm(c)) for o, c in _cfg("SCHEDULER_HOURS", DEFAULT_HOURS).get(day.weekday(), [])]
 
 
@@ -441,7 +490,9 @@ def _read_busy(first, last):
     end = datetime.combine(last + timedelta(days=1), datetime.min.time())
     # only the chairs the form books into: fast, and no limit even for a clinic with thousands of visits
     ops = (_booking_ops() or [None]) if _caps().has_pms else []   # no practice system: only the GHL calendars
-    cals = list(dict.fromkeys(c["ghl_calendar_id"] for c in config.CALENDAR_MAP))
+    cals = list(dict.fromkeys([c["ghl_calendar_id"] for c in config.CALENDAR_MAP]
+                              + [f["calendar"]["ghl_calendar_id"] for f in _forms()   # every booking form's calendar
+                                 if (f.get("calendar") or {}).get("ghl_calendar_id")]))
 
     def od_read(op):
         kw = {} if op is None else {"op": op}
@@ -490,7 +541,7 @@ def _read_busy(first, last):
             except (KeyError, ValueError):
                 pass
     for cid in cals:
-        busy[cid].extend(from_ghl[cid])
+        busy.setdefault(cid, []).extend(from_ghl[cid])   # (a form's calendar may be missing from CALENDAR_MAP)
     return busy
 
 
@@ -548,6 +599,10 @@ def _free_calendar(busy, start, end, want_op=None):
     chair never makes the form look full -- the booking simply goes where it fits, as before."""
     gap = timedelta(minutes=_gap_minutes())
     cals = list(config.CALENDAR_MAP)
+    f = _cur_form()
+    if f is not None:   # a booking form books into its own calendar only
+        cal = dict(f.get("calendar") or {})
+        cals = [dict(cal, op=cs.ANY_CHAIR)] if cal.get("ghl_calendar_id") else []
     if want_op is not None:
         cals.sort(key=lambda c: str(c.get("op")) != str(want_op))   # stable: only the wanted chair moves to the front
     for cal in cals:
@@ -608,12 +663,21 @@ def _cors(resp):
 
 @bp.get("/scheduler/config")
 def scheduler_config():
+    if _not_set_up():
+        return jsonify(error=NOT_SET_UP, types=[]), 503
+    _use_form(request.args.get("form"))
     clinic = dict(_cfg("SCHEDULER_CLINIC", {}))
+    f = _cur_form() or {}
+    colors = dict(_cfg("SCHEDULER_COLORS", {}))
+    if f.get("color"):
+        colors["main"] = f["color"]
     return jsonify(
         types=[{"id": t["id"], "name": t["name"], "minutes": t["minutes"], "icon": t.get("icon", "tooth")}
                for t in _types()],
         clinic=clinic,
-        colors=_cfg("SCHEDULER_COLORS", {}),
+        form=f.get("id", ""),
+        title=f.get("title", ""),
+        colors=colors,
         window_days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)),
         thank_you_url=_cfg("SCHEDULER_THANK_YOU_URL", ""),
         timezone=_cfg("GHL_TIMEZONE", ""),
@@ -631,10 +695,12 @@ def scheduler_widget_js():
 
 @bp.get("/scheduler")
 def scheduler_page():
+    form = re.sub(r"[^a-z0-9-]", "", (request.args.get("form") or "").lower())[:30]   # a booking form's id
+    box, src = (f"od-scheduler-{form}", f"scheduler/widget.js?form={form}") if form else ("od-scheduler", "scheduler/widget.js")
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>Book an appointment</title></head><body style="margin:0;background:#fff">'
-            '<div id="od-scheduler"></div><script src="scheduler/widget.js"></script></body></html>')
+            f'<div id="{box}"></div><script src="{src}"></script></body></html>')
     return Response(html, mimetype="text/html")
 
 
@@ -642,6 +708,9 @@ def scheduler_page():
 def scheduler_availability():
     if _too_many("avail", 120, 60):
         return jsonify(error="Too many requests, please wait a moment."), 429
+    if _not_set_up():
+        return jsonify(error=NOT_SET_UP), 503
+    _use_form(request.args.get("form"))
     t = _type(request.args.get("type", ""))
     if not t:
         return jsonify(error="Unknown appointment type."), 400
@@ -738,6 +807,9 @@ def scheduler_book():
         return jsonify(ok=True)
     if _too_many("book", 8, 3600):
         return jsonify(error="Too many attempts. Please call the clinic to book."), 429
+    if _not_set_up():
+        return jsonify(error=NOT_SET_UP), 503
+    _use_form(str(data.get("form") or "") or None)
     t = _type(str(data.get("type", "")))
     if not t:
         return jsonify(error="Please choose an appointment type."), 400
@@ -817,6 +889,9 @@ def scheduler_book_many():
         return jsonify(ok=True)
     if _too_many("book", 8, 3600):
         return jsonify(error="Too many attempts. Please call the clinic to book."), 429
+    if _not_set_up():
+        return jsonify(error=NOT_SET_UP), 503
+    _use_form(str(data.get("form") or "") or None)
     items = data.get("appointments")
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_PATIENTS:
         return jsonify(error=f"Please choose between 1 and {MAX_PATIENTS} appointments."), 400
@@ -930,7 +1005,7 @@ def _card_for_booking(ghl, contact_id, f, start=None, type_name=""):
     import booking_card
     name = f"{f.get('first', '')} {f.get('last', '')}".strip()
     if start is not None:
-        booking_card.record(start, type_name, name)
+        booking_card.record(start, type_name, name, (_cur_form() or {}).get("name", ""))
     return booking_card.ensure_card(ghl, contact_id, name)
 
 

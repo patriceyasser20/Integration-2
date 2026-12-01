@@ -21,7 +21,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, calendars, clinics, contacts_scan, golive, keylinks, odkey, store
+from . import booking, booking_forms, calendars, clinics, contacts_scan, golive, keylinks, odkey, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -590,7 +590,7 @@ def booking_page(system, cid):
         error = "This is a preview of a clinic account: nothing is saved or sent."
     elif request.method == "POST":
         try:
-            values = booking.parse(request.form, cur, {x["num"] for x in chairs})
+            values = booking.parse(request.form, cur, {x["num"] for x in chairs}, with_types=not booking_only)
         except ValueError as ex:
             error = str(ex)
         else:
@@ -618,11 +618,18 @@ def booking_page(system, cid):
     return _booking_render(c, cid, me, cur, ch, chairs, registered, error, note, paste)
 
 
-def _ghl_calendar_hours(cid, hours, who):
-    """Booking-only clinics: the form's hours also become the GHL booking calendar(s)' open hours. None, or the
-    sentence for the page when GHL refused (the form's hours are saved either way)."""
+def _ghl_calendar_hours(cid, hours, who, cals=None):
+    """Booking-only clinics: the clinic's opening hours also become the open hours of the GHL calendars of the booking
+    forms that use them (a form with its own hours keeps those). cals: those calendars ({"ghl_calendar_id", "name"});
+    default: the calendars of the forms using the clinic's hours. None, or the sentence for the page when GHL refused
+    (the hours are saved either way)."""
+    if cals is None:
+        reg = _registry()
+        forms = booking_forms.load(dict((reg.get(cid) or {}).get("settings") or {}))
+        cals = list({f["calendar"]["ghl_calendar_id"]: f["calendar"] for f in forms
+                     if not f.get("hours") and (f.get("calendar") or {}).get("ghl_calendar_id")}.values())
     bad = []
-    for cal in calendars.own_map(cid) or []:
+    for cal in cals:
         if not cal.get("ghl_calendar_id"):
             continue
         try:
@@ -663,11 +670,118 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
     req = booking.load_request(cid) if me["role"] == "profound_admin" and not registered else None
     if req and request.args.get("use") == "request":
         paste = booking.paste_lines(cid, req["values"])
+    forms = []
+    if c.get("system_key") == "ghl_only" and registered:   # booking-only: its booking forms, with their website code
+        base = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or request.url_root).rstrip("/")
+        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"]))
+                 for f in booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))]
     return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
+                           forms=forms, made=request.args.get("made", ""),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
                            note=note, paste=paste, req=req, session_role=me["role"],
                            cal=_calendar_card(cid, c, ch, registered), cal_note=cal_note, cal_error=cal_error)
+
+
+def _forms_clinic(system, cid):
+    """(clinic, registry, its settings) for the Forms screens: booking-only clinics added from the dashboard only."""
+    c = _clinic_or_404(system, cid)
+    reg = _registry()
+    e = reg.get(cid) if reg.available() else None
+    if system != "ghl_only" or c.get("system_key") != "ghl_only" or not e:
+        abort(404)
+    return c, reg, dict(e.get("settings") or {})
+
+
+def _catalog(settings):
+    """The clinic's services (SCHEDULER_TYPES), or the usual dental ones to start from."""
+    try:
+        types = json.loads(settings.get("CFG_SCHEDULER_TYPES") or "null")
+    except ValueError:
+        types = None
+    return [t for t in types if isinstance(t, dict) and t.get("id")] if isinstance(types, list) else \
+        [dict(t) for t in booking.DEFAULT_TYPES]
+
+
+def _form_editor(c, cid, form, settings, error=None):
+    loc = _ghl_status(cid).get("location_id")
+    cals, users, gerr = [], [], None
+    try:
+        cals = _location_calendars(cid, loc)
+        users = calendars.ghl_users(cid, loc)
+    except Exception as ex:
+        gerr = f"Couldn't read the clinic's GHL: {str(ex)[:200]}"
+    f = request.form if request.method == "POST" else None
+    return render_template("booking_form.html", c=c, cid=cid, form=form, f=f, catalog=_catalog(settings),
+                           calendars=cals, users=users, days=booking_forms.DAYS, icons=booking_forms.ICONS,
+                           icon_svg=booking_forms.icon_svg, new_rows=booking_forms.NEW_ROWS, error=error or gerr,
+                           tab="booking")
+
+
+@bp.route("/<system>/<cid>/booking/forms/new", methods=["GET", "POST"])
+@bp.route("/<system>/<cid>/booking/forms/<fid>", methods=["GET", "POST"])
+@needs("connect")
+def booking_form_edit(system, cid, fid=None):
+    """Profound admin: make or change one of a booking-only clinic's booking forms."""
+    c, reg, s = _forms_clinic(system, cid)
+    forms = booking_forms.load(s)
+    old = next((x for x in forms if x["id"] == fid), None) if fid else None
+    if fid and not old:
+        abort(404)
+    if request.method == "GET":
+        return _form_editor(c, cid, old, s)
+    me = current_user()
+    loc = _ghl_status(cid).get("location_id")
+    try:
+        known = {x["id"]: x for x in _location_calendars(cid, loc)}
+    except Exception as ex:
+        return _form_editor(c, cid, old, s, error=f"Couldn't read the calendars from GHL: {str(ex)[:200]}")
+    data = request.form.copy()
+    if data.get("calendar") == "__new__":   # a new calendar, made in the clinic's GHL for this form
+        name = " ".join(data.get("new_cal_name", "").split())[:100]
+        who = data.get("new_cal_user", "").strip()
+        if not name or not who:
+            return _form_editor(c, cid, old, s, error="A new calendar needs a name and a team member.")
+        try:
+            if who not in {u["id"] for u in calendars.ghl_users(cid, loc)}:
+                return _form_editor(c, cid, old, s, error="That person isn't a user of this clinic's GHL sub-account.")
+            new_id = calendars.create_calendar(cid, loc, name, who, description=(
+                "Made by the Profound dashboard for one of this clinic's online booking forms. Bookings stay in GHL."))
+        except Exception as ex:
+            return _form_editor(c, cid, old, s, error=str(ex)[:300])
+        store.audit(me["email"], "made booking calendar", f"{cid}: {name} ({new_id})")
+        known[new_id] = {"id": new_id, "name": name, "user": who, "team": [who]}
+        data["calendar"] = new_id
+    rec, catalog, err = booking_forms.parse(data, _catalog(s), known, old,
+                                            {x["id"] for x in forms if x is not old})
+    if err:
+        return _form_editor(c, cid, old, s, error=err)
+    forms = [rec if x is old else x for x in forms] if old else forms + [rec]
+    reg.update_settings(cid, booking_forms.settings_for(forms, catalog))
+    clinics._cache.pop(cid, None)
+    store.audit(me["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})")
+    try:
+        hours = rec["hours"] or json.loads(s.get("CFG_SCHEDULER_HOURS") or "null")
+    except ValueError:
+        hours = None
+    if isinstance(hours, dict) and hours:
+        _ghl_calendar_hours(cid, hours, me["email"], cals=[rec["calendar"]])
+    _apply(cid)
+    return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"]) + f"#form-{rec['id']}")
+
+
+@bp.route("/<system>/<cid>/booking/forms/<fid>/delete", methods=["POST"])
+@needs("connect")
+def booking_form_delete(system, cid, fid):
+    c, reg, s = _forms_clinic(system, cid)
+    forms = booking_forms.load(s)
+    gone = next((x for x in forms if x["id"] == fid), None) or abort(404)
+    forms = [x for x in forms if x is not gone]
+    reg.update_settings(cid, booking_forms.settings_for(forms, _catalog(s)))
+    clinics._cache.pop(cid, None)
+    store.audit(current_user()["email"], "deleted booking form", f"{cid}: {gone['name']} ({fid})")
+    _apply(cid)
+    return redirect(url_for("dashboard.booking_page", system=system, cid=cid))
 
 
 @bp.route("/<system>/<cid>/booking/chairs", methods=["POST"])
