@@ -127,6 +127,9 @@ def fake_ghl_get(cid, path, params=None, version=None):
     return {}
 
 
+from dashboard import calendars as _cals  # noqa: E402
+USERS = [{"id": "U-1", "name": "Dr. Amal"}, {"id": "U-2", "name": "Front Desk"}, {"id": "U-9", "name": "Hygienist"}]
+_cals.ghl_users = lambda cid, loc: USERS
 real_status = appmod._ghl_status
 appmod._ghl_status = lambda cid: dict(real_status(cid), connected=True, location_id="LOC-B")
 appmod._ghl_get = fake_ghl_get
@@ -169,6 +172,20 @@ check("setup saves the pipeline, the Appointment Booked column and the calendar 
       st.get("CFG_GHL_PIPELINE_ID") == "PIPE-B" and st.get("CFG_GHL_STAGE_ID_NEW_APPOINTMENT") == "ST-BOOKED"
       and json.loads(st["CFG_CALENDAR_MAP"]) == [{"op": "*", "name": "Online Booking", "ghl_calendar_id": "CAL-1",
                                                   "ghl_user_id": "U-1"}])
+setup = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
+sel = setup[setup.index('name="ghl_user"'):setup.index("</select>", setup.index('name="ghl_user"'))]
+check("setup: a drop-down with every user of the GHL sub-account, the saved one selected",
+      all(f'value="{u["id"]}"' in sel for u in USERS) and "Front Desk" in sel and 'value="U-1" selected' in sel)
+a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-1", ghl_user="U-2"))
+check("setup: the chosen user is the one bookings are assigned to",
+      json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"])[0]["ghl_user_id"] == "U-2")
+r = a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-1", ghl_user="U-9")).get_data(as_text=True)
+check("setup refuses a user who isn't on the calendar's team (GHL would refuse the bookings), and says how to fix it",
+      "Hygienist" in r and "team" in r
+      and json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"])[0]["ghl_user_id"] == "U-2")
+r = a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-1", ghl_user="U-404")).get_data(as_text=True)
+check("setup refuses a user who isn't in the sub-account", "a user of this clinic" in r)
+a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-1"))
 r = a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-3")).get_data(as_text=True)
 check("setup refuses a calendar with no team member, and says to add one in GHL",
       "team member" in r and json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"])[0]["ghl_calendar_id"] == "CAL-1")

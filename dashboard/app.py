@@ -920,18 +920,24 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     is_od = e.get("pms") == "opendental"
     booking_only = e.get("pms") == "ghl_only"
-    calendars, cerr = [], None
+    cal_list, cerr, users, uerr = [], None, [], None
     if booking_only and ghl.get("connected"):
         try:
-            calendars = _location_calendars(cid, ghl["location_id"])
+            cal_list = _location_calendars(cid, ghl["location_id"])
         except Exception as ex:
             cerr = str(ex)[:200]
+        try:
+            users = calendars.ghl_users(cid, ghl["location_id"])
+        except Exception as ex:
+            uerr = str(ex)[:200]
     try:
-        chosen = {c.get("ghl_calendar_id") for c in json.loads(s.get("CFG_CALENDAR_MAP") or "[]")}
+        saved = [c for c in json.loads(s.get("CFG_CALENDAR_MAP") or "[]") if isinstance(c, dict)]
     except ValueError:
-        chosen = set()
-    return render_template("clinic_setup.html", booking_only=booking_only, calendars=calendars,
-                           calendars_error=cerr, chosen_calendars=chosen, cid=cid, e=e, s=s, ghl=ghl,
+        saved = []
+    return render_template("clinic_setup.html", booking_only=booking_only, calendars=cal_list,
+                           calendars_error=cerr, chosen_calendars={c.get("ghl_calendar_id") for c in saved},
+                           users=users, users_error=uerr,
+                           chosen_user=next((c.get("ghl_user_id") for c in saved if c.get("ghl_user_id")), ""), cid=cid, e=e, s=s, ghl=ghl,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
@@ -952,7 +958,8 @@ def _location_calendars(cid, location_id):
             continue
         team = [m for m in c.get("teamMembers") or [] if isinstance(m, dict) and m.get("userId")]
         user = next((m["userId"] for m in team if m.get("isPrimary")), team[0]["userId"] if team else "")
-        out.append({"id": c["id"], "name": str(c.get("name") or c["id"]), "user": user})
+        out.append({"id": c["id"], "name": str(c.get("name") or c["id"]), "user": user,
+                    "team": [m["userId"] for m in team]})
     return out
 
 
@@ -996,6 +1003,21 @@ def clinic_pipeline(cid):
             return _setup_page(cid, error=f"Couldn't read the calendars from GHL: {str(ex)[:200]}")
         if any(x not in known for x in picked):
             return _setup_page(cid, error="That calendar isn't in this clinic's GHL.")
+        who = request.form.get("ghl_user", "").strip()   # "" = each calendar's own main team member
+        if who:
+            try:
+                names = {u["id"]: u["name"] for u in calendars.ghl_users(cid, _ghl_status(cid).get("location_id"))}
+            except Exception as ex:
+                return _setup_page(cid, error=f"Couldn't read the GHL users: {str(ex)[:200]}")
+            if who not in names:
+                return _setup_page(cid, error="That person isn't a user of this clinic's GHL sub-account.")
+            off = [known[x]["name"] for x in picked if who not in known[x]["team"]]
+            if off:
+                return _setup_page(cid, error=f"{names[who]} isn't on the team of the calendar \"{off[0]}\", so GHL "
+                                              f"would refuse the bookings. In GHL: Calendars › that calendar › Team "
+                                              f"members: add them, or pick another person here.")
+            for x in picked:
+                known[x] = dict(known[x], user=who)
         alone = [known[x]["name"] for x in picked if not known[x]["user"]]
         if alone:
             return _setup_page(cid, error=f"The calendar \"{alone[0]}\" has no team member, so GHL would refuse its "

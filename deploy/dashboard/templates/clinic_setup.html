@@ -78,6 +78,12 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 {% for cal in calendars %}<label style="display:block;margin:4px 0"><input type="checkbox" name="calendar" value="{{ cal.id }}" {{ 'checked' if cal.id in chosen_calendars or (not chosen_calendars and calendars|length == 1) }}> {{ cal.name }}</label>
 {% else %}{% if not calendars_error %}<p class="small muted" style="margin:4px 0">This GHL sub-account has no calendar yet: make one in GHL (Calendars), then come back.</p>{% endif %}{% endfor %}
 </fieldset>
+<p><label>Assign bookings to<br><select name="ghl_user">
+<option value="" {{ 'selected' if not chosen_user }}>The calendar's main team member</option>
+{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id == chosen_user }}>{{ u.name }}</option>{% endfor %}
+</select></label>
+{% if users_error %}<br><span class="small" style="color:var(--amber)">Couldn't read the GHL users: {{ users_error }}</span>{% endif %}
+<br><span class="small muted">Every user of the clinic's GHL sub-account. GHL accepts only someone on the booking calendar's team.</span></p>
 {% endif %}
 <p><label>Integration start (Results count leads from this day)<br><input type="date" name="INTEGRATION_START" value="{{ s.CFG_INTEGRATION_START }}"></label></p>
 <p class="small muted">The columns must be in the pipeline chosen above.</p>
