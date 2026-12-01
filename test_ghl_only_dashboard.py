@@ -144,8 +144,8 @@ check("booking-only: the Pipeline page opens and its tabs have no Results / Numb
       pg.status_code == 200 and "Pipeline" in tabs
       and not any(w in tabs for w in (">Results<", ">Numbers<", ">Appointments<", ">Contacts<")))
 ov = a.get("/dashboard/overview").get_data(as_text=True)
-check("the menu and the Overview open a booking-only clinic on its Pipeline",
-      ov.count('href="/dashboard/ghl_only/bk100001/pipeline"') >= 2 and 'href="/dashboard/ghl_only/bk100001"' not in ov
+check("the menu and the Overview open a booking-only clinic on its first tab, Online booking (Dec 1)",
+      ov.count('href="/dashboard/ghl_only/bk100001/booking"') >= 2 and 'href="/dashboard/ghl_only/bk100001"' not in ov
       and 'href="/dashboard/ghl_only/"' not in ov)
 check("an Open Dental clinic's pages are unchanged", a.get("/dashboard/opendental/demo").status_code == 200)
 
@@ -257,7 +257,7 @@ check("booking-only: the Setup page keeps the clinic's tabs, with Setup selected
       and re.search(r'<a class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
 check("booking-only Setup: the side menu highlights the clinic, not 'Add a clinic' (Dec 1)",
       re.search(r'<a href="/dashboard/clinics/new" class="on">', sp) is None
-      and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001/pipeline">', sp) is not None)
+      and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001/booking">', sp) is not None)
 check("'Add a clinic' itself is still highlighted on its own page",
       re.search(r'<a href="/dashboard/clinics/new" class="on">', a.get("/dashboard/clinics/new").get_data(as_text=True)) is not None)
 form = {"csrf": csrf_of(a.get(base + "/booking")), "c_name": "Bright Smile", "open_0": "1", "from_0": "13:00",

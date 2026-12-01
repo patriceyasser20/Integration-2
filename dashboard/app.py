@@ -150,6 +150,16 @@ from . import ui as _ui  # noqa: E402
 _ui.register(bp)
 
 
+def _booking_only_home(u, cid):
+    """Where a booking-only clinic opens: the first of its tabs this person can see (Online booking, Bookings,
+    Pipeline: Setup is never the first one, Online booking always comes before it)."""
+    if can("booking", u) and _added_here(cid):
+        return url_for("dashboard.booking_page", system="ghl_only", cid=cid)
+    if can("bookings", u):
+        return url_for("dashboard.bookings_page", system="ghl_only", cid=cid)
+    return url_for("dashboard.pipeline", system="ghl_only", cid=cid)
+
+
 @bp.app_context_processor
 def _ctx():
     if not request.blueprint == "dashboard":
@@ -165,6 +175,7 @@ def _ctx():
         if other:
             nav["unknown"] = other
     return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here,
+            "first_tab": lambda cid: _booking_only_home(u, cid),
             "systems": dict(clinics.SYSTEMS, unknown="Not recognised"), "csrf": session.get("csrf", "")}
 
 
