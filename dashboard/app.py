@@ -752,8 +752,12 @@ def booking_form_edit(system, cid, fid=None):
         store.audit(me["email"], "made booking calendar", f"{cid}: {name} ({new_id})")
         known[new_id] = {"id": new_id, "name": name, "user": who, "team": [who]}
         data["calendar"] = new_id
+    try:
+        users = {u["id"]: u["name"] for u in calendars.ghl_users(cid, loc)}
+    except Exception:
+        users = {}
     rec, catalog, err = booking_forms.parse(data, _catalog(s), known, old,
-                                            {x["id"] for x in forms if x is not old})
+                                            {x["id"] for x in forms if x is not old}, users)
     if err:
         return _form_editor(c, cid, old, s, error=err)
     forms = [rec if x is old else x for x in forms] if old else forms + [rec]
@@ -1048,7 +1052,13 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
         saved = [c for c in json.loads(s.get("CFG_CALENDAR_MAP") or "[]") if isinstance(c, dict)]
     except ValueError:
         saved = []
-    return render_template("clinic_setup.html", booking_only=booking_only, calendars=cal_list,
+    c = None
+    if booking_only:   # the clinic's tabs stay on its Setup page (Dec 1)
+        try:
+            c = clinics.info(cid)
+        except Exception:
+            c = None
+    return render_template("clinic_setup.html", booking_only=booking_only, calendars=cal_list, c=c,
                            calendars_error=cerr, chosen_calendars={c.get("ghl_calendar_id") for c in saved},
                            users=users, users_error=uerr,
                            chosen_user=next((c.get("ghl_user_id") for c in saved if c.get("ghl_user_id")), ""), cid=cid, e=e, s=s, ghl=ghl,

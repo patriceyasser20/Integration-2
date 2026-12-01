@@ -31,7 +31,7 @@ check("a taken id gets -2", bf.make_id("Emergencies", {"emergencies"}) == "emerg
 check("an empty name still gets an id", bf.make_id("!!", set()) == "form")
 CATALOG = [{"id": "emergency", "name": "Dental Emergency", "minutes": 30, "icon": "alert"},
            {"id": "cleaning", "name": "Cleaning", "minutes": 60, "icon": "tooth"}]
-CALS = {"CAL-EM": {"name": "Emergencies", "user": "U-1", "team": ["U-1"]},
+CALS = {"CAL-EM": {"name": "Emergencies", "user": "U-1", "team": ["U-1", "U-3"]},
         "CAL-0": {"name": "Nobody", "user": "", "team": []}}
 OK = {"name": "Emergencies", "title": "Book an emergency visit", "color": "#c0392b", "calendar": "CAL-EM",
       "type_emergency": "1", "hours_mode": "clinic"}
@@ -46,7 +46,7 @@ rec, cat, err = parse()
 check("a good form", err is None and rec == {
     "id": "emergencies", "name": "Emergencies", "title": "Book an emergency visit", "color": "#c0392b",
     "types": ["emergency"], "calendar": {"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"},
-    "hours": None} and cat == CATALOG)
+    "hours": None, "assign": ""} and cat == CATALOG)
 for what, kw, word in (("no name", {"name": ""}, "name"),
                        ("no service", {"type_emergency": None}, "service"),
                        ("no calendar", {"calendar": ""}, "calendar"),
@@ -71,6 +71,15 @@ for what, kw in (("minutes too short", {"new_name_0": "X", "new_min_0": "2", "ne
 _r, cat2, err = parse(new_name_0="cleaning", new_min_0="30", new_icon_0="tooth")
 check("a typed service named like an existing one: the existing one is used (no duplicate)",
       err is None and len(cat2) == 2 and _r["types"] == ["emergency", "cleaning"])
+USERS = {"U-1": "Dr. Amal", "U-2": "Front Desk", "U-3": "Hygienist"}
+rec3, _c, err = bf.parse(MultiDict(dict(OK, assign="U-3")), CATALOG, CALS, None, set(), USERS)
+check("assign bookings to a chosen user on the calendar's team",
+      err is None and rec3["assign"] == "U-3" and rec3["calendar"]["ghl_user_id"] == "U-3")
+_r, _c, err = bf.parse(MultiDict(dict(OK, assign="U-2")), CATALOG, CALS, None, set(), USERS)
+check("refused: a user who isn't on the calendar's team (GHL would refuse), named in the reason",
+      err is not None and "Front Desk" in err and "team" in err)
+_r, _c, err = bf.parse(MultiDict(dict(OK, assign="U-404")), CATALOG, CALS, None, set(), USERS)
+check("refused: someone who isn't a user of the sub-account", err is not None and "user" in err)
 old = dict(rec, id="emergencies")
 rec2, _c, err = bf.parse(MultiDict(dict(OK, name="Urgent care")), CATALOG, CALS, old, {"emergencies"})
 check("editing keeps the form's id (it is in the website code)", err is None and rec2["id"] == "emergencies")

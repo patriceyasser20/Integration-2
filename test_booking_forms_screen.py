@@ -121,6 +121,9 @@ check("the editor: name, title, colour, services with their pictures, calendars,
       and html.count("<svg") >= 4 and 'value="CAL-EM"' in html and 'value="__new__"' in html
       and "Front Desk" in html and "The clinic's opening hours" in html and "Its own hours" in html)
 check("the editor offers the clinic's services to tick", 'name="type_emergency"' in html)
+sel = html[html.index('name="assign"'):html.index("</select>", html.index('name="assign"'))]
+check("the editor: 'Assign bookings to' with every GHL user, the calendar's main team member by default",
+      "The calendar's main team member" in sel and all(f'value="{u["id"]}"' in sel for u in USERS))
 r = save(base + "/forms/new", name="Emergencies", title="Book an emergency visit", color="#c0392b",
          type_emergency="1", calendar="CAL-EM", hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
 forms = json.loads(st().get("CFG_SCHEDULER_FORMS") or "[]")
@@ -153,6 +156,17 @@ ed = a.get(base + "/forms/emergencies").get_data(as_text=True)
 check("editing shows what is saved", 'value="Emergencies"' in ed and 'value="#c0392b"' in ed)
 save(base + "/forms/emergencies", name="Urgent care", title="Urgent", color="#c0392b", type_emergency="1",
      calendar="CAL-EM", hours_mode="clinic")
+save(base + "/forms/emergencies", name="Urgent care", title="Urgent", color="#c0392b", type_emergency="1",
+     calendar="CAL-EM", hours_mode="clinic", assign="U-2")
+check("assigning to someone not on the calendar's team: refused, nothing changed",
+      json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-1")
+CALS["calendars"][0]["teamMembers"].append({"userId": "U-2"})
+save(base + "/forms/emergencies", name="Urgent care", title="Urgent", color="#c0392b", type_emergency="1",
+     calendar="CAL-EM", hours_mode="clinic", assign="U-2")
+check("assigning to a team member: saved, CALENDAR_MAP books for them, and the editor shows the choice",
+      json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-2"
+      and json.loads(st()["CFG_CALENDAR_MAP"])[0]["ghl_user_id"] == "U-2"
+      and 'value="U-2" selected' in a.get(base + "/forms/emergencies").get_data(as_text=True))
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
 check("an edit keeps the form's id (the website code still works)",
       forms[0]["id"] == "emergencies" and forms[0]["name"] == "Urgent care" and forms[0]["hours"] is None)

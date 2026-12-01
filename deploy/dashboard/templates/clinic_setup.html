@@ -3,9 +3,13 @@
 {% block body %}
 <style>.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}.split>.card{margin:0}
 .split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}</style>
+{% if booking_only and c %}{% set tab = 'setup' %}{% include "clinic_tabs.html" %}
+<p class="small muted" style="margin:0 0 12px">Clinic id {{ cid|upper }} · added by {{ e.created_by }}. Each step can be done again later.</p>
+{% else %}
 <h1>Set up {{ e.name }}</h1>
 <p class="sub">{{ 'Oryx' if e.pms == 'oryx' else 'Open Dental' }} clinic · added by {{ e.created_by }}
 <span class="info" tabindex="0" aria-label="About this page">i<span class="tip">Clinic id {{ cid|upper }}. Each step can be done again later.</span></span></p>
+{% endif %}
 {% set pipe_ok = s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT %}
 {% set stage = 5 if is_running else (2 if not ghl.connected else (3 if not (pipe_ok and (gl.check or {}).ok) else 4)) %}
 {% include "_setup_progress.html" %}

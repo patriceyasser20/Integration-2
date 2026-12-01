@@ -246,10 +246,20 @@ tabs_html = a.get(base + "/pipeline").get_data(as_text=True)
 check("booking-only: the clinic's tabs offer Online booking", "Online booking" in tabs_html)
 bar = tabs_html[tabs_html.index('<div class="tabs">'):]
 bar = bar[:bar.index("\n</div>")]
-check("booking-only: no ⚙ drop-down; Activity log, Online booking, Setup, Sync settings are plain tabs after Problems",
+check("booking-only: exactly these tabs, in this order: Online booking, Setup, Bookings, Pipeline (Dec 1)",
       "<details" not in bar and "⚙" not in bar
-      and re.findall(r'>([A-Za-z ]+)</a>', bar)[-5:] == ["Problems", "Activity log", "Online booking", "Setup",
-                                                          "Sync settings"])
+      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Online booking", "Setup", "Bookings", "Pipeline"])
+sp = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
+sbar = sp[sp.index('<div class="tabs">'):]
+sbar = sbar[:sbar.index("\n</div>")]
+check("booking-only: the Setup page keeps the clinic's tabs, with Setup selected",
+      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Online booking", "Setup", "Bookings", "Pipeline"]
+      and re.search(r'<a class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
+check("booking-only Setup: the side menu highlights the clinic, not 'Add a clinic' (Dec 1)",
+      re.search(r'<a href="/dashboard/clinics/new" class="on">', sp) is None
+      and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001/pipeline">', sp) is not None)
+check("'Add a clinic' itself is still highlighted on its own page",
+      re.search(r'<a href="/dashboard/clinics/new" class="on">', a.get("/dashboard/clinics/new").get_data(as_text=True)) is not None)
 form = {"csrf": csrf_of(a.get(base + "/booking")), "c_name": "Bright Smile", "open_0": "1", "from_0": "13:00",
         "to_0": "17:00", "open_5": "1", "from_5": "13:00", "to_5": "17:00", "t_name_0": "Cleaning", "t_min_0": "60",
         "t_icon_0": "tooth", "step": "60", "notice": "4", "window": "60"}

@@ -51,10 +51,11 @@ def load(settings):
     return [f for f in forms if isinstance(f, dict) and f.get("id")] if isinstance(forms, list) else []
 
 
-def parse(form, catalog, calendars, old, taken):
+def parse(form, catalog, calendars, old, taken, users=None):
     """The posted editor -> (form record, the clinic's services, None) or (None, None, the reason for the person).
     catalog: the clinic's services. calendars: {calendar id: {"name", "user", "team"}} of the clinic's GHL.
-    old: the form being edited (None for a new one). taken: the ids of the clinic's other forms."""
+    old: the form being edited (None for a new one). taken: the ids of the clinic's other forms.
+    users: {user id: name} of the GHL sub-account, for "Assign bookings to" ("" = the calendar's main team member)."""
     name = " ".join((form.get("name") or "").split())[:60]
     if not name:
         return None, None, "Give the form a name."
@@ -96,6 +97,17 @@ def parse(form, catalog, calendars, old, taken):
     if not cal.get("user"):
         return None, None, (f"The calendar \"{cal['name']}\" has no team member, so GHL would refuse its bookings. "
                             f"In GHL: Calendars › that calendar › Team members: add one.")
+    assign = (form.get("assign") or "").strip()
+    who = cal.get("user")
+    if assign:   # GHL books only for someone on the calendar's team ("assignedUserId is missing / invalid")
+        names = users or {}
+        if assign not in names:
+            return None, None, "That person isn't a user of this clinic's GHL sub-account."
+        if assign not in (cal.get("team") or []):
+            return None, None, (f"{names[assign]} isn't on the team of the calendar \"{cal['name']}\", so GHL would "
+                                f"refuse the bookings. In GHL: Calendars › that calendar › Team members: add them, or "
+                                f"pick another person.")
+        who = assign
     hours = None
     if form.get("hours_mode") == "own":
         hours = {}
@@ -110,8 +122,8 @@ def parse(form, catalog, calendars, old, taken):
             return None, None, "Its own hours: at least one day must be open."
     fid = old["id"] if old else make_id(name, set(taken))
     return ({"id": fid, "name": name, "title": title, "color": color, "types": types,
-             "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": cal["user"]},
-             "hours": hours}, catalog, None)
+             "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
+             "hours": hours, "assign": assign}, catalog, None)
 
 
 def settings_for(forms, catalog):

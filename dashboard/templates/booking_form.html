@@ -49,7 +49,11 @@
 <label>Team member (bookings go to them)<select name="new_cal_user"><option value="">Pick a user…</option>
 {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if f and f.get('new_cal_user') == u.id }}>{{ u.name }}</option>{% endfor %}</select></label>
 </div>
-<p class="small muted" style="margin:8px 0 0">Bookings are assigned to the calendar's main team member.</p>
+{% set assign_now = f.get('assign') if f else (form.assign if form and form.assign else '') %}
+<div class="row" style="margin:12px 0 0"><label>Assign bookings to<select name="assign">
+<option value="" {{ 'selected' if not assign_now }}>The calendar's main team member</option>
+{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id == assign_now }}>{{ u.name }}</option>{% endfor %}</select></label></div>
+<p class="small muted" style="margin:6px 0 0">Every user of the clinic's GHL sub-account. GHL accepts only someone on the calendar's team.</p>
 </fieldset>
 
 <fieldset><legend class="small">Hours</legend>

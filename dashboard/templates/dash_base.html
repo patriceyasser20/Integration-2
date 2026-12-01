@@ -215,7 +215,7 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
     {% for c in cs %}{% if can('results') and key != 'ghl_only' %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts &amp; audit log</a>{% endif %}
-  {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint in ('dashboard.clinic_new', 'dashboard.clinic_setup') }}">{{ icon('plus') }}Add a clinic</a>{% endif %}
+  {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint == 'dashboard.clinic_new' or (request.endpoint == 'dashboard.clinic_setup' and not booking_only) }}">{{ icon('plus') }}Add a clinic</a>{% endif %}
   {% if can('team') %}<h4>Your clinic</h4><a href="{{ url_for('dashboard.team') }}" class="{{ 'on' if request.endpoint=='dashboard.team' }}">{{ icon('users') }}Your team</a>{% endif %}
   {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}" class="{{ 'on' if request.endpoint=='dashboard.password' }}">{{ icon('key') }}Change password</a>{% endif %}
 </nav>
