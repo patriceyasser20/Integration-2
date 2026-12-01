@@ -24,7 +24,15 @@
     tooth: '<path d="M7 4c-2.5 0-4 2-4 4.5 0 2 1 3.5 1.5 6 .4 2.2.8 5.5 2.5 5.5 1.4 0 1.5-3 2-4.5.3-.9.7-1.5 1.5-1.5s1.2.6 1.5 1.5c.5 1.5.6 4.5 2 4.5 1.7 0 2.1-3.300 2.5-5.5.5-2.500 1.500-4 1.500-6C21 6 19.500 4 17 4c-1.800 0-2.500 1-5 1S8.800 4 7 4z"/>',
     alert: '<path d="M5 20v-6a7 7 0 0 1 14 0v6"/><path d="M3 20h18"/><path d="M12 3v2M4.5 6.500l1.400 1.400M19.500 6.500l-1.400 1.400"/>',
     clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.500h6V4"/>',
-    "user-plus": '<circle cx="10" cy="8" r="4"/><path d="M3 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500"/><path d="M19 4v6M16 7h6"/>'
+    "user-plus": '<circle cx="10" cy="8" r="4"/><path d="M3 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500"/><path d="M19 4v6M16 7h6"/>',
+    checkup: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15.5l2 2 4-4"/>',
+    brush: '<path d="M4 20l9-9"/><path d="M12.5 5.5l6 6-2.5 2.5-6-6z"/><path d="M14.5 7.5l-1.5 1.5M16.5 9.5l-1.5 1.5"/>',
+    sparkle: '<path d="M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8z"/><path d="M18.5 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+    child: '<circle cx="12" cy="5.5" r="2.5"/><path d="M12 9v6M7.5 11.5L12 10l4.5 1.5M9 21l3-6 3 6"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.5 2.4 2.2 4 2.2s3-.7 4-2.2"/><path d="M9 9.5h.01M15 9.5h.01"/>',
+    xray: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 7v10M8 9.5h8M8.5 12.5h7M9.5 15.5h5"/>',
+    implant: '<path d="M7 3h10l-1.5 5h-7z"/><path d="M10 8v11l2 2 2-2V8"/><path d="M10 11.5h4M10 14.5h4M10 17.5h4"/>',
+    braces: '<path d="M3.5 9c2.2-2 5.2-3 8.5-3s6.3 1 8.5 3v4c-2.2 2-5.2 3-8.5 3s-6.3-1-8.5-3z"/><path d="M3.5 11h17"/><path d="M8 7.5v7M12 6v10M16 7.5v7"/>'
   };
   function icon(name, size) {
     return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.tooth) + "</svg>";

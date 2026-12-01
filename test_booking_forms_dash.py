@@ -8,6 +8,7 @@ Plan: docs/superpowers/plans/2026-12-01-booking-forms.md (Part B)
 """
 import json
 import os
+import re
 import sys
 
 from werkzeug.datastructures import MultiDict
@@ -33,8 +34,7 @@ CATALOG = [{"id": "emergency", "name": "Dental Emergency", "minutes": 30, "icon"
            {"id": "cleaning", "name": "Cleaning", "minutes": 60, "icon": "tooth"}]
 CALS = {"CAL-EM": {"name": "Emergencies", "user": "U-1", "team": ["U-1", "U-3"]},
         "CAL-0": {"name": "Nobody", "user": "", "team": []}}
-OK = {"name": "Emergencies", "title": "Book an emergency visit", "color": "#c0392b", "calendar": "CAL-EM",
-      "type_emergency": "1", "hours_mode": "clinic"}
+OK = {"title": "Emergencies", "calendar": "CAL-EM", "type_emergency": "1", "hours_mode": "clinic"}
 
 
 def parse(**kw):
@@ -43,11 +43,11 @@ def parse(**kw):
 
 
 rec, cat, err = parse()
-check("a good form", err is None and rec == {
-    "id": "emergencies", "name": "Emergencies", "title": "Book an emergency visit", "color": "#c0392b",
+check("a good form: one title (also its name in the dashboard), the clinic's colour", err is None and rec == {
+    "id": "emergencies", "name": "Emergencies", "title": "Emergencies", "color": "",
     "types": ["emergency"], "calendar": {"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"},
     "hours": None, "assign": ""} and cat == CATALOG)
-for what, kw, word in (("no name", {"name": ""}, "name"),
+for what, kw, word in (("no title", {"title": ""}, "title"),
                        ("no service", {"type_emergency": None}, "service"),
                        ("no calendar", {"calendar": ""}, "calendar"),
                        ("a calendar not in GHL", {"calendar": "CAL-X"}, "calendar"),
@@ -55,7 +55,8 @@ for what, kw, word in (("no name", {"name": ""}, "name"),
                        ("its own hours, none open", {"hours_mode": "own"}, "open"),
                        ("its own hours, closing before opening",
                         {"hours_mode": "own", "open_1": "1", "from_1": "11:00", "to_1": "08:00"}, "before"),
-                       ("a bad colour", {"color": "red;x"}, "colour")):
+                       ("an existing service's minutes too long", {"min_emergency": "600"}, "minutes"),
+                       ("an existing service's icon unknown", {"icon_emergency": "star"}, "picture")):
     _r, _c, err = parse(**kw)
     check(f"refused: {what}", err is not None and word in err.lower())
 rec, cat, err = parse(hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
@@ -68,6 +69,10 @@ for what, kw in (("minutes too short", {"new_name_0": "X", "new_min_0": "2", "ne
                  ("an icon that isn't one of the four", {"new_name_0": "X", "new_min_0": "30", "new_icon_0": "star"})):
     _r, _c, err = parse(**kw)
     check(f"refused: a typed service with {what}", err is not None)
+_r, cat3, err = parse(min_emergency="45", icon_emergency="checkup", min_cleaning="50")
+check("a standard service's minutes and icon can be changed (for every form using it)",
+      err is None and cat3[0] == {"id": "emergency", "name": "Dental Emergency", "minutes": 45, "icon": "checkup"}
+      and cat3[1]["minutes"] == 50 and CATALOG[0]["minutes"] == 30)
 _r, cat2, err = parse(new_name_0="cleaning", new_min_0="30", new_icon_0="tooth")
 check("a typed service named like an existing one: the existing one is used (no duplicate)",
       err is None and len(cat2) == 2 and _r["types"] == ["emergency", "cleaning"])
@@ -81,7 +86,7 @@ check("refused: a user who isn't on the calendar's team (GHL would refuse), name
 _r, _c, err = bf.parse(MultiDict(dict(OK, assign="U-404")), CATALOG, CALS, None, set(), USERS)
 check("refused: someone who isn't a user of the sub-account", err is not None and "user" in err)
 old = dict(rec, id="emergencies")
-rec2, _c, err = bf.parse(MultiDict(dict(OK, name="Urgent care")), CATALOG, CALS, old, {"emergencies"})
+rec2, _c, err = bf.parse(MultiDict(dict(OK, title="Urgent care")), CATALOG, CALS, old, {"emergencies"})
 check("editing keeps the form's id (it is in the website code)", err is None and rec2["id"] == "emergencies")
 forms = [rec, dict(rec, id="services", calendar={"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"})]
 st = bf.settings_for(forms, cat)
@@ -97,6 +102,13 @@ check("the form's link and website code", e == {
     "link": "https://profound-connector.onrender.com/c/bk514768/scheduler?form=emergencies",
     "code": '<div id="od-scheduler-emergencies"></div>\n'
             '<script src="https://profound-connector.onrender.com/c/bk514768/scheduler/widget.js?form=emergencies"></script>'})
+
+from dashboard import booking as dbooking  # noqa: E402
+js = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()
+widget_icons = set(re.findall(r'^\s{4}"?([a-z-]+)"?: \'<', js[js.index("var ICONS"):js.index("function icon(")], re.M))
+check("more pictures: at least 12, the same set in the dashboard and on the booking form",
+      len(bf.ICON_SVG) >= 12 and set(bf.ICON_SVG) == widget_icons == set(dict(bf.ICONS))
+      and dbooking.ICONS == bf.ICONS)
 
 if failed:
     print(f"{failed} failed")

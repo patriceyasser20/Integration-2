@@ -115,19 +115,26 @@ od = a.get("/dashboard/opendental/demo/booking").get_data(as_text=True)
 check("an Open Dental clinic's tab is unchanged (Visit types, no Forms)", "Visit types" in od and "Add form" not in od)
 ed = a.get(base + "/forms/new")
 html = ed.get_data(as_text=True)
-check("the editor: name, title, colour, services with their pictures, calendars, a new calendar, hours",
-      ed.status_code == 200 and all(f'name="{n}"' in html for n in ("name", "title", "color", "calendar", "hours_mode"))
-      and all(f'value="{i}"' in html for i in ("tooth", "user-plus", "alert", "clipboard"))
+check("the editor: one title (no separate name, no colour), services with their pictures, calendars, a new "
+      "calendar, hours",
+      ed.status_code == 200 and all(f'name="{n}"' in html for n in ("title", "calendar", "hours_mode"))
+      and 'name="name"' not in html and 'name="color"' not in html
+      and all(f'value="{i}"' in html for i in ("tooth", "user-plus", "alert", "clipboard", "checkup", "braces"))
       and html.count("<svg") >= 4 and 'value="CAL-EM"' in html and 'value="__new__"' in html
       and "Front Desk" in html and "The clinic's opening hours" in html and "Its own hours" in html)
-check("the editor offers the clinic's services to tick", 'name="type_emergency"' in html)
+check("the editor offers the clinic's services to tick, each with its minutes and picture to change",
+      'name="type_emergency"' in html and 'name="min_emergency" min="5" max="480" step="5" value="30"' in html
+      and re.search(r'name="icon_emergency" value="alert" checked', html) is not None)
 sel = html[html.index('name="assign"'):html.index("</select>", html.index('name="assign"'))]
 check("the editor: 'Assign bookings to' with every GHL user, the calendar's main team member by default",
       "The calendar's main team member" in sel and all(f'value="{u["id"]}"' in sel for u in USERS))
-r = save(base + "/forms/new", name="Emergencies", title="Book an emergency visit", color="#c0392b",
-         type_emergency="1", calendar="CAL-EM", hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
+r = save(base + "/forms/new", title="Emergencies", type_emergency="1", min_emergency="45", icon_emergency="checkup",
+         calendar="CAL-EM", hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
 forms = json.loads(st().get("CFG_SCHEDULER_FORMS") or "[]")
 check("saving a form: saved, back on the Online booking tab", r.status_code == 302 and [f["id"] for f in forms] == ["emergencies"])
+check("a standard service's new minutes and picture are saved",
+      [t for t in json.loads(st()["CFG_SCHEDULER_TYPES"]) if t["id"] == "emergency"][0]
+      == {"id": "emergency", "name": "Dental Emergency", "minutes": 45, "icon": "checkup"})
 check("its calendar is in CALENDAR_MAP, assigned to the calendar's team member",
       json.loads(st()["CFG_CALENDAR_MAP"]) == [{"op": "*", "name": "Emergencies", "ghl_calendar_id": "CAL-EM",
                                                  "ghl_user_id": "U-1"}])
@@ -136,7 +143,7 @@ page = a.get(base).get_data(as_text=True)
 check("the Forms list: its name, calendar, link and website code, with Copy buttons",
       "Emergencies" in page and "https://pc.example.com/c/bk100001/scheduler?form=emergencies" in page
       and "od-scheduler-emergencies" in page and "widget.js?form=emergencies" in page and page.count("Copy") >= 2)
-r = save(base + "/forms/new", name="Our services", title="Book a visit", color="#2e7d32", calendar="__new__",
+r = save(base + "/forms/new", title="Our services", calendar="__new__",
          new_cal_name="Online Booking", new_cal_user="U-2", hours_mode="clinic",
          new_name_0="Toothache", new_min_0="45", new_icon_0="alert", type_emergency="1")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
@@ -148,20 +155,20 @@ check("the clinic's hours are set on that form's calendar (it uses the clinic's 
       hours_set[-1] == ("CAL-NEW", {"1": [["13:00", "17:00"]]}))
 check("CALENDAR_MAP = both forms' calendars",
       [c["ghl_calendar_id"] for c in json.loads(st()["CFG_CALENDAR_MAP"])] == ["CAL-EM", "CAL-NEW"])
-r = save(base + "/forms/new", name="Broken", calendar="CAL-EM", hours_mode="clinic")
+r = save(base + "/forms/new", title="Broken", calendar="CAL-EM", hours_mode="clinic")
 check("a form with no service: refused, the reason on the page, nothing saved",
       r.status_code == 200 and "service" in r.get_data(as_text=True)
       and len(json.loads(st()["CFG_SCHEDULER_FORMS"])) == 2)
 ed = a.get(base + "/forms/emergencies").get_data(as_text=True)
-check("editing shows what is saved", 'value="Emergencies"' in ed and 'value="#c0392b"' in ed)
-save(base + "/forms/emergencies", name="Urgent care", title="Urgent", color="#c0392b", type_emergency="1",
+check("editing shows what is saved", 'value="Emergencies"' in ed)
+save(base + "/forms/emergencies", title="Urgent care", type_emergency="1",
      calendar="CAL-EM", hours_mode="clinic")
-save(base + "/forms/emergencies", name="Urgent care", title="Urgent", color="#c0392b", type_emergency="1",
+save(base + "/forms/emergencies", title="Urgent care", type_emergency="1",
      calendar="CAL-EM", hours_mode="clinic", assign="U-2")
 check("assigning to someone not on the calendar's team: refused, nothing changed",
       json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-1")
 CALS["calendars"][0]["teamMembers"].append({"userId": "U-2"})
-save(base + "/forms/emergencies", name="Urgent care", title="Urgent", color="#c0392b", type_emergency="1",
+save(base + "/forms/emergencies", title="Urgent care", type_emergency="1",
      calendar="CAL-EM", hours_mode="clinic", assign="U-2")
 check("assigning to a team member: saved, CALENDAR_MAP books for them, and the editor shows the choice",
       json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-2"

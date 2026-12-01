@@ -129,7 +129,6 @@ This list only changes the form: nothing changes in GHL or its calendars.
 {% for fm in forms %}
 <div id="form-{{ fm.id }}" style="border:1px solid {{ 'var(--accent)' if made == fm.id else 'var(--line)' }};border-radius:10px;padding:12px 14px;margin:0 0 10px">
 <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-<span style="width:12px;height:12px;border-radius:50%;background:{{ fm.color or '#1f3a68' }}" aria-hidden="true"></span>
 <b>{{ fm.name }}</b><span class="small muted">calendar: {{ fm.calendar.name }} · {{ 'its own hours' if fm.hours else "the clinic's hours" }} · {{ fm.types|length }} service{{ '' if fm.types|length == 1 else 's' }}</span>
 {% if session_role == 'profound_admin' %}<span style="margin-left:auto;display:flex;gap:8px">
 <a class="btnlink ghost" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id, fid=fm.id) }}">Edit</a>
