@@ -264,6 +264,48 @@ check("GHL refusing: the form's hours are still saved, and the page says GHL's c
       json.loads(st["CFG_SCHEDULER_HOURS"])["0"] == [["14:00", "17:00"]] and "GHL" in r and "calendar type has no open hours" in r)
 put_code[0] = 200
 
+print("--- create a booking calendar from the dashboard")
+made = []
+
+
+def fake_create(cid, location_id, name, user_id, description=None):
+    if name == "Boom":
+        raise RuntimeError('GHL didn\'t create the calendar "Boom" (HTTP 422)')
+    made.append((cid, location_id, name, user_id, description))
+    return "CAL-NEW"
+
+
+calendars.create_calendar = fake_create
+setup = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
+check("setup: a 'Create a booking calendar' box with a name and every GHL user",
+      'action="/dashboard/clinics/bk100001/calendars/new"' in setup and 'name="new_name"' in setup
+      and all(f'value="{u["id"]}"' in setup[setup.index('name="new_user"'):] for u in USERS))
+before = json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"])
+tok = csrf_of(a.get("/dashboard/clinics/bk100001/setup"))
+r = a.post("/dashboard/clinics/bk100001/calendars/new", data={"csrf": tok, "new_name": "", "new_user": "U-2"})
+check("no name: refused", "name" in r.get_data(as_text=True).lower() and not made)
+r = a.post("/dashboard/clinics/bk100001/calendars/new", data={"csrf": tok, "new_name": "Web", "new_user": ""})
+check("no team member: refused (GHL needs one to book)", "team member" in r.get_data(as_text=True) and not made)
+r = a.post("/dashboard/clinics/bk100001/calendars/new", data={"csrf": tok, "new_name": "Web", "new_user": "U-404"})
+check("a user who isn't in the sub-account: refused", "a user of this clinic" in r.get_data(as_text=True) and not made)
+puts.clear()
+r = a.post("/dashboard/clinics/bk100001/calendars/new",
+           data={"csrf": tok, "new_name": "Online Booking 2", "new_user": "U-2"}).get_data(as_text=True)
+after = json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"])
+check("the calendar is made in the clinic's GHL with that team member",
+      made and made[0][:4] == ("bk100001", "LOC-B", "Online Booking 2", "U-2") and "online booking" in made[0][4].lower())
+check("it's added to the clinic's booking calendars (the others kept), assigned to that user",
+      after == before + [{"op": "*", "name": "Online Booking 2", "ghl_calendar_id": "CAL-NEW", "ghl_user_id": "U-2"}]
+      and "Online Booking 2" in r)
+check("the form's saved hours are set on the new calendar too",
+      [u for u, _j, _h in puts] == ["https://ghl.test/calendars/CAL-NEW"])
+r = a.post("/dashboard/clinics/bk100001/calendars/new", data={"csrf": tok, "new_name": "Boom", "new_user": "U-2"})
+check("GHL refusing: its reason on the page, nothing added",
+      "HTTP 422" in r.get_data(as_text=True)
+      and json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"]) == after)
+check("not for an Open Dental clinic (404)",
+      a.post("/dashboard/clinics/demo/calendars/new", data={"csrf": tok, "new_name": "X", "new_user": "U-2"}).status_code == 404)
+
 print("--- Task 9: the Bookings tab")
 import time as _t  # noqa: E402
 os.makedirs(os.path.join(ROOT, "bk100001"), exist_ok=True)

@@ -39,12 +39,12 @@ def ghl_users(cid, location_id):
     return sorted(out, key=lambda x: x["name"].lower())
 
 
-def create_calendar(cid, location_id, name, user_id):
+def create_calendar(cid, location_id, name, user_id, description=None):
     """Makes one GHL calendar with the clinic's team member; returns its id."""
     api, tok = _token(cid)
     body = {"locationId": location_id, "name": name[:100], "calendarType": "round_robin",
-            "description": "Made by the Profound dashboard for online booking. The sync keeps it in step with "
-                           "this chair in Open Dental.",
+            "description": description or ("Made by the Profound dashboard for online booking. The sync keeps it in "
+                                           "step with this chair in Open Dental."),
             "teamMembers": [{"userId": user_id, "priority": 0.5, "isPrimary": True}],
             "slotDuration": 30, "slotDurationUnit": "mins", "autoConfirm": True}
     r = requests.post(f"{api}/calendars/", json=body, timeout=30,

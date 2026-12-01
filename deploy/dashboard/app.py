@@ -1031,6 +1031,59 @@ def clinic_pipeline(cid):
     return _setup_page(cid, note=f"Saved: pipeline \"{p.get('name')}\" and its columns. " + _apply(cid))
 
 
+@bp.route("/clinics/<cid>/calendars/new", methods=["POST"])
+@needs("connect")
+def clinic_calendar_new(cid):
+    """Booking-only clinics: makes a booking calendar in the clinic's GHL (with the team member bookings go to) and
+    adds it to the clinic's booking calendars, so nobody has to open the clinic's GHL to make one."""
+    reg = _registry()
+    e = reg.get(cid) or abort(404)
+    if e.get("pms") != "ghl_only":
+        abort(404)
+    name = " ".join(request.form.get("new_name", "").split())[:100]
+    who = request.form.get("new_user", "").strip()
+    if not name:
+        return _setup_page(cid, error="Type the new calendar's name.")
+    if not who:
+        return _setup_page(cid, error="Pick the team member the new calendar's bookings go to.")
+    loc = _ghl_status(cid).get("location_id")
+    try:
+        names = {u["id"]: u["name"] for u in calendars.ghl_users(cid, loc)}
+    except Exception as ex:
+        return _setup_page(cid, error=f"Couldn't read the GHL users: {str(ex)[:200]}")
+    if who not in names:
+        return _setup_page(cid, error="That person isn't a user of this clinic's GHL sub-account.")
+    try:
+        new_id = calendars.create_calendar(cid, loc, name, who, description=(
+            "Made by the Profound dashboard for this clinic's online booking form. Bookings stay in GHL."))
+    except Exception as ex:
+        store.audit(current_user()["email"], "booking calendar not made", f"{cid}: {name}")
+        return _setup_page(cid, error=str(ex)[:300])
+    s = dict(e.get("settings") or {})
+    try:
+        cmap = [c for c in json.loads(s.get("CFG_CALENDAR_MAP") or "[]") if isinstance(c, dict)]
+    except ValueError:
+        cmap = []
+    cmap.append({"op": "*", "name": name, "ghl_calendar_id": new_id, "ghl_user_id": who})
+    reg.update_settings(cid, {"CFG_CALENDAR_MAP": json.dumps(cmap)})
+    clinics._cache.pop(cid, None)
+    store.audit(current_user()["email"], "made booking calendar", f"{cid}: {name} ({new_id})")
+    extra = ""
+    try:
+        hours = json.loads(s.get("CFG_SCHEDULER_HOURS") or "null")
+    except ValueError:
+        hours = None
+    if isinstance(hours, dict) and hours:   # the form's hours already saved: the new calendar gets them too
+        try:
+            calendars.set_open_hours(cid, new_id, hours)
+            extra = " It has the booking form's hours."
+        except Exception as ex:
+            extra = (f" GHL didn't take the booking form's hours ({str(ex)[:150]}): set them in GHL (Calendars › "
+                     f"{name} › Availability).")
+    return _setup_page(cid, note=f"Made the calendar \"{name}\" in the clinic's GHL, with {names[who]} as its team "
+                                 f"member, and added it to the booking calendars.{extra} " + _apply(cid))
+
+
 @bp.route("/clinics/<cid>/start", methods=["POST"])
 @needs("connect")
 def clinic_start(cid):
