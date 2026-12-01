@@ -43,12 +43,19 @@ table.ov td.name a{font-weight:600}
 <th title="When the sync last changed something">Last change</th></tr>
 {% for r in g.rows %}
 <tr>
-<td class="name" title="{{ r.c.name }}">{% if can('results') %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>
+<td class="name" title="{{ r.c.name }}">{% if can('results') and g.key != 'ghl_only' %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% elif g.key == 'ghl_only' and can('pipeline') %}<a href="{{ url_for('dashboard.pipeline', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>
 <td><span class="status {{ r.o.health }}" title="{{ r.o.health_note }}"><span class="dot {{ r.o.health }}"></span>{{ r.o.health_label }}</span></td>
+{% if g.key == 'ghl_only' %}{# no practice system: nothing is synced, so these columns have no number #}
+<td class="n">–</td>
+<td class="n">{{ r.o.leads|num }}</td>
+<td class="n">–</td><td class="n">–</td>
+<td class="n">–</td>
+{% else %}
 <td class="n">{{ r.o.contacts|num }}</td>
 <td class="n">{{ r.o.leads|num }}</td>
 <td class="n">{{ r.o.new|num }}</td><td class="n">{{ r.o.existing|num }}</td>
 <td class="n">{{ r.o.appointments|num }}</td>
+{% endif %}
 <td class="n">{% if r.o.problems and can('problems') %}<a href="{{ url_for('dashboard.problems', system=g.key, cid=r.c.id) }}" style="color:var({{ '--red' if r.o.failing else '--amber' }});font-weight:650">{{ r.o.problems }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
 <td class="small">{% if r.o.last_ts %}{{ r.o.last_ts|ago }}{% else %}{{ 'no data folder' if not r.o.has_data else '–' }}{% endif %}</td>
 </tr>

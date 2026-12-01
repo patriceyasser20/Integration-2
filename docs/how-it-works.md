@@ -89,6 +89,13 @@ Appointment Booked (`booking_card.py`): a form booking at once, a booking made i
 through a `ghl_card` job. An open card the contact already has is reused. Catch-up, the 15-minute
 timer, win dates and production don't run, and `/opendental` and `/pms` answer 404.
 
+On the dashboard such a clinic is added with "No practice system" and listed under "Booking-only
+clinics". Its Setup page picks the pipeline, the Appointment Booked column and the booking
+calendar(s), and lists the GHL notifications to turn on (GHL tells the clinic about each booking).
+It has no Results, Numbers, Appointments or Contacts tabs. Its Online booking tab sets the form's
+hours and also sets them on the GHL booking calendar (`dashboard/calendars.py`). Its Bookings tab
+lists the form's bookings (`bookings.json` in its folder: time, visit type and name only).
+
 ## Background jobs
 
 - **Catch-up**: once at start-up, and when Open Dental comes back after not answering.

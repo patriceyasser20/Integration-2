@@ -11,6 +11,7 @@
 Mount it on any Flask app:  from dashboard import register; register(app)
 """
 import hmac
+import json
 import os
 import secrets
 import sys
@@ -37,7 +38,8 @@ SCREENS = {
     "problems": store.PROFOUND | {"clinic_admin", "clinic_viewer"},   # the front desk (viewer) fixes them (Nov 16)
     "names": {"profound_admin", "clinic_admin", "clinic_viewer"},     # patient names on the Problems screen
     "config": {"profound_admin", "clinic_admin"},                 # settings: not for staff / viewers
-    "booking": {"profound_admin", "clinic_admin"},                # online booking: hours, visit types (Open Dental)
+    "booking": {"profound_admin", "clinic_admin"},
+    "bookings": set(store.ROLES),                                 # booking-only clinics: the online bookings list                # online booking: hours, visit types (Open Dental)
     "users": {"profound_admin"},
     "team": {"clinic_admin"},                                     # proposal: a clinic admin invites their own staff
     "connect": {"profound_admin"},                                # phase 3: connect / disconnect a clinic's GHL
@@ -45,6 +47,7 @@ SCREENS = {
     "activity_full": {"profound_admin"},                          # the full lines (may hold patient names; audited)
 }
 PHASE1_ROLES = store.PROFOUND
+SYNCED_SCREENS = {"results", "numbers", "appointments", "contacts"}   # pages about synced patients: not for ghl_only
 
 
 def clinic_access_open():
@@ -101,6 +104,8 @@ def needs(screen=None):
                                             "Ask a Profound admin to link your account to your clinic."), 403
             if screen and not can(screen, u):
                 abort(403)
+            if screen in SYNCED_SCREENS and kw.get("system") == "ghl_only":
+                abort(404)   # a booking-only clinic has no practice system: nothing synced to show there
             return fn(*a, **kw)
         return inner
     return deco
@@ -313,6 +318,17 @@ def pipeline(system, cid):
     c = _clinic_or_404(system, cid)
     p = clinics.pipeline(cid, status=request.args.get("status", "all"), hide_empty=request.args.get("hide") == "1")
     return render_template("pipeline.html", c=c, p=p, tab="pipeline")
+
+
+@bp.route("/<system>/<cid>/bookings")
+@needs("bookings")
+def bookings_page(system, cid):
+    """Booking-only clinics: the bookings made on the online form (names only for the roles that see names)."""
+    if system != "ghl_only":
+        abort(404)
+    c = _clinic_or_404(system, cid)
+    store.audit(current_user()["email"], "opened bookings", cid)
+    return render_template("bookings.html", c=c, b=clinics.bookings(cid), names=can("names"), tab="bookings")
 
 
 @bp.route("/<system>/<cid>/appointments")
@@ -551,12 +567,16 @@ def keys_move(system, cid):
 @needs("booking")
 def booking_page(system, cid):
     c = _clinic_or_404(system, cid)
-    if c.get("system_key") != "opendental":
+    booking_only = c.get("system_key") == "ghl_only" and _added_here(cid)
+    if c.get("system_key") != "opendental" and not booking_only:
         return render_template("message.html", title="Online booking",
-                               text="Online booking settings are for Open Dental clinics."), 404
+                               text="Online booking settings are for Open Dental and booking-only clinics."), 404
     me = current_user()
     cur = booking.current(c)
-    ch = booking.chairs_cached(cid, fresh=bool(request.args.get("refresh")))
+    if booking_only:   # no practice system: no chairs to read, no days that follow its schedule
+        cur["od_days"], ch = [], {"chairs": []}
+    else:
+        ch = booking.chairs_cached(cid, fresh=bool(request.args.get("refresh")))
     names = {x["num"]: x["name"] for x in ch.get("chairs") or []}
     chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
     try:
@@ -579,6 +599,8 @@ def booking_page(system, cid):
                 reg.update_settings(cid, booking.as_settings(values))
                 clinics._cache.pop(cid, None)
                 store.audit(me["email"], "saved online booking settings", cid)
+                if booking_only:
+                    error = _ghl_calendar_hours(cid, values["SCHEDULER_HOURS"], me["email"])
                 note = ("Saved. " + _apply(cid)
                         + (f" Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and that "
                            f"one wins until it's removed there." if over else ""))
@@ -596,9 +618,27 @@ def booking_page(system, cid):
     return _booking_render(c, cid, me, cur, ch, chairs, registered, error, note, paste)
 
 
+def _ghl_calendar_hours(cid, hours, who):
+    """Booking-only clinics: the form's hours also become the GHL booking calendar(s)' open hours. None, or the
+    sentence for the page when GHL refused (the form's hours are saved either way)."""
+    bad = []
+    for cal in calendars.own_map(cid) or []:
+        if not cal.get("ghl_calendar_id"):
+            continue
+        try:
+            calendars.set_open_hours(cid, cal["ghl_calendar_id"], hours)
+        except Exception as ex:
+            bad.append(f"{cal.get('name') or cal['ghl_calendar_id']} ({str(ex)[:160]})")
+    store.audit(who, "set GHL calendar hours", f"{cid}: " + ("ok" if not bad else "refused"))
+    if bad:
+        return ("The booking form uses the new hours, but GHL didn't change its calendar's hours: " + "; ".join(bad)
+                + ". Set the same hours in GHL (Calendars › the calendar › Availability).")
+    return None
+
+
 def _calendar_card(cid, c, ch, registered):
-    """The "Chairs for online booking" card: only for clinics added from the dashboard."""
-    if not registered:
+    """The "Chairs for online booking" card: only for Open Dental clinics added from the dashboard."""
+    if not registered or c.get("system_key") == "ghl_only":
         return None
     card = {"rows": calendars.rows(cid, ch), "users": [], "error": None, "blocked": None,
             "providers": ch.get("providers") or [], "inherited": calendars.own_map(cid) is None}
@@ -808,11 +848,11 @@ def _registry():
     return clinic_registry
 
 
-def _ghl_get(cid, path, params=None):
+def _ghl_get(cid, path, params=None, version=None):
     import requests
     oauth, _ = _program()
     r = requests.get(oauth.API + path, params=params or {}, timeout=30,
-                     headers={"Authorization": f"Bearer {oauth.access_token(cid)}", "Version": "2021-07-28",
+                     headers={"Authorization": f"Bearer {oauth.access_token(cid)}", "Version": version or "2021-07-28",
                               "Accept": "application/json"})
     if r.status_code >= 400:
         try:
@@ -879,7 +919,19 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
     if not ghl.get("connected") and "Connect GHL" not in missing:
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     is_od = e.get("pms") == "opendental"
-    return render_template("clinic_setup.html", cid=cid, e=e, s=s, ghl=ghl,
+    booking_only = e.get("pms") == "ghl_only"
+    calendars, cerr = [], None
+    if booking_only and ghl.get("connected"):
+        try:
+            calendars = _location_calendars(cid, ghl["location_id"])
+        except Exception as ex:
+            cerr = str(ex)[:200]
+    try:
+        chosen = {c.get("ghl_calendar_id") for c in json.loads(s.get("CFG_CALENDAR_MAP") or "[]")}
+    except ValueError:
+        chosen = set()
+    return render_template("clinic_setup.html", booking_only=booking_only, calendars=calendars,
+                           calendars_error=cerr, chosen_calendars=chosen, cid=cid, e=e, s=s, ghl=ghl,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
@@ -887,6 +939,12 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
+
+
+def _location_calendars(cid, location_id):
+    """[{id, name}] of the GHL sub-account's calendars (GHL's calendars API wants version 2021-04-15)."""
+    data = _ghl_get(cid, "/calendars/", {"locationId": location_id}, version="2021-04-15")
+    return [{"id": c["id"], "name": str(c.get("name") or c["id"])} for c in data.get("calendars") or [] if c.get("id")]
 
 
 @bp.route("/clinics/<cid>/setup")
@@ -919,6 +977,18 @@ def clinic_pipeline(cid):
         plain["CFG_" + key] = v
     if request.form.get("INTEGRATION_START"):
         plain["CFG_INTEGRATION_START"] = request.form["INTEGRATION_START"][:10]
+    if e.get("pms") == "ghl_only":   # booking-only: the calendar(s) the form books into ("op": "*", any time free)
+        picked = [x for x in request.form.getlist("calendar") if x]
+        if not picked:
+            return _setup_page(cid, error="Pick the booking calendar: the online form books into it.")
+        try:
+            known = {c["id"]: c["name"] for c in _location_calendars(cid, _ghl_status(cid).get("location_id"))}
+        except Exception as ex:
+            return _setup_page(cid, error=f"Couldn't read the calendars from GHL: {str(ex)[:200]}")
+        if any(x not in known for x in picked):
+            return _setup_page(cid, error="That calendar isn't in this clinic's GHL.")
+        plain["CFG_CALENDAR_MAP"] = json.dumps([{"op": "*", "name": known[x], "ghl_calendar_id": x}
+                                                for x in dict.fromkeys(picked)])
     reg.update_settings(cid, plain)
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")

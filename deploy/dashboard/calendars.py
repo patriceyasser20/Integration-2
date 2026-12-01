@@ -135,3 +135,30 @@ def save(cid, c, chairs, form, location_id, who):
         import clinic_registry
         clinic_registry.update_settings(cid, {"CFG_CALENDAR_MAP": json.dumps(cmap, separators=(",", ":"))})
         return cmap, made, error
+
+
+# ── booking-only clinics (no practice system): the form's hours, also set on the GHL booking calendar ─────────
+
+def open_hours(hours):
+    """SCHEDULER_HOURS ({"0": [["13:00", "17:00"]], ...}, 0 = Monday) -> GHL's openHours (daysOfTheWeek: 0 = Sunday).
+    A closed day is simply not listed."""
+    out = []
+    for d in sorted(hours, key=int):
+        spans = [{"openHour": int(a[:2]), "openMinute": int(a[3:5]), "closeHour": int(b[:2]), "closeMinute": int(b[3:5])}
+                 for a, b in hours[d] or []]
+        if spans:
+            out.append({"daysOfTheWeek": [(int(d) + 1) % 7], "hours": spans})
+    return out
+
+
+def set_open_hours(cid, calendar_id, hours):
+    """Sets the GHL calendar's open hours to the booking form's hours. Raises RuntimeError with GHL's reason."""
+    api, tok = _token(cid)
+    r = requests.put(f"{api}/calendars/{calendar_id}", json={"openHours": open_hours(hours)}, timeout=30,
+                     headers={"Authorization": f"Bearer {tok}", "Version": GHL_VERSION, "Accept": "application/json"})
+    if r.status_code >= 400:
+        try:
+            why = (r.json() or {}).get("message") or ""
+        except ValueError:
+            why = ""
+        raise RuntimeError(f"HTTP {r.status_code}{': ' + str(why)[:150] if why else ''}")

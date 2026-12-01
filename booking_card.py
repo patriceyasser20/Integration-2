@@ -74,3 +74,30 @@ def card_for_event(ghl, event_id):
     except Exception:
         pass   # the event's title will do
     return ensure_card(ghl, contact_id, name)
+
+
+# ── the dashboard's Bookings list (booking-only clinics): bookings.json in the clinic's own folder ─────────────
+BOOKINGS_FILE = "bookings.json"
+MAX_BOOKINGS = 500
+
+
+def record(start, type_name, name):
+    """Adds one online booking to the list: its time, visit type and the patient's name (nothing else). Keeps the
+    latest MAX_BOOKINGS. Never raises: the booking stands either way."""
+    import json
+    import os
+    try:
+        with _lock:
+            try:
+                with open(BOOKINGS_FILE) as f:
+                    rows = json.load(f)
+            except (OSError, ValueError):
+                rows = []
+            rows = rows if isinstance(rows, list) else []
+            rows.append({"when": start.strftime("%Y-%m-%dT%H:%M"), "type": str(type_name or "")[:60],
+                         "name": str(name or "")[:80], "at": datetime.now().strftime("%Y-%m-%d %H:%M")})
+            with open(BOOKINGS_FILE + ".tmp", "w") as f:
+                json.dump(rows[-MAX_BOOKINGS:], f)
+            os.replace(BOOKINGS_FILE + ".tmp", BOOKINGS_FILE)
+    except Exception as e:
+        log(f"Bookings list: couldn't add the booking ({str(e)[:150]}); the booking stands.")

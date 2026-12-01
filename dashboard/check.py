@@ -35,6 +35,9 @@ def why(e):
 
 def check_pms(config):
     import pms
+    if not pms.capabilities().has_pms:
+        item("Practice system", True, "none: booking only (bookings stay in GHL)")
+        return
     label = pms.capabilities().label
     try:
         client = pms.make_client()
@@ -60,6 +63,14 @@ def check_pms(config):
              f"{str(a.get('AptDateTime') or '')[:10]}")
     else:
         item(f"{label}: read appointments", True, "signed in; no appointments in the 30 days around today")
+
+
+def no_calendar_item(has_pms):
+    """The calendars line when none is linked: fine for a synced clinic (chairs come later), but a booking-only
+    clinic's form has nowhere to book without one."""
+    if has_pms:
+        return {"what": "GHL: calendars", "ok": True, "detail": "none linked yet (Online booking > Chairs for online booking)"}
+    return {"what": "GHL: calendars", "ok": False, "detail": "no booking calendar chosen yet: pick it in step 3"}
 
 
 def check_ghl(config):
@@ -105,7 +116,8 @@ def check_ghl(config):
         item("GHL: pipeline", False, why(e))
     cmap = [c for c in (getattr(config, "CALENDAR_MAP", []) or []) if isinstance(c, dict) and c.get("ghl_calendar_id")]
     if not cmap:
-        item("GHL: calendars", True, "none linked yet (Online booking > Chairs for online booking)")
+        import pms
+        ITEMS.append(no_calendar_item(pms.capabilities().has_pms))
     else:
         gone = []
         for c in cmap:

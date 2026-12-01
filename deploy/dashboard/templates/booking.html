@@ -86,7 +86,7 @@
 {% endif %}
 {% endfor %}
 </table>
-<p class="small muted" style="margin:8px 0 0">Unticked = closed online that day.</p>
+<p class="small muted" style="margin:8px 0 0">Unticked = closed online that day.{% if c.system_key == 'ghl_only' %} Saving also sets these hours on the GHL booking calendar. A time already booked in GHL isn't offered again.{% endif %}</p>
 <label class="small" style="display:block;margin-top:12px">Closed dates (holidays), separated by commas, like 2026-12-25, 2026-12-26<br>
 <input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
 </div>
@@ -98,22 +98,22 @@ This list only changes the form: nothing changes in GHL or its calendars.
 <ul class="two small muted">
 <li><b>Name</b>: what patients see. Empty a name to remove that visit; fill an empty row to add one.</li>
 <li><b>Minutes</b>: how long the visit is booked for.</li>
-<li><b>Preferred chair</b>: the form tries that chair first, then any other free chair.</li>
-<li><b>Procedure codes</b> (optional, separated by commas): added to the Open Dental appointment.</li>
+{% if c.system_key != 'ghl_only' %}<li><b>Preferred chair</b>: the form tries that chair first, then any other free chair.</li>
+<li><b>Procedure codes</b> (optional, separated by commas): added to the Open Dental appointment.</li>{% endif %}
 <li><b>Icon</b>: the picture shown next to the visit on the form.</li>
 </ul>
-{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
-{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}
+{% if c.system_key != 'ghl_only' %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
+{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}{% endif %}
 <div class="scroll"><table>
-<tr><th>Name</th><th>Minutes</th><th>Preferred chair</th><th>Procedure codes</th><th>Icon</th></tr>
+<tr><th>Name</th><th>Minutes</th>{% if c.system_key != 'ghl_only' %}<th>Preferred chair</th><th>Procedure codes</th>{% endif %}<th>Icon</th></tr>
 {% for i in range(max_types) %}{% set t = v.types[i] if i < v.types|length else {} %}
 {% set op = (f.get('t_op_' ~ i) if f else (t.op|string if t.op is defined and t.op is not none else '')) %}
 <tr>
 <td><input type="hidden" name="t_id_{{ i }}" value="{{ t.id or '' }}"><input type="text" name="t_name_{{ i }}" maxlength="60" style="width:260px" value="{{ f.get('t_name_' ~ i) if f else (t.name or '') }}"></td>
 <td><input type="number" name="t_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('t_min_' ~ i) if f else (t.minutes or 30) }}"></td>
-<td><select name="t_op_{{ i }}"><option value="">Any free chair</option>
+{% if c.system_key != 'ghl_only' %}<td><select name="t_op_{{ i }}"><option value="">Any free chair</option>
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
-<td><input type="text" name="t_codes_{{ i }}" style="width:150px" placeholder="e.g. 01202" value="{{ f.get('t_codes_' ~ i) if f else (t.codes or [])|join(', ') }}"></td>
+<td><input type="text" name="t_codes_{{ i }}" style="width:150px" placeholder="e.g. 01202" value="{{ f.get('t_codes_' ~ i) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
 {% set ic = (f.get('t_icon_' ~ i) if f else (t.icon or 'tooth')) %}
 <td><select name="t_icon_{{ i }}">{% for k, lbl in icons %}<option value="{{ k }}" {{ 'selected' if ic == k }}>{{ lbl }}</option>{% endfor %}</select></td>
 </tr>

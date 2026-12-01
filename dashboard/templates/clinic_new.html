@@ -8,14 +8,17 @@
 <style>
 /* only the chosen practice system's fields (CSS: the dashboard's security policy blocks page scripts) */
 form.addclinic:has(select[name=pms] option[value=oryx]:checked) #fs-opendental,
-form.addclinic:has(select[name=pms] option[value=opendental]:checked) #fs-oryx { display: none; }
+form.addclinic:has(select[name=pms] option[value=opendental]:checked) #fs-oryx,
+form.addclinic:has(select[name=pms] option[value=ghl_only]:checked) #fs-opendental,
+form.addclinic:has(select[name=pms] option[value=ghl_only]:checked) #fs-oryx { display: none; }
 </style>
 <form method="post" class="card addclinic" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="field"><span>Clinic name</span><input name="name" id="cname" value="{{ f.name or '' }}" required maxlength="80" placeholder="Smiles Oakville Dentistry"></label>
 <label class="field"><span>Practice system</span><select name="pms">
-<option value="opendental" {{ 'selected' if f.pms != 'oryx' }}>Open Dental</option>
-<option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option></select></label>
+<option value="opendental" {{ 'selected' if f.pms not in ('oryx', 'ghl_only') }}>Open Dental</option>
+<option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option>
+<option value="ghl_only" {{ 'selected' if f.pms == 'ghl_only' }}>No practice system (booking only: bookings stay in GHL)</option></select></label>
 <fieldset class="card" id="fs-opendental" style="max-width:480px"><legend><b>Open Dental</b></legend>
 <label class="field"><span>Customer key</span><div class="pw"><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"><button type="button" class="show" data-show>Show</button></div></label>
 </fieldset>

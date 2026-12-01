@@ -98,10 +98,20 @@ def preview_done(cid):
     return p.get("state") == "done" and p.get("code") == 0
 
 
+def _booking_only(cid):
+    try:
+        import clinic_registry
+        return ((clinic_registry.get(cid) or {}).get("pms")) == "ghl_only"
+    except Exception:
+        return False
+
+
 def can_start(cid):
     """"" or why the clinic can't be started yet."""
     if not check_passed(cid):
         return "run the connection check first (it must be all green, from the last 24 hours)"
+    if _booking_only(cid):
+        return ""   # no practice system: the first start syncs nothing, so there is nothing to preview
     if not preview_done(cid):
         return "preview the first start first"
     return ""

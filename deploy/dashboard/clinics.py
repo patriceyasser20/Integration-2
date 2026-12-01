@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 
 from .store import DATA_ROOT
 
-SYSTEMS = {"oryx": "Oryx", "opendental": "Open Dental"}
+SYSTEMS = {"oryx": "Oryx", "opendental": "Open Dental", "ghl_only": "Booking-only"}   # ghl_only: no practice system
 PROBE_TTL = 300          # seconds a clinic's settings are cached
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the program folder (config.py, pms/, ...)
 _cache, _cache_lock = {}, threading.Lock()
@@ -120,6 +120,20 @@ def _months_between(first, last):
         out.append(f"{y:04d}-{m:02d}")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return out
+
+
+def bookings(cid):
+    """A booking-only clinic's online bookings (bookings.json, written by booking_card.record): {"coming": soonest
+    first, "past": latest first}. Each: when ("2026-12-08T14:00"), type, name, at (when it was booked)."""
+    try:
+        with open(os.path.join(data_dir(cid), "bookings.json")) as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        rows = []
+    rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("when"), str)] if isinstance(rows, list) else []
+    now = time.strftime("%Y-%m-%dT%H:%M")
+    return {"coming": sorted((r for r in rows if r["when"] >= now), key=lambda r: r["when"]),
+            "past": sorted((r for r in rows if r["when"] < now), key=lambda r: r["when"], reverse=True)}
 
 
 def load_json(cid, name):

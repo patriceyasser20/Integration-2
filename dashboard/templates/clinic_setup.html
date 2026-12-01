@@ -18,7 +18,8 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="field" style="margin:0;flex:1;min-width:200px"><span>Clinic name</span><input name="name" value="{{ e.name }}" maxlength="80" required></label>
 <button class="ghost">Rename</button></form>
-<p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p>
+{% if booking_only %}<p class="small muted" style="margin:0">No practice system: bookings stay in GHL and the clinic enters them in its own system. Each booking gets the contact's card in the pipeline.</p>
+{% else %}<p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p>{% endif %}
 {% if is_od and has_key %}
 <div class="keylink" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
 <b class="small">Link for the clinic</b>
@@ -64,13 +65,20 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <p><label>Pipeline<br><select name="pipeline" required>
 {% for p in pipelines %}<option value="{{ p.id }}" {{ 'selected' if p.id == s.CFG_GHL_PIPELINE_ID or (not s.CFG_GHL_PIPELINE_ID and loop.first) }}>{{ p.name }}</option>{% endfor %}
 </select></label></p>
-{% for key, label, req in stage_fields %}
+{% for key, label, req in stage_fields if req or not booking_only %}
 <p><label>{{ label }}{% if not req %} <span class="small muted">(optional)</span>{% endif %}<br><select name="{{ key }}" {{ 'required' if req }}>
 {% if not req %}<option value="">— none —</option>{% endif %}
 {% for p in pipelines %}<optgroup label="{{ p.name }}">{% for st in p.stages %}
 <option value="{{ st.id }}" {{ 'selected' if st.id == s['CFG_' ~ key] or (not s['CFG_' ~ key] and st.id == guess[key]) }}>{{ st.name }}</option>{% endfor %}</optgroup>{% endfor %}
 </select></label></p>
 {% endfor %}
+{% if booking_only %}
+<fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 12px"><legend class="small">Booking calendar (the online form books into it)</legend>
+{% if calendars_error %}<div class="err">Couldn't read the calendars from GHL: {{ calendars_error }}</div>{% endif %}
+{% for cal in calendars %}<label style="display:block;margin:4px 0"><input type="checkbox" name="calendar" value="{{ cal.id }}" {{ 'checked' if cal.id in chosen_calendars or (not chosen_calendars and calendars|length == 1) }}> {{ cal.name }}</label>
+{% else %}{% if not calendars_error %}<p class="small muted" style="margin:4px 0">This GHL sub-account has no calendar yet: make one in GHL (Calendars), then come back.</p>{% endif %}{% endfor %}
+</fieldset>
+{% endif %}
 <p><label>Integration start (Results count leads from this day)<br><input type="date" name="INTEGRATION_START" value="{{ s.CFG_INTEGRATION_START }}"></label></p>
 <p class="small muted">The columns must be in the pipeline chosen above.</p>
 <button type="submit">Save</button>
@@ -91,7 +99,17 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 
 {% set pv = gl.preview or {} %}
 <div class="{{ 'split' if not is_running else '' }}">
-{% if not is_running %}
+{% if booking_only %}
+<div class="card"><h3 style="margin:0 0 6px">5. Tell the clinic about each booking</h3>
+<p class="small muted" style="margin:0 0 8px">GHL sends these, not the sync. Set them up once in the clinic's GHL sub-account:</p>
+<ol class="small" style="margin:0;padding-left:18px">
+<li>Calendars › the booking calendar › Notifications: turn on the email (or SMS) notification to the clinic for a new booking, a change and a cancellation.</li>
+<li>Send it to the clinic's front-desk email, so someone enters the booking in the clinic's own system.</li>
+<li>Optional: turn on the patient's confirmation and reminder messages on the same page.</li>
+<li>Book a test appointment on the online form and check the notification arrives and the card appears in Appointment Booked.</li>
+</ol>
+</div>
+{% elif not is_running %}
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if pv.state == 'done' and pv.code == 0 else 'red' }}"></span>5. Preview the first start</h3>
 <p class="small muted" style="margin:0 0 8px">A dry run of exactly what the clinic's first start will do: contacts created or updated, cards moved, busy blocks, appointments written into the practice system, tags added. Counts and ids only; nothing is changed. Takes a few minutes. Read it before approving.</p>
 {% if pv.state == 'done' %}<p class="small">{{ 'Finished' if pv.code == 0 else 'Stopped with an error' }} {{ pv.ended }} UTC (by {{ pv.by }}). The result is in "Output" below.</p>{% endif %}
@@ -99,11 +117,11 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if not chk.ok or (gl_job and gl_job.state == 'running') }} class="{{ 'ghost' if pv.state == 'done' }}">{{ 'Preview again' if pv.state else 'Preview the first start' }}</button></form>
 </div>
 {% endif %}
-<div class="card"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
+{% if not booking_only %}<div class="card"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
 <p class="small muted" style="margin:0 0 4px">Brings the clinic's past patients and their visits into GHL, in three safe steps. <span class="info" tabindex="0" aria-label="How the import works">i<span class="tip">For each patient with a real appointment in the dates: their GHL contact (found, or created), and one card with the value of the visits they came to. Nothing is deleted and no card moves backwards; patients and appointments already in GHL are left as they are. The clinic keeps running while it imports.</span></span></p>
 {% set busy = gl_job and gl_job.state == 'running' %}{% set action = url_for('dashboard.clinic_import', cid=cid) %}{% set can_dry = chk.ok %}
 {% include "_import_steps.html" %}
-</div>
+</div>{% endif %}
 </div>
 {% if gl_job %}
 <div class="card"><h3 style="margin:0 0 6px">Output: {{ 'preview of the first start' if gl_job.kind == 'preview' else 'import ' ~ (gl_job.args|join(' ')) }}</h3>

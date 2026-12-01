@@ -163,6 +163,38 @@ finally:
 check("only a booking-only clinic gets the card at booking time (Open Dental / Oryx unchanged)",
       calls == [("C9", "Ann Lee")])
 
+print("--- Task 9: each online booking is listed for the clinic (bookings.json: when, visit, name)")
+import json  # noqa: E402
+import tempfile  # noqa: E402
+from datetime import datetime  # noqa: E402
+here = os.getcwd()
+os.chdir(tempfile.mkdtemp())   # the clinic's own folder
+try:
+    booking_card.ensure_card = lambda ghl, cid, name: "X"
+    config.PMS = "ghl_only"
+    scheduler._card_for_booking(object(), "C9", {"first": "Ann", "last": "Lee"}, datetime(2026, 12, 8, 14, 0), "Cleaning")
+    rows = json.load(open("bookings.json"))
+    check("a booking-only clinic's online booking is listed: when, visit type, name (nothing else)",
+          len(rows) == 1 and rows[0]["when"] == "2026-12-08T14:00" and rows[0]["type"] == "Cleaning"
+          and rows[0]["name"] == "Ann Lee" and set(rows[0]) == {"when", "type", "name", "at"})
+    for i in range(booking_card.MAX_BOOKINGS + 5):
+        booking_card.record(datetime(2027, 1, 1), "Cleaning", f"P{i}")
+    rows = json.load(open("bookings.json"))
+    check("the list keeps the latest MAX_BOOKINGS only", len(rows) == booking_card.MAX_BOOKINGS and rows[-1]["name"].endswith(
+        str(booking_card.MAX_BOOKINGS + 4)))
+    os.remove("bookings.json")
+    config.PMS = "opendental"
+    scheduler._card_for_booking(object(), "C9", {"first": "Ann", "last": "Lee"}, datetime(2026, 12, 8, 14, 0), "Cleaning")
+    check("an Open Dental clinic keeps no such list (its bookings are in Open Dental)", not os.path.exists("bookings.json"))
+finally:
+    config.PMS = "ghl_only"
+    booking_card.ensure_card = real
+    os.chdir(here)
+for fn in ("scheduler_book", "scheduler_book_many"):
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn)
+    check(f"{fn} passes the time and the visit type for the list",
+          "_card_for_booking(ghl, contact_id, f, start, t[\"name\"])" in ast.get_source_segment(src, node))
+
 if failed:
     print(f"{failed} failed")
     sys.exit(1)

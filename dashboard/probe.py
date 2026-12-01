@@ -12,6 +12,18 @@ SENSITIVE = re.compile(r"TOKEN|KEY|PASSWORD|PASSWD|SECRET|PASS\b|_PASS_|USER|LOG
 NOT_SECRET = {"GHL_AUTH"}       # only a mode ("app" / "private"), shown so the page knows how GHL is connected
 
 
+def system_key(caps):
+    """The dashboard's key for a practice system: "opendental", "oryx", "ghl_only" (none) or "unknown"."""
+    if not getattr(caps, "has_pms", True):
+        return "ghl_only"
+    low = (caps.label or "").lower()
+    if "oryx" in low:
+        return "oryx"
+    if "open dental" in low or "opendental" in low:
+        return "opendental"
+    return "unknown"
+
+
 def main():
     import config
     try:
@@ -23,14 +35,10 @@ def main():
     label, key = "Unknown", "unknown"
     try:
         import pms
-        label = pms.capabilities().label or label
+        caps = pms.capabilities()
+        label, key = caps.label or label, system_key(caps)
     except Exception as e:
         label = f"Unknown ({e.__class__.__name__})"
-    low = label.lower()
-    if "oryx" in low:
-        key = "oryx"
-    elif "open dental" in low or "opendental" in low:
-        key = "opendental"
     settings = {}
     for name in sorted(dir(config)):
         if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name):

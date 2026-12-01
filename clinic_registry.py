@@ -28,8 +28,9 @@ _APPLY_LOCK = threading.Lock()
 KEYS = "keys_secret"           # (cid, KEYS): the keys of a clinic set up on RENDER, moved here from its Secret File
 MOVABLE = {"opendental": ["OPENDENTAL_CUSTOMER_KEY", "WEBHOOK_SECRET"],
            "oryx": ["ORYX_OFFICE", "ORYX_USERNAME", "ORYX_PASSWORD", "WEBHOOK_SECRET"]}
-PMS_SECRETS = {"opendental": ["OPENDENTAL_CUSTOMER_KEY"], "oryx": ["ORYX_USERNAME", "ORYX_PASSWORD"]}
-PMS_PLAIN = {"opendental": [], "oryx": ["ORYX_OFFICE"]}
+PMS_SECRETS = {"opendental": ["OPENDENTAL_CUSTOMER_KEY"], "oryx": ["ORYX_USERNAME", "ORYX_PASSWORD"],
+               "ghl_only": []}   # booking-only: no practice system, so no keys
+PMS_PLAIN = {"opendental": [], "oryx": ["ORYX_OFFICE"], "ghl_only": []}
 
 
 def log(msg):
@@ -65,7 +66,7 @@ def settings_of(cid):
     return out
 
 
-SYSTEM_TAG = {"opendental": "od", "oryx": "ox"}
+SYSTEM_TAG = {"opendental": "od", "oryx": "ox", "ghl_only": "bk"}
 
 
 def make_id(name, pms):
@@ -88,7 +89,7 @@ def add(cid, name, pms, plain, secret, who):
     if not launcher.ID_RE.match(cid):
         raise ValueError("the clinic id may only use letters, digits, - and _ (e.g. smiles-oakville)")
     if pms not in PMS_SECRETS:
-        raise ValueError("pick Open Dental or Oryx")
+        raise ValueError("pick Open Dental, Oryx or No practice system")
     existing = set(launcher.clinic_ids(os.environ)) | set(clinics())
     if cid in existing:
         raise ValueError(f"there is already a clinic '{cid}'")
