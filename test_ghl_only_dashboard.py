@@ -111,7 +111,10 @@ from dashboard import golive  # noqa: E402
 
 PIPES = {"pipelines": [{"id": "PIPE-B", "name": "Bookings", "stages": [
     {"id": "ST-NEW", "name": "New Lead", "position": 0}, {"id": "ST-BOOKED", "name": "Appointment Booked", "position": 1}]}]}
-CALS = {"calendars": [{"id": "CAL-1", "name": "Online Booking"}, {"id": "CAL-2", "name": "Hygiene"}]}
+CALS = {"calendars": [{"id": "CAL-1", "name": "Online Booking", "teamMembers": [
+    {"userId": "U-2", "isPrimary": False}, {"userId": "U-1", "isPrimary": True}]},
+    {"id": "CAL-2", "name": "Hygiene", "teamMembers": [{"userId": "U-9"}]},
+    {"id": "CAL-3", "name": "Nobody", "teamMembers": []}]}
 asked = []
 
 
@@ -161,9 +164,14 @@ check("setup refuses a calendar that isn't in the clinic's GHL",
       not clinic_registry.get("bk100001")["settings"].get("CFG_GHL_PIPELINE_ID"))
 a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-1"))
 st = clinic_registry.get("bk100001")["settings"]
-check("setup saves the pipeline, the Appointment Booked column and the calendar (any chair)",
+check("setup saves the pipeline, the Appointment Booked column and the calendar (any chair) with its team member "
+      "(the primary one: GHL refuses a booking without one, Dec 1 bk514768)",
       st.get("CFG_GHL_PIPELINE_ID") == "PIPE-B" and st.get("CFG_GHL_STAGE_ID_NEW_APPOINTMENT") == "ST-BOOKED"
-      and json.loads(st["CFG_CALENDAR_MAP"]) == [{"op": "*", "name": "Online Booking", "ghl_calendar_id": "CAL-1"}])
+      and json.loads(st["CFG_CALENDAR_MAP"]) == [{"op": "*", "name": "Online Booking", "ghl_calendar_id": "CAL-1",
+                                                  "ghl_user_id": "U-1"}])
+r = a.post("/dashboard/clinics/bk100001/pipeline", data=dict(form, calendar="CAL-3")).get_data(as_text=True)
+check("setup refuses a calendar with no team member, and says to add one in GHL",
+      "team member" in r and json.loads(clinic_registry.get("bk100001")["settings"]["CFG_CALENDAR_MAP"])[0]["ghl_calendar_id"] == "CAL-1")
 golive._save("bk100001", check={"ok": True, "t": __import__("time").time()})
 check("booking-only: starting needs the connection check only (no preview: there's nothing to sync)",
       golive.can_start("bk100001") == "")

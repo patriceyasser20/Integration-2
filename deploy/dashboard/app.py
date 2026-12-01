@@ -942,9 +942,18 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
 
 
 def _location_calendars(cid, location_id):
-    """[{id, name}] of the GHL sub-account's calendars (GHL's calendars API wants version 2021-04-15)."""
+    """[{id, name, user}] of the GHL sub-account's calendars (GHL's calendars API wants version 2021-04-15). user: the
+    calendar's team member a booking is assigned to (its primary one, else the first; "" when it has none). GHL
+    refuses a booking on a team calendar without one ("assignedUserId is missing")."""
     data = _ghl_get(cid, "/calendars/", {"locationId": location_id}, version="2021-04-15")
-    return [{"id": c["id"], "name": str(c.get("name") or c["id"])} for c in data.get("calendars") or [] if c.get("id")]
+    out = []
+    for c in data.get("calendars") or []:
+        if not c.get("id"):
+            continue
+        team = [m for m in c.get("teamMembers") or [] if isinstance(m, dict) and m.get("userId")]
+        user = next((m["userId"] for m in team if m.get("isPrimary")), team[0]["userId"] if team else "")
+        out.append({"id": c["id"], "name": str(c.get("name") or c["id"]), "user": user})
+    return out
 
 
 @bp.route("/clinics/<cid>/setup")
@@ -982,13 +991,18 @@ def clinic_pipeline(cid):
         if not picked:
             return _setup_page(cid, error="Pick the booking calendar: the online form books into it.")
         try:
-            known = {c["id"]: c["name"] for c in _location_calendars(cid, _ghl_status(cid).get("location_id"))}
+            known = {c["id"]: c for c in _location_calendars(cid, _ghl_status(cid).get("location_id"))}
         except Exception as ex:
             return _setup_page(cid, error=f"Couldn't read the calendars from GHL: {str(ex)[:200]}")
         if any(x not in known for x in picked):
             return _setup_page(cid, error="That calendar isn't in this clinic's GHL.")
-        plain["CFG_CALENDAR_MAP"] = json.dumps([{"op": "*", "name": known[x], "ghl_calendar_id": x}
-                                                for x in dict.fromkeys(picked)])
+        alone = [known[x]["name"] for x in picked if not known[x]["user"]]
+        if alone:
+            return _setup_page(cid, error=f"The calendar \"{alone[0]}\" has no team member, so GHL would refuse its "
+                                          f"bookings. In GHL: Calendars › that calendar › Team members: add one, then "
+                                          f"save here again.")
+        plain["CFG_CALENDAR_MAP"] = json.dumps([{"op": "*", "name": known[x]["name"], "ghl_calendar_id": x,
+                                                 "ghl_user_id": known[x]["user"]} for x in dict.fromkeys(picked)])
     reg.update_settings(cid, plain)
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")
