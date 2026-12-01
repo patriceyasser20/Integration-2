@@ -155,8 +155,8 @@ check("setup: the booking calendars of its GHL are offered (calendars API versio
 check("setup: no customer key, no preview of a first sync, no import of past appointments",
       "customer key" not in setup.lower() and "Preview the first start" not in setup
       and "Import past appointments" not in setup)
-check("setup: the checklist for telling the clinic about each booking (GHL notifications)",
-      "notification" in setup.lower())
+check("setup: no 'Tell the clinic about each booking' card (removed Dec 1: set up in GHL itself)",
+      "Tell the clinic about each booking" not in setup)
 tok = csrf_of(a.get("/dashboard/clinics/bk100001/setup"))
 form = {"csrf": tok, "pipeline": "PIPE-B", "GHL_STAGE_ID_NEW_APPOINTMENT": "ST-BOOKED"}
 r = a.post("/dashboard/clinics/bk100001/pipeline", data=form).get_data(as_text=True)

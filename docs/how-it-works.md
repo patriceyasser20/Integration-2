@@ -91,7 +91,8 @@ timer, win dates and production don't run, and `/opendental` and `/pms` answer 4
 
 On the dashboard such a clinic is added with "No practice system" and listed under "Booking-only
 clinics". Its Setup page picks the pipeline, the Appointment Booked column and the booking
-calendar(s), and lists the GHL notifications to turn on (GHL tells the clinic about each booking).
+calendar(s) and who bookings are assigned to. GHL tells the clinic about each booking (the
+calendar's own notifications, set up in GHL).
 It has no Results, Numbers, Appointments or Contacts tabs. Its Online booking tab sets the form's
 hours and also sets them on the GHL booking calendar (`dashboard/calendars.py`). Its Bookings tab
 lists the form's bookings (`bookings.json` in its folder: time, visit type and name only).

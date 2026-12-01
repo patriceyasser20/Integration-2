@@ -105,17 +105,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 
 {% set pv = gl.preview or {} %}
 <div class="{{ 'split' if not is_running else '' }}">
-{% if booking_only %}
-<div class="card"><h3 style="margin:0 0 6px">5. Tell the clinic about each booking</h3>
-<p class="small muted" style="margin:0 0 8px">GHL sends these, not the sync. Set them up once in the clinic's GHL sub-account:</p>
-<ol class="small" style="margin:0;padding-left:18px">
-<li>Calendars › the booking calendar › Notifications: turn on the email (or SMS) notification to the clinic for a new booking, a change and a cancellation.</li>
-<li>Send it to the clinic's front-desk email, so someone enters the booking in the clinic's own system.</li>
-<li>Optional: turn on the patient's confirmation and reminder messages on the same page.</li>
-<li>Book a test appointment on the online form and check the notification arrives and the card appears in Appointment Booked.</li>
-</ol>
-</div>
-{% elif not is_running %}
+{% if not booking_only and not is_running %}
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if pv.state == 'done' and pv.code == 0 else 'red' }}"></span>5. Preview the first start</h3>
 <p class="small muted" style="margin:0 0 8px">A dry run of exactly what the clinic's first start will do: contacts created or updated, cards moved, busy blocks, appointments written into the practice system, tags added. Counts and ids only; nothing is changed. Takes a few minutes. Read it before approving.</p>
 {% if pv.state == 'done' %}<p class="small">{{ 'Finished' if pv.code == 0 else 'Stopped with an error' }} {{ pv.ended }} UTC (by {{ pv.by }}). The result is in "Output" below.</p>{% endif %}
