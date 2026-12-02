@@ -78,10 +78,10 @@
 <table>
 {% for d in range(7) %}{% set h = v.hours[d] %}
 {% if d in v.od_days %}
-<tr><td style="width:120px">{{ days[d] }}</td><td class="small muted">Follows the Open Dental schedule: bookable online only when Open Dental has a provider scheduled that day.</td></tr>
+<tr><td style="width:120px;white-space:nowrap">{{ days[d] }}</td><td class="small muted">Follows the Open Dental schedule: bookable online only when Open Dental has a provider scheduled that day.</td></tr>
 {% else %}
 {% set is_open = (f.get('open_' ~ d) if f else h.open) %}
-<tr><td style="width:120px"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if is_open }}> {{ days[d] }}</label></td>
+<tr><td style="width:120px;white-space:nowrap"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if is_open }}> {{ days[d] }}</label></td>
 <td><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d, h.from) if f else h.from }}" step="300"> to
 <input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d, h.to) if f else h.to }}" step="300">
 {% if h.more %}<span class="small muted">and {% for m in h.more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</td></tr>
