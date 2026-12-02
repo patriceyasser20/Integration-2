@@ -1,0 +1,30 @@
+{% extends "dash_base.html" %}{% block title %}Activity log{% endblock %}
+{% block head %}<style>
+.logfilters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.logfilters label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.logtable td.when{white-space:nowrap;color:var(--muted)}
+.logtable td.detail{color:var(--muted);word-break:break-word}
+@media (max-width:640px){.logtable thead{display:none}.logtable tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .logtable td{display:block;border:0;padding:1px 0}.logtable td.when{font-size:12.5px}}
+</style>{% endblock %}
+{% block body %}
+<h1>Activity log</h1>
+<p class="sub">Who did what in the dashboard: sign-ins, saved settings, accounts, moves. Kept 90 days. Times are the clinics' local time.</p>
+<form method="get" class="card logfilters">
+  <label>From<input type="date" name="from" value="{{ d1 }}" max="{{ today }}"></label>
+  <label>To<input type="date" name="to" value="{{ d2 }}" max="{{ today }}"></label>
+  <label>Person<select name="who"><option value="">Everyone</option>{% for p in people %}<option value="{{ p }}" {{ 'selected' if p == who }}>{{ p }}</option>{% endfor %}</select></label>
+  <label style="flex:1 1 220px">Words<input name="q" value="{{ q }}" placeholder="e.g. a clinic or an action"></label>
+  <button type="submit">Show</button>
+</form>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<div class="card">
+<p class="small muted" style="margin:0 0 10px">{{ rows|length }} {{ 'entry' if rows|length == 1 else 'entries' }}{% if capped %} (the newest {{ limit }}: pick fewer days to see older ones){% endif %}</p>
+<div style="overflow-x:auto">
+<table class="logtable"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>
+{% for e in rows %}<tr><td class="when">{{ e.when }}</td><td>{{ e.who }}</td><td>{{ e.action }}</td><td class="detail">{{ e.detail }}</td></tr>
+{% endfor %}</tbody></table>
+</div>
+{% if not rows and not error %}<p class="muted" style="margin:10px 0 0">Nothing for these days{% if who %} by {{ who }}{% endif %}{% if q %} with “{{ q }}”{% endif %}.</p>{% endif %}
+</div>
+{% endblock %}

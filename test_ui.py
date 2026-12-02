@@ -150,6 +150,7 @@ u = json.load(open(f))
 u["admin@welland.ca"].update(hash=generate_password_hash("pw-123456789"), must_change=False)
 json.dump(u, open(f, "w"))
 raw = login("admin@welland.ca").get("/dashboard/opendental/welland/config").get_data(as_text=True)
+raw = re.sub(r'name="csrf" value="[^"]*"', "", raw)     # the random security token can look like A_B (Dec 2)
 assert "GHL sub-account" in raw and not re.search(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", raw), \
     re.findall(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", raw)[:5]                           # clinic admin: not even in a tip
 print("ok  settings shown in plain words, never their code names (the tip: Profound admins only)")

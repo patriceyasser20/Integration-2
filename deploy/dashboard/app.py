@@ -16,6 +16,7 @@ import os
 import secrets
 import sys
 import time
+from datetime import datetime
 from functools import wraps
 
 from flask import (Blueprint, Flask, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
@@ -480,6 +481,33 @@ def _activity_events(rows, full, show="all"):
         ev["raw"] = activity.local(raw)
         out.append(ev)
     return out
+
+
+@bp.route("/activity")
+@needs("users")
+def activity_all():
+    """The Activity log in the sidebar (Dec 2): the dashboard's audit log (who did what), by the clinics' days,
+    person and words. Admins only, as the audit log was on the Accounts page."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(os.environ.get("DASHBOARD_TIMEZONE") or os.environ.get("GHL_TIMEZONE") or "America/Toronto")
+    today = datetime.now(tz).strftime("%Y-%m-%d")
+    d1, d2 = (request.args.get("from") or today)[:10], (request.args.get("to") or today)[:10]
+    who = (request.args.get("who") or "").strip()[:200]
+    q = (request.args.get("q") or "").strip()[:100]
+    error, rows, limit = None, [], 2000
+    try:
+        a = datetime.strptime(d1, "%Y-%m-%d").replace(tzinfo=tz)
+        b = datetime.strptime(d2, "%Y-%m-%d").replace(tzinfo=tz)
+        if a > b:
+            raise ValueError
+        rows = store.audit_between(a.timestamp(), (b.timestamp() + 86400), q=q, who=who)
+    except ValueError:
+        error = "Pick a From date on or before the To date."
+    for e in rows:
+        e["when"] = datetime.fromtimestamp(e["t"], tz).strftime("%b %d, %I:%M %p").replace(" 0", " ")
+    people = sorted({e.get("who") for e in store.audit_between(0, time.time() + 86400) if e.get("who") not in (None, "-")})
+    return render_template("activity_all.html", rows=rows[:limit], capped=len(rows) > limit, limit=limit, d1=d1, d2=d2,
+                           today=today, who=who, q=q, people=people, error=error)
 
 
 @bp.route("/<system>/<cid>/activity/new")
@@ -1622,7 +1650,7 @@ def users():
         except ValueError as e:
             error = str(e)[:1].upper() + str(e)[1:] + "."
     return render_template("users.html", accounts=store.list_users(), new_pw=new_pw, error=error, welcome=welcome,
-                           log=store.read_audit(100), phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
+                           phase1=sorted(PHASE1_ROLES), clinic_list=clinics.all_clinics(),
                            clinic_names={c["id"]: c["name"] for c in clinics.all_clinics()},
                            clinic_roles=CLINIC_ROLES, clinic_open=clinic_access_open())
 

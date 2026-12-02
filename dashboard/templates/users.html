@@ -1,7 +1,7 @@
 {% extends "dash_base.html" %}{% block title %}Accounts{% endblock %}
 {% block head %}<style>td.acts{width:48px;text-align:right}</style>{% endblock %}
 {% block body %}
-<h1>Accounts &amp; audit log</h1>
+<h1>Accounts</h1>
 <p class="sub">Who can sign in to the dashboard. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">A new account gets a first password the person must change at sign-in. A clinic account sees only its own clinic: Overview, Pipeline and Problems (with patient names, so the front desk can fix them); a clinic admin also sees the Sync settings. Results stay Profound-only.</span></span>
 {% if not clinic_open %}<br><b>Clinic sign-in is not open yet</b>: clinic accounts can be made now but can't sign in until clinic sign-in is turned on for the server.{% endif %}</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
@@ -43,10 +43,5 @@
 {% endfor %}
 </table>
 </div>
-<div class="card">
-<h3 style="margin:0 0 10px">Audit log (latest 100)</h3>
-<table><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Detail</th></tr>
-{% for e in log %}<tr class="small"><td>{{ e.at }}</td><td>{{ e.who }}</td><td>{{ e.action }}</td><td>{{ e.detail }}</td></tr>{% endfor %}
-</table>
-</div>
+<p class="small muted">Who did what is in the <a href="{{ url_for('dashboard.activity_all') }}">Activity log</a>.</p>
 {% endblock %}

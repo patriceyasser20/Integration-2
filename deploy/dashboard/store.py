@@ -200,12 +200,81 @@ def change_email(email, new_email, password):
     return new_email
 
 
+AUDIT_DAYS = 90             # the Activity log keeps 90 days (Dec 2)
+_PRUNED = [0.0]             # when old entries were last removed (this program run)
+
+
 def audit(who, action, detail=""):
     """One line in the audit log. Never pass patient details or passwords here."""
     line = json.dumps({"at": now_iso(), "who": who or "-", "action": action, "detail": detail})
     with LOCK:
         with open(_path("audit.jsonl"), "a") as f:
             f.write(line + "\n")
+    if time.time() - _PRUNED[0] > 86400:      # at most once a day
+        try:
+            prune_audit()
+        except OSError:
+            pass
+
+
+def _audit_time(e):
+    try:
+        return datetime.strptime(e["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def prune_audit(now=None):
+    """Removes the audit entries older than AUDIT_DAYS (unreadable lines are kept as they are)."""
+    now = now if now is not None else time.time()
+    cut = now - AUDIT_DAYS * 86400
+    with LOCK:
+        try:
+            with open(_path("audit.jsonl")) as f:
+                lines = f.readlines()
+        except OSError:
+            _PRUNED[0] = time.time()
+            return
+        keep = []
+        for ln in lines:
+            try:
+                t = _audit_time(json.loads(ln))
+            except ValueError:
+                t = None
+            if t is None or t >= cut:
+                keep.append(ln)
+        if len(keep) != len(lines):
+            tmp = _path("audit.jsonl") + ".tmp"
+            with open(tmp, "w") as f:
+                f.writelines(keep)
+            os.replace(tmp, _path("audit.jsonl"))
+        _PRUNED[0] = time.time()
+
+
+def audit_between(start, end, q="", who=""):
+    """The audit entries between two times (epochs), newest first; q: words in what / detail / who; who: one person."""
+    q, who = (q or "").lower(), norm_email(who) if who else ""
+    out = []
+    try:
+        with open(_path("audit.jsonl")) as f:
+            lines = f.readlines()
+    except OSError:
+        return []
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        t = _audit_time(e)
+        if t is None or not (start <= t < end):
+            continue
+        if who and e.get("who") != who:
+            continue
+        if q and q not in f"{e.get('who', '')} {e.get('action', '')} {e.get('detail', '')}".lower():
+            continue
+        out.append(dict(e, t=t))
+    out.reverse()
+    return out
 
 
 def read_audit(limit=200):

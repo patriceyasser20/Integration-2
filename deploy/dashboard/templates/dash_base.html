@@ -3,6 +3,7 @@
   'grid': '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   'layers': '<path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 16 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
   'clinic': '<path d="M3 21h18"/><path d="M5 21V8l7-5 7 5v13"/><path d="M12 10v6M9 13h6"/>',
+  'pulse': '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
   'users': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.4 3.3-5.5 6.5-5.5s5.9 2.1 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.9.7 3.2 2.5 3.5 5.2"/>',
   'plus': '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   'key': '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
@@ -241,13 +242,14 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
 <div class="navshade" aria-hidden="true"></div>
 <nav class="side" id="sidenav" aria-label="Menu">
   <button class="navclose" type="button" aria-label="Close the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>{% endif %}
+  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>
+  {% if can('users') %}<a href="{{ url_for('dashboard.activity_all') }}" class="{{ 'on' if request.endpoint=='dashboard.activity_all' }}">{{ icon('pulse') }}Activity log</a>{% endif %}{% endif %}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
     {% if can('results') and key != 'ghl_only' %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">{{ icon('layers') }}All {{ systems[key] }} clinics</a>{% endif %}
     {% for c in cs %}{% if can('results') and key != 'ghl_only' %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ first_tab(c.id) if key == 'ghl_only' else url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
-  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts &amp; audit log</a>{% endif %}
+  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a>{% endif %}
   {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint == 'dashboard.clinic_new' or (request.endpoint == 'dashboard.clinic_setup' and not booking_only) }}">{{ icon('plus') }}Add a clinic</a>{% endif %}
   {% if can('team') %}<h4>Your clinic</h4><a href="{{ url_for('dashboard.team') }}" class="{{ 'on' if request.endpoint=='dashboard.team' }}">{{ icon('users') }}Your team</a>{% endif %}
   {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}" class="{{ 'on' if request.endpoint=='dashboard.password' }}">{{ icon('key') }}Change password</a>{% endif %}
