@@ -227,15 +227,16 @@ cmap = json.loads(clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"
 assert cmap == [{"op": 3, "name": "Hygiene 1", "ghl_calendar_id": "CAL-1", "ghl_user_id": "U1", "prov": 2},
                 {"op": 5, "name": "Doctor 2", "ghl_calendar_id": "CAL-2", "ghl_user_id": "U1", "prov": 1}], cmap
 assert os.environ["NEWSMILE__CFG_CALENDAR_MAP"] == clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"]
-f4 = form_of(n.get(N).get_data(as_text=True))
-assert f4["t_op_0"] == "" and 'value="5"' in n.get(N).get_data(as_text=True)        # both chairs offered now
+ed = b.get(N + "/forms/main").get_data(as_text=True)          # (a dashboard clinic: services are on its forms)
+assert 'name="svc_op_' in ed and '<option value="5"' in ed.split('name="new_op_0"')[1].split("</select>")[0]  # both chairs offered now
 # unticking keeps the calendar (online: false); saving again makes nothing new
 r = n.post(N + "/chairs", data={"csrf": tok, "online_3": "1", "prov_3": "2", "prov_5": "1"}).get_data(as_text=True)
 assert len(made) == 2
 cmap = json.loads(clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"])
 assert cmap[1]["online"] is False and cmap[1]["ghl_calendar_id"] == "CAL-2" and cmap[0].get("online") is None
 page = n.get(N).get_data(as_text=True)
-assert '<option value="5"' not in page.split("Visit types")[1]                    # not bookable online any more
+ed = b.get(N + "/forms/main").get_data(as_text=True)
+assert '<option value="5"' not in ed.split('name="new_op_0"')[1].split("</select>")[0]   # not bookable online any more
 # GHL refuses one: the calendars already made are still saved
 booking.CHAIRS = (lambda old: lambda cid: dict(old(cid), chairs=old(cid)["chairs"] + [
     {"num": "8", "name": "Ortho", "hidden": False, "prov": ""}, {"num": "9", "name": "Surgery", "hidden": False, "prov": ""}]))(booking.CHAIRS)
@@ -257,13 +258,18 @@ print("ok  chairs for online booking: GHL calendars made and linked for dashboar
 
 # ── a clinic added from the dashboard: saved in its encrypted settings ──
 page = n.get(N).get_data(as_text=True)
-assert "Cosmetic Consultation" in page and "built-in visit types" in page
+assert "Visit types" not in page and 'name="t_name_0"' not in page   # services are on its forms (Dec 2)
 assert 'name="c_name" maxlength="80" style="width:260px" value="New Smile"' in page and "Demo Dental" not in page    # scheduler.py's defaults shown
 f3 = form_of(page)
 assert "Follows the Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
-f3.update(t_op_0="3", open_4="", from_0="10:00")
+f3.update(open_4="", from_0="10:00")
 r = n.post(N, data=f3).get_data(as_text=True)
 assert "Saved." in r and "Booking form: days ahead is also set on Render" in r
+st = clinic_registry.get("newsmile")["settings"]
+assert "CFG_SCHEDULER_TYPES" not in st                                          # the tab never writes the services
+tok = csrf_of(b.get(N + "/forms/main"))
+assert b.post(N + "/forms/main", data={"csrf": tok, "title": "", "all_types": "1", "hours_mode": "clinic",
+                                       "svc_op_cosmetic": "3"}).status_code == 302   # a chair picked on the form
 st = clinic_registry.get("newsmile")["settings"]
 types = json.loads(st["CFG_SCHEDULER_TYPES"])
 assert len(types) == 6 and types[0] == {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth", "op": 3}
@@ -272,7 +278,7 @@ assert hrs["0"] == [["10:00", "17:00"]] and "4" not in hrs and "5" not in hrs
 assert os.environ["NEWSMILE__CFG_SCHEDULER_TYPES"] == st["CFG_SCHEDULER_TYPES"]   # in place for the next start
 assert os.environ["NEWSMILE__CFG_SCHEDULER_WINDOW_DAYS"] == "30"                 # Render's value still wins
 page = n.get(N).get_data(as_text=True)
-assert "built-in visit types" not in page and form_of(page)["t_op_0"] == "3" and form_of(page)["from_0"] == "10:00"
+assert form_of(page)["from_0"] == "10:00" and 'value="3" selected' in b.get(N + "/forms/main").get_data(as_text=True)
 log = open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read()
 assert "saved online booking settings" in log and "sent online booking changes" in log
 shutil.rmtree(ROOT, ignore_errors=True)

@@ -186,7 +186,36 @@ def _parse_chairs(form, catalog, old, taken, bookable):
         return None, None, "Give the form a title (patients see it)."
     bookable = [str(o) for o in bookable or []]
     catalog = [dict(t) for t in catalog]
-    for t in catalog:   # minutes and picture of a visit type (for every form using it, as under Visit types)
+    if any(form.get(f"remove_{t['id']}") for t in catalog) and not form.get("confirm_remove"):
+        return None, None, ("To remove the ticked services from every form, also tick 'Yes, remove the ticked services from every "
+                            "form' and save again.")
+    catalog = [t for t in catalog if not form.get(f"remove_{t['id']}")]
+    if not catalog:
+        return None, None, "The clinic needs at least one visit type: untick Remove on one of them."
+    for t in catalog:   # every detail of a visit type (Dec 2: the Visit types card is gone): for every form using it
+        if form.get(f"name_{t['id']}") is not None:
+            nm = " ".join((form.get(f"name_{t['id']}") or "").split())[:60]
+            if not nm:
+                return None, None, f"\"{t['name']}\": give it a name (to take it off every form, tick Remove)."
+            t["name"] = nm
+        if form.get(f"svc_op_{t['id']}") is not None:
+            op = form.get(f"svc_op_{t['id']}").strip()
+            if not op:
+                t.pop("op", None)
+            elif op in bookable or op == str(t.get("op", "")):   # its current chair is kept even if no longer bookable
+                t["op"] = int(op) if op.isdigit() else op
+            else:
+                return None, None, f"\"{t['name']}\": that chair isn't one the booking form books into."
+        if form.get(f"codes_{t['id']}") is not None:
+            codes = [x.strip() for x in form.get(f"codes_{t['id']}").split(",") if x.strip()]
+            bad = [x for x in codes if not CODE.match(x)]
+            if bad:
+                return None, None, (f"\"{t['name']}\": \"{bad[0][:12]}\" isn't a procedure code (separate codes "
+                                    f"with commas).")
+            if codes:
+                t["codes"] = codes
+            else:
+                t.pop("codes", None)
         if form.get(f"min_{t['id']}") is not None:
             minutes, err = _minutes(form.get(f"min_{t['id']}"), t["name"])
             if err:
@@ -196,6 +225,10 @@ def _parse_chairs(form, catalog, old, taken, bookable):
             if form.get(f"icon_{t['id']}") not in dict(ICONS):
                 return None, None, f"\"{t['name']}\": pick one of the pictures."
             t["icon"] = form.get(f"icon_{t['id']}")
+    names = [str(t.get("name", "")).lower() for t in catalog]
+    twice = next((t["name"] for t in catalog if names.count(str(t.get("name", "")).lower()) > 1), None)
+    if twice:
+        return None, None, f"Two services are called \"{twice}\": the clinic already has one by that name."
     picked = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
     for i in range(NEW_ROWS):   # services typed in: new visit types
         nm = " ".join((form.get(f"new_name_{i}") or "").split())[:60]

@@ -621,7 +621,9 @@ def booking_page(system, cid):
         error = "This is a preview of a clinic account: nothing is saved or sent."
     elif request.method == "POST":
         try:
-            values = booking.parse(request.form, cur, {x["num"] for x in chairs}, with_types=not booking_only)
+            forms_here = registered and c.get("system_key") in ("opendental", "oryx")   # services edited on its forms
+            values = booking.parse(request.form, cur, {x["num"] for x in chairs},
+                                   with_types=not booking_only and not forms_here)
         except ValueError as ex:
             error = str(ex)
         else:
@@ -832,11 +834,23 @@ def _od_form_edit(system, cid, fid, c, reg, s):
             request.form, cur["types"], {}, old, {x["id"] for x in forms if x is not old},
             mode="chairs", bookable=cur["bookable"])
         changed = not err and catalog != cur["types"]   # minutes, pictures or new services changed on the form
-        if changed and booking.overridden(cid, ("SCHEDULER_TYPES",)):
+        if not err:   # a service removed on the form comes off every other form too
+            gone = {str(t.get("id")) for t in cur["types"]} - {str(t.get("id")) for t in catalog}
+            if gone:
+                others = []
+                for x in forms:
+                    if x is not old and isinstance(x.get("types"), list):
+                        x = dict(x, types=[t for t in x["types"] if t not in gone])
+                        if not x["types"]:
+                            err = (f"The form \"{x['name']}\" would have no service left. Add another service to it "
+                                   f"first, or delete that form.")
+                    others.append(x)
+                forms = others
+        if changed and not err and booking.overridden(cid, ("SCHEDULER_TYPES",)):
             err = ("The clinic's visit types are also set on Render, and that one wins, so a change to them here "
                    "wouldn't take effect. Remove them on Render first, or leave the services as they are.")
         if not err:
-            forms = [rec if x is old else x for x in forms] if old else forms + [rec]
+            forms = [rec if (old and x["id"] == old["id"]) else x for x in forms] if old else forms + [rec]
             reg.update_settings(cid, booking_forms.settings_for(forms, catalog if changed else [], chairs=True))
             clinics._cache.pop(cid, None)
             store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})"
@@ -851,6 +865,7 @@ def _od_form_edit(system, cid, fid, c, reg, s):
     chairs = [{"num": o, "name": names.get(o, f"Chair {o}")} for o in cur["bookable"]]
     f = request.form if request.method == "POST" else None
     return render_template("booking_form.html", c=c, cid=cid, form=old, f=f, catalog=cur["types"], mode="chairs",
+                           chair_names=names,
                            chairs=chairs, calendars=[], users=[], days=booking_forms.DAYS, icons=booking_forms.ICONS,
                            icon_svg=booking_forms.icon_svg, new_rows=booking_forms.NEW_ROWS, error=err, tab="booking")
 

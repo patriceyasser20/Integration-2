@@ -116,8 +116,9 @@ def save(path, **data):
 
 before = {k: st()[k] for k in ("CFG_CALENDAR_MAP", "CFG_SCHEDULER_TYPES")}
 page = a.get(base).get_data(as_text=True)
-check("its Online booking tab keeps Visit types and adds Forms, with Form 1 (the current form) and its current code",
-      "Visit types" in page and ">Forms<" in page and "Add form" in page and "the current form" in page
+check("its Online booking tab: Forms (no Visit types card: services are on the forms), with Form 1 (the current "
+      "form) and its current code",
+      "Visit types" not in page and 'name="t_name_0"' not in page and ">Forms<" in page and "Add form" in page and "the current form" in page
       and "&lt;div id=&#34;od-scheduler&#34;&gt;&lt;/div&gt;" in page   # (escaped inside the code box)
       and "https://pc.example.com/c/od100001/scheduler/widget.js&#34;" in page)
 check("a Render (not moved) Open Dental clinic: no Forms, and no editor (404)",
@@ -178,8 +179,8 @@ check("a service typed on the form: a new visit type (its codes and chair), and 
                                                   "minutes": 45, "icon": "tooth", "op": 2, "codes": ["D0140", "D0220"]}
       and forms[1]["types"] == ["emergency-exam", "root-canal-consult"]
       and st()["CFG_CALENDAR_MAP"] == before["CFG_CALENDAR_MAP"])
-page = a.get(base).get_data(as_text=True)
-check("it is listed under Visit types with its codes and chair",
+page = a.get(base + "/forms/main").get_data(as_text=True)
+check("it is listed on every form's editor with its codes and chair",
       'value="Root Canal Consult"' in page and 'value="D0140, D0220"' in page)
 r = save(base + "/forms/emergencies", title="Emergencies", **{"type_emergency-exam": "1"}, hours_mode="clinic",
          new_name_0="emergency exam", new_min_0="30", new_icon_0="tooth")
@@ -226,12 +227,77 @@ a.post(base + "/forms/emergencies/delete", data={"csrf": csrf_of(a.get(base))})
 check("deleting another form: gone, Form 1 kept, chairs and visit types untouched",
       [f["id"] for f in json.loads(st()["CFG_SCHEDULER_FORMS"])] == ["main"]
       and st()["CFG_CALENDAR_MAP"] == before["CFG_CALENDAR_MAP"] and st()["CFG_SCHEDULER_TYPES"] == st_types_before_delete)
-r = save(base, c_name="Welland", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60",
-         t_name_0="New Patient Exam", t_min_0="60", t_op_0="3", t_codes_0="D0150", t_icon_0="user-plus",
-         t_name_1="Emergency Exam", t_min_1="45", t_op_1="2", t_icon_1="alert")
-check("saving the tab itself (Visit types, hours) still works and keeps the forms",
-      json.loads(st()["CFG_SCHEDULER_TYPES"])[1]["minutes"] == 45
-      and [f["id"] for f in json.loads(st()["CFG_SCHEDULER_FORMS"])] == ["main"])
+print("--- every detail of a service on the form (Dec 2: the Visit types card is gone)")
+types_kept, forms_kept = st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"]
+r = save(base, c_name="Welland", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60")
+check("saving the tab (details, hours, rules) keeps the visit types and the forms",
+      r.status_code == 200 and "Saved." in r.get_data(as_text=True) and json.loads(st()["CFG_SCHEDULER_HOURS"]) ==
+      {"0": [["09:00", "17:00"]]} and st()["CFG_SCHEDULER_TYPES"] == types_kept and st()["CFG_SCHEDULER_FORMS"] == forms_kept)
+ed = a.get(base + "/forms/main").get_data(as_text=True)
+
+
+def selected(html, name):
+    m = re.search(r'name="' + re.escape(name) + r'"[^>]*>(.*?)</select>', html, re.S)
+    o = re.search(r'<option value="([^"]*)" selected', m.group(1)) if m else None
+    return o.group(1) if o else ("" if m else None)
+
+
+check("each service on the form: its name, minutes, chair, codes, picture and Remove",
+      'name="name_np-exam"' in ed and 'value="New Patient Exam"' in ed and 'name="min_np-exam"' in ed
+      and selected(ed, "svc_op_np-exam") == "3" and 'name="codes_np-exam"' in ed and 'value="D0150"' in ed
+      and 'name="icon_np-exam"' in ed and 'name="remove_np-exam"' in ed and 'name="confirm_remove"' in ed)
+main_post = dict(title="", all_types="1", hours_mode="clinic")
+r = save(base + "/forms/main", **main_post, **{"name_emergency-exam": "Urgent  Exam", "svc_op_emergency-exam": "3",
+                                                "codes_emergency-exam": "D0140, D9110"})
+check("renamed, its chair and codes changed on the form (same id, so every form keeps it)",
+      r.status_code == 302 and types_now()[1] == {"id": "emergency-exam", "name": "Urgent Exam", "minutes": 45,
+                                                  "icon": "tooth", "op": 3, "codes": ["D0140", "D9110"]}
+      and st()["CFG_CALENDAR_MAP"] == before["CFG_CALENDAR_MAP"])
+r = save(base + "/forms/main", **main_post, **{"svc_op_emergency-exam": "", "codes_emergency-exam": ""})
+check("chair set to 'Any chair' and codes emptied: both gone from the visit type",
+      r.status_code == 302 and types_now()[1] == {"id": "emergency-exam", "name": "Urgent Exam", "minutes": 45,
+                                                  "icon": "tooth"})
+kept = (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"])
+for why, extra, says in [("a name emptied", {"name_emergency-exam": ""}, "Remove"),
+                         ("two services with one name", {"name_emergency-exam": "new patient exam"}, "already"),
+                         ("a chair that isn't bookable", {"svc_op_emergency-exam": "9"}, "chair"),
+                         ("a code that isn't a code", {"codes_emergency-exam": "D01; x"}, "procedure code")]:
+    r = save(base + "/forms/main", **main_post, **extra)
+    check(f"refused, nothing saved: {why}", r.status_code == 200 and says in r.get_data(as_text=True)
+          and (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"]) == kept)
+t7 = json.loads(st()["CFG_SCHEDULER_TYPES"])
+t7[2]["op"] = 7   # its chair is no longer bookable online
+clinic_registry.update_settings("od100001", {"CFG_SCHEDULER_TYPES": json.dumps(t7)})
+ed = a.get(base + "/forms/main").get_data(as_text=True)
+check("a chair no longer bookable online is still shown as the service's chair (not silently dropped)",
+      selected(ed, "svc_op_root-canal-consult") == "7" and "not bookable online" in ed)
+r = save(base + "/forms/main", **main_post, **{"svc_op_root-canal-consult": "7"})
+check("... and saving the form without touching it keeps it", r.status_code == 302 and types_now()[2]["op"] == 7)
+print("--- removing a service (from every form)")
+r = save(base + "/forms/new", title="Kids", **{"type_root-canal-consult": "1"}, hours_mode="clinic")
+check("a form with one service", r.status_code == 302
+      and json.loads(st()["CFG_SCHEDULER_FORMS"])[1]["types"] == ["root-canal-consult"])
+kept = (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"])
+r = save(base + "/forms/main", **main_post, **{"remove_root-canal-consult": "1"}, confirm_remove="1")
+check("refused when a form would be left with no service (it names the form)",
+      r.status_code == 200 and "Kids" in r.get_data(as_text=True)
+      and (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"]) == kept)
+save(base + "/forms/kids", title="Kids", **{"type_root-canal-consult": "1", "type_np-exam": "1"}, hours_mode="clinic")
+kept = (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"])
+r = save(base + "/forms/main", **main_post, **{"remove_root-canal-consult": "1"})
+check("Remove needs 'Yes, remove them' ticked too: nothing removed without it",
+      r.status_code == 200 and "also tick" in r.get_data(as_text=True)
+      and (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"]) == kept)
+r = save(base + "/forms/main", **main_post, **{"remove_root-canal-consult": "1"}, confirm_remove="1")
+forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
+check("removed: gone from the visit types and from every form; the others kept",
+      r.status_code == 302 and "root-canal-consult" not in [t["id"] for t in types_now()]
+      and len(types_now()) == 8 and forms[1]["types"] == ["np-exam"] and forms[0]["types"] == "*"
+      and st()["CFG_CALENDAR_MAP"] == before["CFG_CALENDAR_MAP"])
+r = save(base + "/forms/main", **main_post, confirm_remove="1",
+         **{f"remove_{t['id']}": "1" for t in types_now()})
+check("removing every service: refused", r.status_code == 200 and "at least one" in r.get_data(as_text=True)
+      and len(types_now()) == 8)
 
 clinic_registry.add("od100002", "Plain", "opendental", {"CFG_CALENDAR_MAP": json.dumps(CMAP)},
                     {"OPENDENTAL_CUSTOMER_KEY": "k"}, "test")
@@ -247,14 +313,11 @@ ox_before = {k: clinic_registry.get("ox100001")["settings"][k] for k in ("CFG_CA
 od_reads.clear()
 page = a.get(ox)
 html = page.get_data(as_text=True)
-check("its Online booking tab opens: details, hours, visit types, rules and Forms (Form 1 = its current form)",
-      page.status_code == 200 and "Opening hours" in html and "Visit types" in html and ">Forms<" in html
+check("its Online booking tab opens: details, hours, rules and Forms (Form 1 = its current form), no Visit types card",
+      page.status_code == 200 and "Opening hours" in html and "Visit types" not in html and ">Forms<" in html
       and "the current form" in html and "Add form" in html)
-check("nothing is read from Open Dental, no Open Dental schedule option, no procedure codes column",
-      od_reads == [] and "Follows the Open Dental schedule" not in html and "Procedure codes" not in html
-      and 'name="t_codes_0"' in html and 'type="hidden" name="t_codes_0" value="D0150"' in html)
-check("its calendars (from its calendar list) are the visit types' preferred calendars",
-      "Dr. Sam" in html and "Dr. Lee" in html and 'value="provider:13" selected' in html)
+check("nothing is read from Open Dental, no Open Dental schedule option",
+      od_reads == [] and "Follows the Open Dental schedule" not in html)
 menu = a.get("/dashboard/oryx/ox100001/pipeline").get_data(as_text=True)
 check("its ⚙ menu offers Online booking", "/dashboard/oryx/ox100001/booking" in menu)
 ed = a.get(ox + "/forms/new").get_data(as_text=True)
@@ -277,14 +340,22 @@ check("a service typed on an Oryx form: a visit type with its preferred calendar
       r.status_code == 302 and json.loads(oxst["CFG_SCHEDULER_TYPES"]) == OX_TYPES + [
           {"id": "whitening", "name": "Whitening", "minutes": 60, "icon": "sparkle", "op": "provider:14"}]
       and {k: oxst[k] for k in ox_before} == ox_before)
-r = save(ox, c_name="Mississauga", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60",
-         t_id_0="consult", t_name_0="Consultation", t_min_0="45", t_op_0="provider:13", t_codes_0="D0150", t_icon_0="clipboard",
-         t_id_1="cleaning", t_name_1="Cleaning", t_min_1="60", t_op_1="", t_codes_1="", t_icon_1="tooth",
-         t_id_2="whitening", t_name_2="Whitening", t_min_2="60", t_op_2="provider:14", t_icon_2="sparkle")
+ed = a.get(ox + "/forms/main").get_data(as_text=True)
+check("the Oryx editor: each service's preferred calendar (from its calendar list), no codes box",
+      selected(ed, "svc_op_consult") == "provider:13" and "Dr. Sam" in ed and 'name="codes_consult"' not in ed
+      and 'name="name_consult"' in ed and od_reads == [])
+r = save(ox + "/forms/main", title="", all_types="1", hours_mode="clinic", **{"svc_op_consult": "provider:14",
+                                                                             "min_consult": "45"})
 oxst = clinic_registry.get("ox100001")["settings"]
-check("saving its tab: minutes changed, its preferred calendar and codes kept, its forms and calendar list kept",
-      json.loads(oxst["CFG_SCHEDULER_TYPES"])[0] == {"id": "consult", "name": "Consultation", "minutes": 45,
-                                                      "icon": "clipboard", "op": "provider:13", "codes": ["D0150"]}
+check("its preferred calendar and minutes changed on the form; its codes kept (never written to Oryx anyway)",
+      r.status_code == 302 and json.loads(oxst["CFG_SCHEDULER_TYPES"])[0] == {
+          "id": "consult", "name": "Consultation", "minutes": 45, "icon": "clipboard", "op": "provider:14",
+          "codes": ["D0150"]} and {k: oxst[k] for k in ox_before} == ox_before)
+kept = oxst["CFG_SCHEDULER_TYPES"]
+r = save(ox, c_name="Mississauga", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60")
+oxst = clinic_registry.get("ox100001")["settings"]
+check("saving its tab keeps its visit types, forms and calendar list",
+      r.status_code == 200 and oxst["CFG_SCHEDULER_TYPES"] == kept
       and [f["id"] for f in json.loads(oxst["CFG_SCHEDULER_FORMS"])] == ["main", "dr-lee-only"]
       and {k: oxst[k] for k in ox_before} == ox_before)
 

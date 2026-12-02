@@ -1,5 +1,5 @@
-<div class="card" id="forms"><h3 style="margin:0 0 6px">Forms<span class="pill">Website</span></h3>
-<p class="small muted" style="margin:0 0 10px">{% if c.system_key in ('opendental', 'oryx') %}Each form has its own visit types, the {{ 'calendars' if c.system_key == 'oryx' else 'chairs' }} it books into, its hours and an optional lunch break. Form 1 is the clinic's current form: the code already on its website opens it.{% else %}Each form has its own services, its own GHL calendar and its own look.{% endif %} Paste a form's code into the clinic's website where that form should appear; a page can hold several forms.</p>
+<div class="card" id="forms"><h3 style="margin:0 0 6px">Forms</h3>
+<p class="small muted" style="margin:0 0 10px">{% if c.system_key in ('opendental', 'oryx') %}Each form has its own services, {{ 'calendars' if c.system_key == 'oryx' else 'chairs' }} and hours; its services are edited on the form. Form 1 is the form already on the clinic's website.{% else %}Each form has its own services and GHL calendar.{% endif %} Each form can be put on a different page of the website.</p>
 {% if session_role == 'profound_admin' and registered %}<p style="margin:0 0 12px"><a class="btnlink" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id) }}">+ Add form</a></p>{% endif %}
 {% for fm in forms %}
 <div id="form-{{ fm.id }}" style="border:1px solid {{ 'var(--accent)' if made == fm.id else 'var(--line)' }};border-radius:10px;padding:12px 14px;margin:0 0 10px">

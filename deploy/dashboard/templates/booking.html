@@ -27,12 +27,8 @@
 {% if cal %}
 <form method="post" action="{{ url_for('dashboard.booking_chairs', system=c.system_key, cid=c.id) }}" class="bk">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="card"><h3 style="margin:0 0 6px">Chairs: website form &amp; GHL calendars<span class="pill">Website form</span><span class="pill ghl">GHL</span></h3>
-<p class="small muted" style="margin:0 0 8px">Your Open Dental chairs. Each chair matters in two places:</p>
-<ul class="two small muted">
-<li><span class="pill">Website form</span><b>Bookable on the website form</b>: tick a chair to let patients book into it from your website. An unticked chair isn't offered, but its appointments still count as busy.</li>
-<li><span class="pill ghl">GHL</span><b>Its calendar in GHL</b>: every bookable chair has its own calendar in this clinic's GHL. Website bookings land on it (and the sync puts them in Open Dental), and the chair's Open Dental appointments show on it as busy, so a taken time is never offered. A ticked chair without one gets one when you save. Nothing is ever deleted in GHL.</li>
-</ul>
+<div class="card"><h3 style="margin:0 0 6px">Chairs: website form &amp; GHL calendars</h3>
+<p class="small muted" style="margin:0 0 8px">Tick a chair to let patients book it online; each ticked chair gets its own GHL calendar (nothing is ever deleted in GHL). An unticked chair's appointments still count as busy.</p>
 {% if cal.inherited and not cal.blocked %}<p class="small" style="color:var(--amber)">This clinic has no calendar list of its own yet, so the sync still uses the built-in one (Demo Dental's calendars). Saving the chairs below gives it its own.</p>{% endif %}
 {% if cal_error %}<div class="err">{{ cal_error }}</div>{% endif %}
 {% if cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
@@ -93,18 +89,8 @@
 <input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
 </div>
 
-{% if c.system_key != 'ghl_only' %}<div class="card"><h3 style="margin:0 0 6px">Visit types<span class="pill">Website form</span></h3>
-<p class="small muted" style="margin:0 0 8px">The visits patients choose from on your <b>website booking form</b>, before picking a day and a time.
-This list only changes the form: nothing changes in GHL or its calendars.
-{% if v.types_default %}These are the form's built-in visit types; saving makes them this clinic's own.{% endif %}</p>
-<ul class="two small muted">
-<li><b>Name</b>: what patients see. Empty a name to remove that visit; fill an empty row to add one.</li>
-<li><b>Minutes</b>: how long the visit is booked for.</li>
-{% if c.system_key == 'oryx' %}<li><b>Preferred calendar</b>: the form tries that calendar first, then any other free one.</li>
-{% elif c.system_key != 'ghl_only' %}<li><b>Preferred chair</b>: the form tries that chair first, then any other free chair.</li>
-<li><b>Procedure codes</b> (optional, separated by commas): added to the Open Dental appointment.</li>{% endif %}
-<li><b>Icon</b>: the picture shown next to the visit on the form.</li>
-</ul>
+{% if c.system_key != 'ghl_only' and not forms %}<div class="card"><h3 style="margin:0 0 6px">Visit types</h3>
+<p class="small muted" style="margin:0 0 8px">What patients choose from on the booking form. Empty a name to remove a visit; fill an empty row to add one.{% if v.types_default %} These are the built-in visit types; saving makes them this clinic's own.{% endif %}</p>
 {% if c.system_key != 'ghl_only' %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
 {% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}{% endif %}
 <div class="scroll"><table>
@@ -126,7 +112,7 @@ This list only changes the form: nothing changes in GHL or its calendars.
 </table></div>
 </div>
 
-{% if forms %}{% include "_forms_card.html" %}{% endif %}{% else %}{% include "_forms_card.html" %}{% endif %}
+{% else %}{% include "_forms_card.html" %}{% endif %}
 
 <div class="card"><h3 style="margin:0 0 10px">Booking rules</h3>
 <div class="rules">
