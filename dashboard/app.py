@@ -637,14 +637,14 @@ def _ghl_calendar_hours(cid, hours, who, cals=None):
     if cals is None:
         reg = _registry()
         forms = booking_forms.load(dict((reg.get(cid) or {}).get("settings") or {}))
-        cals = list({f["calendar"]["ghl_calendar_id"]: f["calendar"] for f in forms
+        cals = list({f["calendar"]["ghl_calendar_id"]: dict(f["calendar"], breaks=f.get("breaks")) for f in forms
                      if not f.get("hours") and (f.get("calendar") or {}).get("ghl_calendar_id")}.values())
     bad = []
     for cal in cals:
         if not cal.get("ghl_calendar_id"):
             continue
-        try:
-            calendars.set_open_hours(cid, cal["ghl_calendar_id"], hours)
+        try:   # a form's lunch break is cut out of the hours its GHL calendar gets
+            calendars.set_open_hours(cid, cal["ghl_calendar_id"], booking_forms.minus_breaks(hours, cal.get("breaks")))
         except Exception as ex:
             bad.append(f"{cal.get('name') or cal['ghl_calendar_id']} ({str(ex)[:160]})")
     store.audit(who, "set GHL calendar hours", f"{cid}: " + ("ok" if not bad else "refused"))
@@ -780,7 +780,7 @@ def booking_form_edit(system, cid, fid=None):
     except ValueError:
         hours = None
     if isinstance(hours, dict) and hours:
-        _ghl_calendar_hours(cid, hours, me["email"], cals=[rec["calendar"]])
+        _ghl_calendar_hours(cid, hours, me["email"], cals=[dict(rec["calendar"], breaks=rec.get("breaks"))])
     _apply(cid)
     return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"]) + f"#form-{rec['id']}")
 

@@ -141,10 +141,40 @@ def parse(form, catalog, calendars, old, taken, users=None):
             hours[str(d)] = [[a, b]]
         if not hours:
             return None, None, "Its own hours: at least one day must be open."
+    breaks = None
+    if form.get("break_on"):   # an optional lunch break, on every day the form is open (Dec 2)
+        a, b = (form.get("break_from") or "").strip(), (form.get("break_to") or "").strip()
+        if not (HM.match(a) and HM.match(b)) or a >= b:
+            return None, None, "Lunch break: its start must be before its end (hh:mm)."
+        breaks = [[a, b]]
     fid = old["id"] if old else make_id(name, set(taken))
     return ({"id": fid, "name": name, "title": title, "color": "", "types": types,
              "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
-             "hours": hours, "assign": assign}, catalog, None)
+             "hours": hours, "breaks": breaks, "assign": assign}, catalog, None)
+
+
+def minus_breaks(hours, breaks):
+    """Opening hours ({"0": [["09:00", "17:00"]], ...}) with the lunch break(s) cut out, for the GHL calendar. A day
+    left with nothing open is dropped."""
+    if not breaks:
+        return hours
+    out = {}
+    for d, spans in hours.items():
+        cut = [list(x) for x in spans or []]
+        for a, b in breaks:
+            nxt = []
+            for o, c in cut:
+                if b <= o or a >= c:
+                    nxt.append([o, c])
+                    continue
+                if a > o:
+                    nxt.append([o, a])
+                if b < c:
+                    nxt.append([b, c])
+            cut = nxt
+        if cut:
+            out[d] = cut
+    return out
 
 
 def settings_for(forms, catalog):

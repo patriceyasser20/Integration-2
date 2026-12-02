@@ -46,7 +46,7 @@ rec, cat, err = parse()
 check("a good form: one title (also its name in the dashboard), the clinic's colour", err is None and rec == {
     "id": "emergencies", "name": "Emergencies", "title": "Emergencies", "color": "",
     "types": ["emergency"], "calendar": {"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"},
-    "hours": None, "assign": ""} and cat == CATALOG)
+    "hours": None, "breaks": None, "assign": ""} and cat == CATALOG)
 for what, kw, word in (("no title", {"title": ""}, "title"),
                        ("no service", {"type_emergency": None}, "service"),
                        ("no calendar", {"calendar": ""}, "calendar"),
@@ -109,6 +109,21 @@ widget_icons = set(re.findall(r'^\s{4}"?([a-z-]+)"?: \'<', js[js.index("var ICON
 check("more pictures: at least 12, the same set in the dashboard and on the booking form",
       len(bf.ICON_SVG) >= 12 and set(bf.ICON_SVG) == widget_icons == set(dict(bf.ICONS))
       and dbooking.ICONS == bf.ICONS)
+
+print("--- optional lunch break per form (Dec 2)")
+rec_b, _c, err = parse(break_on="1", break_from="12:00", break_to="13:00")
+check("a lunch break: saved on the form", err is None and rec_b["breaks"] == [["12:00", "13:00"]])
+rec_n, _c, err = parse(break_from="12:00", break_to="13:00")
+check("no lunch break unless it's ticked", err is None and rec_n["breaks"] is None)
+for what, kw in (("ending before it starts", {"break_on": "1", "break_from": "13:00", "break_to": "12:00"}),
+                 ("a time that isn't hh:mm", {"break_on": "1", "break_from": "noon", "break_to": "13:00"})):
+    _r, _c, err = parse(**kw)
+    check(f"refused: a lunch break {what}", err is not None and "lunch" in err.lower())
+check("the hours GHL gets: the lunch break cut out of each day",
+      bf.minus_breaks({"0": [["09:00", "17:00"]], "5": [["09:00", "14:00"]], "6": [["12:00", "13:00"]]},
+                      [["12:00", "13:00"]]) == {"0": [["09:00", "12:00"], ["13:00", "17:00"]],
+                                                "5": [["09:00", "12:00"], ["13:00", "14:00"]]})
+check("no break: the hours unchanged", bf.minus_breaks({"0": [["09:00", "17:00"]]}, None) == {"0": [["09:00", "17:00"]]})
 
 if failed:
     print(f"{failed} failed")

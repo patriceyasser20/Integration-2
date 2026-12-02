@@ -115,6 +115,12 @@ with app.test_request_context():
     check("on the services form: the clinic's hours (Tue 1-5 PM)", scheduler._windows(TUE) == [(780, 1020)])
     check("a service not on this form isn't found", scheduler._type("emergency") is None)
 
+    scheduler._use_form("services")
+    SV["breaks"] = [["14:00", "15:00"]]
+    check("a form's lunch break is taken out of its hours (services: Tue 1-2 and 3-5)",
+          scheduler._windows(TUE) == [(780, 840), (900, 1020)])
+    SV["breaks"] = None
+
 print("--- the form's pages")
 j = c.get("/scheduler/config?form=emergency").get_json()
 check("config: the form's title, colour and services",

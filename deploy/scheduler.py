@@ -396,7 +396,14 @@ def _od_windows(day):
 
 def _windows(day):
     """[(open minute, close minute)] the clinic is open on `day`: its hours (below) minus its SCHEDULER_BREAKS."""
-    return _minus_breaks(_open_windows(day), _breaks(day))
+    f = _cur_form()
+    form_breaks = []
+    for span in (f or {}).get("breaks") or []:   # a booking form's own lunch break (every day it is open)
+        try:
+            form_breaks.append((_hm(span[0]), _hm(span[1])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    return _minus_breaks(_open_windows(day), _breaks(day) + [x for x in form_breaks if x[1] > x[0]])
 
 
 def _breaks(day):

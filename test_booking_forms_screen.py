@@ -200,6 +200,22 @@ check("a clinic admin can't open or save the form editor (403)",
       and ca.post(base + "/forms/emergencies/delete", data={"csrf": "x"}).status_code in (400, 403))
 check("not for an Open Dental clinic (404)", a.get("/dashboard/opendental/demo/booking/forms/new").status_code == 404)
 
+print("--- optional lunch break in the editor (Dec 2)")
+html = a.get(base + "/forms/new").get_data(as_text=True)
+check("the editor has an optional lunch break (off unless ticked)",
+      'name="break_on"' in html and 'name="break_from"' in html and 'name="break_to"' in html
+      and not re.search(r'name="break_on" value="1" checked', html))
+hours_set.clear()
+r = save(base + "/forms/new", title="Lunch test", type_emergency="1", calendar="CAL-EM", hours_mode="own",
+         open_0="1", from_0="09:00", to_0="17:00", break_on="1", break_from="12:00", break_to="13:00")
+fm = [f for f in json.loads(st()["CFG_SCHEDULER_FORMS"]) if f["id"] == "lunch-test"]
+check("saved with its lunch break, and GHL's calendar gets 9-12 and 1-5",
+      fm and fm[0]["breaks"] == [["12:00", "13:00"]]
+      and hours_set == [("CAL-EM", {"0": [["09:00", "12:00"], ["13:00", "17:00"]]})])
+ed = a.get(base + "/forms/lunch-test").get_data(as_text=True)
+check("editing shows the saved lunch break", re.search(r'name="break_on" value="1" checked', ed) is not None
+      and 'name="break_from" value="12:00"' in ed and 'name="break_to" value="13:00"' in ed)
+
 print("--- Task 5: the Bookings tab says which form")
 os.makedirs(os.path.join(ROOT, "bk100001"), exist_ok=True)
 json.dump([{"when": "2099-01-05T09:00", "type": "Dental Emergency", "name": "Ann Lee", "at": "2026-12-01 09:00",

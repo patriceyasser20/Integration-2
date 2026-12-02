@@ -69,6 +69,13 @@
 <tr><td style="white-space:nowrap;padding-right:14px"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if (f.get('open_' ~ d) if f else h) }}> {{ days[d] }}</label></td>
 <td><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d) if f else (h[0][0] if h else '09:00') }}"> to <input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d) if f else (h[0][1] if h else '12:00') }}"></td></tr>
 {% endfor %}</table></div>
+{% set brk = ((form.breaks or [[]])[0] if form else []) %}
+<div style="margin:10px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+<label><input type="checkbox" name="break_on" value="1" {{ 'checked' if (f.get('break_on') if f else (form and form.breaks)) }}> Lunch break (optional)</label>
+<input type="time" name="break_from" value="{{ f.get('break_from') if f else (brk[0] if brk else '12:00') }}" aria-label="Lunch break from"> to
+<input type="time" name="break_to" value="{{ f.get('break_to') if f else (brk[1] if brk else '13:00') }}" aria-label="Lunch break to">
+<span class="small muted">Not offered on any day this form is open, and left out of its GHL calendar's hours.</span>
+</div>
 </fieldset>
 <button>{{ 'Save form' if form else 'Create form' }}</button>
 </form>
