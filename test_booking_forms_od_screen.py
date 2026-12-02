@@ -53,9 +53,24 @@ clinic_registry.add("od100001", "Welland", "opendental", {"CFG_CALENDAR_MAP": js
                     {"OPENDENTAL_CUSTOMER_KEY": "k"}, "test")
 
 
+OX_MAP = [{"op": "provider:13", "name": "Dr. Sam", "ghl_calendar_id": "CAL-P13", "ghl_user_id": "U"},
+          {"op": "provider:14", "name": "Dr. Lee", "ghl_calendar_id": "CAL-P14", "ghl_user_id": "U"}]
+OX_TYPES = [{"id": "consult", "name": "Consultation", "minutes": 30, "icon": "clipboard", "op": "provider:13",
+             "codes": ["D0150"]},
+            {"id": "cleaning", "name": "Cleaning", "minutes": 60, "icon": "tooth"}]
+clinic_registry.add("ox100001", "Mississauga", "oryx", {"CFG_CALENDAR_MAP": json.dumps(OX_MAP),
+                                                         "CFG_SCHEDULER_TYPES": json.dumps(OX_TYPES),
+                                                         "ORYX_OFFICE": "OFF"},
+                    {"ORYX_USERNAME": "u", "ORYX_PASSWORD": "p"}, "test")
+
+
 def probe(cid):
     if cid == "aroma":   # a Render clinic (not moved)
         return {"system": "Open Dental", "system_key": "opendental", "settings": {}}
+    if cid == "ox100001":
+        st = clinic_registry.get(cid)["settings"]
+        return {"system": "Oryx", "system_key": "oryx",
+                "settings": {k[4:]: {"value": json.loads(v) if v[:1] in "[{" else v} for k, v in st.items() if k.startswith("CFG_")}}
     st = clinic_registry.get(cid)["settings"]
     return {"system": "Open Dental", "system_key": "opendental",
             "settings": {k[4:]: {"value": json.loads(v) if v[:1] in "[{" else v} for k, v in st.items() if k.startswith("CFG_")}}
@@ -63,7 +78,8 @@ def probe(cid):
 
 clinics.PROBE = probe
 clinics.PROBE_TTL = 0
-booking.CHAIRS = lambda cid: {"chairs": [{"num": "3", "name": "New Patient"}, {"num": "2", "name": "Post-OP"}]}
+od_reads = []
+booking.CHAIRS = lambda cid: od_reads.append(cid) or {"chairs": [{"num": "3", "name": "New Patient"}, {"num": "2", "name": "Post-OP"}]}
 appmod._calendar_card = lambda *a, **k: None
 appmod._ghl_status = lambda cid: {"connected": True, "location_id": "LOC", "ready": True}
 ghl_calls = []
@@ -144,6 +160,41 @@ r = save(base, c_name="Welland", open_0="1", from_0="09:00", to_0="17:00", step=
 check("saving the tab itself (Visit types, hours) still works and keeps the forms",
       json.loads(st()["CFG_SCHEDULER_TYPES"])[1]["minutes"] == 45
       and [f["id"] for f in json.loads(st()["CFG_SCHEDULER_FORMS"])] == ["main"])
+
+print("--- Mississauga: an Oryx clinic run from the dashboard")
+ox = "/dashboard/oryx/ox100001/booking"
+ox_before = {k: clinic_registry.get("ox100001")["settings"][k] for k in ("CFG_CALENDAR_MAP",)}
+od_reads.clear()
+page = a.get(ox)
+html = page.get_data(as_text=True)
+check("its Online booking tab opens: details, hours, visit types, rules and Forms (Form 1 = its current form)",
+      page.status_code == 200 and "Opening hours" in html and "Visit types" in html and ">Forms<" in html
+      and "the current form" in html and "Add form" in html)
+check("nothing is read from Open Dental, no Open Dental schedule option, no procedure codes column",
+      od_reads == [] and "Follows the Open Dental schedule" not in html and "Procedure codes" not in html
+      and 'name="t_codes_0"' in html and 'type="hidden" name="t_codes_0" value="D0150"' in html)
+check("its calendars (from its calendar list) are the visit types' preferred calendars",
+      "Dr. Sam" in html and "Dr. Lee" in html and 'value="provider:13" selected' in html)
+menu = a.get("/dashboard/oryx/ox100001/pipeline").get_data(as_text=True)
+check("its ⚙ menu offers Online booking", "/dashboard/oryx/ox100001/booking" in menu)
+ed = a.get(ox + "/forms/new").get_data(as_text=True)
+check("the editor: its calendars to tick (Dr. Sam, Dr. Lee), never another GHL calendar",
+      'name="op_provider:13"' in ed and 'name="op_provider:14"' in ed and 'name="calendar"' not in ed and od_reads == [])
+r = save(ox + "/forms/new", title="Dr. Lee only", all_types="1", **{"op_provider:14": "1"}, hours_mode="clinic")
+oxst = clinic_registry.get("ox100001")["settings"]
+forms = json.loads(oxst.get("CFG_SCHEDULER_FORMS") or "[]")
+check("a form: Form 1 first, then it, booking only Dr. Lee's calendar; its calendar list untouched",
+      r.status_code == 302 and [f["id"] for f in forms] == ["main", "dr-lee-only"] and forms[1]["ops"] == ["provider:14"]
+      and {k: oxst[k] for k in ox_before} == ox_before and ghl_calls == [])
+r = save(ox, c_name="Mississauga", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60",
+         t_id_0="consult", t_name_0="Consultation", t_min_0="45", t_op_0="provider:13", t_codes_0="D0150", t_icon_0="clipboard",
+         t_id_1="cleaning", t_name_1="Cleaning", t_min_1="60", t_op_1="", t_codes_1="", t_icon_1="tooth")
+oxst = clinic_registry.get("ox100001")["settings"]
+check("saving its tab: minutes changed, its preferred calendar and codes kept, its forms and calendar list kept",
+      json.loads(oxst["CFG_SCHEDULER_TYPES"])[0] == {"id": "consult", "name": "Consultation", "minutes": 45,
+                                                      "icon": "clipboard", "op": "provider:13", "codes": ["D0150"]}
+      and [f["id"] for f in json.loads(oxst["CFG_SCHEDULER_FORMS"])] == ["main", "dr-lee-only"]
+      and {k: oxst[k] for k in ox_before} == ox_before)
 
 if failed:
     print(f"{failed} failed")

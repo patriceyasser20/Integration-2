@@ -219,6 +219,27 @@ finally:
     config.SCHEDULER_OD_SCHEDULE_DAYS = []
     config.PMS = "ghl_only"
 
+print("--- Part 2: an Oryx clinic's form (its calendars)")
+config.PMS = "oryx"
+config.CALENDAR_MAP = [{"op": "provider:13", "name": "Dr. Sam", "ghl_calendar_id": "CAL-P13", "ghl_user_id": "U"},
+                       {"op": "provider:14", "name": "Dr. Lee", "ghl_calendar_id": "CAL-P14", "ghl_user_id": "U"}]
+config.SCHEDULER_FORMS = [{"id": "main", "name": "M", "title": "", "types": "*", "ops": [], "hours": None, "breaks": None},
+                          {"id": "lee", "name": "Lee", "title": "Lee", "types": "*", "ops": ["provider:14"],
+                           "hours": None, "breaks": None}]
+busy13 = {"CAL-P13": [], "CAL-P14": [(s10, s10 + timedelta(hours=1))]}
+try:
+    with app.test_request_context():
+        scheduler._use_form("lee")
+        check("the Dr. Lee form books only Dr. Lee's calendar; busy there means no time",
+              scheduler._free_calendar(busy13, s10, s10 + timedelta(minutes=30)) is None
+              and scheduler._free_calendar(free | {"CAL-P13": [], "CAL-P14": []}, s10, s10 + timedelta(minutes=30))["ghl_calendar_id"] == "CAL-P14")
+        scheduler._use_form("main")
+        check("Form 1: any of its calendars, as today",
+              scheduler._free_calendar(busy13, s10, s10 + timedelta(minutes=30))["ghl_calendar_id"] == "CAL-P13")
+finally:
+    config.PMS = "ghl_only"
+    config.SCHEDULER_FORMS = [EM, SV]
+
 print("--- Task 2: the widget names its form")
 js = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()
 check("the widget reads its form from its own address (widget.js?form=...), letters, digits and - only",

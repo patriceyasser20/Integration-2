@@ -30,15 +30,15 @@
 {% if mode == 'chairs' %}<fieldset><legend class="small">Services on this form</legend>
 {% set all_now = f.get('all_types') if f else (form and form.types == '*') %}
 <label style="display:block;margin:4px 0 8px"><input type="checkbox" name="all_types" value="1" {{ 'checked' if all_now }}> All visit types (new ones included)</label>
-<p class="small muted" style="margin:0 0 6px">Or tick the ones this form offers. Their minutes, chair and codes are set under Visit types.</p>
+<p class="small muted" style="margin:0 0 6px">Or tick the ones this form offers. Their minutes and {{ 'preferred calendar' if c.system_key == 'oryx' else 'chair and codes' }} are set under Visit types.</p>
 {% for t in catalog %}<label class="svc"><input type="checkbox" name="type_{{ t.id }}" value="1" {{ 'checked' if (f.get('type_' ~ t.id) if f else (form and form.types != '*' and t.id in form.types)) }}><span class="ic">{{ icon_svg(t.icon or 'tooth')|safe }}</span>{{ t.name }} <span class="small muted">{{ t.minutes }} min</span></label>
 {% endfor %}
 </fieldset>
 
-<fieldset><legend class="small">Chairs (this form's bookings go into them; its GHL calendar follows each chair)</legend>
+<fieldset><legend class="small">{% if c.system_key == 'oryx' %}Calendars (this form's bookings go into them; from the clinic's calendar list){% else %}Chairs (this form's bookings go into them; its GHL calendar follows each chair){% endif %}</legend>
 {% for ch in chairs %}<label style="display:block;margin:4px 0"><input type="checkbox" name="op_{{ ch.num }}" value="1" {{ 'checked' if (f.get('op_' ~ ch.num) if f else (form and ch.num in (form.ops or []))) }}> {{ ch.name }}</label>
-{% else %}<p class="small muted" style="margin:0">No chair is bookable online yet: tick them under Chairs for online booking.</p>{% endfor %}
-<p class="small muted" style="margin:8px 0 0">None ticked: every bookable chair, as today. The visit's preferred chair is tried first when it is one of these.</p>
+{% else %}<p class="small muted" style="margin:0">{{ "The clinic's calendar list has no calendar to pick: the form uses all of them." if c.system_key == 'oryx' else 'No chair is bookable online yet: tick them under Chairs for online booking.' }}</p>{% endfor %}
+<p class="small muted" style="margin:8px 0 0">None ticked: {{ 'all of its calendars' if c.system_key == 'oryx' else 'every bookable chair' }}, as today. The visit's preferred {{ 'calendar' if c.system_key == 'oryx' else 'chair' }} is tried first when it is one of these.</p>
 </fieldset>
 
 {% else %}<fieldset><legend class="small">Services on this form</legend>

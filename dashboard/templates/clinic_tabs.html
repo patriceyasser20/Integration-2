@@ -11,7 +11,7 @@
 {% else %}
 {% set more = [] %}
 {% if can('activity') %}{% set _ = more.append(('activity', 'Activity log', url_for('dashboard.activity_page', system=c.system_key, cid=c.id))) %}{% endif %}
-{% if can('booking') and (c.system_key == 'opendental' or (c.system_key == 'ghl_only' and added_here(c.id))) %}{% set _ = more.append(('booking', 'Online booking', url_for('dashboard.booking_page', system=c.system_key, cid=c.id))) %}{% endif %}
+{% if can('booking') and (c.system_key == 'opendental' or (c.system_key in ('ghl_only', 'oryx') and added_here(c.id))) %}{% set _ = more.append(('booking', 'Online booking', url_for('dashboard.booking_page', system=c.system_key, cid=c.id))) %}{% endif %}
 {% if can('connect') and not added_here(c.id) and c.system_key == 'opendental' %}{% set _ = more.append(('import', 'Import past appointments', url_for('dashboard.import_past', system=c.system_key, cid=c.id))) %}{% endif %}
 {% if can('connect') and added_here(c.id) %}{% set _ = more.append(('setup', 'Setup', url_for('dashboard.clinic_setup', cid=c.id))) %}{% endif %}
 {% if can('connect') and move_pending(c.id) %}{% set _ = more.append(('move', 'Moved from Render' if added_here(c.id) else 'Move to the dashboard', url_for('dashboard.clinic_move_page', cid=c.id))) %}{% endif %}

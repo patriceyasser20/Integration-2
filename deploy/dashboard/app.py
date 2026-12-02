@@ -596,13 +596,16 @@ def keys_move(system, cid):
 def booking_page(system, cid):
     c = _clinic_or_404(system, cid)
     booking_only = c.get("system_key") == "ghl_only" and _added_here(cid)
-    if c.get("system_key") != "opendental" and not booking_only:
+    oryx = c.get("system_key") == "oryx" and _added_here(cid)   # an Oryx clinic run from the dashboard (Dec 2)
+    if c.get("system_key") != "opendental" and not booking_only and not oryx:
         return render_template("message.html", title="Online booking",
                                text="Online booking settings are for Open Dental and booking-only clinics."), 404
     me = current_user()
     cur = booking.current(c)
     if booking_only:   # no practice system: no chairs to read, no days that follow its schedule
         cur["od_days"], ch = [], {"chairs": []}
+    elif oryx:   # Oryx: its calendars come from its calendar list; nothing is read from Open Dental
+        cur["od_days"], ch = [], {"chairs": _map_chairs(c)}
     else:
         ch = booking.chairs_cached(cid, fresh=bool(request.args.get("refresh")))
     names = {x["num"]: x["name"] for x in ch.get("chairs") or []}
@@ -671,9 +674,16 @@ def _ghl_calendar_hours(cid, hours, who, cals=None):
     return None
 
 
+def _map_chairs(c):
+    """[{num, name}] of the clinic's calendar list (CALENDAR_MAP) entries: an Oryx clinic's chairs / providers, named
+    as in its list (nothing read from a practice system)."""
+    cmap = ((c.get("settings") or {}).get("CALENDAR_MAP") or {}).get("value") or []
+    return [{"num": str(x["op"]), "name": str(x.get("name") or x["op"])} for x in cmap if isinstance(x, dict) and "op" in x]
+
+
 def _calendar_card(cid, c, ch, registered):
     """The "Chairs for online booking" card: only for Open Dental clinics added from the dashboard."""
-    if not registered or c.get("system_key") == "ghl_only":
+    if not registered or c.get("system_key") != "opendental":
         return None
     card = {"rows": calendars.rows(cid, ch), "users": [], "error": None, "blocked": None,
             "providers": ch.get("providers") or [], "inherited": calendars.own_map(cid) is None}
@@ -699,13 +709,14 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
     if req and request.args.get("use") == "request":
         paste = booking.paste_lines(cid, req["values"])
     forms = []
-    if c.get("system_key") in ("ghl_only", "opendental") and registered:   # its booking forms, with their website code
+    if c.get("system_key") in ("ghl_only", "opendental", "oryx") and registered:   # its forms, with their website code
         base = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or request.url_root).rstrip("/")
         saved = booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))
-        if c.get("system_key") == "opendental" and not saved:
+        chairs_mode = c.get("system_key") in ("opendental", "oryx")
+        if chairs_mode and not saved:
             saved = [booking_forms.form1(c.get("name") or cid)]   # its current form, shown as Form 1 (not saved yet)
-        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main"
-                                                   and c.get("system_key") == "opendental")) for f in saved]
+        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main" and chairs_mode))
+                 for f in saved]
     return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
                            forms=forms, made=request.args.get("made", ""),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
@@ -719,7 +730,7 @@ def _forms_clinic(system, cid):
     c = _clinic_or_404(system, cid)
     reg = _registry()
     e = reg.get(cid) if reg.available() else None
-    if system not in ("ghl_only", "opendental") or c.get("system_key") != system or not e:
+    if system not in ("ghl_only", "opendental", "oryx") or c.get("system_key") != system or not e:
         abort(404)   # booking-only and Open Dental clinics run from the dashboard (a Render clinic: none)
     return c, reg, dict(e.get("settings") or {})
 
@@ -755,7 +766,7 @@ def _form_editor(c, cid, form, settings, error=None):
 def booking_form_edit(system, cid, fid=None):
     """Profound admin: make or change one of a booking-only clinic's booking forms."""
     c, reg, s = _forms_clinic(system, cid)
-    if c.get("system_key") == "opendental":
+    if c.get("system_key") in ("opendental", "oryx"):
         return _od_form_edit(system, cid, fid, c, reg, s)
     forms = booking_forms.load(s)
     old = next((x for x in forms if x["id"] == fid), None) if fid else None
@@ -830,7 +841,8 @@ def _od_form_edit(system, cid, fid, c, reg, s):
                             + f"#form-{rec['id']}")
     else:
         err = None
-    names = {x["num"]: x["name"] for x in booking.chairs_cached(cid).get("chairs") or []}
+    listed = _map_chairs(c) if c.get("system_key") == "oryx" else (booking.chairs_cached(cid).get("chairs") or [])
+    names = {x["num"]: x["name"] for x in listed}
     chairs = [{"num": o, "name": names.get(o, f"Chair {o}")} for o in cur["bookable"]]
     f = request.form if request.method == "POST" else None
     return render_template("booking_form.html", c=c, cid=cid, form=old, f=f, catalog=cur["types"], mode="chairs",
@@ -842,7 +854,7 @@ def _od_form_edit(system, cid, fid, c, reg, s):
 @needs("connect")
 def booking_form_delete(system, cid, fid):
     c, reg, s = _forms_clinic(system, cid)
-    od = c.get("system_key") == "opendental"
+    od = c.get("system_key") in ("opendental", "oryx")   # forms on its chairs / calendar list
     forms = booking_forms.load(s)
     gone = next((x for x in forms if x["id"] == fid), None) or abort(404)
     if od and fid == "main":   # Form 1: the website's current code opens it, so it stays
