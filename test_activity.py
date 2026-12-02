@@ -114,7 +114,8 @@ assert "Show full lines" in c.get(url).get_data(as_text=True)
 page = c.get(url + "?full=1&q=line+3").get_data(as_text=True)
 assert "line 3 Secret Name" in page and "line 4" not in page
 assert "opened activity log (full lines)" in [e["action"] for e in store.read_audit()]
-assert "Activity log</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+tabs_ = c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True).split('class="tabs"')[1].split("</nav>")[0]
+assert "Activity log</a>" not in tabs_ and c.get(url).status_code == 200   # Dec 2: hidden from the tabs, the page still opens
 # 6. live lines: only what's new, hidden the same way, search, full only for Profound admin, trimmed log → reset
 page = c.get(url).get_data(as_text=True)
 after = int(re.search(r'data-after="(\d+)"', page).group(1))

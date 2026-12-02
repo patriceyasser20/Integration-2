@@ -1,0 +1,17 @@
+{% extends "dash_base.html" %}{% block title %}Change email{% endblock %}
+{% block solo %}
+<div class="card">
+<h1>Change email</h1>
+<p class="sub">You'll sign in with the new email from now on. Your password stays the same.</p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="field"><span>Current email</span><input type="email" value="{{ user.email }}" disabled></label>
+<label class="field"><span>New email</span><input name="new_email" type="email" autocomplete="email" required value="{{ new_email }}"></label>
+<label class="field"><span>Your password</span>
+  <div class="pw"><input name="password" type="password" autocomplete="current-password" required><button type="button" class="show" data-show>Show</button></div></label>
+<p style="margin:16px 0 0"><button type="submit">Save email</button></p>
+</form>
+</div>
+{% endblock %}
+{% block body %}<div style="max-width:520px">{{ self.solo() }}</div>{% endblock %}

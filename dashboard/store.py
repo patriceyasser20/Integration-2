@@ -7,6 +7,7 @@ DASHBOARD_DIR defaults to <DATA_ROOT>/dashboard (DATA_ROOT: /var/data, the disk 
 stored only as salted hashes (werkzeug's scrypt); a password is never written anywhere.
 """
 import json
+import re
 import os
 import secrets
 import string
@@ -176,6 +177,27 @@ def change_password(email, old, new):
             raise ValueError("the current password is wrong")
         u.update(hash=generate_password_hash(new), must_change=False, changed=now_iso())
         _write_users(users)
+
+
+def change_email(email, new_email, password):
+    """Moves an account to a new email (Dec 2): needs its password; the new email must be free. Returns the new
+    email (normalised)."""
+    email, new_email = norm_email(email), norm_email(new_email)
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]{2,}", new_email):
+        raise ValueError("that isn't an email address")
+    with LOCK:
+        users = _read_users()
+        u = users.get(email)
+        if not u or not check_password_hash(u["hash"], password or ""):
+            raise ValueError("the password is wrong")
+        if new_email == email:
+            raise ValueError("that's already your email")
+        if new_email in users:
+            raise ValueError("an account with that email already exists")
+        users[new_email] = dict(u, email_changed=now_iso())
+        del users[email]
+        _write_users(users)
+    return new_email
 
 
 def audit(who, action, detail=""):

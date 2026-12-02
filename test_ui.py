@@ -86,18 +86,16 @@ def login(email):
 b = login("boss@profound.ca")
 page = b.get("/dashboard/overview").get_data(as_text=True)
 assert "Problems needing attention" in page and 'class="tile bad"' in page and "1 failed change(s)" in page
-assert "Welland: Errors." in page and "Aroma: Delayed." in page and ("min ago" in page or "just now" in page)
+assert "Welland: Errors." in page and "Aroma: Delayed." in page and "Last change" not in page   # column gone (Dec 2)
 assert 'class="status amber"' in page and "From marketing" in page
 
 # the clinic tabs: 5 main tabs, the rest in the ⚙ menu, the breadcrumb, "Sync settings"
 page = b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
-tabs = page.split('class="tabs"')[1].split("</div>\n</details>")[0]
-assert [t for t in re.findall(r'>([A-Za-z ]+)</a>', tabs.split("<details")[0])] == \
-    ["Results", "Numbers", "Pipeline", "Appointments", "Contacts", "Problems"]
-assert "⚙ Settings ▾" in page and "Activity log</a>" in page and "Sync settings</a>" in page
+tabs = page.split('class="tabs"')[1].split("</nav>")[0]          # Dec 2: Overview menu, Online booking, Problems
+assert re.findall(r'data-tab="([a-z]+)"', tabs) == ["overview", "booking", "problems"], tabs
+assert "Activity log</a>" not in tabs and "Sync settings</a>" not in tabs
 assert "Open Dental configuration" not in page and 'class="crumbs"' in page and "Open Dental clinics</a> › Welland" in page
-page = b.get("/dashboard/opendental/welland/config").get_data(as_text=True)
-assert "⚙ Sync settings ▾" in page
+assert b.get("/dashboard/opendental/welland/config").status_code == 200   # hidden, still opens
 
 # Problems: plain labels, severity, Mark resolved (hidden until it happens again)
 d = login("desk@welland.ca")

@@ -139,9 +139,10 @@ for path in ("", "/numbers", "/appointments", "/contacts"):
 check("booking-only: 'All Booking-only clinics' page is not there (404)", a.get("/dashboard/ghl_only/").status_code == 404)
 pg = a.get(base + "/pipeline")
 html = pg.get_data(as_text=True)
-tabs = html[html.index('<div class="tabs">'):html.index("</div>", html.index('<div class="tabs">'))]
-check("booking-only: the Pipeline page opens and its tabs have no Results / Numbers / Appointments / Contacts",
-      pg.status_code == 200 and "Pipeline" in tabs
+tabs = html[html.index('<nav class="tabs"'):html.index("</nav>", html.index('<nav class="tabs"'))]
+check("booking-only: the Pipeline page still opens (hidden from the tabs, Dec 2) and its tabs have no Results / "
+      "Numbers / Appointments / Contacts",
+      pg.status_code == 200 and ">Pipeline<" not in tabs
       and not any(w in tabs for w in (">Results<", ">Numbers<", ">Appointments<", ">Contacts<")))
 ov = a.get("/dashboard/overview").get_data(as_text=True)
 check("the menu and the Overview open a booking-only clinic on its first tab, Online booking (Dec 1)",
@@ -230,17 +231,17 @@ check("booking-only: the Online booking tab opens, without chairs or procedure c
       and "Procedure codes" not in page and "Chairs for online booking" not in page and read_chairs == [])
 tabs_html = a.get(base + "/pipeline").get_data(as_text=True)
 check("booking-only: the clinic's tabs offer Online booking", "Online booking" in tabs_html)
-bar = tabs_html[tabs_html.index('<div class="tabs">'):]
-bar = bar[:bar.index("\n</div>")]
-check("booking-only: exactly these tabs, in this order: Online booking, Setup, Bookings, Pipeline (Dec 1)",
+bar = tabs_html[tabs_html.index('<nav class="tabs"'):]
+bar = bar[:bar.index("</nav>")]
+check("booking-only: exactly these tabs, in this order: Online booking, Setup, Bookings (Pipeline hidden, Dec 2)",
       "<details" not in bar and "⚙" not in bar
-      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Online booking", "Setup", "Bookings", "Pipeline"])
+      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Online booking", "Setup", "Bookings"])
 sp = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
-sbar = sp[sp.index('<div class="tabs">'):]
-sbar = sbar[:sbar.index("\n</div>")]
+sbar = sp[sp.index('<nav class="tabs"'):]
+sbar = sbar[:sbar.index("</nav>")]
 check("booking-only: the Setup page keeps the clinic's tabs, with Setup selected",
-      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Online booking", "Setup", "Bookings", "Pipeline"]
-      and re.search(r'<a class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
+      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Online booking", "Setup", "Bookings"]
+      and re.search(r'<a data-tab="setup" class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
 check("booking-only Setup: the side menu highlights the clinic, not 'Add a clinic' (Dec 1)",
       re.search(r'<a href="/dashboard/clinics/new" class="on">', sp) is None
       and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001/booking">', sp) is not None)

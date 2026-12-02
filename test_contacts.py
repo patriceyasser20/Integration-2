@@ -192,7 +192,8 @@ assert "555" not in page and "mom@gmail" not in page.lower()
 assert "Duplicate records in GHL" in page and "Omar Sample_dup2" in page
 assert "Total contacts in GHL" in page and f">{len(GHL)}<" in page and "New patients from marketing" in page and "Direct patients" in page
 assert "opened contacts (names shown)" in [e["action"] for e in store.read_audit()]
-assert "Contacts</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+tabs_ = c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True).split('class="tabs"')[1].split("</nav>")[0]
+assert "Contacts</a>" not in tabs_ and c.get(url).status_code == 200   # Dec 2: hidden from the tabs, the page still opens
 assert c.get("/dashboard/opendental/aroma/contacts").status_code in (403, 404)               # not their clinic
 started = []
 contacts_scan.start = lambda cid, who, frm=None, to=None: started.append((cid, frm, to)) or ""

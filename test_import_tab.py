@@ -50,7 +50,8 @@ def wait(cid):
 
 U = "/dashboard/opendental/welland/import"
 b = login("boss@profound.ca")
-assert "Import past appointments</a>" in b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
+tabs_ = b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True).split('class="tabs"')[1].split("</nav>")[0]
+assert "Import past appointments</a>" not in tabs_ and b.get(U).status_code == 200   # Dec 2: hidden from the tabs, the page still opens
 page = b.get(U).get_data(as_text=True)
 assert "Import past appointments" in page and "① Dry run" in page and "③ Apply to everyone…" in page
 assert "Yes, apply to everyone" not in page                                         # step 3 locked until 1 and 2

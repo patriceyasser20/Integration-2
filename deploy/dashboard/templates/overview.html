@@ -31,16 +31,15 @@ table.ov td.name a{font-weight:600}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.label }} clinics</h3>
 <div class="ov-wrap"><table class="ov">
-<colgroup><col style="width:15%"><col style="width:13%"><col style="width:10%"><col style="width:9%"><col style="width:10%">
-<col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:14%"></colgroup>
+<colgroup><col style="width:20%"><col style="width:15%"><col style="width:11%"><col style="width:10%"><col style="width:11%">
+<col style="width:10%"><col style="width:12%"><col style="width:11%"></colgroup>
 <tr><th>Clinic</th><th>Sync</th>
 <th class="n" title="GHL contacts the sync has linked to a patient">Contacts</th>
 <th class="n" title="Open cards in the pipeline columns before Appointment Booked (the sync's latest daily count)">Open leads</th>
 <th class="n" title="New patients from marketing: leads who became patients">From marketing</th>
 <th class="n" title="Patients who were already the clinic's">Existing</th>
 <th class="n" title="Appointments linked to a GHL card">Appointments</th>
-<th class="n" title="Open problems on the clinic's Problems tab">Problems</th>
-<th title="When the sync last changed something">Last change</th></tr>
+<th class="n" title="Open problems on the clinic's Problems tab">Problems</th></tr>
 {% for r in g.rows %}
 <tr>
 <td class="name" title="{{ r.c.name }}">{% if can('results') and g.key != 'ghl_only' %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% elif g.key == 'ghl_only' and can('pipeline') %}<a href="{{ first_tab(r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>
@@ -57,7 +56,6 @@ table.ov td.name a{font-weight:600}
 <td class="n">{{ r.o.appointments|num }}</td>
 {% endif %}
 <td class="n">{% if r.o.problems and can('problems') %}<a href="{{ url_for('dashboard.problems', system=g.key, cid=r.c.id) }}" style="color:var({{ '--red' if r.o.failing else '--amber' }});font-weight:650">{{ r.o.problems }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
-<td class="small">{% if r.o.last_ts %}{{ r.o.last_ts|ago }}{% else %}{{ 'no data folder' if not r.o.has_data else '–' }}{% endif %}</td>
 </tr>
 {% endfor %}
 </table></div>

@@ -100,6 +100,19 @@ details.how>summary::-webkit-details-marker{display:none}details.how>div{font-si
 .tabs{align-items:flex-end;flex-wrap:nowrap;overflow:visible}
 .tabs a,.tabs summary{white-space:nowrap}
 details.tabmenu{position:relative;margin-left:auto}
+.tabdrop{position:relative;display:flex}
+.tabdrop>.tabhead{display:block}.tabdrop.on>.tabhead{color:var(--ink);border-bottom-color:var(--accent)}
+.tabmenu-list{display:none;position:absolute;left:0;top:100%;z-index:30;min-width:200px;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.tabdrop:hover>.tabmenu-list,.tabdrop:focus-within>.tabmenu-list{display:block}
+.tabmenu-list a{display:block;padding:9px 12px;border:0;border-radius:8px;font-size:14px;color:var(--ink)}
+.tabmenu-list a:hover,.tabmenu-list a[aria-current]{background:var(--accent-soft)}
+.tabs a.tabextra{margin-left:auto;font-size:13px}
+details.account{margin-left:auto;position:relative}
+details.account>summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;width:auto;height:auto;padding:6px 10px;border-radius:12px;font-size:13px;color:var(--muted);background:transparent;border:1px solid transparent}
+details.account>summary:hover,details.account[open]>summary{border-color:var(--line)}
+@media (max-width:640px){details.account .acc-email{display:none}}
+details.account>summary::-webkit-details-marker{display:none}details.account .kmenu{top:44px}
 details.tabmenu>summary{list-style:none;cursor:pointer;padding:8px 14px;border:0;border-bottom:2px solid transparent;border-radius:0;
   color:var(--muted);font-weight:600;font-size:15px;width:auto;height:auto;display:block;background:transparent;line-height:1.5}
 details.tabmenu>summary:hover,details.tabmenu[open]>summary{background:transparent;border-color:transparent;border-bottom-color:var(--line)}
@@ -198,9 +211,12 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
   {% if user and nav is defined and nav %}<button class="burger" type="button" aria-label="Menu" aria-controls="sidenav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>{% endif %}
   <div class="brand"><img src="{{ url_for('dashboard.static', filename='profound-tile.png') }}" alt="">Profound Connector<small>Dashboard</small></div>
   {% if user %}
-  <div class="who"><span>{{ user.email }}</span><span class="pill">{{ roles[user.role] }}{{ ' (preview)' if user.preview }}</span>
-    <form class="inline" method="post" action="{{ url_for('dashboard.logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="ghost" type="submit">Sign out</button></form></div>
+  <details class="account kebab"><summary aria-label="Your account"><span class="acc-email">{{ user.email }}</span><span class="pill">{{ roles[user.role] }}{{ ' (preview)' if user.preview }}</span><span aria-hidden="true">▾</span></summary>
+    <div class="kmenu">
+      <a class="kitem" href="{{ url_for('dashboard.password') }}">Change password</a>
+      <a class="kitem" href="{{ url_for('dashboard.change_email') }}">Change email</a>
+      <form method="post" action="{{ url_for('dashboard.logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="kitem" type="submit">Sign out</button></form>
+    </div></details>
   {% endif %}
 </div>
 {% if user and nav is defined and nav %}

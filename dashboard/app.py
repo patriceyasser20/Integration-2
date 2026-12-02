@@ -257,6 +257,27 @@ def password():
     return render_template("password.html", error=error, first=u.get("must_change"), minimum=store.MIN_PASSWORD)
 
 
+@bp.route("/email", methods=["GET", "POST"])
+@needs()
+def change_email():
+    """Change the email you sign in with (Dec 2): needs your password; the session carries on under the new email."""
+    u = current_user()
+    error, new_email = None, ""
+    if request.method == "POST":
+        new_email = request.form.get("new_email", "").strip()
+        try:
+            if u.get("preview"):
+                raise ValueError("not while viewing as a clinic")
+            moved = store.change_email(session["email"], new_email, request.form.get("password", ""))
+            store.audit(moved, "changed their email", f"from {store.norm_email(session['email'])}")
+            session["email"] = moved
+            flash("Email changed. Sign in with the new one from now on.")
+            return redirect(url_for("dashboard.home"))
+        except ValueError as e:
+            error = str(e)[:1].upper() + str(e)[1:] + "."
+    return render_template("email.html", error=error, new_email=new_email)
+
+
 # ── screens ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 @bp.route("/")
