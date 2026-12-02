@@ -104,9 +104,10 @@ def needs(screen=None):
                 return render_template("message.html", title="No clinic linked",
                                        text="This account belongs to a clinic that isn't on the dashboard any more. "
                                             "Ask a Profound admin to link your account to your clinic."), 403
-            if screen and not can(screen, u):
+            screens = screen if isinstance(screen, tuple) else ((screen,) if screen else ())
+            if screens and not any(can(x, u) for x in screens):   # a tuple: any one of them (the Overview page)
                 abort(403)
-            if screen in SYNCED_SCREENS and kw.get("system") == "ghl_only":
+            if any(x in SYNCED_SCREENS for x in screens) and kw.get("system") == "ghl_only":
                 abort(404)   # a booking-only clinic has no practice system: nothing synced to show there
             return fn(*a, **kw)
         return inner
@@ -341,27 +342,40 @@ def section(system):
                            rows=rows)
 
 
+NUMBERS_ARGS = ("range", "from", "to", "by")   # the Numbers section's choices (Appointments' is "src")
+
+
 @bp.route("/<system>/<cid>")
-@needs("results")
+@needs(("results", "numbers", "appointments"))
 def clinic(system, cid):
+    """A clinic's Overview (Dec 2): Results, Numbers and Appointments on one page, each section for those who may see
+    it; the Overview menu jumps to a section (#results, #numbers, #appointments)."""
     c = _clinic_or_404(system, cid)
-    r = clinics.results(cid, c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))
-    store.audit(current_user()["email"], "opened results", cid)
-    return render_template("results.html", c=c, r=r, tab="results")
+    out = {"c": c, "tab": "overview", "r": None, "n": None, "a": None,
+           "keep_num": {k: request.args[k] for k in NUMBERS_ARGS if request.args.get(k)},
+           "keep_src": request.args.getlist("src")}
+    start = clinics.setting(c, "INTEGRATION_START")
+    if can("results"):
+        out["r"] = clinics.results(cid, c.get("value_mode", "fees"), start=start)
+    if can("numbers"):
+        frm, to, choice = clinics.date_range(request.args.get("range", ""), request.args.get("from", ""),
+                                             request.args.get("to", ""), start)
+        out["n"] = clinics.numbers(cid, c.get("value_mode", "fees"), start=start, frm=frm, to=to,
+                                   group=request.args.get("by", "month"))
+        out.update(choice=choice, ranges=clinics.RANGES, groups=clinics.GROUPS)
+    if can("appointments"):
+        out.update(_appointments_view(cid))
+    store.audit(current_user()["email"], "opened overview", cid)
+    return render_template("clinic_overview.html", **out)
 
 
 @bp.route("/<system>/<cid>/numbers")
 @needs("numbers")
 def numbers(system, cid):
-    c = _clinic_or_404(system, cid)
-    start = clinics.setting(c, "INTEGRATION_START")
-    frm, to, choice = clinics.date_range(request.args.get("range", ""), request.args.get("from", ""),
-                                         request.args.get("to", ""), start)
-    n = clinics.numbers(cid, c.get("value_mode", "fees"), start=start, frm=frm, to=to,
-                        group=request.args.get("by", "month"))
-    store.audit(current_user()["email"], "opened numbers", cid)
-    return render_template("numbers.html", c=c, n=n, choice=choice, ranges=clinics.RANGES, groups=clinics.GROUPS,
-                           tab="numbers")
+    """The Numbers part of the Overview page (its old address, with its choices)."""
+    _clinic_or_404(system, cid)
+    return redirect(url_for("dashboard.clinic", system=system, cid=cid, **request.args.to_dict(flat=False))
+                    + "#numbers")
 
 
 @bp.route("/<system>/<cid>/pipeline")
@@ -386,7 +400,14 @@ def bookings_page(system, cid):
 @bp.route("/<system>/<cid>/appointments")
 @needs("appointments")
 def appointments(system, cid):
-    c = _clinic_or_404(system, cid)
+    """The Appointments part of the Overview page (its old address, with its choices)."""
+    _clinic_or_404(system, cid)
+    return redirect(url_for("dashboard.clinic", system=system, cid=cid, **request.args.to_dict(flat=False))
+                    + "#appointments")
+
+
+def _appointments_view(cid):
+    """The Appointments section: the weeks, their sources and the source filter ("src", none = every source)."""
     from . import sources
     a = clinics.appointments(cid)
     picked = [k for k in request.args.getlist("src") if sources.is_group(k)]      # the filter (none = every source)
@@ -396,8 +417,7 @@ def appointments(system, cid):
         w["shown"] = sum(w["by"].get(k, 0) for k in shown)
     a["shown_peak"] = max([w["shown"] for w in a["weeks"]] + [1])
     colors = {k: sources.color(k) for k in set(a["cats"]) | {cat for cat, _r, _n in a["raw"]}}
-    return render_template("appointments.html", c=c, a=a, tab="appointments", colors=colors,
-                           picked=picked, shown=shown)
+    return {"a": a, "colors": colors, "picked": picked, "shown": shown}
 
 
 @bp.route("/<system>/<cid>/appointments/sources", methods=["POST"])
@@ -410,7 +430,7 @@ def appointments_sources(system, cid):
     store.audit(me["email"], "read contact sources from GHL" if not why else "sources not read", cid)
     if why:
         flash(f"Not started: {why}.")
-    return redirect(url_for("dashboard.appointments", system=system, cid=cid))
+    return redirect(url_for("dashboard.clinic", system=system, cid=cid) + "#appointments")
 
 
 @bp.route("/<system>/<cid>/import", methods=["GET", "POST"])

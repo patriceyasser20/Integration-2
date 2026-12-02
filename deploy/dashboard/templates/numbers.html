@@ -1,7 +1,6 @@
-{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Numbers{% endblock %}
-{% block body %}
-{% include "clinic_tabs.html" %}
-<form class="card range" method="get" action="{{ url_for('dashboard.numbers', system=c.system_key, cid=c.id) }}">
+{# The Numbers section of a clinic's Overview page (clinic_overview.html). #}
+<form class="card range" method="get" action="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}#numbers">
+  {% for v in keep_src %}<input type="hidden" name="src" value="{{ v }}">{% endfor %}
   <label>Dates
     <select name="range">{% for k, label in ranges %}<option value="{{ k }}"{% if k == choice %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
   <label>From <input type="date" name="from" value="{{ n['from'] }}"></label>
@@ -35,4 +34,3 @@
 </table>
 {% if n.production_updated %}<p class="small muted" style="margin-bottom:0">Production updated {{ n.production_updated|ago }}.</p>{% endif %}
 </div>
-{% endblock %}

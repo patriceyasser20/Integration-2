@@ -241,7 +241,9 @@ tok = csrf_of(c.get("/dashboard/users"))
 c.post("/dashboard/preview", data={"clinic": "welland", "role": "clinic_viewer", "csrf": tok})
 ov = c.get("/dashboard/overview").get_data(as_text=True)
 assert "Welland" in ov and "Mississauga" not in ov and "Viewing as" in ov, "only their own clinic"
-assert c.get("/dashboard/opendental/welland").status_code == 403                 # no Results for clinics
+_ov = c.get("/dashboard/opendental/welland")                                    # Dec 2: one Overview page
+assert _ov.status_code == 200 and 'id="results"' not in _ov.get_data(as_text=True)  # no Results for clinics
+assert "Profound team only" not in _ov.get_data(as_text=True) and 'id="numbers"' in _ov.get_data(as_text=True)
 assert c.get("/dashboard/oryx/").status_code == 403
 assert c.get("/dashboard/opendental/welland/config").status_code == 403          # viewer: no settings
 assert c.get("/dashboard/users").status_code == 403
@@ -286,7 +288,7 @@ print("ok  an account locks after repeated wrong passwords")
 
 log = store.read_audit()
 actions = {e["action"] for e in log}
-assert {"signed in", "sign-in failed", "changed their password", "opened configuration", "opened results"} <= actions
+assert {"signed in", "sign-in failed", "changed their password", "opened configuration", "opened overview"} <= actions
 assert not any("password-123" in json.dumps(e) or admin_pw in json.dumps(e) for e in log)
 users_raw = open(os.path.join(ROOT, "dashboard", "users.json")).read()
 assert admin_pw not in users_raw and "a-long-new-password" not in users_raw
@@ -368,7 +370,7 @@ fd.post("/dashboard/password", data={"old": clinic_pw, "new": "front-desk-passwo
 fp = fd.get("/dashboard/oryx/mississauga/problems")
 assert fp.status_code == 200 and b"Front Desk Fixme" in fp.data                  # the front desk sees names to fix
 assert fd.get("/dashboard/oryx/mississauga/pipeline").status_code == 200
-assert fd.get("/dashboard/oryx/mississauga").status_code == 403                  # Results: Profound only
+assert 'id="results"' not in fd.get("/dashboard/oryx/mississauga").get_data(as_text=True)   # Results: Profound only
 assert fd.get("/dashboard/oryx/mississauga/config").status_code == 403           # settings: not for the front desk
 assert fd.get("/dashboard/opendental/welland/problems").status_code == 404       # never another clinic
 assert "Welland" not in fd.get("/dashboard/overview").get_data(as_text=True)

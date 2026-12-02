@@ -59,15 +59,14 @@ top = re.findall(r'data-tab="([a-z]+)"', tabs)
 assert top == ["overview", "booking", "problems"], top          # Welland runs on Render: no Setup tab
 menu = tabs.split('class="tabdrop')[1].split("</div>")[0]
 assert re.findall(r'>([A-Za-z]+)</a>', menu) == ["Results", "Numbers", "Appointments"], menu
-assert 'class="tabdrop on' in tabs and 'aria-current="page">Results</a>' in menu
+assert 'class="tabdrop on' in tabs and re.search(r'class="tabhead"[^>]*aria-current="page"', tabs)   # one Overview page
 for hidden in (">Pipeline<", ">Contacts<", ">Activity log<", ">Sync settings<"):
     assert hidden not in tabs, hidden
 for path in ("pipeline", "contacts", "config", "numbers", "appointments", "activity"):
-    r = b.get(f"/dashboard/opendental/welland/{path}")
+    r = b.get(f"/dashboard/opendental/welland/{path}", follow_redirects=True)
     assert r.status_code == 200, (path, r.status_code)            # hidden, never deleted
-page = b.get("/dashboard/opendental/welland/numbers").get_data(as_text=True)
-tabs = page.split('class="tabs"')[1].split("</nav>")[0]
-assert 'class="tabdrop on' in tabs and 'aria-current="page">Numbers</a>' in tabs
+r = b.get("/dashboard/opendental/welland/numbers")                    # the old address: its section of the Overview
+assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard/opendental/welland#numbers")
 page = b.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
 tabs = page.split('class="tabs"')[1].split("</nav>")[0]
 assert 'class="tabdrop on' not in tabs and re.search(r'data-tab="problems"[^>]*class="on"|class="on"[^>]*data-tab="problems"', tabs)

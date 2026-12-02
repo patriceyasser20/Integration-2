@@ -142,7 +142,7 @@ office_pw = store.add_user("office@msd.ca", "clinic_viewer", clinic="mississauga
 a = app.test_client()
 sign_in(a, "admin@profoundmarketing.com", admin_pw)
 first_password(a, admin_pw, "admin-password-123")
-page = a.get("/dashboard/oryx/mississauga/numbers")
+page = a.get("/dashboard/oryx/mississauga/numbers", follow_redirects=True)
 text = page.get_data(as_text=True)
 check("Profound opens a clinic's Numbers", page.status_code == 200)
 check("by default: since the start, by month", "1.0M" in text and "311.5K" in text and "Oct 2026" in text
@@ -150,7 +150,7 @@ check("by default: since the start, by month", "1.0M" in text and "311.5K" in te
 check("shows marketing value and new patients", "1,200" in text)
 check("ROI shows as –", re.search(r'id="roi"[^>]*>\s*–\s*<', text) is not None)
 check("no patient details or ids on the page", "pat_num" not in text and "C1" not in re.sub(r'value="[^"]*"', "", text))
-check("Numbers is a tab", 'href="/dashboard/oryx/mississauga/numbers"' in text)
+check("Numbers is in the Overview menu (a section of the Overview page)", 'href="/dashboard/oryx/mississauga#numbers"' in text)
 check("phones: a menu button that opens the side menu", re.search(r'<button class="burger"[^>]*aria-controls="sidenav"', text)
       and 'id="sidenav"' in text and 'class="navclose"' in text and "@media (max-width:760px)" in text)
 js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard", "static", "ui.js")).read()
@@ -158,18 +158,18 @@ check("phones: the menu button's script (opens, closes on the shade / Escape / a
       ".burger" in js and "nav-open" in js and "Escape" in js and "aria-expanded" in js)
 
 print("--- 4. choosing dates and grouping on the page")
-lm = a.get("/dashboard/oryx/mississauga/numbers?range=custom&from=2026-10-01&to=2026-10-31&by=week").get_data(as_text=True)
+lm = a.get("/dashboard/oryx/mississauga/numbers?range=custom&from=2026-10-01&to=2026-10-31&by=week", follow_redirects=True).get_data(as_text=True)
 check("October by week (fixed dates: the test must not depend on today)", "Week of Oct 19" in lm and "345.8K" in lm and "311.5K" not in lm
       and 'value="2026-10-01"' in lm and re.search(r'<option value="week" selected', lm) is not None)
-cd = a.get("/dashboard/oryx/mississauga/numbers?range=all&from=2026-10-18&to=2026-10-21&by=day").get_data(as_text=True)
+cd = a.get("/dashboard/oryx/mississauga/numbers?range=all&from=2026-10-18&to=2026-10-21&by=day", follow_redirects=True).get_data(as_text=True)
 check("From/To by day: the dates win and From/To is picked", "Tue Oct 20" in cd
       and re.search(r'<option value="custom" selected', cd) is not None)
 check("a strange value in the address is harmless",
-      a.get("/dashboard/oryx/mississauga/numbers?range=%3Cx%3E&from=%3Cscript%3E&by=%22").status_code == 200)
-check("the wrong system for the clinic is 404", a.get("/dashboard/opendental/mississauga/numbers").status_code == 404)
-wp = a.get("/dashboard/opendental/welland/numbers").get_data(as_text=True)
+      a.get("/dashboard/oryx/mississauga/numbers?range=%3Cx%3E&from=%3Cscript%3E&by=%22", follow_redirects=True).status_code == 200)
+check("the wrong system for the clinic is 404", a.get("/dashboard/opendental/mississauga/numbers", follow_redirects=True).status_code == 404)
+wp = a.get("/dashboard/opendental/welland/numbers", follow_redirects=True).get_data(as_text=True)
 check("a clinic without production says so", "isn't available yet" in wp)
-check("opening it is in the audit log", any(e["action"] == "opened numbers" for e in store.read_audit()))
+check("opening it is in the audit log", any(e["action"] == "opened overview" for e in store.read_audit()))
 
 print("--- 4b. adding an account shows a ready message to send them, with the one-time password")
 os.environ["RENDER_EXTERNAL_URL"] = "https://profound-connector.onrender.com"
@@ -224,16 +224,16 @@ try:
     r = sign_in(fd, "office@msd.ca", office_pw, "/dashboard/login/mississauga")
     check("first sign-in still asks for a new password", r.status_code == 302 and "/password" in r.headers["Location"])
     first_password(fd, office_pw, "front-desk-password-9")
-    mine = fd.get("/dashboard/oryx/mississauga/numbers")
+    mine = fd.get("/dashboard/oryx/mississauga/numbers", follow_redirects=True)
     check("clinic access open: their own Numbers", mine.status_code == 200)
-    check("never another clinic's", fd.get("/dashboard/opendental/welland/numbers").status_code == 404)
-    check("still no Results for a clinic", fd.get("/dashboard/oryx/mississauga").status_code == 403)
+    check("never another clinic's", fd.get("/dashboard/opendental/welland/numbers", follow_redirects=True).status_code == 404)
+    check("still no Results for a clinic", 'id="results"' not in fd.get("/dashboard/oryx/mississauga").get_data(as_text=True))
     home = fd.get("/dashboard/")
     check("a clinic account's home is the Overview", home.status_code == 302
           and home.headers["Location"].endswith("/dashboard/overview"))
     ov = fd.get("/dashboard/overview").get_data(as_text=True)
     check("their Overview shows only their own clinic", "Mississauga Smiles Dentistry" in ov and "Welland" not in ov)
-    fd.post("/dashboard/logout", data={"csrf": csrf_of(fd.get("/dashboard/oryx/mississauga/numbers"))})
+    fd.post("/dashboard/logout", data={"csrf": csrf_of(fd.get("/dashboard/oryx/mississauga/numbers", follow_redirects=True))})
     again = sign_in(fd, "office@msd.ca", "front-desk-password-9", "/dashboard/login/mississauga")
     hop = fd.get(again.headers["Location"]) if again.status_code == 302 else None
     check("signing in on the clinic's page goes to the Overview (through the home page, like every sign-in)",
@@ -245,11 +245,11 @@ finally:
     os.environ.pop("DASHBOARD_CLINIC_ACCESS", None)
 closed = app.test_client()
 sign_in(closed, "office@msd.ca", "front-desk-password-9", "/dashboard/login/mississauga")
-check("clinic access closed: kept out", closed.get("/dashboard/oryx/mississauga/numbers").status_code == 403)
+check("clinic access closed: kept out", closed.get("/dashboard/oryx/mississauga/numbers", follow_redirects=True).status_code == 403)
 pa = app.test_client()
 sign_in(pa, "admin@profoundmarketing.com", "admin-password-123", "/dashboard/login/mississauga")
 check("a Profound account signed in on a clinic's page can open that clinic's Numbers",
-      pa.get("/dashboard/oryx/mississauga/numbers").status_code == 200)
+      pa.get("/dashboard/oryx/mississauga/numbers", follow_redirects=True).status_code == 200)
 
 if failed:
     print(f"{failed} failed")

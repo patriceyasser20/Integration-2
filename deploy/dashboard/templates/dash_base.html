@@ -133,7 +133,7 @@ details.account .avatar{width:30px;height:30px;border-radius:50%;background:var(
 details.account>summary:hover,details.account[open]>summary{border-color:var(--line)}
 @media (max-width:640px){details.account .acc-email,details.account .pill{display:none}.brand-name{white-space:nowrap}}
 @media (max-width:420px){.brand-name{display:none}}
-.tabdrop.open>.tabmenu-list{display:block}
+.tabdrop.open>.tabmenu-list{display:block}.tabdrop.shut>.tabmenu-list{display:none}
 details.account>summary::-webkit-details-marker{display:none}details.account .kmenu{top:44px}
 details.tabmenu>summary{list-style:none;cursor:pointer;padding:8px 14px;border:0;border-bottom:2px solid transparent;border-radius:0;
   color:var(--muted);font-weight:600;font-size:15px;width:auto;height:auto;display:block;background:transparent;line-height:1.5}
@@ -251,7 +251,7 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
     {% if can('results') and key != 'ghl_only' %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">{{ icon('layers') }}All {{ systems[key] }} clinics</a>{% endif %}
-    {% for c in cs %}{% if can('results') and key != 'ghl_only' %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ first_tab(c.id) if key == 'ghl_only' else url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
+    {% for c in cs %}{% if (can('results') or can('numbers') or can('appointments')) and key != 'ghl_only' %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ first_tab(c.id) if key == 'ghl_only' else url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a>{% endif %}
   {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint == 'dashboard.clinic_new' or (request.endpoint == 'dashboard.clinic_setup' and not booking_only) }}">{{ icon('plus') }}Add a clinic</a>{% endif %}

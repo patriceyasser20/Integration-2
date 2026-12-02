@@ -1,0 +1,21 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Overview{% endblock %}
+{% block head %}{% if a and a.sources.state == 'running' %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+{# Dec 2: Results, Numbers and Appointments on one page; the Overview menu jumps to a section #}
+<style>
+.ovsec{scroll-margin-top:16px;margin:0 0 34px}
+.ovsec>h2{font-size:22px;margin:0 0 14px;padding-top:6px}
+.ovsec+.ovsec{border-top:1px solid var(--line);padding-top:22px}
+@media (prefers-reduced-motion: no-preference){html{scroll-behavior:smooth}}
+</style>
+{% if r is not none %}<section class="ovsec" id="results"><h2>Results</h2>
+{% include "results.html" %}
+</section>{% endif %}
+{% if n is not none %}<section class="ovsec" id="numbers"><h2>Numbers</h2>
+{% include "numbers.html" %}
+</section>{% endif %}
+{% if a is not none %}<section class="ovsec" id="appointments"><h2>Appointments</h2>
+{% include "appointments.html" %}
+</section>{% endif %}
+{% endblock %}

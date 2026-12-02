@@ -1,7 +1,4 @@
-{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Appointments{% endblock %}
-{% block head %}{% if a.sources.state == 'running' %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
-{% block body %}
-{% include "clinic_tabs.html" %}
+{# The Appointments section of a clinic's Overview page (clinic_overview.html). #}
 <style>
 .srcf{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.srcf label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer;background:var(--panel)}
 .srcf input{accent-color:var(--accent)}.sw{display:inline-block;width:10px;height:10px;border-radius:2px}
@@ -22,10 +19,11 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 <p class="small muted" style="margin:0 0 10px">From each patient's GHL contact: its "Contact source", else how its first visit was attributed, else the number they called (its call tag, or their first call).
 {% if a.sources.at %}Read from GHL {{ a.sources.at }} UTC (every night, or with the button).{% else %}Not read from GHL yet: use the button.{% endif %}
 {% if a.sources.state == 'running' %}<b>Reading now…</b>{% elif a.sources.state == 'error' %}<span style="color:var(--red)">Last read failed: {{ a.sources.error }}</span>{% endif %}</p>
-<form method="get" class="srcf">
+<form method="get" class="srcf" action="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}#appointments">
+{% for k, v in keep_num.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 {% for k in a.cats %}<label><input type="checkbox" name="src" value="{{ k }}" {{ 'checked' if k in picked }}><span class="sw" style="background:{{ colors[k] }}"></span>{{ k }} <b>{{ a.by_total.get(k, 0) }}</b></label>{% endfor %}
 <button type="submit" class="ghost" style="padding:4px 14px">Show only these</button>
-{% if picked %}<a href="{{ url_for('dashboard.appointments', system=c.system_key, cid=c.id) }}" class="small" style="align-self:center">Show all</a>{% endif %}
+{% if picked %}<a href="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id, **keep_num) }}#appointments" class="small" style="align-self:center">Show all</a>{% endif %}
 </form>
 <div class="bars" role="img" aria-label="Appointments per week by source">
 {% for w in a.weeks %}
@@ -59,4 +57,3 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 </table></div>
 <p class="small muted" style="margin:8px 0 0"><b>Came in</b>: arrived or completed in the practice system. <b>No-shows</b>: a first visit that didn't happen. <b>Not recorded</b>: the GHL contact has no source.</p>
 </div>
-{% endblock %}

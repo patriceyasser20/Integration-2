@@ -130,6 +130,15 @@
   });
 })();
 
+// The Overview menu's items jump to a section of the same page (Dec 2): a click closes the menu
+document.addEventListener("click", function (e) {
+  var item = e.target.closest ? e.target.closest(".tabmenu-list a") : null;
+  if (!item) return;
+  var d = item.closest(".tabdrop");
+  if (d) { d.classList.remove("open"); d.classList.add("shut"); setTimeout(function () { d.classList.remove("shut"); }, 400); }
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+});
+
 // The clinic's logo (Online booking, Dec 2): the picked file shown before saving, with its name; too big says so
 (function () {
   var input = document.querySelector("input[data-logo-file]");

@@ -79,11 +79,11 @@ app = create_app()
 c = app.test_client()
 tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/dashboard/login").get_data(as_text=True)).group(1)
 c.post("/dashboard/login", data={"email": "desk@welland.ca", "password": "pw-123456789", "csrf": tok})
-page = c.get("/dashboard/opendental/welland/appointments").get_data(as_text=True)
+page = c.get("/dashboard/opendental/welland/appointments", follow_redirects=True).get_data(as_text=True)
 assert "Where the patients came from" in page and "Facebook / Instagram / social" in page and "Secret Name" not in page
 import html as _h  # noqa: E402
 assert "The sources as they're written in GHL" in _h.unescape(page) and "Show the 3 sources" in page
-f = c.get("/dashboard/opendental/welland/appointments?src=Phone+call").get_data(as_text=True)     # the filter
+f = c.get("/dashboard/opendental/welland/appointments?src=Phone+call", follow_redirects=True).get_data(as_text=True)     # the filter
 assert "From the sources picked below" in f and "Show the 1 source<" in f and 'value="Phone call" checked' in f
 assert "<th class=\"n\">Phone call</th>" in f and "<th class=\"n\">Facebook / Instagram / social</th>" not in f
 # a source from a call tag: shown as the tag's name + " (tag)"; a tag no group knows is its own group, with a colour
@@ -92,10 +92,10 @@ assert sources.refresh("welland", "test", wait=True) == ""
 a = clinics.appointments("welland", today=today)
 assert a["cats"] == [GB, "email phone (tag)", "Not recorded"], a["cats"]
 assert (GB, "gmb marketing (tag)", 1) in a["raw"] and ("email phone (tag)", "email phone (tag)", 1) in a["raw"]
-t = c.get("/dashboard/opendental/welland/appointments").get_data(as_text=True)
+t = c.get("/dashboard/opendental/welland/appointments", follow_redirects=True).get_data(as_text=True)
 assert re.search(r'value="email phone \(tag\)" ?><span class="sw" style="background:#[0-9a-f]{6}"', t), t
 assert "gmb marketing (tag)" in t
-f = c.get("/dashboard/opendental/welland/appointments?src=email+phone+(tag)").get_data(as_text=True)   # its filter
+f = c.get("/dashboard/opendental/welland/appointments?src=email+phone+(tag)", follow_redirects=True).get_data(as_text=True)   # its filter
 assert 'value="email phone (tag)" checked' in f and "Show the 1 source<" in f
 calls = []
 sources.FETCH = lambda cid: calls.append(cid) or {}
@@ -108,7 +108,7 @@ for _ in range(30):
     time.sleep(0.1)
 assert calls == ["welland"] and "read contact sources from GHL" in [e["action"] for e in store.read_audit()]
 assert "Appointments</a>" in c.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)    # the tab
-assert c.get("/dashboard/opendental/aroma/appointments").status_code in (403, 404)                  # not their clinic
+assert c.get("/dashboard/opendental/aroma/appointments", follow_redirects=True).status_code in (403, 404)                  # not their clinic
 shutil.rmtree(ROOT, ignore_errors=True)
 print("ok  Appointments: per week (linked, from GHL, came in, no-shows, cancelled), counts only, own clinic only")
 print("\nALL APPOINTMENTS TESTS PASSED")

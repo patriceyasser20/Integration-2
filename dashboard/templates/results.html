@@ -1,5 +1,5 @@
-{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Results{% endblock %}
-{% block head %}<style>
+{# The Results section of a clinic's Overview page (clinic_overview.html); Profound only. #}
+<style>
 .vchart{display:grid;grid-template-columns:56px 1fr;gap:8px;margin-top:10px}
 .vchart .yax{position:relative;height:200px;font-size:11px;color:var(--muted)}
 .vchart .yax span{position:absolute;right:0;transform:translateY(-50%)}
@@ -14,10 +14,8 @@
   background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.25)}
 .vchart .col:hover .val{display:block}
 .vchart .xax{grid-column:2;display:flex;gap:8px;padding:0 4px}.vchart .xax span{flex:1;text-align:center;font-size:11px;color:var(--muted)}
-</style>{% endblock %}
-{% block body %}
-{% include "clinic_tabs.html" %}
-<p class="small muted" style="margin-top:-8px">Profound team only: clinics don't see these numbers.</p>
+</style>
+<p class="small muted" style="margin-top:-6px">Profound team only: clinics don't see these numbers.</p>
 <div class="tiles">
   <div class="tile"><div class="k">New patients from marketing</div><div class="v">{{ r.total_wins|num }}</div><div class="small muted">GHL leads who became patients</div></div>
   <div class="tile"><div class="k">Treatment value</div><div class="v">{{ r.total_value|money }}</div><div class="small muted">{{ 'payments collected' if r.value_mode=='payments' else 'fees of completed visits' }} since the lead</div></div>
@@ -58,4 +56,3 @@
 {% else %}
 <div class="card muted">No new patients from marketing recorded by the sync yet.</div>
 {% endif %}
-{% endblock %}
