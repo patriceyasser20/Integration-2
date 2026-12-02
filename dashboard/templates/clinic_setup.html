@@ -3,7 +3,7 @@
 {% block body %}
 <style>.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}.split>.card{margin:0}
 .split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}</style>
-{% if booking_only and c %}{% set tab = 'setup' %}{% include "clinic_tabs.html" %}
+{% if c %}{% set tab = 'setup' %}{% include "clinic_tabs.html" %}
 <p class="small muted" style="margin:0 0 12px">Clinic id {{ cid|upper }} · added by {{ e.created_by }}. Each step can be done again later.</p>
 {% else %}
 <h1>Set up {{ e.name }}</h1>

@@ -125,17 +125,16 @@ check("a Render (not moved) Open Dental clinic: no Forms, and no editor (404)",
       ">Forms<" not in a.get("/dashboard/opendental/aroma/booking").get_data(as_text=True)
       and a.get("/dashboard/opendental/aroma/booking/forms/new").status_code == 404)
 ed = a.get(base + "/forms/new").get_data(as_text=True)
-check("the editor: its chairs to switch on (not a GHL calendar), its visit types (no 'All visit types' box), hours and lunch break",
+check("the editor: its chairs to switch on (not a GHL calendar), its visit types (no 'All visit types' box), hours (no lunch break)",
       'name="op_3"' in ed and 'name="op_2"' in ed and "Post-OP" in ed and 'name="calendar"' not in ed
       and 'name="assign"' not in ed and 'name="all_types"' not in ed and 'name="type_emergency-exam"' in ed
-      and 'name="break_on"' in ed)
+      and 'name="break_on"' not in ed and 'name="ex_from_0"' in ed)
 check("the editor looks like a booking-only clinic's: minutes and pictures on each service, 'Add service' rows "
       "(with codes and a chair)",
       'name="min_np-exam"' in ed and 'name="icon_np-exam"' in ed and 'name="new_name___i__"' in ed
       and 'name="new_min___i__"' in ed and 'name="new_icon___i__"' in ed and 'name="new_codes___i__"' in ed
       and 'name="new_op___i__"' in ed and "Any chair" in ed and "+ Add service" in ed)
-check("the lunch break hint doesn't talk about a GHL calendar's hours (an Open Dental form has none of its own)",
-      "left out of its GHL calendar" not in ed)
+check("no lunch break hint (each day's Exclude does it)", "left out of its GHL calendar" not in ed and "Lunch break" not in ed)
 appmod._ghl_calendar_names = lambda cid: {"CAL-3": "New Patient", "CAL-2": "Emergency"}
 ed = a.get(base + "/forms/new").get_data(as_text=True)
 check("each chair shows the GHL calendar its bookings land on",
@@ -164,10 +163,12 @@ check("Form 1 can be edited (every service switched on, no chair switched on = e
       re.search(r'name="type_np-exam" value="1"[^>]*checked', ed) is not None
       and re.search(r'name="type_emergency-exam" value="1"[^>]*checked', ed) is not None
       and not re.search(r'name="op_\d" value="1" checked', ed))
-save(base + "/forms/main", title="", all_types="1", hours_mode="clinic", break_on="1", break_from="12:00", break_to="13:00")
+save(base + "/forms/main", title="", all_types="1", hours_mode="own", open_0="1", from_0="09:00", to_0="17:00",
+     ex_from_0="12:00", ex_to_0="13:00")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
-check("editing Form 1: still 'main', first, all types; a lunch break added",
-      forms[0]["id"] == "main" and forms[0]["types"] == "*" and forms[0]["breaks"] == [["12:00", "13:00"]])
+check("editing Form 1: still 'main', first, all types; an excluded time added to its own hours",
+      forms[0]["id"] == "main" and forms[0]["types"] == "*" and forms[0]["breaks"] == {"0": [["12:00", "13:00"]]})
+save(base + "/forms/main", title="", all_types="1", hours_mode="clinic")   # back to the clinic's hours, as before
 print("--- services changed on an Open Dental clinic's form")
 
 

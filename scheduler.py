@@ -397,12 +397,21 @@ def _windows(day):
     """[(open minute, close minute)] the clinic is open on `day`: its hours (below) minus its SCHEDULER_BREAKS."""
     f = _cur_form()
     form_breaks = []
-    for span in (f or {}).get("breaks") or []:   # a booking form's own lunch break (every day it is open)
+    for span in _form_day_breaks(f, day):   # a booking form's own excluded time that day
         try:
             form_breaks.append((_hm(span[0]), _hm(span[1])))
         except (TypeError, ValueError, IndexError):
             continue
     return _minus_breaks(_open_windows(day), _breaks(day) + [x for x in form_breaks if x[1] > x[0]])
+
+
+def _form_day_breaks(f, day):
+    """A booking form's breaks on `day`: saved per day ({"0": [["12:00", "13:00"]]}, Dec 2), or one lunch break for
+    every day it is open ([["12:00", "13:00"]], before)."""
+    breaks = (f or {}).get("breaks")
+    if isinstance(breaks, dict):
+        return breaks.get(str(day.weekday())) or []
+    return breaks if isinstance(breaks, list) else []
 
 
 def _breaks(day):

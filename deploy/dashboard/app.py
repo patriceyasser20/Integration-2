@@ -1284,12 +1284,10 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     is_od = e.get("pms") == "opendental"
     booking_only = e.get("pms") == "ghl_only"   # (its calendars are picked on its booking forms, not here)
-    c = None
-    if booking_only:   # the clinic's tabs stay on its Setup page (Dec 1)
-        try:
-            c = clinics.info(cid)
-        except Exception:
-            c = None
+    try:   # the clinic's tabs stay on its Setup page: a normal tab (Dec 1; every clinic since Dec 2)
+        c = clinics.info(cid)
+    except Exception:
+        c = None
     return render_template("clinic_setup.html", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,

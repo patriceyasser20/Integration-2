@@ -104,7 +104,7 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
             t["minutes"] = minutes
         if form.get(f"icon_{t['id']}") is not None:
             if form.get(f"icon_{t['id']}") not in dict(ICONS):
-                return None, None, f"\"{t['name']}\": pick one of the pictures."
+                return None, None, f"\"{t['name']}\": pick one of the icons."
             t["icon"] = form.get(f"icon_{t['id']}")
     types = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
     made = {}
@@ -126,7 +126,7 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
             return None, None, f"\"{nm}\": minutes must be between 5 and 480."
         icon = form.get(f"new_icon_{i}") or ""
         if icon not in dict(ICONS):
-            return None, None, f"\"{nm}\": pick one of the pictures."
+            return None, None, f"\"{nm}\": pick one of the icons."
         t = {"id": make_id(nm, {x["id"] for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
         catalog.append(t)
         types.append(t["id"])
@@ -164,27 +164,42 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
 
 
 def _hours_and_break(form):
-    """(hours, breaks, None) or (None, None, the reason): "the clinic's hours" (None) or its own, and the optional
-    lunch break (Dec 2)."""
-    hours = None
-    if form.get("hours_mode") == "own":
-        hours = {}
-        for d in range(7):
-            if not form.get(f"open_{d}"):
-                continue
-            a, b = (form.get(f"from_{d}") or "").strip(), (form.get(f"to_{d}") or "").strip()
-            if not (HM.match(a) and HM.match(b)) or a >= b:
-                return None, None, f"{DAYS[d]}: opening must be before closing (hh:mm)."
-            hours[str(d)] = [[a, b]]
-        if not hours:
-            return None, None, "Its own hours: at least one day must be open."
-    breaks = None
-    if form.get("break_on"):
-        a, b = (form.get("break_from") or "").strip(), (form.get("break_to") or "").strip()
+    """(hours, breaks, None) or (None, None, the reason): "the clinic's hours" (None: the clinic's Exclude times apply)
+    or its own, each open day with an optional Exclude (Dec 2: instead of one lunch break):
+    breaks {"0": [["12:00", "13:00"]], ...} or None."""
+    if form.get("hours_mode") != "own":
+        return None, None, None
+    hours, breaks = {}, {}
+    for d in range(7):
+        if not form.get(f"open_{d}"):
+            continue
+        a, b = (form.get(f"from_{d}") or "").strip(), (form.get(f"to_{d}") or "").strip()
         if not (HM.match(a) and HM.match(b)) or a >= b:
-            return None, None, "Lunch break: its start must be before its end (hh:mm)."
-        breaks = [[a, b]]
-    return hours, breaks, None
+            return None, None, f"{DAYS[d]}: opening must be before closing (hh:mm)."
+        hours[str(d)] = [[a, b]]
+        x, y = (form.get(f"ex_from_{d}") or "").strip(), (form.get(f"ex_to_{d}") or "").strip()
+        if not x and not y:
+            continue
+        if not (HM.match(x) and HM.match(y)):
+            return None, None, f"{DAYS[d]}: to exclude a time, give both times (hh:mm)."
+        if x >= y:
+            return None, None, f"{DAYS[d]}: the excluded time must start before it ends."
+        if x < a or y > b:
+            return None, None, f"{DAYS[d]}: the excluded time must be inside its hours ({a}-{b})."
+        breaks[str(d)] = [[x, y]]
+    if not hours:
+        return None, None, "Its own hours: at least one day must be open."
+    return hours, breaks or None, None
+
+
+def day_breaks(hours, breaks):
+    """A form's breaks by day ({"0": [["12:00", "13:00"]]}), whether saved per day (Dec 2) or, before, as one lunch
+    break for every day ([["12:00", "13:00"]]: each of its open days)."""
+    if isinstance(breaks, dict):
+        return {str(k): v for k, v in breaks.items() if isinstance(v, list) and v}
+    if isinstance(breaks, list) and breaks:
+        return {str(d): [list(x) for x in breaks] for d in (hours or {})}
+    return {}
 
 
 def form1(name):
@@ -242,7 +257,7 @@ def _parse_chairs(form, catalog, old, taken, bookable):
             t["minutes"] = minutes
         if form.get(f"icon_{t['id']}") is not None:
             if form.get(f"icon_{t['id']}") not in dict(ICONS):
-                return None, None, f"\"{t['name']}\": pick one of the pictures."
+                return None, None, f"\"{t['name']}\": pick one of the icons."
             t["icon"] = form.get(f"icon_{t['id']}")
     names = [str(t.get("name", "")).lower() for t in catalog]
     twice = next((t["name"] for t in catalog if names.count(str(t.get("name", "")).lower()) > 1), None)
@@ -265,7 +280,7 @@ def _parse_chairs(form, catalog, old, taken, bookable):
             return None, None, err
         icon = form.get(f"new_icon_{i}") or ""
         if icon not in dict(ICONS):
-            return None, None, f"\"{nm}\": pick one of the pictures."
+            return None, None, f"\"{nm}\": pick one of the icons."
         t = {"id": make_id(nm, {str(x.get("id")) for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
         op = (form.get(f"new_op_{i}") or "").strip()
         if op:
@@ -322,14 +337,15 @@ def _minutes(raw, name):
 
 
 def minus_breaks(hours, breaks):
-    """Opening hours ({"0": [["09:00", "17:00"]], ...}) with the lunch break(s) cut out, for the GHL calendar. A day
-    left with nothing open is dropped."""
+    """Opening hours ({"0": [["09:00", "17:00"]], ...}) with the form's breaks cut out (per day, or one for every
+    day: see day_breaks), for the GHL calendar. A day left with nothing open is dropped."""
     if not breaks:
         return hours
+    by_day = day_breaks(hours, breaks)
     out = {}
     for d, spans in hours.items():
         cut = [list(x) for x in spans or []]
-        for a, b in breaks:
+        for a, b in by_day.get(str(d), []):
             nxt = []
             for o, c in cut:
                 if b <= o or a >= c:

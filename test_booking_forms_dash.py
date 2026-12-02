@@ -56,7 +56,7 @@ for what, kw, word in (("no title", {"title": ""}, "title"),
                        ("its own hours, closing before opening",
                         {"hours_mode": "own", "open_1": "1", "from_1": "11:00", "to_1": "08:00"}, "before"),
                        ("an existing service's minutes too long", {"min_emergency": "600"}, "minutes"),
-                       ("an existing service's icon unknown", {"icon_emergency": "star"}, "picture")):
+                       ("an existing service's icon unknown", {"icon_emergency": "star"}, "icon")):
     _r, _c, err = parse(**kw)
     check(f"refused: {what}", err is not None and word in err.lower())
 rec, cat, err = parse(hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
@@ -110,19 +110,25 @@ check("more pictures: at least 12, the same set in the dashboard and on the book
       len(bf.ICON_SVG) >= 12 and set(bf.ICON_SVG) == widget_icons == set(dict(bf.ICONS))
       and dbooking.ICONS == bf.ICONS)
 
-print("--- optional lunch break per form (Dec 2)")
-rec_b, _c, err = parse(break_on="1", break_from="12:00", break_to="13:00")
-check("a lunch break: saved on the form", err is None and rec_b["breaks"] == [["12:00", "13:00"]])
-rec_n, _c, err = parse(break_from="12:00", break_to="13:00")
-check("no lunch break unless it's ticked", err is None and rec_n["breaks"] is None)
-for what, kw in (("ending before it starts", {"break_on": "1", "break_from": "13:00", "break_to": "12:00"}),
-                 ("a time that isn't hh:mm", {"break_on": "1", "break_from": "noon", "break_to": "13:00"})):
-    _r, _c, err = parse(**kw)
-    check(f"refused: a lunch break {what}", err is not None and "lunch" in err.lower())
+print("--- a form's own hours: an excluded time per day (Dec 2: instead of one lunch break)")
+OWN = dict(hours_mode="own", open_0="1", from_0="09:00", to_0="17:00")
+rec_b, _c, err = parse(**OWN, ex_from_0="12:00", ex_to_0="13:00")
+check("an excluded time: saved on the form, for its day", err is None and rec_b["breaks"] == {"0": [["12:00", "13:00"]]})
+rec_n, _c, err = parse(**OWN)
+check("none given: no break", err is None and rec_n["breaks"] is None)
+rec_c, _c, err = parse(hours_mode="clinic", ex_from_0="12:00", ex_to_0="13:00")
+check("the clinic's hours: the clinic's Exclude times apply, none on the form", err is None and rec_c["breaks"] is None)
+for what, kw in (("ending before it starts", {"ex_from_0": "13:00", "ex_to_0": "12:00"}),
+                 ("a time that isn't hh:mm", {"ex_from_0": "noon", "ex_to_0": "13:00"})):
+    _r, _c, err = parse(**OWN, **kw)
+    check(f"refused: an excluded time {what}", err is not None and "Monday" in err)
 check("the hours GHL gets: the lunch break cut out of each day",
       bf.minus_breaks({"0": [["09:00", "17:00"]], "5": [["09:00", "14:00"]], "6": [["12:00", "13:00"]]},
                       [["12:00", "13:00"]]) == {"0": [["09:00", "12:00"], ["13:00", "17:00"]],
                                                 "5": [["09:00", "12:00"], ["13:00", "14:00"]]})
+check("per day too: only that day's hours are cut",
+      bf.minus_breaks({"0": [["09:00", "17:00"]], "1": [["09:00", "17:00"]]}, {"1": [["12:00", "13:00"]]})
+      == {"0": [["09:00", "17:00"]], "1": [["09:00", "12:00"], ["13:00", "17:00"]]})
 check("no break: the hours unchanged", bf.minus_breaks({"0": [["09:00", "17:00"]]}, None) == {"0": [["09:00", "17:00"]]})
 
 print("--- Part 2: forms of an Open Dental clinic (chairs mode)")

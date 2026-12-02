@@ -200,21 +200,19 @@ check("a clinic admin can't open or save the form editor (403)",
       and ca.post(base + "/forms/emergencies/delete", data={"csrf": "x"}).status_code in (400, 403))
 check("not for an Open Dental clinic (404)", a.get("/dashboard/opendental/demo/booking/forms/new").status_code == 404)
 
-print("--- optional lunch break in the editor (Dec 2)")
+print("--- an excluded time per day on the form's own hours (Dec 2: instead of one lunch break)")
 html = a.get(base + "/forms/new").get_data(as_text=True)
-check("the editor has an optional lunch break (off unless ticked)",
-      'name="break_on"' in html and 'name="break_from"' in html and 'name="break_to"' in html
-      and not re.search(r'name="break_on" value="1" checked', html))
+check("the editor: no lunch break; Exclude on each day of its own hours (empty unless filled)",
+      'name="break_on"' not in html and 'name="ex_from_0" value=""' in html and 'name="ex_to_6" value=""' in html)
 hours_set.clear()
 r = save(base + "/forms/new", title="Lunch test", type_emergency="1", calendar="CAL-EM", hours_mode="own",
-         open_0="1", from_0="09:00", to_0="17:00", break_on="1", break_from="12:00", break_to="13:00")
+         open_0="1", from_0="09:00", to_0="17:00", ex_from_0="12:00", ex_to_0="13:00")
 fm = [f for f in json.loads(st()["CFG_SCHEDULER_FORMS"]) if f["id"] == "lunch-test"]
-check("saved with its lunch break, and GHL's calendar gets 9-12 and 1-5",
-      fm and fm[0]["breaks"] == [["12:00", "13:00"]]
+check("saved with Monday's excluded time, and GHL's calendar gets 9-12 and 1-5",
+      fm and fm[0]["breaks"] == {"0": [["12:00", "13:00"]]}
       and hours_set == [("CAL-EM", {"0": [["09:00", "12:00"], ["13:00", "17:00"]]})])
 ed = a.get(base + "/forms/lunch-test").get_data(as_text=True)
-check("editing shows the saved lunch break", re.search(r'name="break_on" value="1" checked', ed) is not None
-      and 'name="break_from" value="12:00"' in ed and 'name="break_to" value="13:00"' in ed)
+check("editing shows the saved excluded time", 'name="ex_from_0" value="12:00"' in ed and 'name="ex_to_0" value="13:00"' in ed)
 
 print("--- Task 5: the Bookings tab says which form")
 os.makedirs(os.path.join(ROOT, "bk100001"), exist_ok=True)

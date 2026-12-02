@@ -45,7 +45,7 @@ assert " Remove</label>" not in ed
 assert "/dashboard/static/form_editor.js" in ed
 assert "data-preview" not in ed                                              # a new form has nothing to preview yet
 css = ed.split("<style>")[-1].split("</style>")[0]
-assert re.search(r"\.bf input\[type=checkbox\]:not\(\.vh\)\{[^}]*appearance:none", css)   # switches
+assert re.search(r"input\[type=checkbox\]:not\(\.vh\)\{[^}]*appearance:none", ed)   # switches (every page since part 8)
 assert ".trash" in css and "var(--red)" in css.split(".trash")[1][:200]
 print("ok  editor: Add service (no empty rows), drag handles and order, red trash, switches, picture drop-down")
 

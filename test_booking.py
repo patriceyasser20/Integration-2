@@ -265,7 +265,7 @@ page = n.get(N).get_data(as_text=True)
 assert "Visit types" not in page and 'name="t_name_0"' not in page   # services are on its forms (Dec 2)
 assert 'name="c_name" maxlength="80" value="New Smile"' in page and "Demo Dental" not in page    # scheduler.py's defaults shown
 f3 = form_of(page)
-assert "Follows the Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
+assert "Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
 f3.update(open_4="", from_0="10:00")
 r = n.post(N, data=f3).get_data(as_text=True)
 assert "Saved." in r and "Booking form: days ahead is also set on Render" in r

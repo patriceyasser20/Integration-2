@@ -10,12 +10,6 @@
 .bf:has(input[name=hours_mode][value=own]:checked) #ownhours{display:block}#ownhours{display:none}
 .bf.chairs .svcs select{max-width:150px}.bf .svcs td{padding:5px 4px}
 .rmconfirm{display:none;margin:10px 0 0;color:var(--red);align-items:center;gap:8px}.bf:has(input[name^=remove_]:checked) .rmconfirm{display:flex}
-/* switches instead of tick boxes (Dec 2) */
-.bf input[type=checkbox]:not(.vh){appearance:none;-webkit-appearance:none;width:36px;height:20px;border-radius:999px;background:var(--pill-line);position:relative;cursor:pointer;flex:none;vertical-align:middle;margin:0 6px 0 0;transition:background .15s}
-.bf input[type=checkbox]:not(.vh)::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
-.bf input[type=checkbox]:not(.vh):checked{background:var(--accent)}.bf input[type=checkbox]:not(.vh):checked::after{left:18px}
-.bf input[type=checkbox]:not(.vh):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.bf .vh{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 /* the services: drag handle, picture drop-down, trash */
 .svc-row.dragging{opacity:.55}.svc-row.dragging td{background:var(--accent-soft)}
 .grip{background:none;border:0;padding:4px;color:var(--muted);cursor:grab;touch-action:none;border-radius:6px;display:inline-flex}.grip:hover{color:var(--ink);background:var(--accent-soft)}.grip:active{cursor:grabbing}
@@ -34,8 +28,8 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.actions .pvnote{display:none}.actions.dirty .pvnote{display:inline}
 @media (max-width:900px){.bf .svcs table,.bf .svcs tbody{display:block}.bf .svcs tr.small{display:none}.bf .svcs tr.svc-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 0;border-bottom:1px solid var(--line)}.bf .svcs tr.svc-row td{padding:0;border:0}.bf .svcs tr.svc-row td:empty{display:none}.bf .svcs tr.svc-row td:last-child{margin-left:auto}.bf .svcs input[type=text]{width:auto!important;min-width:0;flex:1}.bf .svcs tr.svc-row td:nth-child(3){flex:1 1 60%}.bf .svcs tr.svc-row td:nth-child(3) input{width:100%!important}.icmenu{right:0;left:auto;width:250px}}
 </style>
-{% macro picker(name, cur, label) %}<details class="icpick"><summary aria-label="{{ label }}: picture ({{ dict(icons).get(cur, 'Tooth') }})" title="Picture">{{ icon_svg(cur)|safe }}<span class="car" aria-hidden="true">▾</span></summary>
-<div class="icmenu" role="radiogroup" aria-label="{{ label }}: picture">{% for k, lbl in icons %}<label><input type="radio" name="{{ name }}" value="{{ k }}" {{ 'checked' if cur == k }}><span>{{ icon_svg(k)|safe }}<em>{{ lbl }}</em></span></label>{% endfor %}</div></details>{% endmacro %}
+{% macro picker(name, cur, label) %}<details class="icpick"><summary aria-label="{{ label }}: icon ({{ dict(icons).get(cur, 'Tooth') }})" title="Icon">{{ icon_svg(cur)|safe }}<span class="car" aria-hidden="true">▾</span></summary>
+<div class="icmenu" role="radiogroup" aria-label="{{ label }}: icon">{% for k, lbl in icons %}<label><input type="radio" name="{{ name }}" value="{{ k }}" {{ 'checked' if cur == k }}><span>{{ icon_svg(k)|safe }}<em>{{ lbl }}</em></span></label>{% endfor %}</div></details>{% endmacro %}
 {% macro grip(label) %}<button type="button" class="grip" aria-label="Move {{ label }}: drag, or use the arrow keys" title="Drag to change the order"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>{% endmacro %}
 {% macro bin() %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>{% endmacro %}
 {% macro newrow_chairs(i, f) %}<tr class="svc-row new" data-id="new_{{ i }}">
@@ -69,7 +63,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 {% if mode == 'chairs' %}{% set oryx = c.system_key == 'oryx' %}<fieldset><legend class="small">Services on this form</legend>
 {% set every = form and form.types == '*' %}
 <div class="svcs"><table>
-<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">{{ 'Preferred calendar' if oryx else 'Chair' }}</th>{% if not oryx %}<th style="text-align:left">Codes</th>{% endif %}<th style="text-align:left">Picture</th><th></th></tr>
+<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">{{ 'Preferred calendar' if oryx else 'Chair' }}</th>{% if not oryx %}<th style="text-align:left">Codes</th>{% endif %}<th style="text-align:left">Icon</th><th></th></tr>
 <tbody data-svcs>
 {% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}
 {% set op_now = f.get('svc_op_' ~ t.id, t.op|string if t.op is defined and t.op is not none else '') if f else (t.op|string if t.op is defined and t.op is not none else '') %}
@@ -102,7 +96,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 {% else %}<fieldset><legend class="small">Services on this form</legend>
 {% set ticked = (form.types if form else []) %}
 <div class="svcs"><table>
-<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">Picture</th><th></th></tr>
+<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">Icon</th><th></th></tr>
 <tbody data-svcs>
 {% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}<tr class="svc-row" data-id="{{ t.id }}">
 <td>{{ grip(t.name) }}</td>
@@ -116,7 +110,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <template id="newsvc">{{ newrow_cal('__i__', None) }}</template>
 <p class="addsvc"><button type="button" data-add-svc>+ Add service</button></p>
 <input type="hidden" name="order" value="{{ catalog|map(attribute='id')|join(',') }}">
-<p class="small muted" style="margin:8px 0 0">A change to a service's minutes or picture applies to every form using it.</p>
+<p class="small muted" style="margin:8px 0 0">A change to a service's minutes or icon applies to every form using it.</p>
 </fieldset>
 
 <fieldset><legend class="small">GHL calendar (this form's bookings go there)</legend>
@@ -140,18 +134,16 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 {% set hmode = f.get('hours_mode') if f else ('own' if form and form.hours else 'clinic') %}
 <label style="display:block;margin:4px 0"><input type="radio" name="hours_mode" value="clinic" {{ 'checked' if hmode != 'own' }}> The clinic's opening hours</label>
 <label style="display:block;margin:4px 0"><input type="radio" name="hours_mode" value="own" {{ 'checked' if hmode == 'own' }}> Its own hours</label>
-<div id="ownhours"><table>
+<div id="ownhours"><table class="hrs">
+{% set fb = (form.breaks if form else None) %}
 {% for d in range(7) %}{% set h = ((form.hours or {}).get(d|string) if form else None) %}
+{% set eb = (fb.get(d|string) if fb is mapping else (fb if h else None)) if fb else None %}
 <tr><td style="white-space:nowrap;padding-right:14px"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if (f.get('open_' ~ d) if f else h) }}> {{ days[d] }}</label></td>
-<td><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d) if f else (h[0][0] if h else '09:00') }}"> to <input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d) if f else (h[0][1] if h else '12:00') }}"></td></tr>
-{% endfor %}</table></div>
-{% set brk = ((form.breaks or [[]])[0] if form else []) %}
-<div style="margin:10px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-<label><input type="checkbox" name="break_on" value="1" {{ 'checked' if (f.get('break_on') if f else (form and form.breaks)) }}> Lunch break (optional)</label>
-<input type="time" name="break_from" value="{{ f.get('break_from', '12:00') if f else (brk[0] if brk else '12:00') }}" aria-label="Lunch break from"> to
-<input type="time" name="break_to" value="{{ f.get('break_to', '13:00') if f else (brk[1] if brk else '13:00') }}" aria-label="Lunch break to">
-<span class="small muted">Not offered on any day this form is open{{ '.' if mode == 'chairs' else ", and left out of its GHL calendar's hours." }}</span>
-</div>
+<td><span class="span"><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d) if f else (h[0][0] if h else '09:00') }}" aria-label="{{ days[d] }}: from"> to <input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d) if f else (h[0][1] if h else '12:00') }}" aria-label="{{ days[d] }}: to"></span></td>
+<td><span class="exh">Exclude <input type="time" name="ex_from_{{ d }}" value="{{ f.get('ex_from_' ~ d, '') if f else (eb[0][0] if eb else '') }}" step="300" aria-label="{{ days[d] }}: exclude from"> to <input type="time" name="ex_to_{{ d }}" value="{{ f.get('ex_to_' ~ d, '') if f else (eb[0][1] if eb else '') }}" step="300" aria-label="{{ days[d] }}: exclude until"></span></td></tr>
+{% endfor %}</table>
+<p class="small muted" style="margin:6px 0 0">Off = not offered that day. Exclude: a time inside the day that isn't offered, like a lunch break (optional).</p></div>
+<p class="small muted" style="margin:8px 0 0">{{ "With the clinic's opening hours, the clinic's Exclude times apply (Online booking › Opening hours)." }}</p>
 </fieldset>
 <div class="actions"><button>{{ 'Save form' if form else 'Create form' }}</button>
 {% if preview %}<a class="btnlink ghost" href="{{ preview }}" target="_blank" rel="noopener" data-preview>Preview</a>
