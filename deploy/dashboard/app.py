@@ -150,6 +150,22 @@ from . import ui as _ui  # noqa: E402
 _ui.register(bp)
 
 
+def _move_pending(cid):
+    """True while a Render clinic can be moved, or a moved one still has lines on Render (the move page applies)."""
+    try:
+        import clinic_move
+        reg = _registry()
+        e = reg.get(cid) if reg.available() else None
+        if not e:
+            return cid in __import__("launcher").clinic_ids(os.environ)
+        if not e.get("moved_from_render"):
+            return False
+        left = clinic_move.leftovers(cid, os.environ)
+        return bool(left["file"] or left["variables"])
+    except Exception:
+        return False
+
+
 def _booking_only_home(u, cid):
     """Where a booking-only clinic opens: the first of its tabs this person can see (Online booking, Bookings,
     Pipeline: Setup is never the first one, Online booking always comes before it)."""
@@ -176,6 +192,7 @@ def _ctx():
             nav["unknown"] = other
     return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here,
             "first_tab": lambda cid: _booking_only_home(u, cid),
+            "move_pending": _move_pending,
             "systems": dict(clinics.SYSTEMS, unknown="Not recognised"), "csrf": session.get("csrf", "")}
 
 
@@ -1115,6 +1132,64 @@ def clinic_pipeline(cid):
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")
     return _setup_page(cid, note=f"Saved: pipeline \"{p.get('name')}\" and its columns. " + _apply(cid))
+
+
+@bp.route("/clinics/<cid>/move", methods=["GET", "POST"])
+@needs("connect")
+def clinic_move_page(cid):
+    """Profound admin: move a clinic set up on Render into the dashboard (clinic_move.py). Names only, never values."""
+    import clinic_move
+    import launcher
+    reg = _registry()
+    if not reg.available():
+        abort(404)
+    e = reg.get(cid)
+    if not e and cid not in launcher.clinic_ids(os.environ):
+        abort(404)
+    me = current_user()
+    error = note = None
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "move":
+            if request.form.get("confirm", "").strip().lower() != cid:
+                error = f"Type the clinic id ({cid.upper()}) to confirm the move."
+            else:
+                try:
+                    shown = clinics.info(cid)["name"]   # the name the dashboard shows now: kept
+                except Exception:
+                    shown = None
+                why = clinic_move.move(cid, me["email"], os.environ, name=shown)
+                if why:
+                    error = f"Not moved: {why}."
+                else:
+                    store.audit(me["email"], "moved clinic to the dashboard",
+                                f"{cid}: " + ", ".join(sorted((reg.get(cid) or {}).get("settings") or {}))[:900])
+                    clinics._cache.pop(cid, None)
+                    note = "Moved. The clinic keeps running exactly as before: Render still wins until its lines there are deleted."
+        elif action == "undo":
+            why = clinic_move.undo(cid, me["email"], os.environ)
+            if why:
+                error = f"Not undone: {why}."
+            else:
+                store.audit(me["email"], "undid clinic move", cid)
+                clinics._cache.pop(cid, None)
+                note = "Undone: the clinic is a Render clinic again (it never stopped using its Render settings)."
+        e = reg.get(cid)
+    moved = (e or {}).get("moved_from_render")
+    ctx = {"cid": cid, "e": e, "moved": moved, "error": error, "note": note}
+    if e and not moved:
+        ctx["already"] = True
+    elif moved:
+        left = clinic_move.leftovers(cid, os.environ)
+        ctx.update(left=left, diffs=clinic_move.differences(cid, os.environ),
+                   can_undo=bool(left["file"] or left["variables"]) and not (moved.get("had_file") and not left["file"]))
+    else:
+        ctx["pv"] = clinic_move.preview(cid, os.environ)
+    try:
+        ctx["c"] = clinics.info(cid)
+    except Exception:
+        ctx["c"] = None
+    return render_template("clinic_move.html", tab="move", **ctx)
 
 
 @bp.route("/clinics/<cid>/start", methods=["POST"])

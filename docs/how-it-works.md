@@ -48,6 +48,12 @@ Practice systems today:
 - The dashboard is served by the front door, never by a clinic. It only reads the files the clinics
   save, so it can't stop the sync.
 
+- Moving a clinic set up on Render into the dashboard (`clinic_move.py`, ⚙ › Move to the
+  dashboard, Profound admin): its own settings (Secret File and `<ID>__` variables, plus keys already
+  in the encrypted store) are copied exactly, keys into its encrypted settings, nothing added. Render
+  still wins until its lines there are deleted, so the clinic runs unchanged; the page lists what to
+  delete, checks nothing differs, and can undo while the Render lines are there.
+
 ## How each kind of change flows
 
 **An appointment is added or changed in Open Dental.** Open Dental calls `/c/<id>/opendental`.
