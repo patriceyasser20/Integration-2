@@ -70,4 +70,44 @@ j = app.test_client().get("/scheduler/config").get_json()
 assert j["clinic"]["tracking_id"] == TK, j.get("clinic")
 print("ok  booking form: loads GHL's tracking script with the clinic's ID, once; not when the website already has "
       "it; never with no ID or a bad one")
+# GHL's tracker can't see inside the booking form's shadow DOM: at Next Step the form hands it an off-screen copy of
+# the contact fields only (no birth date, gender or notes), which GHL's own watcher catches; the copy is then removed
+assert "S.step = 2; ghlMirror(S.f); render();" in src
+js = src.split("function ghlMirror(", 1)[1]
+js = "function ghlMirror(" + js.split("\n  }\n", 1)[0] + "\n  }\n"
+fake = r"""
+var body = [], submitted = [], tracker = null, siteScript = null;
+function el(tag) { return { tag: tag, kids: [], attrs: {}, style: {}, listeners: {},
+  setAttribute: function (k, v) { this.attrs[k] = v; }, appendChild: function (c) { this.kids.push(c); },
+  addEventListener: function (k, f) { this.listeners[k] = f; },
+  requestSubmit: function () { var ev = { prevented: false, preventDefault: function () { this.prevented = true; } };
+    this.listeners.submit(ev); submitted.push({ form: this, prevented: ev.prevented }); },
+  remove: function () { var i = body.indexOf(this); if (i >= 0) body.splice(i, 1); } }; }
+var window = { get _lcTracking() { return tracker; } };
+var document = { createElement: el, querySelector: function (q) { return q === 'script[data-tracking-id]' ? siteScript : null; },
+  body: { appendChild: function (c) { body.push(c); } } };
+var S = { cfg: { title: "Emergency" } };
+function formName() { return "Online booking - " + S.cfg.title; }
+""" + js + r"""
+var f = { first_name: "Jan", last_name: "Mark", phone: "416 555 0123", email: "jan@x.ca", birth_date: "1990-01-01",
+          gender: "Female", notes: "toothache" };
+var off = ghlMirror(f) === false && body.length === 0;
+tracker = { tracker: {} };
+var on = ghlMirror(f) === true && body.length === 1;
+var fm = body[0], names = fm.kids.filter(function (k) { return k.tag === "input"; }).map(function (k) { return k.name + "=" + k.value; });
+var hidden = fm.kids.some(function (k) { return k.type === "hidden"; }) || /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0/.test(fm.style.cssText);
+setTimeout(function () {
+  var sent = submitted.length === 1 && submitted[0].prevented;
+  setTimeout(function () {
+    console.log(JSON.stringify({ off: off, on: on, id: fm.id, name: fm.attrs.name, names: names, hidden: hidden,
+      offscreen: /left\s*:\s*-\d+px/.test(fm.style.cssText), sent: sent, removed: body.length === 0 }));
+  }, 2100);
+}, 20);
+"""
+res = json.loads(subprocess.run(["node", "-e", fake], capture_output=True, text=True, check=True).stdout)
+assert res == {"off": True, "on": True, "id": "Online booking - Emergency", "name": "Online booking - Emergency",
+               "names": ["first_name=Jan", "last_name=Mark", "phone=416 555 0123", "email=jan@x.ca"],
+               "hidden": False, "offscreen": True, "sent": True, "removed": True}, res
+print("ok  booking form: at Next Step GHL's tracker gets an off-screen copy of the contact fields only (name, phone, "
+      "email), submitted once (the page doesn't move) and then removed; nothing without GHL's tracker on the page")
 print("\nALL TRACKING TESTS PASSED")

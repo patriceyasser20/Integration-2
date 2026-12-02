@@ -234,6 +234,32 @@
     document.body.appendChild(sc);
   }
 
+  function ghlMirror(f) {   // GHL's tracker can't see inside this shadow DOM: hand it an off-screen copy of the contact
+    if (!(window._lcTracking && window._lcTracking.tracker) && !document.querySelector('script[data-tracking-id]')) return false;
+    ghlMirror.n = (ghlMirror.n || 0) + 1;   // only name, phone and email: never birth date, gender or notes
+    var fm = document.createElement("form");
+    fm.id = formName();
+    fm.setAttribute("name", formName());
+    fm.setAttribute("aria-hidden", "true");
+    fm.style.cssText = "position:fixed;left:-10000px;top:0;width:1px;height:1px;overflow:hidden";
+    [["first_name", "First name"], ["last_name", "Last name"], ["phone", "Phone"], ["email", "Email"]].forEach(function (p) {
+      var lb = document.createElement("label"), inp = document.createElement("input");
+      inp.type = p[0] === "email" ? "email" : p[0] === "phone" ? "tel" : "text"; inp.name = p[0]; inp.id = "lc-" + p[0] + "-" + ghlMirror.n; inp.value = String(f[p[0]] || "");
+      inp.tabIndex = -1; lb.htmlFor = inp.id; lb.textContent = p[1];
+      fm.appendChild(lb); fm.appendChild(inp);
+    });
+    var b = document.createElement("button");
+    b.type = "submit"; b.tabIndex = -1;
+    fm.appendChild(b);
+    fm.addEventListener("submit", function (e) { e.preventDefault(); });   // never leaves the page
+    document.body.appendChild(fm);
+    setTimeout(function () {   // after GHL's watcher has seen the new form
+      try { if (fm.requestSubmit) fm.requestSubmit(); else fm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); } catch (e) {}
+      setTimeout(function () { fm.remove(); }, 2000);
+    }, 0);
+    return true;
+  }
+
   function formName() {   // the name GHL files the patient details under ("external form: <name>")
     var c = S.cfg || {};
     return "Online booking" + (c.title ? " - " + c.title : "");
@@ -315,7 +341,7 @@
         if (e.target.name in S.f) S.f[e.target.name] = e.target.value;
       });
       form.addEventListener("change", function (e) { if (e.target.name === "gender") S.f[e.target.name] = e.target.value; });
-      form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; render(); };
+      form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; ghlMirror(S.f); render(); };
     }
   }
 
