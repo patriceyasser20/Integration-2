@@ -382,25 +382,10 @@ def settings_for(forms, catalog, chairs=False):
 
 
 def embed(base, cid, form_id, legacy=False):
-    """The form's own page, the two lines to paste into the clinic's website, and the same form as a React component
-    for Lovable (and other React sites, where a pasted <script> never runs): it loads the same widget, so the form
-    looks and tracks the same. legacy: an Open Dental clinic's Form 1, whose code is the one already on its website
-    (no form name: it opens the first form)."""
+    """The form's own page, and the website code: an iframe of that page (Dec 2: one code for every site,
+    Lovable included). Height 1500: the tallest step on a computer; on a phone the form scrolls a little inside it.
+    legacy: an Open Dental clinic's Form 1, whose page has no form name (it opens the first form)."""
     root = f"{base.rstrip('/')}/c/{cid}/scheduler"
-    if legacy:
-        link, box, src = root, "od-scheduler", f"{root}/widget.js"
-    else:
-        link, box, src = f"{root}?form={form_id}", f"od-scheduler-{form_id}", f"{root}/widget.js?form={form_id}"
-    react = ('import { useEffect } from "react";\n\n'
-             "// The clinic's online booking form. Put <BookingForm /> where the form should appear.\n"
-             "export default function BookingForm() {\n"
-             "  useEffect(() => {\n"
-             '    const s = document.createElement("script");\n'
-             f'    s.src = "{src}";\n'
-             "    s.async = true;\n"
-             "    document.body.appendChild(s);\n"
-             "    return () => { s.remove(); };\n"
-             "  }, []);\n"
-             f'  return <div id="{box}" />;\n'
-             "}\n")
-    return {"link": link, "code": f'<div id="{box}"></div>\n<script src="{src}"></script>', "react": react}
+    link = root if legacy else f"{root}?form={form_id}"
+    return {"link": link, "code": f'<iframe src="{link}" title="Book an appointment" width="100%" height="1500" '
+                                  f'frameborder="0" loading="lazy"></iframe>'}

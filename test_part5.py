@@ -1,7 +1,7 @@
 """The form editor, part 5 (Dec 2):  python test_part5.py
 "Add service" instead of three empty rows, services dragged into order, a red trash icon instead of the Remove box,
 switches instead of tick boxes, the pictures in a drop-down, no "All visit types" box, a Preview button, and website
-code that also works on Lovable (and other React sites)."""
+code as an iframe (works on Lovable and any other site)."""
 import json
 import os
 import re
@@ -83,20 +83,21 @@ r = save(base + "/forms/main", **main, new_name_12="Too far", new_min_12="30", n
 assert "Too far" not in json.dumps(types_now())                            # row numbers stop at 10 (MAX_TYPES)
 print("ok  drag order saved to the clinic's services (new ones too); any 'Add service' row number up to 10")
 
-# ── 3. website code for Lovable / React ──
+# ── 3. website code: an iframe only (Dec 2: works on Lovable and any other site) ──
 e = booking_forms.embed("https://pc.example.com", "od100001", "kids")
-rc = e["react"]
-assert 'document.createElement("script")' in rc and "useEffect" in rc and 'import { useEffect } from "react";' in rc
-assert 's.src = "https://pc.example.com/c/od100001/scheduler/widget.js?form=kids";' in rc
-assert '<div id="od-scheduler-kids" />' in rc and "s.remove()" in rc and "export default function BookingForm" in rc
-legacy = booking_forms.embed("https://pc.example.com", "od100001", "main", legacy=True)["react"]
-assert '<div id="od-scheduler" />' in legacy and 'widget.js";' in legacy
+assert e == {"link": "https://pc.example.com/c/od100001/scheduler?form=kids",
+             "code": '<iframe src="https://pc.example.com/c/od100001/scheduler?form=kids" title="Book an appointment" width="100%" height="1500" frameborder="0" loading="lazy"></iframe>'}
+legacy = booking_forms.embed("https://pc.example.com", "od100001", "main", legacy=True)
+assert legacy["code"] == '<iframe src="https://pc.example.com/c/od100001/scheduler" title="Book an appointment" width="100%" height="1500" frameborder="0" loading="lazy"></iframe>'
 page = a.get(base).get_data(as_text=True)
-assert 'id="react-main"' in page and 'data-copy="react-main"' in page and "Lovable" in page
+card = page.split('id="forms"')[1]
+assert "react-" not in card and "React site" not in card and "BookingForm" not in card
+assert "&lt;iframe src=" in card and "widget.js" not in card and "&lt;script" not in card
+assert re.search(r'<p class="small"[^>]*>Website code \(an iframe: paste it where the form should appear\)</p>', card)
 widget = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()
 start = widget.index("if (!host) return;")
 assert "if (host.shadowRoot) return;" in widget[start:start + 200]      # loaded twice (React): one form, no error
-print("ok  Lovable / React code: a component that loads the same widget (tracking kept); the widget loads once")
+print("ok  website code: one iframe of the form's page (any site, Lovable too); the widget still loads once")
 
 # ── 4. the editor's script: loaded from the dashboard (the security rules allow no script in the page) ──
 js = open(os.path.join(HERE, "dashboard", "static", "form_editor.js"), encoding="utf-8").read()

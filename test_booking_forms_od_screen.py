@@ -119,8 +119,7 @@ page = a.get(base).get_data(as_text=True)
 check("its Online booking tab: Forms (no Visit types card: services are on the forms), with Form 1 (the current "
       "form) and its current code",
       "Visit types" not in page and 'name="t_name_0"' not in page and ">Forms<" in page and "Add form" in page and "the current form" in page
-      and "&lt;div id=&#34;od-scheduler&#34;&gt;&lt;/div&gt;" in page   # (escaped inside the code box)
-      and "https://pc.example.com/c/od100001/scheduler/widget.js&#34;" in page)
+      and "&lt;iframe src=&#34;https://pc.example.com/c/od100001/scheduler&#34;" in page)   # (escaped inside the code box)
 check("a Render (not moved) Open Dental clinic: no Forms, and no editor (404)",
       ">Forms<" not in a.get("/dashboard/opendental/aroma/booking").get_data(as_text=True)
       and a.get("/dashboard/opendental/aroma/booking/forms/new").status_code == 404)
@@ -157,7 +156,7 @@ check("its chairs' calendars and its visit types are untouched, and nothing is w
       {k: st()[k] for k in before} == before and ghl_calls == [])
 page = a.get(base).get_data(as_text=True)
 check("the Forms list: both forms, each with its code",
-      "widget.js?form=emergencies" in page and "od-scheduler-emergencies" in page and "the current form" in page)
+      "&lt;iframe src=&#34;https://pc.example.com/c/od100001/scheduler?form=emergencies&#34;" in page and "the current form" in page)
 ed = a.get(base + "/forms/main").get_data(as_text=True)
 check("Form 1 can be edited (every service switched on, no chair switched on = every chair)",
       re.search(r'name="type_np-exam" value="1"[^>]*checked', ed) is not None

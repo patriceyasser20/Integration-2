@@ -145,7 +145,7 @@ check("its own hours are set on its GHL calendar", hours_set[-1] == ("CAL-EM", {
 page = a.get(base).get_data(as_text=True)
 check("the Forms list: its name, calendar, link and website code, with Copy buttons",
       "Emergencies" in page and "https://pc.example.com/c/bk100001/scheduler?form=emergencies" in page
-      and "od-scheduler-emergencies" in page and "widget.js?form=emergencies" in page and page.count("Copy") >= 2)
+      and "&lt;iframe src=&#34;https://pc.example.com/c/bk100001/scheduler?form=emergencies&#34;" in page and page.count("Copy") >= 2)
 r = save(base + "/forms/new", title="Our services", calendar="__new__",
          new_cal_name="Online Booking", new_cal_user="U-2", hours_mode="clinic",
          new_name_0="Toothache", new_min_0="45", new_icon_0="alert", type_emergency="1")

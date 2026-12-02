@@ -12,12 +12,8 @@
 {% if made == fm.id %}<div class="saved" style="margin:8px 0" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% endif %}
 <p class="small" style="margin:10px 0 4px">Link</p>
 <div style="display:flex;gap:8px"><input type="text" id="link-{{ fm.id }}" class="wide" style="flex:1" readonly value="{{ fm.embed.link }}"><button type="button" class="ghost" data-copy="link-{{ fm.id }}">Copy</button></div>
-<p class="small" style="margin:10px 0 4px">Website code</p>
+<p class="small" style="margin:10px 0 4px">Website code (an iframe: paste it where the form should appear)</p>
 <div style="display:flex;gap:8px;align-items:flex-start"><textarea id="code-{{ fm.id }}" class="wide" rows="2" readonly>{{ fm.embed.code }}</textarea><button type="button" class="ghost" data-copy="code-{{ fm.id }}">Copy</button></div>
-<details class="lovable" style="margin:10px 0 0"><summary class="small" style="cursor:pointer">Website made with Lovable (or another React site)</summary>
-<p class="small muted" style="margin:8px 0 4px">On these sites pasted website code doesn't run. Copy this, paste it in Lovable's chat and write: "Add this BookingForm component to the page where the booking form should go." The form looks and works the same.</p>
-<div style="display:flex;gap:8px;align-items:flex-start"><textarea id="react-{{ fm.id }}" class="wide" rows="8" readonly style="font-family:ui-monospace,Consolas,monospace;font-size:12px">{{ fm.embed.react }}</textarea><button type="button" class="ghost" data-copy="react-{{ fm.id }}">Copy</button></div>
-</details>
 </div>
 {% else %}<p class="small muted" style="margin:0">No forms yet: patients can't book online until a form is added.</p>{% endfor %}
 </div>
