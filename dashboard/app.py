@@ -1247,6 +1247,9 @@ def clinic_new():
             store.audit(current_user()["email"], "added clinic", f"{cid} ({pms})")
             clinics._cache.pop(cid, None)
             return redirect(url_for("dashboard.clinic_setup", cid=cid))
+    if not f:   # the top bar's "Add a clinic" menu picks the kind (?pms=)
+        pms = request.args.get("pms", "")
+        f = {"pms": pms if pms in ("opendental", "oryx", "ghl_only") else "opendental"}
     return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f)
 
 

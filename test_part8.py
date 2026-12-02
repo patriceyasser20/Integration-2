@@ -19,13 +19,10 @@ tabs = page.split('<nav class="tabs"')[1].split("</nav>")[0]
 assert re.search(r'data-tab="setup" class="on"', tabs), tabs                   # the clinic's tabs, Setup on
 assert "data-tab=\"overview\"" in tabs and 'data-tab="booking"' in tabs
 side = page.split('<nav class="side"')[1].split("</nav>")[0]
-add = re.search(r'<a href="/dashboard/clinics/new" class="([^"]*)"', side)
-assert add and "on" not in add.group(1).split(), add.group(0)                  # "Add a clinic" not lit
+assert "/dashboard/clinics/new" not in side                                    # "Add a clinic" isn't in the side menu
 assert re.search(r'class="on" href="/dashboard/opendental/od100001"', side)    # the clinic is
 assert "<h1>Set up " not in page and page.count("<h1>") == 1
-page = a.get("/dashboard/clinics/new").get_data(as_text=True)
-side = page.split('<nav class="side"')[1].split("</nav>")[0]
-assert re.search(r'<a href="/dashboard/clinics/new" class="on"', side)          # lit on its own page only
+assert 'class="newclinic kebab"' in page                                       # it's the top bar's button (part 9)
 print("ok  Setup: the clinic's tabs with Setup on; the sidebar shows the clinic, not 'Add a clinic'")
 
 # ── 2. no Lunch break on a form; its own hours have Exclude per day ──
