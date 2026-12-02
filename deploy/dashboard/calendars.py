@@ -89,6 +89,7 @@ def rows(cid, chairs):
         if ch.get("hidden") and not e:
             continue
         out.append({"num": ch["num"], "name": ch["name"], "linked": bool(e and e.get("ghl_calendar_id")),
+                    "cal_id": (e or {}).get("ghl_calendar_id") or "",
                     "online": bool(e) and e.get("online") is not False,
                     "prov": str(e.get("prov")) if e and e.get("prov") not in (None, "") else ch.get("prov", "")})
     return out

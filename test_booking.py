@@ -227,6 +227,10 @@ cmap = json.loads(clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"
 assert cmap == [{"op": 3, "name": "Hygiene 1", "ghl_calendar_id": "CAL-1", "ghl_user_id": "U1", "prov": 2},
                 {"op": 5, "name": "Doctor 2", "ghl_calendar_id": "CAL-2", "ghl_user_id": "U1", "prov": 1}], cmap
 assert os.environ["NEWSMILE__CFG_CALENDAR_MAP"] == clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"]
+dash_app._ghl_calendar_names = lambda cid: {"CAL-1": "Hygiene (GHL)"}     # its GHL calendars' own names
+page = n.get(N).get_data(as_text=True)
+assert 'dot green"></span>linked: Hygiene (GHL)' in page                         # the calendar it's linked to
+assert page.count('dot green"></span>linked<') == 1                             # a name GHL didn't give: just "linked"
 ed = b.get(N + "/forms/main").get_data(as_text=True)          # (a dashboard clinic: services are on its forms)
 assert 'name="svc_op_' in ed and '<option value="5"' in ed.split('name="new_op_0"')[1].split("</select>")[0]  # both chairs offered now
 # unticking keeps the calendar (online: false); saving again makes nothing new

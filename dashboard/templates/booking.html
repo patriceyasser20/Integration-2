@@ -42,7 +42,7 @@
 <td>{% if cal.providers %}<select name="prov_{{ r.num }}"><option value="">The clinic's default provider</option>
 {% for p in cal.providers %}<option value="{{ p.num }}" {{ 'selected' if r.prov == p.num }}>{{ p.name }}</option>{% endfor %}</select>
 {% else %}<span class="small muted">The clinic's default provider</span>{% endif %}</td>
-<td class="small">{% if r.linked %}<span class="dot green"></span>linked{% else %}<span class="muted">none yet: made when ticked and saved</span>{% endif %}</td></tr>
+<td class="small">{% if r.linked %}<span class="dot green"></span>linked{% if r.ghl_name %}: {{ r.ghl_name }}{% endif %}{% else %}<span class="muted">none yet: made when ticked and saved</span>{% endif %}</td></tr>
 {% endfor %}
 </table></div>
 {% if cal.rows|rejectattr('linked')|list %}

@@ -62,7 +62,7 @@
 </fieldset>
 
 <fieldset><legend class="small">{% if c.system_key == 'oryx' %}Calendars (this form's bookings go into them; from the clinic's calendar list){% else %}Chairs (this form's bookings go into them; its GHL calendar follows each chair){% endif %}</legend>
-{% for ch in chairs %}<label style="display:block;margin:4px 0"><input type="checkbox" name="op_{{ ch.num }}" value="1" {{ 'checked' if (f.get('op_' ~ ch.num) if f else (form and ch.num in (form.ops or []))) }}> {{ ch.name }}</label>
+{% for ch in chairs %}<label style="display:block;margin:4px 0"><input type="checkbox" name="op_{{ ch.num }}" value="1" {{ 'checked' if (f.get('op_' ~ ch.num) if f else (form and ch.num in (form.ops or []))) }}> {{ ch.name }}{% if ch.ghl %} <span class="small muted">→ GHL calendar: {{ ch.ghl }}</span>{% endif %}</label>
 {% else %}<p class="small muted" style="margin:0">{{ "The clinic's calendar list has no calendar to pick: the form uses all of them." if c.system_key == 'oryx' else 'No chair is bookable online yet: tick them under Chairs for online booking.' }}</p>{% endfor %}
 <p class="small muted" style="margin:8px 0 0">None ticked: {{ 'all of its calendars' if c.system_key == 'oryx' else 'every bookable chair' }}, as today. The visit's preferred {{ 'calendar' if c.system_key == 'oryx' else 'chair' }} is tried first when it is one of these.</p>
 </fieldset>

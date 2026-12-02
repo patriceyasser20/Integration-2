@@ -136,6 +136,15 @@ check("the editor looks like a booking-only clinic's: minutes and pictures on ea
       and 'name="new_op_0"' in ed and "Any chair" in ed)
 check("the lunch break hint doesn't talk about a GHL calendar's hours (an Open Dental form has none of its own)",
       "left out of its GHL calendar" not in ed)
+appmod._ghl_calendar_names = lambda cid: {"CAL-3": "New Patient", "CAL-2": "Emergency"}
+ed = a.get(base + "/forms/new").get_data(as_text=True)
+check("each chair shows the GHL calendar its bookings land on",
+      re.search(r'name="op_2"[^>]*>\s*Post-OP\s*<span[^>]*>→ GHL calendar: Emergency</span>', ed) is not None
+      and "→ GHL calendar: New Patient" in ed)
+appmod._ghl_calendar_names = lambda cid: {}   # GHL not reachable: the chairs still show, without calendar names
+ed = a.get(base + "/forms/new").get_data(as_text=True)
+check("GHL not reachable: the editor still opens, chairs without calendar names",
+      'name="op_2"' in ed and "→ GHL calendar" not in ed)
 r = save(base + "/forms/new", title="Emergencies", **{"type_emergency-exam": "1"}, op_2="1", hours_mode="own",
          open_0="1", from_0="08:00", to_0="11:00", **{"min_np-exam": "60", "icon_np-exam": "user-plus",
                                                        "min_emergency-exam": "60", "icon_emergency-exam": "alert"},

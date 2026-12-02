@@ -697,6 +697,9 @@ def _calendar_card(cid, c, ch, registered):
         card["blocked"] = "Connect GHL first (Add a clinic → this clinic → Connect GHL)."
         return card
     card["location_id"] = ghl.get("location_id")
+    names = _ghl_calendar_names(cid) if any(r["linked"] for r in card["rows"]) else {}
+    for r in card["rows"]:   # "linked: Emergency": the GHL calendar the chair's bookings land on
+        r["ghl_name"] = names.get(r.get("cal_id"), "")
     if any(not r["linked"] for r in card["rows"]):
         try:
             card["users"] = calendars.ghl_users(cid, ghl["location_id"])
@@ -862,7 +865,9 @@ def _od_form_edit(system, cid, fid, c, reg, s):
         err = None
     listed = _map_chairs(c) if c.get("system_key") == "oryx" else (booking.chairs_cached(cid).get("chairs") or [])
     names = {x["num"]: x["name"] for x in listed}
-    chairs = [{"num": o, "name": names.get(o, f"Chair {o}")} for o in cur["bookable"]]
+    ghl_names, cal_ids = _ghl_calendar_names(cid), _chair_calendar_ids(c)
+    chairs = [{"num": o, "name": names.get(o, f"Chair {o}"), "ghl": ghl_names.get(cal_ids.get(o), "")}
+              for o in cur["bookable"]]
     f = request.form if request.method == "POST" else None
     return render_template("booking_form.html", c=c, cid=cid, form=old, f=f, catalog=cur["types"], mode="chairs",
                            chair_names=names,
@@ -1154,6 +1159,31 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
+
+
+_GHL_NAMES = {}   # cid -> (time, {calendar id: its name in GHL})
+
+
+def _ghl_calendar_names(cid):
+    """{GHL calendar id: its name in GHL} of the clinic's sub-account, to show which calendar each chair is linked to.
+    Read at most every 5 minutes; {} when GHL can't be reached (the screens still work, just without the names)."""
+    hit = _GHL_NAMES.get(cid)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        ghl = _ghl_status(cid)
+        names = {x["id"]: x["name"] for x in _location_calendars(cid, ghl["location_id"])} \
+            if ghl.get("connected") and ghl.get("location_id") else {}
+    except Exception:
+        names = {}
+    _GHL_NAMES[cid] = (time.time(), names)
+    return names
+
+
+def _chair_calendar_ids(c):
+    """{chair (op, as text): its GHL calendar id} from the clinic's calendar list (CALENDAR_MAP)."""
+    cmap = ((c.get("settings") or {}).get("CALENDAR_MAP") or {}).get("value") or []
+    return {str(x["op"]): x.get("ghl_calendar_id") or "" for x in cmap if isinstance(x, dict) and "op" in x}
 
 
 def _location_calendars(cid, location_id):
