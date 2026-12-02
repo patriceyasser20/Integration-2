@@ -20,10 +20,28 @@
 <form method="post" class="card bf">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row">
+{% if mode == 'chairs' %}{% set is_main = form and form.id == 'main' %}
+<label>Form title (patients see it{{ '; leave it empty to keep the form as it looks today' if is_main else "; it's also the form's name here" }})<input type="text" name="title" maxlength="80" {{ '' if is_main else 'required' }} style="min-width:320px" value="{{ f.get('title') if f else (form.title if form else '') }}" placeholder="{{ '' if is_main else 'Emergencies' }}"></label>
+{% else %}
 <label>Form title (patients see it; it's also the form's name here)<input type="text" name="title" maxlength="80" required style="min-width:320px" value="{{ f.get('title') if f else ((form.title or form.name) if form else '') }}" placeholder="Emergencies"></label>
+{% endif %}
 </div>
 
-<fieldset><legend class="small">Services on this form</legend>
+{% if mode == 'chairs' %}<fieldset><legend class="small">Services on this form</legend>
+{% set all_now = f.get('all_types') if f else (form and form.types == '*') %}
+<label style="display:block;margin:4px 0 8px"><input type="checkbox" name="all_types" value="1" {{ 'checked' if all_now }}> All visit types (new ones included)</label>
+<p class="small muted" style="margin:0 0 6px">Or tick the ones this form offers. Their minutes, chair and codes are set under Visit types.</p>
+{% for t in catalog %}<label class="svc"><input type="checkbox" name="type_{{ t.id }}" value="1" {{ 'checked' if (f.get('type_' ~ t.id) if f else (form and form.types != '*' and t.id in form.types)) }}><span class="ic">{{ icon_svg(t.icon or 'tooth')|safe }}</span>{{ t.name }} <span class="small muted">{{ t.minutes }} min</span></label>
+{% endfor %}
+</fieldset>
+
+<fieldset><legend class="small">Chairs (this form's bookings go into them; its GHL calendar follows each chair)</legend>
+{% for ch in chairs %}<label style="display:block;margin:4px 0"><input type="checkbox" name="op_{{ ch.num }}" value="1" {{ 'checked' if (f.get('op_' ~ ch.num) if f else (form and ch.num in (form.ops or []))) }}> {{ ch.name }}</label>
+{% else %}<p class="small muted" style="margin:0">No chair is bookable online yet: tick them under Chairs for online booking.</p>{% endfor %}
+<p class="small muted" style="margin:8px 0 0">None ticked: every bookable chair, as today. The visit's preferred chair is tried first when it is one of these.</p>
+</fieldset>
+
+{% else %}<fieldset><legend class="small">Services on this form</legend>
 {% set ticked = (form.types if form else []) %}
 <p class="small muted" style="margin:0 0 6px">Tick the services this form offers. Their minutes and pictures can be changed here; a change applies to every form using that service.</p>
 <table>
@@ -60,7 +78,7 @@
 <p class="small muted" style="margin:6px 0 0">Every user of the clinic's GHL sub-account. GHL accepts only someone on the calendar's team.</p>
 </fieldset>
 
-<fieldset><legend class="small">Hours</legend>
+{% endif %}<fieldset><legend class="small">Hours</legend>
 {% set mode = f.get('hours_mode') if f else ('own' if form and form.hours else 'clinic') %}
 <label style="display:block;margin:4px 0"><input type="radio" name="hours_mode" value="clinic" {{ 'checked' if mode != 'own' }}> The clinic's opening hours</label>
 <label style="display:block;margin:4px 0"><input type="radio" name="hours_mode" value="own" {{ 'checked' if mode == 'own' }}> Its own hours</label>
@@ -74,7 +92,7 @@
 <label><input type="checkbox" name="break_on" value="1" {{ 'checked' if (f.get('break_on') if f else (form and form.breaks)) }}> Lunch break (optional)</label>
 <input type="time" name="break_from" value="{{ f.get('break_from') if f else (brk[0] if brk else '12:00') }}" aria-label="Lunch break from"> to
 <input type="time" name="break_to" value="{{ f.get('break_to') if f else (brk[1] if brk else '13:00') }}" aria-label="Lunch break to">
-<span class="small muted">Not offered on any day this form is open, and left out of its GHL calendar's hours.</span>
+<span class="small muted">Not offered on any day this form is open{{ '.' if mode == 'chairs' else ", and left out of its GHL calendar's hours." }}</span>
 </div>
 </fieldset>
 <button>{{ 'Save form' if form else 'Create form' }}</button>

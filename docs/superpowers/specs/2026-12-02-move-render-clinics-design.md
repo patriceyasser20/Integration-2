@@ -88,3 +88,25 @@ Changing how any clinic syncs; moving shared Render settings; deleting anything 
 ## Left to the builder
 
 The page layout and wording; how the comparison is shown.
+
+## Part 2 in detail (Dec 2, after Welland's move)
+
+Scope: **Open Dental clinics run from the dashboard** (Welland now, Aroma after its move). Mississauga (Oryx) has
+no Online booking tab today; its forms come with that tab, later.
+
+- A form of an Open Dental clinic: `{"id", "name", "title", "types": [ids] | "*", "ops": [chair numbers] (empty =
+  every bookable chair), "hours": null | {...}, "breaks": null | [[from, to]]}`. No GHL calendar: the booking goes
+  into a chair, and the GHL calendar follows the chair (CALENDAR_MAP), as today.
+- **Form 1** = the current form, made when the first new form is saved: id `main`, title empty (the form looks as
+  today), `types: "*"` (every visit type, new ones included, as today), `ops: []` (every bookable chair), the
+  clinic's hours, no break. It is first, so the website code without a form name keeps opening it.
+- Saving / deleting a form of an Open Dental clinic changes **only SCHEDULER_FORMS**: never CALENDAR_MAP (the chair
+  to calendar mapping) nor SCHEDULER_TYPES (edited in Visit types). No GHL calendar hours are written.
+- Booking form: a form's `ops` limits the chairs it books into (the visit type's preferred chair first, as today,
+  when it is one of them); its own hours replace the clinic's on every day, including days that follow the Open
+  Dental schedule; "the clinic's hours" keeps today's rules (Open Dental schedule days included). Busy times are
+  read as today. A clinic with no forms works exactly as today (never "not set up").
+- Editor for an Open Dental clinic: title, services (tick; or "All visit types"), chairs (tick; none = all), hours
+  (clinic / own) and the optional lunch break. Services' minutes, chairs and codes stay in Visit types.
+- Forms list on its Online booking tab, under Visit types: Form 1 shown even before it is saved, with the clinic's
+  current website code.

@@ -60,11 +60,15 @@ def load(settings):
     return [f for f in forms if isinstance(f, dict) and f.get("id")] if isinstance(forms, list) else []
 
 
-def parse(form, catalog, calendars, old, taken, users=None):
+def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", bookable=None):
     """The posted editor -> (form record, the clinic's services, None) or (None, None, the reason for the person).
     catalog: the clinic's services. calendars: {calendar id: {"name", "user", "team"}} of the clinic's GHL.
     old: the form being edited (None for a new one). taken: the ids of the clinic's other forms.
-    users: {user id: name} of the GHL sub-account, for "Assign bookings to" ("" = the calendar's main team member)."""
+    users: {user id: name} of the GHL sub-account, for "Assign bookings to" ("" = the calendar's main team member).
+    mode "chairs": an Open Dental clinic's form (chairs, not a GHL calendar): see _parse_chairs; bookable: its chairs
+    bookable online."""
+    if mode == "chairs":
+        return _parse_chairs(form, catalog, old, taken, bookable)
     # one title: what patients see, and the form's name in the dashboard (Dec 1: no separate name, no colour: the
     # form uses the clinic's colour, as before)
     title = " ".join((form.get("title") or "").split())[:80]
@@ -129,6 +133,18 @@ def parse(form, catalog, calendars, old, taken, users=None):
                                 f"refuse the bookings. In GHL: Calendars › that calendar › Team members: add them, or "
                                 f"pick another person.")
         who = assign
+    hours, breaks, err = _hours_and_break(form)
+    if err:
+        return None, None, err
+    fid = old["id"] if old else make_id(name, set(taken))
+    return ({"id": fid, "name": name, "title": title, "color": "", "types": types,
+             "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
+             "hours": hours, "breaks": breaks, "assign": assign}, catalog, None)
+
+
+def _hours_and_break(form):
+    """(hours, breaks, None) or (None, None, the reason): "the clinic's hours" (None) or its own, and the optional
+    lunch break (Dec 2)."""
     hours = None
     if form.get("hours_mode") == "own":
         hours = {}
@@ -142,15 +158,49 @@ def parse(form, catalog, calendars, old, taken, users=None):
         if not hours:
             return None, None, "Its own hours: at least one day must be open."
     breaks = None
-    if form.get("break_on"):   # an optional lunch break, on every day the form is open (Dec 2)
+    if form.get("break_on"):
         a, b = (form.get("break_from") or "").strip(), (form.get("break_to") or "").strip()
         if not (HM.match(a) and HM.match(b)) or a >= b:
             return None, None, "Lunch break: its start must be before its end (hh:mm)."
         breaks = [[a, b]]
-    fid = old["id"] if old else make_id(name, set(taken))
-    return ({"id": fid, "name": name, "title": title, "color": "", "types": types,
-             "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
-             "hours": hours, "breaks": breaks, "assign": assign}, catalog, None)
+    return hours, breaks, None
+
+
+def form1(name):
+    """An Open Dental clinic's Form 1: its current form, as it works today (every visit type, new ones included,
+    every bookable chair, the clinic's hours, no title of its own, no break). Id "main": first in the list, so the
+    website code without a form name keeps opening it."""
+    return {"id": "main", "name": f"{name} (the current form)", "title": "", "color": "", "types": "*", "ops": [],
+            "hours": None, "breaks": None}
+
+
+def _parse_chairs(form, catalog, old, taken, bookable):
+    """An Open Dental clinic's form: its services (ticked, or all), its chairs (ticked; none = every bookable chair),
+    its hours and break. Services are edited in Visit types (minutes, chair, codes), never here."""
+    title = " ".join((form.get("title") or "").split())[:80]
+    if not title and not (old and old.get("id") == "main"):
+        return None, None, "Give the form a title (patients see it)."
+    if form.get("all_types"):
+        types = "*"
+    else:
+        types = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
+        if not types:
+            return None, None, "Tick at least one service, or 'All visit types'."
+    bookable = [str(o) for o in bookable or []]
+    asked = [k[3:] for k in form.keys() if k.startswith("op_") and form.get(k)]
+    if any(o not in bookable for o in asked):
+        return None, None, "That chair isn't bookable online: tick it under Chairs for online booking first."
+    ops = [o for o in bookable if o in asked]
+    hours, breaks, err = _hours_and_break(form)
+    if err:
+        return None, None, err
+    if old and old.get("id") == "main" and not title:
+        name = old.get("name") or "Form 1"
+    else:
+        name = title
+    fid = old["id"] if old else make_id(title, set(taken) | {"main"})
+    return ({"id": fid, "name": name, "title": title, "color": "", "types": types, "ops": ops,
+             "hours": hours, "breaks": breaks}, list(catalog), None)
 
 
 def minus_breaks(hours, breaks):
@@ -177,8 +227,11 @@ def minus_breaks(hours, breaks):
     return out
 
 
-def settings_for(forms, catalog):
-    """The settings to save for these forms and services."""
+def settings_for(forms, catalog, chairs=False):
+    """The settings to save for these forms and services. chairs: an Open Dental clinic, whose forms book into its
+    chairs: only its forms are saved (never its chairs' calendars, CALENDAR_MAP, nor its visit types)."""
+    if chairs:
+        return {"CFG_SCHEDULER_FORMS": json.dumps(forms)}
     cmap, seen = [], set()
     for f in forms:
         c = f.get("calendar") or {}
@@ -190,8 +243,11 @@ def settings_for(forms, catalog):
             "CFG_CALENDAR_MAP": json.dumps(cmap)}
 
 
-def embed(base, cid, form_id):
-    """The form's own page, and the two lines to paste into the clinic's website."""
+def embed(base, cid, form_id, legacy=False):
+    """The form's own page, and the two lines to paste into the clinic's website. legacy: an Open Dental clinic's
+    Form 1, whose code is the one already on its website (no form name: it opens the first form)."""
     root = f"{base.rstrip('/')}/c/{cid}/scheduler"
+    if legacy:
+        return {"link": root, "code": f'<div id="od-scheduler"></div>\n<script src="{root}/widget.js"></script>'}
     return {"link": f"{root}?form={form_id}",
             "code": f'<div id="od-scheduler-{form_id}"></div>\n<script src="{root}/widget.js?form={form_id}"></script>'}

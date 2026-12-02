@@ -699,10 +699,13 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
     if req and request.args.get("use") == "request":
         paste = booking.paste_lines(cid, req["values"])
     forms = []
-    if c.get("system_key") == "ghl_only" and registered:   # booking-only: its booking forms, with their website code
+    if c.get("system_key") in ("ghl_only", "opendental") and registered:   # its booking forms, with their website code
         base = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or request.url_root).rstrip("/")
-        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"]))
-                 for f in booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))]
+        saved = booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))
+        if c.get("system_key") == "opendental" and not saved:
+            saved = [booking_forms.form1(c.get("name") or cid)]   # its current form, shown as Form 1 (not saved yet)
+        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main"
+                                                   and c.get("system_key") == "opendental")) for f in saved]
     return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
                            forms=forms, made=request.args.get("made", ""),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
@@ -716,8 +719,8 @@ def _forms_clinic(system, cid):
     c = _clinic_or_404(system, cid)
     reg = _registry()
     e = reg.get(cid) if reg.available() else None
-    if system != "ghl_only" or c.get("system_key") != "ghl_only" or not e:
-        abort(404)
+    if system not in ("ghl_only", "opendental") or c.get("system_key") != system or not e:
+        abort(404)   # booking-only and Open Dental clinics run from the dashboard (a Render clinic: none)
     return c, reg, dict(e.get("settings") or {})
 
 
@@ -752,6 +755,8 @@ def _form_editor(c, cid, form, settings, error=None):
 def booking_form_edit(system, cid, fid=None):
     """Profound admin: make or change one of a booking-only clinic's booking forms."""
     c, reg, s = _forms_clinic(system, cid)
+    if c.get("system_key") == "opendental":
+        return _od_form_edit(system, cid, fid, c, reg, s)
     forms = booking_forms.load(s)
     old = next((x for x in forms if x["id"] == fid), None) if fid else None
     if fid and not old:
@@ -802,14 +807,48 @@ def booking_form_edit(system, cid, fid=None):
     return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"]) + f"#form-{rec['id']}")
 
 
+def _od_form_edit(system, cid, fid, c, reg, s):
+    """An Open Dental clinic's form: its services (from Visit types), its chairs, its hours and lunch break. Only its
+    forms are saved: never its chairs' calendars (CALENDAR_MAP), its visit types, or anything in GHL."""
+    cur = booking.current(c)
+    saved = booking_forms.load(s)
+    forms = saved or [booking_forms.form1(c.get("name") or cid)]   # Form 1 = its current form, kept first
+    old = next((x for x in forms if x["id"] == fid), None) if fid else None
+    if fid and not old:
+        abort(404)
+    if request.method == "POST":
+        rec, _catalog_unused, err = booking_forms.parse(
+            request.form, cur["types"], {}, old, {x["id"] for x in forms if x is not old},
+            mode="chairs", bookable=cur["bookable"])
+        if not err:
+            forms = [rec if x is old else x for x in forms] if old else forms + [rec]
+            reg.update_settings(cid, booking_forms.settings_for(forms, [], chairs=True))
+            clinics._cache.pop(cid, None)
+            store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})")
+            _apply(cid)
+            return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"])
+                            + f"#form-{rec['id']}")
+    else:
+        err = None
+    names = {x["num"]: x["name"] for x in booking.chairs_cached(cid).get("chairs") or []}
+    chairs = [{"num": o, "name": names.get(o, f"Chair {o}")} for o in cur["bookable"]]
+    f = request.form if request.method == "POST" else None
+    return render_template("booking_form.html", c=c, cid=cid, form=old, f=f, catalog=cur["types"], mode="chairs",
+                           chairs=chairs, calendars=[], users=[], days=booking_forms.DAYS, icons=booking_forms.ICONS,
+                           icon_svg=booking_forms.icon_svg, new_rows=booking_forms.NEW_ROWS, error=err, tab="booking")
+
+
 @bp.route("/<system>/<cid>/booking/forms/<fid>/delete", methods=["POST"])
 @needs("connect")
 def booking_form_delete(system, cid, fid):
     c, reg, s = _forms_clinic(system, cid)
+    od = c.get("system_key") == "opendental"
     forms = booking_forms.load(s)
     gone = next((x for x in forms if x["id"] == fid), None) or abort(404)
+    if od and fid == "main":   # Form 1: the website's current code opens it, so it stays
+        return redirect(url_for("dashboard.booking_page", system=system, cid=cid))
     forms = [x for x in forms if x is not gone]
-    reg.update_settings(cid, booking_forms.settings_for(forms, _catalog(s)))
+    reg.update_settings(cid, booking_forms.settings_for(forms, [] if od else _catalog(s), chairs=od))
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "deleted booking form", f"{cid}: {gone['name']} ({fid})")
     _apply(cid)

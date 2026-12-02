@@ -125,6 +125,43 @@ check("the hours GHL gets: the lunch break cut out of each day",
                                                 "5": [["09:00", "12:00"], ["13:00", "14:00"]]})
 check("no break: the hours unchanged", bf.minus_breaks({"0": [["09:00", "17:00"]]}, None) == {"0": [["09:00", "17:00"]]})
 
+print("--- Part 2: forms of an Open Dental clinic (chairs mode)")
+OD_CATALOG = [{"id": "np-exam", "name": "New Patient Exam", "minutes": 60, "icon": "user-plus", "op": 3, "codes": ["D0150"]},
+              {"id": "emergency-exam", "name": "Emergency Exam", "minutes": 60, "icon": "alert", "op": 2}]
+
+
+def odparse(old=None, **kw):
+    data = dict({"title": "Emergencies", "type_emergency-exam": "1", "hours_mode": "clinic"}, **kw)
+    return bf.parse(MultiDict({k: v for k, v in data.items() if v is not None}), OD_CATALOG, {}, old, {"main"},
+                    mode="chairs", bookable=["3", "2"])
+
+
+rec, cat, err = odparse(op_2="1")
+check("a form with its chairs: no calendar needed, its chair(s) saved",
+      err is None and rec["ops"] == ["2"] and rec["types"] == ["emergency-exam"] and "calendar" not in rec
+      and cat == OD_CATALOG)
+rec, _c, err = odparse()
+check("no chair ticked: every bookable chair (as today)", err is None and rec["ops"] == [])
+rec, _c, err = odparse(all_types="1")
+check("'All visit types': every visit type, new ones included", err is None and rec["types"] == "*")
+_r, _c, err = odparse(op_9="1")
+check("refused: a chair that isn't bookable online", err is not None and "chair" in err.lower())
+_r, cat2, err = odparse(**{"type_emergency-exam": None})
+check("refused: no service", err is not None and "service" in err.lower())
+_r, cat3, err = odparse(new_name_0="Toothache", new_min_0="45", new_icon_0="alert", min_emergency_exam="10",
+                        **{"min_emergency-exam": "15", "icon_emergency-exam": "tooth"})
+check("services are edited in Visit types, not here: typed services, minutes and pictures are ignored",
+      err is None and cat3 == OD_CATALOG and _r["types"] == ["emergency-exam"])
+f1 = bf.form1("Aroma Dental")
+check("Form 1: today's form (every visit type, every chair, the clinic's hours, no title, no break)",
+      f1 == {"id": "main", "name": "Aroma Dental (the current form)", "title": "", "color": "", "types": "*", "ops": [],
+             "hours": None, "breaks": None})
+rec, _c, err = odparse(old=f1, title="Our services", all_types="1")
+check("editing Form 1 keeps its id 'main'", err is None and rec["id"] == "main")
+st = bf.settings_for([f1, rec], OD_CATALOG, chairs=True)
+check("saving an Open Dental clinic's forms changes only its forms (never its chairs' calendars or its visit types)",
+      set(st) == {"CFG_SCHEDULER_FORMS"} and json.loads(st["CFG_SCHEDULER_FORMS"])[0]["id"] == "main")
+
 if failed:
     print(f"{failed} failed")
     sys.exit(1)

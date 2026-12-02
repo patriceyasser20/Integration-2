@@ -128,7 +128,7 @@ def _types():
     """The services offered: all of the clinic's, or only the current booking form's (in the form's order)."""
     types = _cfg("SCHEDULER_TYPES", DEFAULT_TYPES)
     f = _cur_form()
-    if f is None:
+    if f is None or f.get("types") == "*":   # "*": every visit type, new ones included (an Open Dental Form 1)
         return types
     by_id = {t["id"]: t for t in types}
     return [by_id[i] for i in f.get("types") or [] if i in by_id]
@@ -142,9 +142,8 @@ NOT_SET_UP = "Online booking isn't set up yet."
 
 
 def _forms():
-    """The clinic's booking forms ([] for a clinic with a practice system: those have one form, as before)."""
-    if _caps().has_pms:
-        return []
+    """The clinic's booking forms ([] when it has none: then it has its one form, as before). A booking-only clinic's
+    form books into its GHL calendar; an Open Dental clinic's into its chairs ("ops")."""
     fs = _cfg("SCHEDULER_FORMS", [])
     return [f for f in fs if isinstance(f, dict) and f.get("id")] if isinstance(fs, list) else []
 
@@ -442,12 +441,12 @@ def _minus_breaks(windows, breaks):
 def _open_windows(day):
     """[(open minute, close minute)]: SCHEDULER_HOURS (or the booking form's own hours), or the Open Dental schedule
     for the weekdays in SCHEDULER_OD_SCHEDULE_DAYS."""
+    f = _cur_form()
+    if f is not None and f.get("hours"):   # a booking form with its own hours (keys "0".."6" from the dashboard):
+        spans = f["hours"].get(str(day.weekday()), f["hours"].get(day.weekday(), []))   # they replace even the
+        return [(_hm(o), _hm(c)) for o, c in spans or []]                                # Open Dental schedule days
     if day.weekday() in _od_schedule_days():
         return _od_windows(day)
-    f = _cur_form()
-    if f is not None and f.get("hours"):   # a booking form with its own hours (keys "0".."6" from the dashboard)
-        spans = f["hours"].get(str(day.weekday()), f["hours"].get(day.weekday(), []))
-        return [(_hm(o), _hm(c)) for o, c in spans or []]
     return [(_hm(o), _hm(c)) for o, c in _cfg("SCHEDULER_HOURS", DEFAULT_HOURS).get(day.weekday(), [])]
 
 
@@ -645,7 +644,11 @@ def _free_calendar(busy, start, end, want_op=None):
     gap = timedelta(minutes=_gap_minutes())
     cals = list(config.CALENDAR_MAP)
     f = _cur_form()
-    if f is not None:   # a booking form books into its own calendar only
+    if f is not None and "ops" in f:   # an Open Dental clinic's form: only its chairs (none listed = every chair)
+        ops = {str(o) for o in f.get("ops") or []}
+        if ops:
+            cals = [c for c in cals if str(c.get("op")) in ops]
+    elif f is not None:   # a booking-only clinic's form books into its own calendar only
         cal = dict(f.get("calendar") or {})
         cals = [dict(cal, op=cs.ANY_CHAIR)] if cal.get("ghl_calendar_id") else []
     if want_op is not None:

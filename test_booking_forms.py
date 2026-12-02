@@ -155,13 +155,14 @@ r = c.get("/scheduler/config")
 check("no forms: config says online booking isn't set up yet (503)",
       r.status_code == 503 and r.get_json()["error"] == "Online booking isn't set up yet.")
 check("no forms: no times (503)", times(None, "consult")[0] == 503)
-config.SCHEDULER_FORMS = [EM, SV]
+config.SCHEDULER_FORMS = []
 config.PMS = "opendental"
 with app.test_request_context():
     scheduler._use_form("emergency")
-    check("Open Dental clinic: forms don't apply (all its services, its hours)",
+    check("Open Dental clinic with no forms: as before (all its services, its hours) (Part 2: forms apply once made)",
           scheduler._form("emergency") is None and len(scheduler._types()) == 3 and scheduler._windows(TUE) == [(780, 1020)])
 config.PMS = "ghl_only"
+config.SCHEDULER_FORMS = [EM, SV]
 
 print("--- a form's calendar missing from CALENDAR_MAP (e.g. Setup step 3 saved again)")
 config.CALENDAR_MAP = [{"op": "*", "name": "Operatory 1", "ghl_calendar_id": "CAL-SV", "ghl_user_id": "U-SV"}]
@@ -170,6 +171,53 @@ read = scheduler._read_busy(TUE, TUE)
 check("its busy times are still read (a booked time is never offered again)", "CAL-EM" in read and read["CAL-EM"])
 code, em = times("emergency", "emergency")
 check("so the emergency form still hides 9 AM", em == ["08:00", "10:00"])
+
+print("--- Part 2: forms of an Open Dental clinic (chairs, not a calendar)")
+config.PMS = "opendental"
+config.CALENDAR_MAP = [{"op": 3, "name": "New Patient", "ghl_calendar_id": "CAL-3", "ghl_user_id": "U"},
+                       {"op": 2, "name": "Post-OP", "ghl_calendar_id": "CAL-2", "ghl_user_id": "U"},
+                       {"op": "*", "name": "Full schedule", "online": False, "ghl_calendar_id": "CAL-ALL", "ghl_user_id": "U"}]
+config.SCHEDULER_OD_SCHEDULE_DAYS = [1]                      # Tuesdays follow the Open Dental schedule
+real_od_windows = scheduler._od_windows
+scheduler._od_windows = lambda day: [(540, 840)]             # Open Dental says 9 AM - 2 PM
+MAIN = {"id": "main", "name": "Aroma", "title": "", "types": "*", "ops": [], "hours": None, "breaks": None}
+EMG = {"id": "emergency", "name": "Emergencies", "title": "Emergencies", "types": ["emergency"], "ops": ["2"],
+       "hours": {"1": [["08:00", "11:00"]]}, "breaks": None}
+t0 = datetime.combine(TUE, datetime.min.time())
+s10 = t0 + timedelta(hours=10)
+free = {"CAL-3": [], "CAL-2": [], "CAL-ALL": []}
+two_busy = {"CAL-3": [], "CAL-2": [(s10, s10 + timedelta(hours=1))], "CAL-ALL": []}
+try:
+    config.SCHEDULER_FORMS = []
+    with app.test_request_context():
+        scheduler._use_form(None)
+        check("no forms: exactly as today (all services, Open Dental's Tuesday, the preferred chair first)",
+              scheduler._form(None) is None and not scheduler._not_set_up() and len(scheduler._types()) == 3
+              and scheduler._windows(TUE) == [(540, 840)]
+              and scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="2")["ghl_calendar_id"] == "CAL-2"
+              and scheduler._free_calendar(two_busy, s10, s10 + timedelta(minutes=30), want_op="2")["ghl_calendar_id"] == "CAL-3")
+    check("no forms: the form's page answers as today (not 'not set up')", c.get("/scheduler/config").status_code == 200)
+    config.SCHEDULER_FORMS = [MAIN, EMG]
+    with app.test_request_context():
+        scheduler._use_form(None)
+        check("Form 1 (the current form): every service, Open Dental's Tuesday, any chair (preferred first), as today",
+              scheduler._form(None)["id"] == "main" and len(scheduler._types()) == 3
+              and scheduler._windows(TUE) == [(540, 840)]
+              and scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="2")["ghl_calendar_id"] == "CAL-2"
+              and scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="3")["ghl_calendar_id"] == "CAL-3")
+        scheduler._use_form("emergency")
+        check("the emergency form: its service only", [t["id"] for t in scheduler._types()] == ["emergency"])
+        check("its own hours replace the Open Dental schedule's (Tue 8-11)", scheduler._windows(TUE) == [(480, 660)])
+        check("it books chair 2 only, even when the visit's preferred chair is 3",
+              scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="3")["ghl_calendar_id"] == "CAL-2")
+        check("chair 2 busy: no time, never chair 3 instead",
+              scheduler._free_calendar(two_busy, s10, s10 + timedelta(minutes=30)) is None)
+    j = c.get("/scheduler/config?form=emergency").get_json()
+    check("its page: only its service", [t["id"] for t in j["types"]] == ["emergency"] and j["form"] == "emergency")
+finally:
+    scheduler._od_windows = real_od_windows
+    config.SCHEDULER_OD_SCHEDULE_DAYS = []
+    config.PMS = "ghl_only"
 
 print("--- Task 2: the widget names its form")
 js = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()

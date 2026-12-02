@@ -110,6 +110,14 @@ names its form (`widget.js?form=<id>`), and the booking form then offers only th
 in its hours, from its calendar's free times, and books into that calendar. An old link with no
 form opens the first form; a clinic with no form yet shows "Online booking isn't set up yet."
 
+An Open Dental clinic run from the dashboard has booking forms too, under Visit types on its
+Online booking tab. Its Form 1 (`main`) is its current form: every visit type, every bookable
+chair, the clinic's hours, and the website code without a form name keeps opening it. A new form
+ticks its visit types (or all), its chairs (none = every bookable chair), its hours (the clinic's,
+Open Dental schedule days included, or its own) and an optional lunch break. Saving a form changes
+only `SCHEDULER_FORMS`: never the chairs' calendars (`CALENDAR_MAP`) nor the visit types. A clinic
+with no saved form works exactly as before.
+
 ## Background jobs
 
 - **Catch-up**: once at start-up, and when Open Dental comes back after not answering.
