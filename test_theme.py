@@ -10,7 +10,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-src = open(os.path.join(HERE, "test_nav.py")).read().split("# ── clinic tabs ──")[0]
+src = open(os.path.join(HERE, "test_nav.py"), encoding="utf-8").read().split("# ── clinic tabs ──")[0]
 exec(src)                                   # the sample dashboard of test_nav (boss@profound.ca signed in as b)
 
 page = b.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
@@ -41,8 +41,8 @@ assert "@media (max-width:760px)" in css and "nav.side{position:fixed" in css   
 print("ok  sun/moon button, account pill with initial, pill tabs; phone drawer kept")
 
 # the scripts: theme.js picks the saved theme before drawing; ui.js flips and remembers it
-theme = open(os.path.join(HERE, "dashboard", "static", "theme.js")).read()
-ui = open(os.path.join(HERE, "dashboard", "static", "ui.js")).read()
+theme = open(os.path.join(HERE, "dashboard", "static", "theme.js"), encoding="utf-8").read()
+ui = open(os.path.join(HERE, "dashboard", "static", "ui.js"), encoding="utf-8").read()
 js = r"""
 var store = {}, attrs = {}, labels = [];
 var localStorage = { getItem: function (k) { return k in store ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); } };
