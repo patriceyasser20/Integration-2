@@ -55,7 +55,7 @@
 </div>
 </form>
 {% endif %}
-<form method="post" class="bk" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">
+<form method="post" class="bk" enctype="multipart/form-data" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 
 <div class="card"><h3 style="margin:0 0 10px">Clinic details</h3>
@@ -65,8 +65,14 @@
 <label>Phone<input type="text" name="c_phone" maxlength="30" placeholder="(905) 555-0123" value="{{ f.get('c_phone') if f else (v.clinic.phone or '') }}"></label>
 <label>Email<input type="text" name="c_email" maxlength="120" style="width:240px" placeholder="frontdesk@clinic.ca" value="{{ f.get('c_email') if f else (v.clinic.email or '') }}"></label>
 </div>
-<label class="small" style="display:block;margin-top:12px">Logo address (optional: leave empty if the clinic has no logo)<br>
-<input type="text" name="c_logo" class="wide" placeholder="https://www.clinic.ca/logo.png" value="{{ f.get('c_logo') if f else (v.clinic.logo or '') }}"></label>
+<label class="small" style="display:block;margin-top:12px">Location (optional: shown on the booking form, with a map link)<br>
+<input type="text" name="c_address" class="wide" maxlength="200" placeholder="320 Niagara St, Welland, ON" value="{{ f.get('c_address') if f else (v.clinic.address or '') }}"></label>
+<div class="small" style="margin-top:12px">Logo (optional: PNG, JPG, WebP or GIF, up to 1 MB)
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:6px">
+{% if v.clinic.logo %}<img src="{{ v.clinic.logo }}" alt="The current logo" style="max-height:56px;max-width:180px;border-radius:8px;background:#fff;padding:4px">{% endif %}
+<input type="file" name="c_logo_file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload a logo">
+{% if v.clinic.logo %}<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" name="c_logo_remove" value="1"> Remove the logo</label>{% endif %}
+</div></div>
 <label class="small" style="display:block;margin-top:12px">GHL tracking ID (optional: from the clinic's GHL, Settings &gt; External Tracking; paste the ID or the whole code)<br>
 <input type="text" name="c_tracking" class="wide" placeholder="tk_1b8336..." value="{{ f.get('c_tracking') if f else (v.clinic.tracking_id or '') }}"></label>
 <p class="small muted" style="margin:4px 0 0">With it, GHL records visits to the booking form and each patient's details (as a form submission) in its External Tracking.</p>
@@ -74,20 +80,26 @@
 </div>
 
 <div class="card"><h3 style="margin:0 0 10px">Opening hours</h3>
-<table>
+<table class="hrs">
 {% for d in range(7) %}{% set h = v.hours[d] %}
 {% if d in v.od_days %}
-<tr><td style="width:120px;white-space:nowrap">{{ days[d] }}</td><td class="small muted">Follows the Open Dental schedule: bookable online only when Open Dental has a provider scheduled that day.</td></tr>
+<tr><td style="width:120px;white-space:nowrap">{{ days[d] }}</td><td><span class="small muted">Follows the Open Dental schedule: bookable online only when Open Dental has a provider scheduled that day.</span>
+{% set exf = f.get('ex_from_' ~ d, '') if f else (h.ex[0] if h.ex else '') %}{% set ext = f.get('ex_to_' ~ d, '') if f else (h.ex[1] if h.ex else '') %}
+<span class="exh">Exclude <input type="time" name="ex_from_{{ d }}" value="{{ exf }}" step="300" aria-label="{{ days[d] }}: exclude from"> to <input type="time" name="ex_to_{{ d }}" value="{{ ext }}" step="300" aria-label="{{ days[d] }}: exclude until">
+{% if h.ex_more %}<span class="small muted">and {% for m in h.ex_more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</span></td></tr>
 {% else %}
 {% set is_open = (f.get('open_' ~ d) if f else h.open) %}
 <tr><td style="width:120px;white-space:nowrap"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if is_open }}> {{ days[d] }}</label></td>
-<td><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d, h.from) if f else h.from }}" step="300"> to
-<input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d, h.to) if f else h.to }}" step="300">
-{% if h.more %}<span class="small muted">and {% for m in h.more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</td></tr>
+<td><span class="span"><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d, h.from) if f else h.from }}" step="300"> to
+<input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d, h.to) if f else h.to }}" step="300"></span>
+{% if h.more %}<span class="small muted">and {% for m in h.more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}
+{% set exf = f.get('ex_from_' ~ d, '') if f else (h.ex[0] if h.ex else '') %}{% set ext = f.get('ex_to_' ~ d, '') if f else (h.ex[1] if h.ex else '') %}
+<span class="exh">Exclude <input type="time" name="ex_from_{{ d }}" value="{{ exf }}" step="300" aria-label="{{ days[d] }}: exclude from"> to <input type="time" name="ex_to_{{ d }}" value="{{ ext }}" step="300" aria-label="{{ days[d] }}: exclude until">
+{% if h.ex_more %}<span class="small muted">and {% for m in h.ex_more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</span></td></tr>
 {% endif %}
 {% endfor %}
 </table>
-<p class="small muted" style="margin:8px 0 0">Unticked = closed online that day.{% if c.system_key == 'ghl_only' %} Saving also sets these hours on the GHL booking calendar. A time already booked in GHL isn't offered again.{% endif %}</p>
+<p class="small muted" style="margin:8px 0 0">Unticked = closed online that day. Exclude: hours inside the day that aren't offered online, like a lunch break (optional).{% if c.system_key == 'ghl_only' %} Saving also sets these hours on the GHL booking calendar. A time already booked in GHL isn't offered again.{% endif %}</p>
 <label class="small" style="display:block;margin-top:12px">Closed dates (holidays), separated by commas, like 2026-12-25, 2026-12-26<br>
 <input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
 </div>

@@ -109,7 +109,7 @@
       ".hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}" +
       "dl.rv{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:12px 28px}dl.rv dt{color:var(--mut)}dl.rv dd{margin:0;font-weight:600;word-break:break-word}" +
       ".ok{text-align:center;padding:30px 10px}.ok .ck{width:64px;height:64px;border-radius:50%;background:var(--soft);color:var(--main);display:grid;place-items:center;margin:0 auto 14px}.ok h2{margin:0 0 8px}" +
-      ".help{background:#f6f2f4;border-radius:18px;margin:34px 20px 0;padding:26px 16px;text-align:center;font-size:14px}.help b{display:block;font-size:19px;margin:14px 0 12px}.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--main);border-radius:30px;padding:6px 14px;margin:4px;color:var(--main);text-decoration:none;font-size:17px}" +
+      ".help{background:#f6f2f4;border-radius:18px;margin:34px 20px 0;padding:26px 16px;text-align:center;font-size:14px}.help b{display:block;font-size:19px;margin:14px 0 12px}.addr{display:block;margin-top:10px;color:inherit;font-size:14px}.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--main);border-radius:30px;padding:6px 14px;margin:4px;color:var(--main);text-decoration:none;font-size:17px}" +
       "@media(max-width:640px){.types{gap:12px}.g2{grid-template-columns:1fr}.st{font-size:14px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:130px;font-size:15px;padding:16px 8px}.day span{font-size:15px}.tm{padding:8px 22px}}";
   }
 
@@ -136,7 +136,9 @@
     h += '<div class="help">If you have any questions or can\'t find an appointment that works for you, please contact us.' +
       (cl.name ? '<b>' + esc(cl.name) + '</b>' : '<b></b>') +
       (cl.phone ? '<a class="pill" href="tel:' + esc(cl.phone.replace(/[^\d+]/g, "")) + '">' + esc(cl.phone) + '</a>' : '') +
-      (cl.email ? '<a class="pill" href="mailto:' + esc(cl.email) + '">' + esc(cl.email) + '</a>' : '') + '</div></div>';
+      (cl.email ? '<a class="pill" href="mailto:' + esc(cl.email) + '">' + esc(cl.email) + '</a>' : '') +
+      (cl.address ? '<a class="addr" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' +
+        encodeURIComponent(cl.address) + '">' + esc(cl.address) + '</a>' : '') + '</div></div>';   // the clinic's location, in the help box
     root.innerHTML = h;
     wire();
   }

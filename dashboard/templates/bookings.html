@@ -2,15 +2,13 @@
 {% block body %}
 {% include "clinic_tabs.html" %}
 <p class="sub">The appointments booked on the clinic's online form. Enter each one in the clinic's own system; GHL also sends the front desk a notification for each booking.
-<span class="info" tabindex="0" aria-label="About this list">i<span class="tip">Bookings made straight in the GHL calendar aren't listed here: see them in GHL's calendar. A booking cancelled or moved in GHL still shows here as it was booked.</span></span></p>
-{% for title, rows in (("Coming up", b.coming), ("Past", b.past)) %}
-<div class="card"><h3 style="margin:0 0 10px">{{ title }} <span class="pill">{{ rows|length }}</span></h3>
-{% if rows %}
-<div class="scroll"><table>
-<tr><th>Date and time</th><th>Visit</th><th>Form</th>{% if names %}<th>Patient</th>{% endif %}<th>Booked on</th></tr>
-{% for r in rows %}<tr><td>{{ r.when|replace('T', ' ') }}</td><td>{{ r.type }}</td><td>{{ r.form or '' }}</td>{% if names %}<td>{{ r.name }}</td>{% endif %}<td class="small muted">{{ r.at }}</td></tr>{% endfor %}
+<span class="info" tabindex="0" aria-label="About this list">i<span class="tip">Bookings made straight in the GHL calendar aren't listed here: see them in GHL's calendar. A booking cancelled in GHL shows as Cancelled; one moved in GHL still shows its first time.</span></span></p>
+<div class="card"><h3 style="margin:0 0 10px">Bookings <span class="pill">{{ b.rows|length }}</span></h3>
+{% if b.rows %}
+<div class="scroll"><table class="bookings">
+<tr><th>Date and time</th><th>Visit</th><th>Form</th>{% if names %}<th>Patient</th>{% endif %}<th>Booked on</th><th>Status</th></tr>
+{% for r in b.rows %}<tr><td>{{ r.when|replace('T', ' ') }}</td><td>{{ r.type }}</td><td>{{ r.form or '' }}</td>{% if names %}<td>{{ r.name }}</td>{% endif %}<td class="small muted">{{ r.at }}</td><td><span class="status s-{{ r.status }}">{{ {'upcoming': 'Upcoming', 'complete': 'Complete', 'cancelled': 'Cancelled'}[r.status] }}</span></td></tr>{% endfor %}
 </table></div>
-{% else %}<p class="small muted" style="margin:0">{{ 'No upcoming online bookings.' if title == 'Coming up' else 'No past online bookings yet.' }}</p>{% endif %}
+{% else %}<p class="small muted" style="margin:0">No online bookings yet.</p>{% endif %}
 </div>
-{% endfor %}
 {% endblock %}

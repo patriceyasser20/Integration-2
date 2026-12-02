@@ -121,14 +121,14 @@ assert vals["WELLAND__CFG_SCHEDULER_TYPES"] == WELLAND_TYPES                # no
 assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
                                                  "logo": "https://welland.example/logo.png"}
 assert "WELLAND__CFG_SCHEDULER_ALERT_EMAILS" not in vals                     # alerts come from GHL workflows
-# clinic details: the logo is optional (emptied = no logo), mistakes explained
-r = b.post(W, data=dict(f, c_logo="", c_email="desk@welland.example"))
+# clinic details: the logo is optional (Remove = no logo), mistakes explained (logo files: test_part4.py)
+r = b.post(W, data=dict(f, c_logo_remove="1", c_email="desk@welland.example"))   # "Remove the logo" ticked
 vals = {k: json.loads(html.unescape(v)) for k, v in
         re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r.get_data(as_text=True))}
 assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
                                                  "email": "desk@welland.example"}          # no "logo" at all
 for change, msg in [({"c_name": ""}, "name is needed"), ({"c_email": "nope"}, "doesn't look right"),
-                    ({"c_logo": "http://x.example/l.png"}, "starting with https://"), ({"c_phone": "call me"}, "may only use")]:
+                    ({"c_phone": "call me"}, "may only use")]:
     assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
 page_w = b.get(W).get_data(as_text=True)
 assert "Customer Booked Appointment" in page_w and 'name="alerts"' not in page_w

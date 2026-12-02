@@ -32,7 +32,7 @@ CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
 NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
-         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS")
+         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS")
 
 
 def chairs(cid):
@@ -102,6 +102,11 @@ def current(c):
             hours[d] = {"open": True, "from": first[0], "to": first[1], "more": [list(x) for x in spans[1:]]}
         else:
             hours[d] = {"open": False, "from": "08:30", "to": "17:00", "more": []}
+    breaks = val("SCHEDULER_BREAKS", {})            # hours excluded from a day (Dec 2): the first is edited, others kept
+    for d in range(7):
+        spans = breaks.get(str(d), breaks.get(d)) if isinstance(breaks, dict) else None
+        spans = [list(x) for x in spans or [] if isinstance(x, (list, tuple)) and len(x) == 2]
+        hours[d]["ex"], hours[d]["ex_more"] = (spans[0] if spans else None), spans[1:]
     types = val("SCHEDULER_TYPES", DEFAULT_TYPES)
     cal = val("CALENDAR_MAP", [])
     clinic = val("SCHEDULER_CLINIC", {})
@@ -148,13 +153,30 @@ def _slug(name, taken):
     return out
 
 
-def _clinic_details(form, cur):
-    """What the booking form shows about the clinic: name (needed), phone, email, and a logo only if it has one."""
+def minus_day_breaks(hours, breaks):
+    """Opening hours with each day's excluded hours (SCHEDULER_BREAKS) cut out: for the GHL calendars (Dec 2)."""
+    from .booking_forms import minus_breaks
+    if not isinstance(breaks, dict) or not breaks:
+        return hours
+    out = {}
+    for d, spans in hours.items():
+        cut = minus_breaks({d: spans}, breaks.get(str(d)) or breaks.get(d) or [])
+        if cut.get(d):
+            out[d] = cut[d]
+    return out
+
+
+ADDRESS = re.compile(r"^[\w\s,.#'&()/\-]{3,200}$", re.UNICODE)
+
+
+def _clinic_details(form, cur, logo=None):
+    """What the booking form shows about the clinic: name (needed), phone, email, location, and a logo only if it has
+    one. logo: the address of a logo just uploaded; None keeps the current one (or removes it, c_logo_remove)."""
     name = form.get("c_name", "").strip()[:80]
     if not name:
         raise ValueError("Clinic details: the clinic's name is needed (it's shown on the booking form)")
-    out = {k: v for k, v in (cur.get("clinic") or {}).items()
-           if k not in ("name", "phone", "email", "logo", "tracking_id")}
+    old = cur.get("clinic") or {}
+    out = {k: v for k, v in old.items() if k not in ("name", "phone", "email", "logo", "tracking_id", "address")}
     out["name"] = name
     phone = form.get("c_phone", "").strip()[:30]
     if phone:
@@ -166,11 +188,15 @@ def _clinic_details(form, cur):
         if not EMAIL.match(email):
             raise ValueError("Clinic details: that email doesn't look right")
         out["email"] = email
-    logo = form.get("c_logo", "").strip()[:500]
-    if logo:                                             # optional: many clinics have no logo
-        if not re.match(r"^https://[^\s\"'<>]+$", logo):
-            raise ValueError("Clinic details: the logo must be a web address starting with https://")
+    address = " ".join(form.get("c_address", "").split())[:200]
+    if address:                                          # the clinic's location (Dec 2): shown with a map link
+        if not ADDRESS.match(address):
+            raise ValueError("Clinic details: the location may use letters, numbers, spaces and , . # ' & ( ) / -")
+        out["address"] = address
+    if logo:                                             # optional: many clinics have no logo (uploaded, Dec 2)
         out["logo"] = logo
+    elif old.get("logo") and not form.get("c_logo_remove"):
+        out["logo"] = old["logo"]
     tracking = form.get("c_tracking", "").strip()[:2000]
     if tracking:   # GHL's External Tracking ID (tk_...), or the whole snippet GHL gives, pasted as is (Dec 2)
         m = re.search(r"data-tracking-id=[\"']([^\"']*)[\"']", tracking)
@@ -182,7 +208,33 @@ def _clinic_details(form, cur):
     return out
 
 
-def parse(form, cur, bookable, with_types=True):
+def _breaks(form, cur, hours):
+    """Each day's excluded hours (one range edited per day; any others kept as they are)."""
+    out = {}
+    for d in range(7):
+        h = cur["hours"][d]
+        a, b = form.get(f"ex_from_{d}", "").strip(), form.get(f"ex_to_{d}", "").strip()
+        spans = []
+        if a or b:
+            if not (a and b):
+                raise ValueError(f"{DAYS[d]}: give both times of the hours to exclude (or neither)")
+            if not (HM.match(a) and HM.match(b)) or a >= b:
+                raise ValueError(f"{DAYS[d]}: the hours to exclude must start before they end (hh:mm)")
+            day = hours.get(str(d))
+            if d not in cur.get("od_days", []):
+                if not day:
+                    a = b = ""                           # a closed day has nothing to exclude
+                elif not any(o <= a and b <= c for o, c in day):
+                    raise ValueError(f"{DAYS[d]}: the hours to exclude must be inside its opening hours")
+            if a:
+                spans.append([a, b])
+        spans += [list(x) for x in h.get("ex_more") or []]
+        if spans:
+            out[str(d)] = spans
+    return out
+
+
+def parse(form, cur, bookable, with_types=True, logo=None):
     """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person.
     with_types=False: a booking-only clinic, whose services are edited on its booking forms: SCHEDULER_TYPES is left
     out (kept as it is)."""
@@ -207,8 +259,8 @@ def parse(form, cur, bookable, with_types=True):
             if not DATE.match(part):
                 raise ValueError(f"closed date \"{part[:12]}\" must look like 2026-12-25")
             closed.append(part)
-    rules = {"SCHEDULER_CLINIC": _clinic_details(form, cur),
-             "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed,
+    rules = {"SCHEDULER_CLINIC": _clinic_details(form, cur, logo),
+             "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_BREAKS": _breaks(form, cur, hours),
              "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
              "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
              "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}

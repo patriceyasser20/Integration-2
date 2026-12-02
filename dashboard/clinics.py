@@ -123,17 +123,21 @@ def _months_between(first, last):
 
 
 def bookings(cid):
-    """A booking-only clinic's online bookings (bookings.json, written by booking_card.record): {"coming": soonest
-    first, "past": latest first}. Each: when ("2026-12-08T14:00"), type, name, at (when it was booked)."""
+    """A booking-only clinic's online bookings (bookings.json, written by booking_card.record): {"rows": upcoming
+    soonest first, then past latest first}. Each: when ("2026-12-08T14:00"), type, name, form, at (when it was
+    booked) and status: "cancelled" (cancelled in GHL), "upcoming" or "complete" (its time has passed)."""
     try:
         with open(os.path.join(data_dir(cid), "bookings.json")) as f:
             rows = json.load(f)
     except (OSError, ValueError):
         rows = []
-    rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("when"), str)] if isinstance(rows, list) else []
+    rows = [dict(r) for r in rows if isinstance(r, dict) and isinstance(r.get("when"), str)] if isinstance(rows, list) else []
     now = time.strftime("%Y-%m-%dT%H:%M")
-    return {"coming": sorted((r for r in rows if r["when"] >= now), key=lambda r: r["when"]),
-            "past": sorted((r for r in rows if r["when"] < now), key=lambda r: r["when"], reverse=True)}
+    coming = sorted((r for r in rows if r["when"] >= now), key=lambda r: r["when"])
+    past = sorted((r for r in rows if r["when"] < now), key=lambda r: r["when"], reverse=True)
+    for r in coming + past:
+        r["status"] = "cancelled" if r.get("status") == "cancelled" else ("upcoming" if r["when"] >= now else "complete")
+    return {"rows": coming + past}
 
 
 def load_json(cid, name):

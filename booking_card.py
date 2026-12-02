@@ -65,6 +65,7 @@ def card_for_event(ghl, event_id):
         return None
     contact_id = ev.get("contactId")
     status = str(ev.get("appointmentStatus") or ev.get("status") or "").lower()
+    set_status(event_id, "cancelled" if status in ("cancelled", "canceled", "invalid") else "")
     if not contact_id or status in ("cancelled", "canceled", "invalid"):
         return None
     name = ev.get("title") or ""
@@ -81,25 +82,58 @@ BOOKINGS_FILE = "bookings.json"
 MAX_BOOKINGS = 500
 
 
-def record(start, type_name, name, form_name=""):
-    """Adds one online booking to the list: its time, visit type and the patient's name (nothing else). Keeps the
-    latest MAX_BOOKINGS. Never raises: the booking stands either way."""
+def _read_rows():
+    import json
+    try:
+        with open(BOOKINGS_FILE) as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        rows = []
+    return rows if isinstance(rows, list) else []
+
+
+def _write_rows(rows):
     import json
     import os
+    with open(BOOKINGS_FILE + ".tmp", "w") as f:
+        json.dump(rows[-MAX_BOOKINGS:], f)
+    os.replace(BOOKINGS_FILE + ".tmp", BOOKINGS_FILE)
+
+
+def set_status(event_id, status):
+    """Marks the listed booking with this GHL event id "cancelled", or clears the mark (status "") when GHL says
+    it's active again. Bookings not on the list are left alone. Never raises."""
+    if not event_id:
+        return
     try:
         with _lock:
-            try:
-                with open(BOOKINGS_FILE) as f:
-                    rows = json.load(f)
-            except (OSError, ValueError):
-                rows = []
-            rows = rows if isinstance(rows, list) else []
+            rows = _read_rows()
+            hit = False
+            for r in rows:
+                if isinstance(r, dict) and r.get("event") == event_id and r.get("status", "") != status:
+                    if status:
+                        r["status"] = status
+                    else:
+                        r.pop("status", None)
+                    hit = True
+            if hit:
+                _write_rows(rows)
+    except Exception as e:
+        log(f"Bookings list: couldn't update booking {event_id} ({str(e)[:150]}).")
+
+
+def record(start, type_name, name, form_name="", event_id=""):
+    """Adds one online booking to the list: its time, visit type, the patient's name and its GHL event id (so a
+    cancellation in GHL shows on the list). Keeps the latest MAX_BOOKINGS. Never raises: the booking stands."""
+    try:
+        with _lock:
+            rows = _read_rows()
             rows.append({"when": start.strftime("%Y-%m-%dT%H:%M"), "type": str(type_name or "")[:60],
                          "name": str(name or "")[:80], "at": datetime.now().strftime("%Y-%m-%d %H:%M")})
             if form_name:   # which booking form (booking-only clinics with several forms)
                 rows[-1]["form"] = str(form_name)[:60]
-            with open(BOOKINGS_FILE + ".tmp", "w") as f:
-                json.dump(rows[-MAX_BOOKINGS:], f)
-            os.replace(BOOKINGS_FILE + ".tmp", BOOKINGS_FILE)
+            if event_id:
+                rows[-1]["event"] = str(event_id)[:80]
+            _write_rows(rows)
     except Exception as e:
         log(f"Bookings list: couldn't add the booking ({str(e)[:150]}); the booking stands.")

@@ -288,7 +288,7 @@ check("booking-only: the clinic's tabs offer Bookings", ">Bookings<" in a.get(ba
 check("an Open Dental clinic has no Bookings tab (404)", a.get("/dashboard/opendental/demo/bookings").status_code == 404
       and ">Bookings<" not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True))
 check("no bookings yet: a plain sentence, not an error",
-      clinics.bookings("nobody") == {"coming": [], "past": []})
+      clinics.bookings("nobody") == {"rows": []})
 
 if failed:
     print(f"{failed} failed")

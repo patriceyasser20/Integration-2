@@ -12,6 +12,7 @@ Mount it on any Flask app:  from dashboard import register; register(app)
 """
 import hmac
 import json
+import re
 import os
 import secrets
 import sys
@@ -133,7 +134,8 @@ def _headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers.setdefault("Referrer-Policy", "same-origin")      # the key guide page sets no-referrer itself
-    resp.headers["Cache-Control"] = "no-store"
+    if request.endpoint != "dashboard.logo":   # a clinic's logo may be cached (it's public; a new upload = a new name)
+        resp.headers["Cache-Control"] = "no-store"
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                                "img-src 'self' data:; frame-ancestors 'none'")
     return resp
@@ -671,8 +673,9 @@ def booking_page(system, cid):
     elif request.method == "POST":
         try:
             forms_here = registered and c.get("system_key") in ("opendental", "oryx")   # services edited on its forms
+            logo = _save_logo(cid, request.files.get("c_logo_file"))
             values = booking.parse(request.form, cur, {x["num"] for x in chairs},
-                                   with_types=not booking_only and not forms_here)
+                                   with_types=not booking_only and not forms_here, logo=logo)
         except ValueError as ex:
             error = str(ex)
         else:
@@ -681,8 +684,9 @@ def booking_page(system, cid):
                 reg.update_settings(cid, booking.as_settings(values))
                 clinics._cache.pop(cid, None)
                 store.audit(me["email"], "saved online booking settings", cid)
-                if booking_only:
-                    error = _ghl_calendar_hours(cid, values["SCHEDULER_HOURS"], me["email"])
+                if booking_only:   # the excluded hours are left out of the GHL calendars' hours too (Dec 2)
+                    error = _ghl_calendar_hours(
+                        cid, booking.minus_day_breaks(values["SCHEDULER_HOURS"], values.get("SCHEDULER_BREAKS")), me["email"])
                 note = ("Saved. " + _apply(cid)
                         + (f" Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and that "
                            f"one wins until it's removed there." if over else ""))
@@ -698,6 +702,51 @@ def booking_page(system, cid):
                 store.audit(me["email"], "sent online booking changes to Profound", cid)
                 note = "Sent to Profound. They'll put it live and tell you when the booking form uses it."
     return _booking_render(c, cid, me, cur, ch, chairs, registered, error, note, paste)
+
+
+LOGO_TYPES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg", b"GIF87a": "gif", b"GIF89a": "gif"}
+LOGO_MAX = 1_000_000
+
+
+def _logo_dir():
+    d = os.path.join(os.path.dirname(store._path("users.json")), "logos")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _save_logo(cid, f):
+    """An uploaded logo (Dec 2): checked to be a real PNG, JPG, WebP or GIF (never SVG: it can carry code) up to
+    1 MB, kept on the dashboard's disk, and its public address returned for the booking form. None: no file sent."""
+    if not f or not f.filename:
+        return None
+    data = f.read(LOGO_MAX + 1)
+    if len(data) > LOGO_MAX:
+        raise ValueError("Clinic details: the logo must be 1 MB or smaller")
+    ext = next((e for magic, e in LOGO_TYPES.items() if data.startswith(magic)), None)
+    if not ext and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        ext = "webp"
+    if not ext:
+        raise ValueError("Clinic details: the logo must be a PNG, JPG, WebP or GIF picture")
+    import hashlib
+    name = f"{re.sub(r'[^a-z0-9]', '', cid.lower())[:40]}-{hashlib.sha256(data).hexdigest()[:12]}.{ext}"
+    with open(os.path.join(_logo_dir(), name), "wb") as out:
+        out.write(data)
+    store.audit(current_user()["email"], "uploaded a clinic logo", f"{cid}: {name}")
+    url = url_for("dashboard.logo", name=name, _external=True, _scheme="https")   # https: the form sits on https sites
+    if not url.startswith("https://") and "//localhost" not in url and "//127.0.0.1" not in url:
+        url = "https://" + url.split("://", 1)[1]       # Render passes https on to us as http
+    return url
+
+
+@bp.route("/logo/<name>")
+def logo(name):
+    """A clinic's uploaded logo, for the booking form on any website: no sign-in needed."""
+    if not re.fullmatch(r"[a-z0-9]{1,40}-[0-9a-f]{12}\.(png|jpg|webp|gif)", name or ""):
+        abort(404)
+    resp = make_response(send_from_directory(_logo_dir(), name, max_age=86400 * 30))
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+    return resp
 
 
 def _ghl_calendar_hours(cid, hours, who, cals=None):

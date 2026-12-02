@@ -912,7 +912,7 @@ def scheduler_book():
     if event_id and _enqueue and not _oryx():
         _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
     if event_id:
-        _card_for_booking(ghl, contact_id, f, start, t["name"])
+        _card_for_booking(ghl, contact_id, f, start, t["name"], event_id)
     try:
         import clinic_notify
         clinic_notify.send_in_background([{"name": f"{f['first']} {f['last']}".strip(), "type": t["name"],
@@ -1026,7 +1026,7 @@ def scheduler_book_many():
                 if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
                 if event_id:
-                    _card_for_booking(ghl, contact_id, f, start, t["name"])
+                    _card_for_booking(ghl, contact_id, f, start, t["name"], event_id)
             except Exception as e:
                 log(f"Scheduler: couldn't book {row['name']}: {e}")
                 row["error"] = "We couldn't book this one. Please call us."
@@ -1045,7 +1045,7 @@ def scheduler_book_many():
     return jsonify(ok=True, appointments=results)
 
 
-def _card_for_booking(ghl, contact_id, f, start=None, type_name=""):
+def _card_for_booking(ghl, contact_id, f, start=None, type_name="", event_id=""):
     """A booking-only clinic (no practice system): the booking's card in Appointment Booked, and the booking on the
     dashboard's Bookings list (booking_card.py). The other clinics get theirs from the sync, as before."""
     if _caps().has_pms:
@@ -1053,7 +1053,7 @@ def _card_for_booking(ghl, contact_id, f, start=None, type_name=""):
     import booking_card
     name = f"{f.get('first', '')} {f.get('last', '')}".strip()
     if start is not None:
-        booking_card.record(start, type_name, name, (_cur_form() or {}).get("name", ""))
+        booking_card.record(start, type_name, name, (_cur_form() or {}).get("name", ""), event_id)
     return booking_card.ensure_card(ghl, contact_id, name)
 
 

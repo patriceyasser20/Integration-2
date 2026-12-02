@@ -193,7 +193,7 @@ finally:
 for fn in ("scheduler_book", "scheduler_book_many"):
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn)
     check(f"{fn} passes the time and the visit type for the list",
-          "_card_for_booking(ghl, contact_id, f, start, t[\"name\"])" in ast.get_source_segment(src, node))
+          "_card_for_booking(ghl, contact_id, f, start, t[\"name\"], event_id)" in ast.get_source_segment(src, node))
 
 if failed:
     print(f"{failed} failed")
