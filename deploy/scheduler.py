@@ -395,8 +395,46 @@ def _od_windows(day):
 
 
 def _windows(day):
-    """[(open minute, close minute)] the clinic is open on `day`: SCHEDULER_HOURS, or the Open Dental schedule for the
-    weekdays in SCHEDULER_OD_SCHEDULE_DAYS."""
+    """[(open minute, close minute)] the clinic is open on `day`: its hours (below) minus its SCHEDULER_BREAKS."""
+    return _minus_breaks(_open_windows(day), _breaks(day))
+
+
+def _breaks(day):
+    """SCHEDULER_BREAKS for `day`'s weekday: [(from minute, to minute)] never offered (a lunch break), e.g.
+    {"5": [["12:00", "13:00"]]}. They apply to the file's hours and to the Open Dental schedule alike. A badly
+    written break is skipped."""
+    breaks = _cfg("SCHEDULER_BREAKS", {}) or {}
+    spans = breaks.get(day.weekday(), breaks.get(str(day.weekday()), [])) if isinstance(breaks, dict) else []
+    out = []
+    for span in spans or []:
+        try:
+            a, b = _hm(span[0]), _hm(span[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b > a:
+            out.append((a, b))
+    return out
+
+
+def _minus_breaks(windows, breaks):
+    """The open windows with the breaks cut out of them."""
+    for a, b in breaks:
+        cut = []
+        for o, c in windows:
+            if b <= o or a >= c:
+                cut.append((o, c))
+                continue
+            if a > o:
+                cut.append((o, a))
+            if b < c:
+                cut.append((b, c))
+        windows = cut
+    return windows
+
+
+def _open_windows(day):
+    """[(open minute, close minute)]: SCHEDULER_HOURS (or the booking form's own hours), or the Open Dental schedule
+    for the weekdays in SCHEDULER_OD_SCHEDULE_DAYS."""
     if day.weekday() in _od_schedule_days():
         return _od_windows(day)
     f = _cur_form()
