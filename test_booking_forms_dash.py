@@ -150,17 +150,23 @@ _r, cat2, err = odparse(**{"type_emergency-exam": None})
 check("refused: no service", err is not None and "service" in err.lower())
 _r, cat3, err = odparse(new_name_0="Toothache", new_min_0="45", new_icon_0="alert", min_emergency_exam="10",
                         **{"min_emergency-exam": "15", "icon_emergency-exam": "tooth"})
-check("services are edited in Visit types, not here: typed services, minutes and pictures are ignored",
-      err is None and cat3 == OD_CATALOG and _r["types"] == ["emergency-exam"])
+check("as on a booking-only form (Dec 2): minutes and pictures changed here, a typed service added; chair and codes kept",
+      err is None and cat3[0] == OD_CATALOG[0]
+      and cat3[1] == dict(OD_CATALOG[1], minutes=15, icon="tooth")
+      and cat3[2] == {"id": "toothache", "name": "Toothache", "minutes": 45, "icon": "alert"}
+      and _r["types"] == ["emergency-exam", "toothache"] and OD_CATALOG[1]["minutes"] == 60)
 f1 = bf.form1("Aroma Dental")
 check("Form 1: today's form (every visit type, every chair, the clinic's hours, no title, no break)",
       f1 == {"id": "main", "name": "Aroma Dental (the current form)", "title": "", "color": "", "types": "*", "ops": [],
              "hours": None, "breaks": None})
 rec, _c, err = odparse(old=f1, title="Our services", all_types="1")
 check("editing Form 1 keeps its id 'main'", err is None and rec["id"] == "main")
-st = bf.settings_for([f1, rec], OD_CATALOG, chairs=True)
-check("saving an Open Dental clinic's forms changes only its forms (never its chairs' calendars or its visit types)",
+st = bf.settings_for([f1, rec], [], chairs=True)
+check("saving an Open Dental clinic's forms, services unchanged: only its forms (never its chairs' calendars)",
       set(st) == {"CFG_SCHEDULER_FORMS"} and json.loads(st["CFG_SCHEDULER_FORMS"])[0]["id"] == "main")
+st = bf.settings_for([f1, rec], cat3, chairs=True)
+check("... services changed on the form: its forms and visit types, still never its chairs' calendars",
+      set(st) == {"CFG_SCHEDULER_FORMS", "CFG_SCHEDULER_TYPES"} and json.loads(st["CFG_SCHEDULER_TYPES"]) == cat3)
 
 if failed:
     print(f"{failed} failed")

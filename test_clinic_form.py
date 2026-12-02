@@ -176,6 +176,35 @@ ok = {"csrf": tok, "pipeline": "PIPE-MAIN", "GHL_STAGE_ID_NEW_APPOINTMENT": "ST-
       "GHL_STAGE_ID_TREATMENT_STARTED": "ST-TREAT", "GHL_STAGE_ID_EXISTING_PATIENT": "ST-EXIST",
       "GHL_STAGE_ID_NO_SHOW": "", "INTEGRATION_START": "2026-11-20"}
 assert "Saved: pipeline" in a.post("/dashboard/clinics/newsmile/pipeline", data=ok).get_data(as_text=True)
+# a clinic moved from Render may keep its Render spelling (GHL_PIPELINE_ID, no CFG_): the page shows what it really
+# uses (not a guess), and step 3 is green -- a Save then can't switch it to a guessed pipeline / column
+saved = dict(clinic_registry.get("newsmile")["settings"])
+
+
+def _plain(reg):
+    reg = dict(reg)
+    st = {k: v for k, v in reg["newsmile"]["settings"].items() if not k.startswith("CFG_GHL_PIPELINE")
+          and not k.startswith("CFG_GHL_STAGE")}
+    st.update(GHL_PIPELINE_ID="PIPE-OTHER", GHL_STAGE_ID_NEW_APPOINTMENT="ST-INV")
+    reg["newsmile"] = dict(reg["newsmile"], settings=st)
+    return reg
+
+
+vault.update(*clinic_registry.REG, _plain)
+page = a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+step3 = page.split("3. Pipeline and columns")[0][-60:]
+assert re.search(r'<option value="PIPE-OTHER"\s+selected', page), "the pipeline it really uses"
+assert re.search(r'<option value="ST-INV"\s+selected', page) and not re.search(r'<option value="ST-BOOKED"\s+selected', page)
+assert "dot green" in step3, step3
+
+
+def _back(reg):
+    reg = dict(reg)
+    reg["newsmile"] = dict(reg["newsmile"], settings=saved)
+    return reg
+
+
+vault.update(*clinic_registry.REG, _back)
 # rename ("demo dental" -> "Demo Dental"): only the display name changes
 nm = clinic_registry.get("newsmile")["name"]
 page = a.post("/dashboard/clinics/newsmile/rename", data={"csrf": tok, "name": "  New  Smile Dental "}).get_data(as_text=True)

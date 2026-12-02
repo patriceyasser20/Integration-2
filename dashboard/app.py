@@ -828,14 +828,19 @@ def _od_form_edit(system, cid, fid, c, reg, s):
     if fid and not old:
         abort(404)
     if request.method == "POST":
-        rec, _catalog_unused, err = booking_forms.parse(
+        rec, catalog, err = booking_forms.parse(
             request.form, cur["types"], {}, old, {x["id"] for x in forms if x is not old},
             mode="chairs", bookable=cur["bookable"])
+        changed = not err and catalog != cur["types"]   # minutes, pictures or new services changed on the form
+        if changed and booking.overridden(cid, ("SCHEDULER_TYPES",)):
+            err = ("The clinic's visit types are also set on Render, and that one wins, so a change to them here "
+                   "wouldn't take effect. Remove them on Render first, or leave the services as they are.")
         if not err:
             forms = [rec if x is old else x for x in forms] if old else forms + [rec]
-            reg.update_settings(cid, booking_forms.settings_for(forms, [], chairs=True))
+            reg.update_settings(cid, booking_forms.settings_for(forms, catalog if changed else [], chairs=True))
             clinics._cache.pop(cid, None)
-            store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})")
+            store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})"
+                        + (" and its visit types" if changed else ""))
             _apply(cid)
             return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"])
                             + f"#form-{rec['id']}")
@@ -1092,6 +1097,9 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
     if not e:
         abort(404)
     s = dict(e.get("settings") or {})
+    for k, v in list(s.items()):   # a clinic moved from Render may keep its Render spelling (no CFG_): show what it
+        if not k.startswith("CFG_") and v and not s.get("CFG_" + k):   # really uses, never a guess (Dec 2)
+            s["CFG_" + k] = v
     ghl = _ghl_status(cid)
     pipelines, perr, location_name = [], None, None
     if ghl.get("connected"):

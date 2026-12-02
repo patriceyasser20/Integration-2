@@ -40,6 +40,8 @@ def icon_svg(name, size=22):
 
 HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 NEW_ROWS = 3   # empty rows for typing new services in the editor
+MAX_TYPES = 10   # an Open Dental / Oryx clinic's visit types: the most its Visit types list holds
+CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")   # a procedure code
 
 
 def make_id(name, taken):
@@ -175,18 +177,64 @@ def form1(name):
 
 
 def _parse_chairs(form, catalog, old, taken, bookable):
-    """An Open Dental clinic's form: its services (ticked, or all), its chairs (ticked; none = every bookable chair),
-    its hours and break. Services are edited in Visit types (minutes, chair, codes), never here."""
+    """An Open Dental / Oryx clinic's form: its services (ticked, or all), its chairs (ticked; none = every bookable
+    chair), its hours and break. As on a booking-only clinic's form (Dec 2), a service's minutes and picture can be
+    changed here, and new services typed in, each with its procedure codes and preferred chair; a service's chair and
+    codes otherwise stay as set under Visit types."""
     title = " ".join((form.get("title") or "").split())[:80]
     if not title and not (old and old.get("id") == "main"):
         return None, None, "Give the form a title (patients see it)."
+    bookable = [str(o) for o in bookable or []]
+    catalog = [dict(t) for t in catalog]
+    for t in catalog:   # minutes and picture of a visit type (for every form using it, as under Visit types)
+        if form.get(f"min_{t['id']}") is not None:
+            minutes, err = _minutes(form.get(f"min_{t['id']}"), t["name"])
+            if err:
+                return None, None, err
+            t["minutes"] = minutes
+        if form.get(f"icon_{t['id']}") is not None:
+            if form.get(f"icon_{t['id']}") not in dict(ICONS):
+                return None, None, f"\"{t['name']}\": pick one of the pictures."
+            t["icon"] = form.get(f"icon_{t['id']}")
+    picked = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
+    for i in range(NEW_ROWS):   # services typed in: new visit types
+        nm = " ".join((form.get(f"new_name_{i}") or "").split())[:60]
+        if not nm:
+            continue
+        same = next((t for t in catalog if str(t.get("name", "")).lower() == nm.lower()), None)
+        if same:   # already a visit type: use it (one, not two)
+            if same["id"] not in picked:
+                picked.append(same["id"])
+            continue
+        minutes, err = _minutes(form.get(f"new_min_{i}"), nm)
+        if err:
+            return None, None, err
+        icon = form.get(f"new_icon_{i}") or ""
+        if icon not in dict(ICONS):
+            return None, None, f"\"{nm}\": pick one of the pictures."
+        t = {"id": make_id(nm, {str(x.get("id")) for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
+        op = (form.get(f"new_op_{i}") or "").strip()
+        if op:
+            if op not in bookable:
+                return None, None, f"\"{nm}\": that chair isn't one the booking form books into."
+            t["op"] = int(op) if op.isdigit() else op
+        codes = [x.strip() for x in (form.get(f"new_codes_{i}") or "").split(",") if x.strip()]
+        bad = [x for x in codes if not CODE.match(x)]
+        if bad:
+            return None, None, f"\"{nm}\": \"{bad[0][:12]}\" isn't a procedure code (separate codes with commas)."
+        if codes:
+            t["codes"] = codes
+        catalog.append(t)
+        picked.append(t["id"])
+    if len(catalog) > MAX_TYPES:
+        return None, None, (f"The clinic would have {len(catalog)} visit types; the Visit types list holds "
+                            f"{MAX_TYPES} visit types at most. Remove one under Visit types first.")
     if form.get("all_types"):
         types = "*"
     else:
-        types = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
+        types = picked
         if not types:
-            return None, None, "Tick at least one service, or 'All visit types'."
-    bookable = [str(o) for o in bookable or []]
+            return None, None, "Tick at least one service, or 'All visit types' (or type a new one)."
     asked = [k[3:] for k in form.keys() if k.startswith("op_") and form.get(k)]
     if any(o not in bookable for o in asked):
         return None, None, "That chair isn't bookable online: tick it under Chairs for online booking first."
@@ -200,7 +248,20 @@ def _parse_chairs(form, catalog, old, taken, bookable):
         name = title
     fid = old["id"] if old else make_id(title, set(taken) | {"main"})
     return ({"id": fid, "name": name, "title": title, "color": "", "types": types, "ops": ops,
-             "hours": hours, "breaks": breaks}, list(catalog), None)
+             "hours": hours, "breaks": breaks}, catalog, None)
+
+
+def _minutes(raw, name):
+    """(minutes, None) or (None, the reason): 5 to 480, in steps of 5 (as under Visit types)."""
+    try:
+        minutes = int(raw or 0)
+    except ValueError:
+        minutes = 0
+    if not 5 <= minutes <= 480:
+        return None, f"\"{name}\": minutes must be between 5 and 480."
+    if minutes % 5:
+        return None, f"\"{name}\": minutes must be in steps of 5."
+    return minutes, None
 
 
 def minus_breaks(hours, breaks):
@@ -228,10 +289,14 @@ def minus_breaks(hours, breaks):
 
 
 def settings_for(forms, catalog, chairs=False):
-    """The settings to save for these forms and services. chairs: an Open Dental clinic, whose forms book into its
-    chairs: only its forms are saved (never its chairs' calendars, CALENDAR_MAP, nor its visit types)."""
+    """The settings to save for these forms and services. chairs: an Open Dental / Oryx clinic, whose forms book into
+    its chairs: its forms, and its visit types only when catalog is given (changed on the form); never its chairs'
+    calendars (CALENDAR_MAP)."""
     if chairs:
-        return {"CFG_SCHEDULER_FORMS": json.dumps(forms)}
+        out = {"CFG_SCHEDULER_FORMS": json.dumps(forms)}
+        if catalog:
+            out["CFG_SCHEDULER_TYPES"] = json.dumps(catalog)
+        return out
     cmap, seen = [], set()
     for f in forms:
         c = f.get("calendar") or {}

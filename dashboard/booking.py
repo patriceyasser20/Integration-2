@@ -17,8 +17,7 @@ import sys
 import time
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-from .booking_forms import ICONS   # noqa: E402  the booking form's pictures (one list for every screen)
-MAX_TYPES = 10
+from .booking_forms import ICONS, MAX_TYPES   # noqa: E402  the booking form's pictures; the most visit types
 # scheduler.py's own defaults (used while a clinic has no SCHEDULER_TYPES): shown so the first save keeps them
 DEFAULT_TYPES = [
     {"id": "cosmetic", "name": "Cosmetic Consultation", "minutes": 20, "icon": "tooth"},
