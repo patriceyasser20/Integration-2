@@ -402,7 +402,19 @@ def _windows(day):
             form_breaks.append((_hm(span[0]), _hm(span[1])))
         except (TypeError, ValueError, IndexError):
             continue
-    return _minus_breaks(_open_windows(day), _breaks(day) + [x for x in form_breaks if x[1] > x[0]])
+    return _minus_breaks(_union(_open_windows(day)), _breaks(day) + [x for x in form_breaks if x[1] > x[0]])
+
+
+def _union(windows):
+    """The windows sorted, with overlapping or touching ones merged: hours saved twice (9-5 and 1-5) are offered
+    once (Dec 2: Aroma's 1-4 PM were listed twice)."""
+    out = []
+    for a, b in sorted(w for w in windows if w[1] > w[0]):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
 
 
 def _form_day_breaks(f, day):

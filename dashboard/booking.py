@@ -86,6 +86,17 @@ def paste_lines(cid, values):
     return [(prefix + k, v) for k, v in as_settings(values).items()]
 
 
+def _union(spans):
+    """[["09:00", "12:00"], ...] sorted, overlapping or touching ones merged; badly written ones dropped."""
+    out = []
+    for a, b in sorted((str(x[0]), str(x[1])) for x in spans if HM.match(str(x[0])) and HM.match(str(x[1])) and x[0] < x[1]):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
 def current(c):
     """The clinic's settings as the form shows them (scheduler.py's defaults where nothing is set)."""
     s = c.get("settings") or {}
@@ -94,18 +105,19 @@ def current(c):
         v = (s.get(name) or {}).get("value")
         return default if v in (None, "") else v
     hours_raw = val("SCHEDULER_HOURS", {str(d): [["08:30", "17:00"]] for d in range(5)})
-    hours = {}
-    for d in range(7):
+    hours, gaps = {}, {}
+    for d in range(7):   # a split day (9-12 and 1-5) shows as one range, its gap excluded (Dec 2: no "kept as is")
         spans = hours_raw.get(str(d), hours_raw.get(d)) if isinstance(hours_raw, dict) else None
+        spans = _union([list(x) for x in spans or [] if isinstance(x, (list, tuple)) and len(x) == 2])
         if spans:
-            first = list(spans[0])
-            hours[d] = {"open": True, "from": first[0], "to": first[1], "more": [list(x) for x in spans[1:]]}
+            hours[d] = {"open": True, "from": spans[0][0], "to": spans[-1][1], "more": []}
+            gaps[d] = [[spans[i][1], spans[i + 1][0]] for i in range(len(spans) - 1)]
         else:
             hours[d] = {"open": False, "from": "08:30", "to": "17:00", "more": []}
     breaks = val("SCHEDULER_BREAKS", {})            # hours excluded from a day (Dec 2): the first is edited, others kept
     for d in range(7):
         spans = breaks.get(str(d), breaks.get(d)) if isinstance(breaks, dict) else None
-        spans = [list(x) for x in spans or [] if isinstance(x, (list, tuple)) and len(x) == 2]
+        spans = _union([list(x) for x in spans or [] if isinstance(x, (list, tuple)) and len(x) == 2] + gaps.get(d, []))
         hours[d]["ex"], hours[d]["ex_more"] = (spans[0] if spans else None), spans[1:]
     types = val("SCHEDULER_TYPES", DEFAULT_TYPES)
     cal = val("CALENDAR_MAP", [])
@@ -243,14 +255,14 @@ def parse(form, cur, bookable, with_types=True, logo=None):
         if d in cur.get("od_days", []):
             h = cur["hours"][d]
             if h["open"]:
-                hours[str(d)] = [[h["from"], h["to"]]] + [list(x) for x in h.get("more") or []]
+                hours[str(d)] = [[h["from"], h["to"]]]   # (its gaps, if any, are kept as excluded hours)
             continue
         if not form.get(f"open_{d}"):
             continue
         a, b = form.get(f"from_{d}", "").strip(), form.get(f"to_{d}", "").strip()
         if not (HM.match(a) and HM.match(b)) or a >= b:
             raise ValueError(f"{DAYS[d]}: opening must be before closing (hh:mm)")
-        hours[str(d)] = [[a, b]] + [list(x) for x in (cur["hours"][d].get("more") or [])]   # a split day keeps its 2nd part
+        hours[str(d)] = [[a, b]]   # one range a day (Dec 2): a split day's gap is one of its excluded hours
     if not hours and not cur.get("od_days"):
         raise ValueError("at least one day must be open")
     closed = []

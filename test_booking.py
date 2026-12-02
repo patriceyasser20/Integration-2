@@ -108,7 +108,8 @@ assert client("admin@welland.ca").get(N).status_code in (403, 404)          # an
 b = client("boss@profoundmarketing.com")
 page = b.get(W).get_data(as_text=True)
 assert "Online booking" in page and "Hygiene 1" in page and "Doctor 2" in page and "New patient exam" in page
-assert "13:00–17:00" in page and "kept as is" in page                       # Monday's 2nd part is kept
+assert 'name="from_0" value="09:00"' in page and 'name="to_0" value="17:00"' in page    # Monday's two parts: one range,
+assert 'name="ex_from_0" value="12:00"' in page and 'name="ex_to_0" value="13:00"' in page  # the gap excluded (Dec 2)
 assert ">Chair 9<" not in page                                              # not bookable online: not offered
 f = form_of(page)
 assert f["open_0"] == "1" and f.get("open_5") == "1" and "open_6" not in f and f["t_op_0"] == "3"
@@ -116,7 +117,8 @@ r = b.post(W, data=f).get_data(as_text=True)
 assert "Settings to put on Render" in r and "WELLAND__CFG_SCHEDULER_TYPES" in r
 vals = {k: json.loads(v.replace("&#34;", '"').replace("&quot;", '"')) for k, v in
         re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r)}
-assert vals["WELLAND__CFG_SCHEDULER_HOURS"] == {"0": [["09:00", "12:00"], ["13:00", "17:00"]], "5": [["09:00", "13:00"]]}
+assert vals["WELLAND__CFG_SCHEDULER_HOURS"] == {"0": [["09:00", "17:00"]], "5": [["09:00", "13:00"]]}
+assert vals["WELLAND__CFG_SCHEDULER_BREAKS"] == {"0": [["12:00", "13:00"]]}  # the same times offered: the gap excluded
 assert vals["WELLAND__CFG_SCHEDULER_TYPES"] == WELLAND_TYPES                # nothing lost on the first save
 assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
                                                  "logo": "https://welland.example/logo.png"}
@@ -144,7 +146,8 @@ def fix(v):          # the same rules as envconfig._fix
             return tuple(v)
         return [fix(x) for x in v]
     return v
-assert fix(vals["WELLAND__CFG_SCHEDULER_HOURS"])[0] == [("09:00", "12:00"), ("13:00", "17:00")]
+assert fix(vals["WELLAND__CFG_SCHEDULER_HOURS"])[0] == [("09:00", "17:00")]       # read back as scheduler.py does:
+assert fix(vals["WELLAND__CFG_SCHEDULER_BREAKS"])[0] == [("12:00", "13:00")]      # 9-5 with 12-1 out = 9-12 and 1-5
 
 # mistakes are explained, and what was typed stays in the boxes
 bad = dict(f, from_1="18:00", to_1="09:00", open_1="1", t_name_1="Cleaning", t_min_1="45")
