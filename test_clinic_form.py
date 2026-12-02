@@ -175,7 +175,7 @@ assert "must be a column of the pipeline" in a.post("/dashboard/clinics/newsmile
 ok = {"csrf": tok, "pipeline": "PIPE-MAIN", "GHL_STAGE_ID_NEW_APPOINTMENT": "ST-BOOKED",
       "GHL_STAGE_ID_TREATMENT_STARTED": "ST-TREAT", "GHL_STAGE_ID_EXISTING_PATIENT": "ST-EXIST",
       "GHL_STAGE_ID_NO_SHOW": "", "INTEGRATION_START": "2026-11-20"}
-assert "Saved: pipeline" in a.post("/dashboard/clinics/newsmile/pipeline", data=ok).get_data(as_text=True)
+assert 'class="saved"' in a.post("/dashboard/clinics/newsmile/pipeline", data=ok).get_data(as_text=True)
 # a clinic moved from Render may keep its Render spelling (GHL_PIPELINE_ID, no CFG_): the page shows what it really
 # uses (not a guess), and step 3 is green -- a Save then can't switch it to a guessed pipeline / column
 saved = dict(clinic_registry.get("newsmile")["settings"])

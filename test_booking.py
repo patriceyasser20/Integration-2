@@ -131,7 +131,7 @@ for change, msg in [({"c_name": ""}, "name is needed"), ({"c_email": "nope"}, "d
                     ({"c_phone": "call me"}, "may only use")]:
     assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
 page_w = b.get(W).get_data(as_text=True)
-assert "Customer Booked Appointment" in page_w and 'name="alerts"' not in page_w
+assert "Customer Booked Appointment" not in page_w and 'name="alerts"' not in page_w   # Dec 2: that hint is gone
 assert vals["WELLAND__CFG_SCHEDULER_STEP_MINUTES"] == 30 and vals["WELLAND__CFG_SCHEDULER_CLOSED_DATES"] == []
 assert "WELLAND__CFG_SCHEDULER_TYPES" not in os.environ
 
@@ -221,7 +221,7 @@ r = html.unescape(n.post(N + "/chairs", data={"csrf": tok, "online_3": "1"}).get
 assert "pick the GHL user" in r and made == []                                    # nothing made without a user
 r = html.unescape(n.post(N + "/chairs", data={"csrf": tok, "online_3": "1", "prov_3": "2", "online_5": "1",
                                                "prov_5": "1", "ghl_user": "U1"}).get_data(as_text=True))
-assert "New GHL calendar(s): Hygiene 1, Doctor 2" in r, r[:3000]
+assert 'class="saved"' in r and ">Saved</div>" in r, r[:3000]   # Dec 2: just "Saved"
 assert [m["name"] for m in made] == ["Hygiene 1", "Doctor 2"] and made[0]["teamMembers"][0]["userId"] == "U1"
 cmap = json.loads(clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"])
 assert cmap == [{"op": 3, "name": "Hygiene 1", "ghl_calendar_id": "CAL-1", "ghl_user_id": "U1", "prov": 2},
@@ -263,7 +263,7 @@ print("ok  chairs for online booking: GHL calendars made and linked for dashboar
 # ── a clinic added from the dashboard: saved in its encrypted settings ──
 page = n.get(N).get_data(as_text=True)
 assert "Visit types" not in page and 'name="t_name_0"' not in page   # services are on its forms (Dec 2)
-assert 'name="c_name" maxlength="80" style="width:260px" value="New Smile"' in page and "Demo Dental" not in page    # scheduler.py's defaults shown
+assert 'name="c_name" maxlength="80" value="New Smile"' in page and "Demo Dental" not in page    # scheduler.py's defaults shown
 f3 = form_of(page)
 assert "Follows the Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
 f3.update(open_4="", from_0="10:00")

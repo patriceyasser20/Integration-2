@@ -687,9 +687,8 @@ def booking_page(system, cid):
                 if booking_only:   # the excluded hours are left out of the GHL calendars' hours too (Dec 2)
                     error = _ghl_calendar_hours(
                         cid, booking.minus_day_breaks(values["SCHEDULER_HOURS"], values.get("SCHEDULER_BREAKS")), me["email"])
-                note = ("Saved. " + _apply(cid)
-                        + (f" Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and that "
-                           f"one wins until it's removed there." if over else ""))
+                note = _saved(cid, f"Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and "
+                                   f"that one wins until it's removed there." if over else "")
                 c = clinics.info(cid, fresh=True)
                 cur = booking.current(c)
             elif me["role"] == "profound_admin":
@@ -1032,7 +1031,7 @@ def booking_chairs(system, cid):
     chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
     note = None
     if not err:
-        note = "Saved." + (f" New GHL calendar(s): {', '.join(made)}." if made else "") + " " + _apply(cid)
+        note = _saved(cid)
     elif made:
         note = f"Made and saved before the error: {', '.join(made)}. " + _apply(cid)
     return _booking_render(c, cid, me, cur, ch, chairs, True, cal_note=note, cal_error=err)
@@ -1159,6 +1158,14 @@ STAGE_FIELDS = [("GHL_STAGE_ID_NEW_APPOINTMENT", "Column for a booked appointmen
                 ("GHL_STAGE_ID_NO_SHOW", "Column for a no-show", False)]
 STAGE_GUESS = {"GHL_STAGE_ID_NEW_APPOINTMENT": "appointment booked", "GHL_STAGE_ID_TREATMENT_STARTED": "treatment started",
                "GHL_STAGE_ID_EXISTING_PATIENT": "existing patient", "GHL_STAGE_ID_NO_SHOW": "no show"}
+
+
+def _saved(cid, warn=""):
+    """A successful save, as the page says it (Dec 2): just "Saved", unless something still needs doing (the clinic
+    couldn't restart, or a setting on Render wins): then "Saved." and what to do."""
+    applied = _apply(cid)
+    more = [x for x in ((applied if applied.startswith("NOT applied") else ""), warn) if x]
+    return "Saved. " + " ".join(more) if more else "Saved"
 
 
 def _apply(cid):
@@ -1347,7 +1354,7 @@ def clinic_pipeline(cid):
     reg.update_settings(cid, plain)
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")
-    return _setup_page(cid, note=f"Saved: pipeline \"{p.get('name')}\" and its columns. " + _apply(cid))
+    return _setup_page(cid, note=_saved(cid))
 
 
 @bp.route("/clinics/<cid>/move", methods=["GET", "POST"])

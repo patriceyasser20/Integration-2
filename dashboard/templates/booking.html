@@ -6,6 +6,20 @@
 .bk input[type=number]{width:74px}.bk td{vertical-align:middle;padding:5px 6px}.bk .wide{width:100%;box-sizing:border-box}
 .bk .rules{display:flex;gap:22px;flex-wrap:wrap}.bk .rules label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .bk .scroll{overflow-x:auto}
+.bk .vh{position:absolute;opacity:0;width:1px;height:1px}
+.cdgrid{display:grid;grid-template-columns:170px 1fr;gap:28px;align-items:start}
+.logobox{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.logoprev{width:132px;height:132px;border-radius:20px;border:1.5px dashed var(--pill-line);display:flex;align-items:center;justify-content:center;color:var(--muted);background:var(--bg);overflow:hidden}
+.logoprev img{max-width:100%;max-height:100%;object-fit:contain}
+.upl{display:inline-flex;align-items:center;padding:8px 16px;border-radius:999px;border:1px solid var(--pill-line);font-weight:500;cursor:pointer;font-size:14px}
+.upl:hover{background:var(--accent-soft);border-color:var(--accent)}.upl:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.rmlogo{display:flex;align-items:center;gap:6px;color:var(--red);cursor:pointer}
+.cdfields{display:grid;grid-template-columns:1fr 1fr;gap:16px 18px}
+.cdfields label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:500;color:var(--ink)}.cdfields .full{grid-column:1/-1}
+.cdfields em{font-style:normal;font-weight:400;color:var(--muted);margin-left:6px}
+.bk .cdfields input[type=text]{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:10px;font-weight:400}
+.bk .cdfields input[type=text]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+@media (max-width:700px){.cdgrid{grid-template-columns:1fr}.logobox{flex-direction:row;flex-wrap:wrap;justify-content:flex-start;text-align:left}.logoprev{width:84px;height:84px}.cdfields{grid-template-columns:1fr}}
 .bk a.btnlink{display:inline-block;padding:8px 14px;border-radius:8px;border:1px solid var(--btn);background:var(--btn);color:#fff;font-weight:600;text-decoration:none}
 .bk a.btnlink.ghost{background:transparent;color:var(--accent);border-color:var(--accent);font-weight:500}
 .bk h3 .pill{margin-left:8px;vertical-align:middle}.bk .pill.ghl{background:var(--green-soft);color:var(--green)}
@@ -13,7 +27,7 @@
 </style>
 <p class="sub">What patients can book on the clinic's website. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">When the clinic is open, which visits people can book and how long each takes. {% if registered %}Saving applies the changes right away.{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</span></span></p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
-{% if note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
+{% if note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
 {% if paste %}
 <div class="card"><h3 style="margin:0 0 8px">Settings to put on Render</h3>
 <p class="small muted" style="margin:0 0 8px">Render → Profound-Connector → Environment: add or change each name with its value (copy the whole value), Save, then Manual Deploy.</p>
@@ -31,7 +45,7 @@
 <p class="small muted" style="margin:0 0 8px">Tick a chair to let patients book it online; each ticked chair gets its own GHL calendar (nothing is ever deleted in GHL). An unticked chair's appointments still count as busy.</p>
 {% if cal.inherited and not cal.blocked %}<p class="small" style="color:var(--amber)">This clinic has no calendar list of its own yet, so the sync still uses the built-in one (Demo Dental's calendars). Saving the chairs below gives it its own.</p>{% endif %}
 {% if cal_error %}<div class="err">{{ cal_error }}</div>{% endif %}
-{% if cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
+{% if cal_note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
 {% if cal.blocked %}<p class="small" style="color:var(--amber)">{{ cal.blocked }}</p>
 {% elif not cal.rows %}<p class="small muted">No chairs could be read from Open Dental{% if chairs_error %} ({{ chairs_error }}){% endif %}. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>
 {% else %}
@@ -58,25 +72,23 @@
 <form method="post" class="bk" enctype="multipart/form-data" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 
-<div class="card"><h3 style="margin:0 0 10px">Clinic details</h3>
-<p class="small muted" style="margin:0 0 10px">Shown to patients on the booking form.</p>
-<div class="rules">
-<label>Clinic name<input type="text" name="c_name" maxlength="80" style="width:260px" value="{{ f.get('c_name') if f else (v.clinic.name or '') }}"></label>
-<label>Phone<input type="text" name="c_phone" maxlength="30" placeholder="(905) 555-0123" value="{{ f.get('c_phone') if f else (v.clinic.phone or '') }}"></label>
-<label>Email<input type="text" name="c_email" maxlength="120" style="width:240px" placeholder="frontdesk@clinic.ca" value="{{ f.get('c_email') if f else (v.clinic.email or '') }}"></label>
+<div class="card cd"><h3 style="margin:0 0 4px">Clinic details</h3>
+<p class="small muted" style="margin:0 0 18px">Shown to patients on the booking form.</p>
+<div class="cdgrid">
+<div class="logobox">
+<div class="logoprev" data-logo-prev>{% if v.clinic.logo %}<img src="{{ v.clinic.logo }}" alt="The current logo">{% else %}<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>{% endif %}</div>
+<label class="upl"><input type="file" class="vh" name="c_logo_file" accept="image/png,image/jpeg,image/webp,image/gif" data-logo-file>{{ 'Replace logo' if v.clinic.logo else 'Upload logo' }}</label>
+<span class="small muted" data-logo-name>PNG, JPG, WebP or GIF, up to 1 MB</span>
+{% if v.clinic.logo %}<label class="rmlogo small"><input type="checkbox" name="c_logo_remove" value="1"> Remove logo</label>{% endif %}
 </div>
-<label class="small" style="display:block;margin-top:12px">Location (optional: shown on the booking form, with a map link)<br>
-<input type="text" name="c_address" class="wide" maxlength="200" placeholder="320 Niagara St, Welland, ON" value="{{ f.get('c_address') if f else (v.clinic.address or '') }}"></label>
-<div class="small" style="margin-top:12px">Logo (optional: PNG, JPG, WebP or GIF, up to 1 MB)
-<div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:6px">
-{% if v.clinic.logo %}<img src="{{ v.clinic.logo }}" alt="The current logo" style="max-height:56px;max-width:180px;border-radius:8px;background:#fff;padding:4px">{% endif %}
-<input type="file" name="c_logo_file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload a logo">
-{% if v.clinic.logo %}<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" name="c_logo_remove" value="1"> Remove the logo</label>{% endif %}
-</div></div>
-<label class="small" style="display:block;margin-top:12px">GHL tracking ID (optional: from the clinic's GHL, Settings &gt; External Tracking; paste the ID or the whole code)<br>
-<input type="text" name="c_tracking" class="wide" placeholder="tk_1b8336..." value="{{ f.get('c_tracking') if f else (v.clinic.tracking_id or '') }}"></label>
-<p class="small muted" style="margin:4px 0 0">With it, GHL records visits to the booking form and each patient's details (as a form submission) in its External Tracking.</p>
-<p class="small muted" style="margin:12px 0 0">Booking alerts for the front desk come from GHL: in the clinic's GHL, a workflow with the trigger <b>Customer Booked Appointment</b> and the action <b>Send Internal Notification</b> (email).</p>
+<div class="cdfields">
+<label class="full">Clinic name<input type="text" name="c_name" maxlength="80" value="{{ f.get('c_name') if f else (v.clinic.name or '') }}"></label>
+<label>Phone<input type="text" name="c_phone" maxlength="30" placeholder="(905) 555-0123" value="{{ f.get('c_phone') if f else (v.clinic.phone or '') }}"></label>
+<label>Email<input type="text" name="c_email" maxlength="120" placeholder="frontdesk@clinic.ca" value="{{ f.get('c_email') if f else (v.clinic.email or '') }}"></label>
+<label class="full"><span>Location <em>Optional · shown with a map link</em></span><input type="text" name="c_address" maxlength="200" placeholder="320 Niagara St, Welland, ON" value="{{ f.get('c_address') if f else (v.clinic.address or '') }}"></label>
+<label class="full"><span>GHL tracking ID <em>Optional · from the clinic's GHL: Settings &gt; External Tracking (the ID or the whole code)</em></span><input type="text" name="c_tracking" placeholder="tk_1b8336..." value="{{ f.get('c_tracking') if f else (v.clinic.tracking_id or '') }}"></label>
+</div>
+</div>
 </div>
 
 <div class="card"><h3 style="margin:0 0 10px">Opening hours</h3>

@@ -67,6 +67,7 @@ td.n,th.n{text-align:right}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 .dot.green{background:var(--green)}.dot.amber{background:var(--amber)}.dot.red{background:var(--red)}.dot.unknown{background:var(--grey)}
 .muted{color:var(--muted)}.small{font-size:13px}
+.saved{display:flex;align-items:center;gap:8px;background:var(--green-soft);color:var(--green);border:1.5px solid var(--green);border-radius:14px;padding:10px 16px;margin-bottom:16px;font-weight:600;font-size:15px}
 .flash{background:var(--accent-soft);border-radius:14px;padding:10px 16px;margin-bottom:16px}
 .preview{background:#fff4d6;color:#5c3d00;border:1px solid #f0c75e;border-radius:10px;padding:10px 14px;margin-bottom:18px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 :root[data-theme=dark] .preview{background:#3a2d0b;color:#f6dfa0;border-color:#7a5a12}
@@ -246,8 +247,7 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
 <div class="navshade" aria-hidden="true"></div>
 <nav class="side" id="sidenav" aria-label="Menu">
   <button class="navclose" type="button" aria-label="Close the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>
-  {% if can('users') %}<a href="{{ url_for('dashboard.activity_all') }}" class="{{ 'on' if request.endpoint=='dashboard.activity_all' }}">{{ icon('pulse') }}Activity log</a>{% endif %}{% endif %}
+  {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>{% endif %}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
     {% if can('results') and key != 'ghl_only' %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">{{ icon('layers') }}All {{ systems[key] }} clinics</a>{% endif %}
@@ -255,8 +255,8 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a>{% endif %}
   {% if can('connect') %}<a href="{{ url_for('dashboard.clinic_new') }}" class="{{ 'on' if request.endpoint == 'dashboard.clinic_new' or (request.endpoint == 'dashboard.clinic_setup' and not booking_only) }}">{{ icon('plus') }}Add a clinic</a>{% endif %}
+  {% if can('users') %}<a href="{{ url_for('dashboard.activity_all') }}" class="{{ 'on' if request.endpoint=='dashboard.activity_all' }}">{{ icon('pulse') }}Activity log</a>{% endif %}
   {% if can('team') %}<h4>Your clinic</h4><a href="{{ url_for('dashboard.team') }}" class="{{ 'on' if request.endpoint=='dashboard.team' }}">{{ icon('users') }}Your team</a>{% endif %}
-  {% if not user.preview %}<h4>You</h4><a href="{{ url_for('dashboard.password') }}" class="{{ 'on' if request.endpoint=='dashboard.password' }}">{{ icon('key') }}Change password</a>{% endif %}
 </nav>
 <main>
 {% if user.preview %}<div class="preview"><span>Viewing as a <b>{{ roles[user.role] }}</b> of <b>{{ user.clinic|replace('_',' ')|replace('-',' ')|title }}</b>: this is exactly what that clinic's account would see. Nothing here changes anything.</span>

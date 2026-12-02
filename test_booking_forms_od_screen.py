@@ -242,7 +242,7 @@ print("--- every detail of a service on the form (Dec 2: the Visit types card is
 types_kept, forms_kept = st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"]
 r = save(base, c_name="Welland", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60")
 check("saving the tab (details, hours, rules) keeps the visit types and the forms",
-      r.status_code == 200 and "Saved." in r.get_data(as_text=True) and json.loads(st()["CFG_SCHEDULER_HOURS"]) ==
+      r.status_code == 200 and 'class="saved"' in r.get_data(as_text=True) and json.loads(st()["CFG_SCHEDULER_HOURS"]) ==
       {"0": [["09:00", "17:00"]]} and st()["CFG_SCHEDULER_TYPES"] == types_kept and st()["CFG_SCHEDULER_FORMS"] == forms_kept)
 ed = a.get(base + "/forms/main").get_data(as_text=True)
 

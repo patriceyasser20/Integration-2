@@ -129,3 +129,30 @@
     for (var i = 0; i < drops.length; i++) if (!drops[i].contains(e.target)) drops[i].classList.remove("open");
   });
 })();
+
+// The clinic's logo (Online booking, Dec 2): the picked file shown before saving, with its name; too big says so
+(function () {
+  var input = document.querySelector("input[data-logo-file]");
+  if (!input) return;
+  var box = document.querySelector("[data-logo-prev]"), name = document.querySelector("[data-logo-name]");
+  input.addEventListener("change", function () {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      if (name) { name.textContent = file.name + " is over 1 MB: pick a smaller picture."; name.style.color = "var(--red)"; }
+      input.value = "";
+      return;
+    }
+    if (name) { name.textContent = file.name + " (saved when you press Save)"; name.style.color = ""; }
+    if (!box || !window.FileReader) return;
+    var r = new FileReader();
+    r.onload = function () {
+      var img = document.createElement("img");
+      img.src = r.result;
+      img.alt = "The new logo";
+      box.innerHTML = "";
+      box.appendChild(img);
+    };
+    r.readAsDataURL(file);
+  });
+})();

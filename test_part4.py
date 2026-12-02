@@ -26,14 +26,14 @@ def cfg(name):
 
 # ── 1. location ──
 r = save(base, **HOURS, c_address="  320 Niagara St,  Welland, ON  ")
-assert r.status_code == 200 and "Saved." in r.get_data(as_text=True), r.get_data(as_text=True)[-400:]
+assert r.status_code == 200 and 'class="saved"' in r.get_data(as_text=True), r.get_data(as_text=True)[-400:]
 assert cfg("SCHEDULER_CLINIC")["address"] == "320 Niagara St, Welland, ON"
 page = a.get(base).get_data(as_text=True)
 assert 'name="c_address"' in page and 'value="320 Niagara St, Welland, ON"' in page
 save(base, **HOURS, c_address="")
 assert "address" not in cfg("SCHEDULER_CLINIC")
 r = save(base, **HOURS, c_address="<script>x</script>")
-assert "Saved." not in r.get_data(as_text=True) and "address" not in cfg("SCHEDULER_CLINIC")
+assert 'class="saved"' not in r.get_data(as_text=True) and "address" not in cfg("SCHEDULER_CLINIC")
 widget = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()
 assert "https://www.google.com/maps/search/?api=1&query=' +\n        encodeURIComponent(cl.address)" in widget and "esc(cl.address)" in widget
 help_box = widget.split('<div class="help">')[1].split("'</div></div>';")[0]
@@ -42,13 +42,13 @@ print("ok  location: saved with the clinic details, shown on the booking form wi
 
 # ── 2. hours excluded from a day ──
 r = save(base, **HOURS, ex_from_0="12:00", ex_to_0="13:00")
-assert "Saved." in r.get_data(as_text=True) and cfg("SCHEDULER_BREAKS") == {"0": [["12:00", "13:00"]]}, cfg("SCHEDULER_BREAKS")
+assert 'class="saved"' in r.get_data(as_text=True) and cfg("SCHEDULER_BREAKS") == {"0": [["12:00", "13:00"]]}, cfg("SCHEDULER_BREAKS")
 page = a.get(base).get_data(as_text=True)
 assert 'name="ex_from_0" value="12:00"' in page and 'name="ex_to_0" value="13:00"' in page and 'name="ex_from_1" value=""' in page
 for bad, says in [(dict(ex_from_0="13:00", ex_to_0="12:00"), "before"), (dict(ex_from_0="08:00", ex_to_0="09:30"), "inside"),
                   (dict(ex_from_0="12:00", ex_to_0=""), "both")]:
     r = save(base, **HOURS, **bad)
-    assert "Saved." not in r.get_data(as_text=True) and says in r.get_data(as_text=True), (bad, says)
+    assert 'class="saved"' not in r.get_data(as_text=True) and says in r.get_data(as_text=True), (bad, says)
     assert cfg("SCHEDULER_BREAKS") == {"0": [["12:00", "13:00"]]}
 clinic_registry.update_settings("od100001", {"CFG_SCHEDULER_BREAKS": json.dumps({"0": [["12:00", "13:00"], ["15:00", "15:30"]],
                                                                                  "5": [["12:00", "13:00"]]}),
@@ -80,7 +80,7 @@ page = a.get(base).get_data(as_text=True)
 assert 'enctype="multipart/form-data"' in page and 'name="c_logo_file"' in page and 'type="file"' in page
 assert 'accept="image/png,image/jpeg,image/webp,image/gif"' in page and 'name="c_logo"' not in page
 r = upload(PNG, "logo.png")
-assert "Saved." in r.get_data(as_text=True), r.get_data(as_text=True)[-300:]
+assert 'class="saved"' in r.get_data(as_text=True), r.get_data(as_text=True)[-300:]
 logo = cfg("SCHEDULER_CLINIC")["logo"]
 assert re.fullmatch(r"https://[^/]+/dashboard/logo/od100001-[0-9a-f]{12}\.png", logo), logo
 anon = app.test_client()                                  # the booking form shows it to anyone: no sign-in
@@ -95,7 +95,7 @@ assert cfg("SCHEDULER_CLINIC")["logo"] == logo
 for data, name, says in [(b"<svg onload=alert(1)>", "x.svg", "PNG, JPG"), (b"GIF89a" + b"x" * 1_100_000, "big.gif", "1 MB"),
                          (b"not an image", "fake.png", "PNG, JPG")]:
     r = upload(data, name)
-    assert "Saved." not in r.get_data(as_text=True) and says in r.get_data(as_text=True), (name, says)
+    assert 'class="saved"' not in r.get_data(as_text=True) and says in r.get_data(as_text=True), (name, says)
     assert cfg("SCHEDULER_CLINIC")["logo"] == logo
 r = upload(None, "", c_logo_remove="1")
 assert "logo" not in cfg("SCHEDULER_CLINIC")

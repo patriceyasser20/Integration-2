@@ -9,7 +9,7 @@
 <a class="btnlink ghost" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id, fid=fm.id) }}">Edit</a>
 {% if not (c.system_key in ('opendental', 'oryx') and fm.id == 'main') %}<button class="ghost" formaction="{{ url_for('dashboard.booking_form_delete', system=c.system_key, cid=c.id, fid=fm.id) }}" formnovalidate>Delete</button>{% endif %}</span>{% endif %}
 </div>
-{% if made == fm.id %}<div class="flash" style="margin:8px 0">Saved. Paste the code below into the clinic's website.</div>{% endif %}
+{% if made == fm.id %}<div class="saved" style="margin:8px 0" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% endif %}
 <p class="small" style="margin:10px 0 4px">Link</p>
 <div style="display:flex;gap:8px"><input type="text" id="link-{{ fm.id }}" class="wide" style="flex:1" readonly value="{{ fm.embed.link }}"><button type="button" class="ghost" data-copy="link-{{ fm.id }}">Copy</button></div>
 <p class="small" style="margin:10px 0 4px">Website code</p>
