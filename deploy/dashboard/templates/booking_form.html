@@ -4,19 +4,56 @@
 <style>
 .bf input[type=text],.bf input[type=number],.bf input[type=time],.bf select{font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)}
 .bf input[type=number]{width:74px}.bf td{vertical-align:middle;padding:5px 6px}
-.bf .icons{display:flex;gap:4px;flex-wrap:wrap}.bf .icons label{cursor:pointer}
-.bf .icons input{position:absolute;opacity:0;width:1px;height:1px}
-.bf .icons span{display:inline-flex;width:32px;height:32px;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
-.bf .icons input:checked+span{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
-.bf .icons input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
-.bf .svc{display:flex;align-items:center;gap:10px;margin:4px 0}.bf .svc span.ic{color:var(--muted);display:inline-flex}
 .bf fieldset{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 14px}
 .bf .row{display:flex;gap:16px;flex-wrap:wrap;margin:0 0 14px}.bf .row label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .bf:has(select[name=calendar] option[value=__new__]:checked) #newcal{display:flex}#newcal{display:none}
 .bf:has(input[name=hours_mode][value=own]:checked) #ownhours{display:block}#ownhours{display:none}
-.bf.chairs .icons{flex-wrap:nowrap;gap:3px}.bf.chairs .svcs select{max-width:130px}.bf.chairs .svcs{overflow-x:auto}.bf.chairs .svcs td{padding:5px 4px}.bf.chairs .icons span{width:28px;height:28px}.bf.chairs .icons svg{width:18px;height:18px}
-.rmconfirm{display:none;margin:8px 0 0;color:var(--red)}.bf:has(input[name^=remove_]:checked) .rmconfirm{display:block}
+.bf.chairs .svcs select{max-width:150px}.bf .svcs td{padding:5px 4px}
+.rmconfirm{display:none;margin:10px 0 0;color:var(--red);align-items:center;gap:8px}.bf:has(input[name^=remove_]:checked) .rmconfirm{display:flex}
+/* switches instead of tick boxes (Dec 2) */
+.bf input[type=checkbox]:not(.vh){appearance:none;-webkit-appearance:none;width:36px;height:20px;border-radius:999px;background:var(--pill-line);position:relative;cursor:pointer;flex:none;vertical-align:middle;margin:0 6px 0 0;transition:background .15s}
+.bf input[type=checkbox]:not(.vh)::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+.bf input[type=checkbox]:not(.vh):checked{background:var(--accent)}.bf input[type=checkbox]:not(.vh):checked::after{left:18px}
+.bf input[type=checkbox]:not(.vh):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bf .vh{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+/* the services: drag handle, picture drop-down, trash */
+.svc-row.dragging{opacity:.55}.svc-row.dragging td{background:var(--accent-soft)}
+.grip{background:none;border:0;padding:4px;color:var(--muted);cursor:grab;touch-action:none;border-radius:6px;display:inline-flex}.grip:hover{color:var(--ink);background:var(--accent-soft)}.grip:active{cursor:grabbing}
+.icpick{position:relative}.icpick summary{list-style:none;display:inline-flex;align-items:center;gap:4px;padding:4px 6px 4px 8px;border:1px solid var(--line);border-radius:8px;cursor:pointer;color:var(--ink);background:var(--panel)}
+.icpick summary::-webkit-details-marker{display:none}.icpick summary .car{font-size:10px;color:var(--muted)}.icpick[open] summary{border-color:var(--accent)}
+.icmenu{position:absolute;z-index:20;right:0;top:calc(100% + 6px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(15,30,40,.16);padding:8px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;width:300px}
+.icmenu label{cursor:pointer}.icmenu input{position:absolute;opacity:0;width:1px;height:1px}
+.icmenu span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border-radius:9px;color:var(--muted);border:1px solid transparent}
+.icmenu em{font-style:normal;font-size:11px;line-height:1.2;text-align:center}.icmenu label:hover span{background:var(--accent-soft);color:var(--ink)}
+.icmenu input:checked+span{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}.icmenu input:focus-visible+span{outline:2px solid var(--accent)}
+.trash{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;color:var(--red);cursor:pointer;background:none;border:0;padding:0}.trash:hover{background:var(--red-soft)}
+.trash:has(input:checked){background:var(--red);color:#fff}
+.svc-row:has(.trash input:checked) td:not(:last-child){opacity:.45}.svc-row:has(.trash input:checked) input[type=text]{text-decoration:line-through}
+.addsvc{margin:10px 0 0}.addsvc button{background:none;color:var(--accent);border:1px dashed var(--accent);box-shadow:none}
+a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:999px;border:1px solid var(--pill-line);color:var(--ink);text-decoration:none;font-weight:500}a.btnlink:hover{background:var(--accent-soft);border-color:var(--accent)}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.actions .pvnote{display:none}.actions.dirty .pvnote{display:inline}
+@media (max-width:900px){.bf .svcs table,.bf .svcs tbody{display:block}.bf .svcs tr.small{display:none}.bf .svcs tr.svc-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 0;border-bottom:1px solid var(--line)}.bf .svcs tr.svc-row td{padding:0;border:0}.bf .svcs tr.svc-row td:empty{display:none}.bf .svcs tr.svc-row td:last-child{margin-left:auto}.bf .svcs input[type=text]{width:auto!important;min-width:0;flex:1}.bf .svcs tr.svc-row td:nth-child(3){flex:1 1 60%}.bf .svcs tr.svc-row td:nth-child(3) input{width:100%!important}.icmenu{right:0;left:auto;width:250px}}
 </style>
+{% macro picker(name, cur, label) %}<details class="icpick"><summary aria-label="{{ label }}: picture ({{ dict(icons).get(cur, 'Tooth') }})" title="Picture">{{ icon_svg(cur)|safe }}<span class="car" aria-hidden="true">▾</span></summary>
+<div class="icmenu" role="radiogroup" aria-label="{{ label }}: picture">{% for k, lbl in icons %}<label><input type="radio" name="{{ name }}" value="{{ k }}" {{ 'checked' if cur == k }}><span>{{ icon_svg(k)|safe }}<em>{{ lbl }}</em></span></label>{% endfor %}</div></details>{% endmacro %}
+{% macro grip(label) %}<button type="button" class="grip" aria-label="Move {{ label }}: drag, or use the arrow keys" title="Drag to change the order"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>{% endmacro %}
+{% macro bin() %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>{% endmacro %}
+{% macro newrow_chairs(i, f) %}<tr class="svc-row new" data-id="new_{{ i }}">
+<td>{{ grip('the new service') }}</td><td></td>
+<td><input type="text" name="new_name_{{ i }}" maxlength="60" placeholder="Service name" style="width:170px" value="{{ f.get('new_name_' ~ i, '') if f else '' }}" aria-label="New service name"></td>
+<td><input type="number" name="new_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('new_min_' ~ i, 30) if f else 30 }}" aria-label="Minutes"></td>
+<td><select name="new_op_{{ i }}" aria-label="{{ 'Preferred calendar' if c.system_key == 'oryx' else 'Chair' }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any chair' }}</option>
+{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if f and f.get('new_op_' ~ i) == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
+{% if c.system_key != 'oryx' %}<td><input type="text" name="new_codes_{{ i }}" style="width:100px" placeholder="Codes" aria-label="Procedure codes, separated by commas" value="{{ f.get('new_codes_' ~ i, '') if f else '' }}"></td>{% endif %}
+<td>{{ picker('new_icon_' ~ i, (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth'), 'New service') }}</td>
+<td><button type="button" class="trash" data-drop-row aria-label="Remove this new service" title="Remove">{{ bin() }}</button></td></tr>{% endmacro %}
+{% macro newrow_cal(i, f) %}<tr class="svc-row new" data-id="new_{{ i }}">
+<td>{{ grip('the new service') }}</td><td></td>
+<td><input type="text" name="new_name_{{ i }}" maxlength="60" placeholder="Service name" style="width:220px" value="{{ f.get('new_name_' ~ i, '') if f else '' }}" aria-label="New service name"></td>
+<td style="white-space:nowrap"><input type="number" name="new_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('new_min_' ~ i, 30) if f else 30 }}" aria-label="Minutes"></td>
+<td>{{ picker('new_icon_' ~ i, (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth'), 'New service') }}</td>
+<td><button type="button" class="trash" data-drop-row aria-label="Remove this new service" title="Remove">{{ bin() }}</button></td></tr>{% endmacro %}
+
 <p class="sub"><a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}#forms">Online booking</a> › {{ form.name if form else 'New form' }}</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 <form method="post" class="card bf{{ ' chairs' if mode == 'chairs' }}">
@@ -30,61 +67,56 @@
 </div>
 
 {% if mode == 'chairs' %}{% set oryx = c.system_key == 'oryx' %}<fieldset><legend class="small">Services on this form</legend>
-{% set all_now = f.get('all_types') if f else (form and form.types == '*') %}
-<label style="display:block;margin:4px 0 8px"><input type="checkbox" name="all_types" value="1" {{ 'checked' if all_now }}> All visit types (new ones included)</label>
-<p class="small muted" style="margin:0 0 6px">Or tick the ones this form offers. Everything about a service is changed here; a change applies to every form using it.{{ '' if oryx else ' Codes (separated by commas) are added to the Open Dental appointment.' }}</p>
+{% set every = form and form.types == '*' %}
 <div class="svcs"><table>
-<tr class="small muted"><th></th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">{{ 'Preferred calendar' if oryx else 'Chair' }}</th>{% if not oryx %}<th style="text-align:left">Codes</th>{% endif %}<th style="text-align:left">Picture</th><th></th></tr>
+<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">{{ 'Preferred calendar' if oryx else 'Chair' }}</th>{% if not oryx %}<th style="text-align:left">Codes</th>{% endif %}<th style="text-align:left">Picture</th><th></th></tr>
+<tbody data-svcs>
 {% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}
 {% set op_now = f.get('svc_op_' ~ t.id, t.op|string if t.op is defined and t.op is not none else '') if f else (t.op|string if t.op is defined and t.op is not none else '') %}
-{% set own = t.op|string if t.op is defined and t.op is not none else '' %}<tr>
-<td><input type="checkbox" name="type_{{ t.id }}" value="1" aria-label="{{ t.name }}: on this form" {{ 'checked' if (f.get('type_' ~ t.id) if f else (form and form.types != '*' and t.id in form.types)) }}></td>
-<td><input type="text" name="name_{{ t.id }}" maxlength="60" style="width:160px" value="{{ f.get('name_' ~ t.id, t.name) if f else t.name }}" aria-label="Service name"></td>
+{% set own = t.op|string if t.op is defined and t.op is not none else '' %}<tr class="svc-row" data-id="{{ t.id }}">
+<td>{{ grip(t.name) }}</td>
+<td><input type="checkbox" name="type_{{ t.id }}" value="1" aria-label="{{ t.name }}: on this form" {{ 'checked' if (f.get('type_' ~ t.id) if f else (every or (form and t.id in form.types))) }}></td>
+<td><input type="text" name="name_{{ t.id }}" maxlength="60" style="width:170px" value="{{ f.get('name_' ~ t.id, t.name) if f else t.name }}" aria-label="Service name"></td>
 <td style="white-space:nowrap"><input type="number" name="min_{{ t.id }}" min="5" max="480" step="5" value="{{ f.get('min_' ~ t.id, t.minutes) if f else t.minutes }}" aria-label="{{ t.name }}: minutes"></td>
 <td><select name="svc_op_{{ t.id }}" aria-label="{{ t.name }}: {{ 'preferred calendar' if oryx else 'chair' }}"><option value="">{{ 'Any calendar' if oryx else 'Any chair' }}</option>
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op_now == ch.num }}>{{ ch.name }}</option>{% endfor %}
 {% if own and own not in chairs|map(attribute='num')|list %}<option value="{{ own }}" {{ 'selected' if op_now == own }}>{{ chair_names.get(own, ('Calendar ' if oryx else 'Chair ') ~ own) }} (not bookable online)</option>{% endif %}</select></td>
-{% if not oryx %}<td><input type="text" name="codes_{{ t.id }}" style="width:90px" placeholder="Codes" aria-label="{{ t.name }}: procedure codes" value="{{ f.get('codes_' ~ t.id, (t.codes or [])|join(', ')) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
-<td><div class="icons" role="radiogroup" aria-label="{{ t.name }}: picture">{% for k, lbl in icons %}<label title="{{ lbl }}"><input type="radio" name="icon_{{ t.id }}" value="{{ k }}" {{ 'checked' if ic == k }}><span>{{ icon_svg(k)|safe }}</span></label>{% endfor %}</div></td>
-<td style="white-space:nowrap"><label class="small"><input type="checkbox" name="remove_{{ t.id }}" value="1" {{ 'checked' if f and f.get('remove_' ~ t.id) }}> Remove</label></td>
+{% if not oryx %}<td><input type="text" name="codes_{{ t.id }}" style="width:100px" placeholder="Codes" aria-label="{{ t.name }}: procedure codes, separated by commas" title="Procedure codes added to the Open Dental appointment, separated by commas" value="{{ f.get('codes_' ~ t.id, (t.codes or [])|join(', ')) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
+<td>{{ picker('icon_' ~ t.id, ic, t.name) }}</td>
+<td><label class="trash" title="Remove from every form"><input type="checkbox" class="vh" name="remove_{{ t.id }}" value="1" aria-label="Remove {{ t.name }} from every form" {{ 'checked' if f and f.get('remove_' ~ t.id) }}>{{ bin() }}</label></td>
 </tr>{% endfor %}
-<tr><td></td><td colspan="6" class="small muted" style="padding-top:12px">Not in the list? Type it (it becomes one of the clinic's visit types):</td></tr>
-{% for i in range(new_rows) %}<tr><td></td>
-<td><input type="text" name="new_name_{{ i }}" maxlength="60" placeholder="Service name" style="width:160px" value="{{ f.get('new_name_' ~ i, '') if f else '' }}" aria-label="New service name"></td>
-<td><input type="number" name="new_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('new_min_' ~ i, 30) if f else 30 }}" aria-label="Minutes"></td>
-<td><select name="new_op_{{ i }}" aria-label="{{ 'Preferred calendar' if oryx else 'Chair' }}"><option value="">{{ 'Any calendar' if oryx else 'Any chair' }}</option>
-{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if f and f.get('new_op_' ~ i) == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
-{% if not oryx %}<td><input type="text" name="new_codes_{{ i }}" style="width:90px" placeholder="Codes" aria-label="Procedure codes, separated by commas" value="{{ f.get('new_codes_' ~ i, '') if f else '' }}"></td>{% endif %}
-<td><div class="icons" role="radiogroup" aria-label="Picture">{% for k, lbl in icons %}<label title="{{ lbl }}"><input type="radio" name="new_icon_{{ i }}" value="{{ k }}" {{ 'checked' if (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth') == k }}><span>{{ icon_svg(k)|safe }}</span></label>{% endfor %}</div></td><td></td>
-</tr>{% endfor %}
-</table></div>
-<label class="rmconfirm small"><input type="checkbox" name="confirm_remove" value="1" {{ 'checked' if f and f.get('confirm_remove') }}> Yes, remove the ticked services from every form</label>
+{% for i in range(10) %}{% if f and f.get('new_name_' ~ i) %}{{ newrow_chairs(i|string, f) }}{% endif %}{% endfor %}
+</tbody></table></div>
+<template id="newsvc">{{ newrow_chairs('__i__', None) }}</template>
+<p class="addsvc"><button type="button" data-add-svc>+ Add service</button></p>
+<input type="hidden" name="order" value="{{ catalog|map(attribute='id')|join(',') }}">
+<label class="rmconfirm small"><input type="checkbox" name="confirm_remove" value="1" {{ 'checked' if f and f.get('confirm_remove') }}> Yes, remove them from every form</label>
 </fieldset>
 
 <fieldset><legend class="small">{% if c.system_key == 'oryx' %}Calendars (this form's bookings go into them; from the clinic's calendar list){% else %}Chairs (this form's bookings go into them; its GHL calendar follows each chair){% endif %}</legend>
 {% for ch in chairs %}<label style="display:block;margin:4px 0"><input type="checkbox" name="op_{{ ch.num }}" value="1" {{ 'checked' if (f.get('op_' ~ ch.num) if f else (form and ch.num in (form.ops or []))) }}> {{ ch.name }}{% if ch.ghl %} <span class="small muted">→ GHL calendar: {{ ch.ghl }}</span>{% endif %}</label>
 {% else %}<p class="small muted" style="margin:0">{{ "The clinic's calendar list has no calendar to pick: the form uses all of them." if c.system_key == 'oryx' else 'No chair is bookable online yet: tick them under Chairs for online booking.' }}</p>{% endfor %}
-<p class="small muted" style="margin:8px 0 0">None ticked: {{ 'all of its calendars' if c.system_key == 'oryx' else 'every bookable chair' }}, as today. The visit's preferred {{ 'calendar' if c.system_key == 'oryx' else 'chair' }} is tried first when it is one of these.</p>
+<p class="small muted" style="margin:8px 0 0">None switched on: {{ 'all of its calendars' if c.system_key == 'oryx' else 'every bookable chair' }}, as today. The visit's preferred {{ 'calendar' if c.system_key == 'oryx' else 'chair' }} is tried first when it is one of these.</p>
 </fieldset>
 
 {% else %}<fieldset><legend class="small">Services on this form</legend>
 {% set ticked = (form.types if form else []) %}
-<p class="small muted" style="margin:0 0 6px">Tick the services this form offers. Their minutes and pictures can be changed here; a change applies to every form using that service.</p>
-<table>
-{% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}<tr>
-<td><label class="svc" style="margin:0"><input type="checkbox" name="type_{{ t.id }}" value="1" {{ 'checked' if (f.get('type_' ~ t.id) if f else t.id in ticked) }}> {{ t.name }}</label></td>
-<td style="white-space:nowrap"><input type="number" name="min_{{ t.id }}" min="5" max="480" step="5" value="{{ f.get('min_' ~ t.id, t.minutes) if f else t.minutes }}" aria-label="{{ t.name }}: minutes"> <span class="small muted">min</span></td>
-<td><div class="icons" role="radiogroup" aria-label="{{ t.name }}: picture">{% for k, lbl in icons %}<label title="{{ lbl }}"><input type="radio" name="icon_{{ t.id }}" value="{{ k }}" {{ 'checked' if ic == k }}><span>{{ icon_svg(k)|safe }}</span></label>{% endfor %}</div></td>
+<div class="svcs"><table>
+<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">Picture</th><th></th></tr>
+<tbody data-svcs>
+{% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}<tr class="svc-row" data-id="{{ t.id }}">
+<td>{{ grip(t.name) }}</td>
+<td><input type="checkbox" name="type_{{ t.id }}" value="1" aria-label="{{ t.name }}: on this form" {{ 'checked' if (f.get('type_' ~ t.id) if f else t.id in ticked) }}></td>
+<td>{{ t.name }}</td>
+<td style="white-space:nowrap"><input type="number" name="min_{{ t.id }}" min="5" max="480" step="5" value="{{ f.get('min_' ~ t.id, t.minutes) if f else t.minutes }}" aria-label="{{ t.name }}: minutes"></td>
+<td>{{ picker('icon_' ~ t.id, ic, t.name) }}</td><td></td>
 </tr>{% endfor %}
-</table>
-<p class="small muted" style="margin:10px 0 4px">Not in the list? Type it (it becomes one of the clinic's services):</p>
-<table>
-{% for i in range(new_rows) %}<tr>
-<td><input type="text" name="new_name_{{ i }}" maxlength="60" placeholder="Service name" style="width:260px" value="{{ f.get('new_name_' ~ i, '') if f else '' }}"></td>
-<td><input type="number" name="new_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('new_min_' ~ i, 30) if f else 30 }}"> <span class="small muted">min</span></td>
-<td><div class="icons" role="radiogroup" aria-label="Picture">{% for k, lbl in icons %}<label title="{{ lbl }}"><input type="radio" name="new_icon_{{ i }}" value="{{ k }}" {{ 'checked' if (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth') == k }}><span>{{ icon_svg(k)|safe }}</span></label>{% endfor %}</div></td>
-</tr>{% endfor %}
-</table>
+{% for i in range(10) %}{% if f and f.get('new_name_' ~ i) %}{{ newrow_cal(i|string, f) }}{% endif %}{% endfor %}
+</tbody></table></div>
+<template id="newsvc">{{ newrow_cal('__i__', None) }}</template>
+<p class="addsvc"><button type="button" data-add-svc>+ Add service</button></p>
+<input type="hidden" name="order" value="{{ catalog|map(attribute='id')|join(',') }}">
+<p class="small muted" style="margin:8px 0 0">A change to a service's minutes or picture applies to every form using it.</p>
 </fieldset>
 
 <fieldset><legend class="small">GHL calendar (this form's bookings go there)</legend>
@@ -121,6 +153,9 @@
 <span class="small muted">Not offered on any day this form is open{{ '.' if mode == 'chairs' else ", and left out of its GHL calendar's hours." }}</span>
 </div>
 </fieldset>
-<button>{{ 'Save form' if form else 'Create form' }}</button>
+<div class="actions"><button>{{ 'Save form' if form else 'Create form' }}</button>
+{% if preview %}<a class="btnlink ghost" href="{{ preview }}" target="_blank" rel="noopener" data-preview>Preview</a>
+<span class="small muted pvnote">Preview shows the saved form: save to see your changes.</span>{% endif %}</div>
 </form>
+<script src="{{ url_for('dashboard.static', filename='form_editor.js') }}"></script>
 {% endblock %}

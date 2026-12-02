@@ -98,7 +98,7 @@ check("load: the saved forms, [] when none or broken",
       bf.load({"CFG_SCHEDULER_FORMS": st["CFG_SCHEDULER_FORMS"]}) == forms and bf.load({}) == []
       and bf.load({"CFG_SCHEDULER_FORMS": "not json"}) == [])
 e = bf.embed("https://profound-connector.onrender.com", "bk514768", "emergencies")
-check("the form's link and website code", e == {
+check("the form's link and website code (and the Lovable / React code: test_part5.py)", {k: e[k] for k in ("link", "code")} == {
     "link": "https://profound-connector.onrender.com/c/bk514768/scheduler?form=emergencies",
     "code": '<div id="od-scheduler-emergencies"></div>\n'
             '<script src="https://profound-connector.onrender.com/c/bk514768/scheduler/widget.js?form=emergencies"></script>'})

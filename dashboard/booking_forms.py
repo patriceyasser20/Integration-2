@@ -39,7 +39,7 @@ def icon_svg(name, size=22):
 
 
 HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-NEW_ROWS = 3   # empty rows for typing new services in the editor
+NEW_ROW = re.compile(r"^new_name_(\d)$")   # a row added with "Add service" (Dec 2): new_name_0 ... new_name_9
 MAX_TYPES = 10   # an Open Dental / Oryx clinic's visit types: the most its Visit types list holds
 CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")   # a procedure code
 
@@ -51,6 +51,21 @@ def make_id(name, taken):
     while out in taken:
         out, n = f"{base}-{n}", n + 1
     return out
+
+
+def _new_rows(form):
+    """The numbers of the "Add service" rows that were sent, in order (at most 10: 0 to 9)."""
+    return sorted(int(m.group(1)) for m in (NEW_ROW.match(k) for k in form.keys()) if m)
+
+
+def _reorder(catalog, form, made):
+    """The services in the order they were dragged into ("order": their ids, and new_<n> for an added row). made:
+    {"new_<n>": the new service's id}. Ids not in the list keep their place after the listed ones."""
+    want = [made.get(x, x) for x in (form.get("order") or "").split(",") if x.strip()]
+    rank = {}
+    for x in want:
+        rank.setdefault(x.strip(), len(rank))
+    return sorted(catalog, key=lambda t: (rank.get(t["id"], len(rank)), catalog.index(t)))
 
 
 def load(settings):
@@ -92,7 +107,8 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
                 return None, None, f"\"{t['name']}\": pick one of the pictures."
             t["icon"] = form.get(f"icon_{t['id']}")
     types = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
-    for i in range(NEW_ROWS):   # services typed in for this form
+    made = {}
+    for i in _new_rows(form):   # services added on this form ("Add service")
         nm = " ".join((form.get(f"new_name_{i}") or "").split())[:60]
         if not nm:
             continue
@@ -100,6 +116,7 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
         if same:   # already a service of the clinic: use it (one service, not two)
             if same["id"] not in types:
                 types.append(same["id"])
+            made[f"new_{i}"] = same["id"]
             continue
         try:
             minutes = int(form.get(f"new_min_{i}") or 0)
@@ -113,6 +130,8 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
         t = {"id": make_id(nm, {x["id"] for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
         catalog.append(t)
         types.append(t["id"])
+        made[f"new_{i}"] = t["id"]
+    catalog = _reorder(catalog, form, made)
     if not types:
         return None, None, "Tick at least one service (or type a new one)."
     cal_id = (form.get("calendar") or "").strip()
@@ -187,16 +206,16 @@ def _parse_chairs(form, catalog, old, taken, bookable):
     bookable = [str(o) for o in bookable or []]
     catalog = [dict(t) for t in catalog]
     if any(form.get(f"remove_{t['id']}") for t in catalog) and not form.get("confirm_remove"):
-        return None, None, ("To remove the ticked services from every form, also tick 'Yes, remove the ticked services from every "
-                            "form' and save again.")
+        return None, None, ("To remove the services marked with the trash icon from every form, also switch on "
+                            "'Yes, remove them from every form' and save again.")
     catalog = [t for t in catalog if not form.get(f"remove_{t['id']}")]
     if not catalog:
-        return None, None, "The clinic needs at least one visit type: untick Remove on one of them."
+        return None, None, "The clinic needs at least one visit type: undo the trash icon on one of them."
     for t in catalog:   # every detail of a visit type (Dec 2: the Visit types card is gone): for every form using it
         if form.get(f"name_{t['id']}") is not None:
             nm = " ".join((form.get(f"name_{t['id']}") or "").split())[:60]
             if not nm:
-                return None, None, f"\"{t['name']}\": give it a name (to take it off every form, tick Remove)."
+                return None, None, f"\"{t['name']}\": give it a name (to take it off every form, use the trash icon)."
             t["name"] = nm
         if form.get(f"svc_op_{t['id']}") is not None:
             op = form.get(f"svc_op_{t['id']}").strip()
@@ -230,7 +249,8 @@ def _parse_chairs(form, catalog, old, taken, bookable):
     if twice:
         return None, None, f"Two services are called \"{twice}\": the clinic already has one by that name."
     picked = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
-    for i in range(NEW_ROWS):   # services typed in: new visit types
+    made = {}
+    for i in _new_rows(form):   # services added on the form ("Add service"): new visit types
         nm = " ".join((form.get(f"new_name_{i}") or "").split())[:60]
         if not nm:
             continue
@@ -238,6 +258,7 @@ def _parse_chairs(form, catalog, old, taken, bookable):
         if same:   # already a visit type: use it (one, not two)
             if same["id"] not in picked:
                 picked.append(same["id"])
+            made[f"new_{i}"] = same["id"]
             continue
         minutes, err = _minutes(form.get(f"new_min_{i}"), nm)
         if err:
@@ -259,15 +280,18 @@ def _parse_chairs(form, catalog, old, taken, bookable):
             t["codes"] = codes
         catalog.append(t)
         picked.append(t["id"])
+        made[f"new_{i}"] = t["id"]
+    catalog = _reorder(catalog, form, made)
     if len(catalog) > MAX_TYPES:
-        return None, None, (f"The clinic would have {len(catalog)} visit types; the Visit types list holds "
-                            f"{MAX_TYPES} visit types at most. Remove one under Visit types first.")
-    if form.get("all_types"):
-        types = "*"
+        return None, None, (f"The clinic would have {len(catalog)} visit types; it can have {MAX_TYPES} visit types "
+                            f"at most. Remove one (the trash icon) first.")
+    every = {str(t["id"]) for t in catalog}
+    if form.get("all_types") or (old and old.get("types") == "*" and every <= set(picked)):
+        types = "*"   # every service, new ones included: kept while a form that had it still has every one on
     else:
-        types = picked
+        types = [t["id"] for t in catalog if t["id"] in picked]   # in the clinic's order
         if not types:
-            return None, None, "Tick at least one service, or 'All visit types' (or type a new one)."
+            return None, None, "Switch on at least one service (or add one)."
     asked = [k[3:] for k in form.keys() if k.startswith("op_") and form.get(k)]
     if any(o not in bookable for o in asked):
         return None, None, "That chair isn't bookable online: tick it under Chairs for online booking first."
@@ -342,10 +366,25 @@ def settings_for(forms, catalog, chairs=False):
 
 
 def embed(base, cid, form_id, legacy=False):
-    """The form's own page, and the two lines to paste into the clinic's website. legacy: an Open Dental clinic's
-    Form 1, whose code is the one already on its website (no form name: it opens the first form)."""
+    """The form's own page, the two lines to paste into the clinic's website, and the same form as a React component
+    for Lovable (and other React sites, where a pasted <script> never runs): it loads the same widget, so the form
+    looks and tracks the same. legacy: an Open Dental clinic's Form 1, whose code is the one already on its website
+    (no form name: it opens the first form)."""
     root = f"{base.rstrip('/')}/c/{cid}/scheduler"
     if legacy:
-        return {"link": root, "code": f'<div id="od-scheduler"></div>\n<script src="{root}/widget.js"></script>'}
-    return {"link": f"{root}?form={form_id}",
-            "code": f'<div id="od-scheduler-{form_id}"></div>\n<script src="{root}/widget.js?form={form_id}"></script>'}
+        link, box, src = root, "od-scheduler", f"{root}/widget.js"
+    else:
+        link, box, src = f"{root}?form={form_id}", f"od-scheduler-{form_id}", f"{root}/widget.js?form={form_id}"
+    react = ('import { useEffect } from "react";\n\n'
+             "// The clinic's online booking form. Put <BookingForm /> where the form should appear.\n"
+             "export default function BookingForm() {\n"
+             "  useEffect(() => {\n"
+             '    const s = document.createElement("script");\n'
+             f'    s.src = "{src}";\n'
+             "    s.async = true;\n"
+             "    document.body.appendChild(s);\n"
+             "    return () => { s.remove(); };\n"
+             "  }, []);\n"
+             f'  return <div id="{box}" />;\n'
+             "}\n")
+    return {"link": link, "code": f'<div id="{box}"></div>\n<script src="{src}"></script>', "react": react}

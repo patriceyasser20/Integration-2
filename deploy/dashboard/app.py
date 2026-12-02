@@ -813,7 +813,7 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
         paste = booking.paste_lines(cid, req["values"])
     forms = []
     if c.get("system_key") in ("ghl_only", "opendental", "oryx") and registered:   # its forms, with their website code
-        base = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or request.url_root).rstrip("/")
+        base = _public_base()
         saved = booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))
         chairs_mode = c.get("system_key") in ("opendental", "oryx")
         if chairs_mode and not saved:
@@ -826,6 +826,19 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
                            note=note, paste=paste, req=req, session_role=me["role"],
                            cal=_calendar_card(cid, c, ch, registered), cal_note=cal_note, cal_error=cal_error)
+
+
+def _public_base():
+    """The address patients reach the booking form at (this server's public address)."""
+    return (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or request.url_root).rstrip("/")
+
+
+def _preview(c, cid, form):
+    """The saved form's own page (the editor's Preview button), or "" for a form not saved yet."""
+    if not form:
+        return ""
+    legacy = form["id"] == "main" and c.get("system_key") in ("opendental", "oryx")
+    return booking_forms.embed(_public_base(), cid, form["id"], legacy=legacy)["link"]
 
 
 def _forms_clinic(system, cid):
@@ -859,7 +872,7 @@ def _form_editor(c, cid, form, settings, error=None):
     f = request.form if request.method == "POST" else None
     return render_template("booking_form.html", c=c, cid=cid, form=form, f=f, catalog=_catalog(settings),
                            calendars=cals, users=users, days=booking_forms.DAYS, icons=booking_forms.ICONS,
-                           icon_svg=booking_forms.icon_svg, new_rows=booking_forms.NEW_ROWS, error=error or gerr,
+                           icon_svg=booking_forms.icon_svg, error=error or gerr, preview=_preview(c, cid, form),
                            tab="booking")
 
 
@@ -970,7 +983,8 @@ def _od_form_edit(system, cid, fid, c, reg, s):
     return render_template("booking_form.html", c=c, cid=cid, form=old, f=f, catalog=cur["types"], mode="chairs",
                            chair_names=names,
                            chairs=chairs, calendars=[], users=[], days=booking_forms.DAYS, icons=booking_forms.ICONS,
-                           icon_svg=booking_forms.icon_svg, new_rows=booking_forms.NEW_ROWS, error=err, tab="booking")
+                           icon_svg=booking_forms.icon_svg, error=err, preview=_preview(c, cid, old),
+                           tab="booking")
 
 
 @bp.route("/<system>/<cid>/booking/forms/<fid>/delete", methods=["POST"])

@@ -125,15 +125,15 @@ check("a Render (not moved) Open Dental clinic: no Forms, and no editor (404)",
       ">Forms<" not in a.get("/dashboard/opendental/aroma/booking").get_data(as_text=True)
       and a.get("/dashboard/opendental/aroma/booking/forms/new").status_code == 404)
 ed = a.get(base + "/forms/new").get_data(as_text=True)
-check("the editor: its chairs to tick (not a GHL calendar), its visit types or 'All visit types', hours and lunch break",
+check("the editor: its chairs to switch on (not a GHL calendar), its visit types (no 'All visit types' box), hours and lunch break",
       'name="op_3"' in ed and 'name="op_2"' in ed and "Post-OP" in ed and 'name="calendar"' not in ed
-      and 'name="assign"' not in ed and 'name="all_types"' in ed and 'name="type_emergency-exam"' in ed
+      and 'name="assign"' not in ed and 'name="all_types"' not in ed and 'name="type_emergency-exam"' in ed
       and 'name="break_on"' in ed)
-check("the editor looks like a booking-only clinic's: minutes and pictures on each service, rows to type new ones "
+check("the editor looks like a booking-only clinic's: minutes and pictures on each service, 'Add service' rows "
       "(with codes and a chair)",
-      'name="min_np-exam"' in ed and 'name="icon_np-exam"' in ed and 'name="new_name_0"' in ed
-      and 'name="new_min_0"' in ed and 'name="new_icon_0"' in ed and 'name="new_codes_0"' in ed
-      and 'name="new_op_0"' in ed and "Any chair" in ed)
+      'name="min_np-exam"' in ed and 'name="icon_np-exam"' in ed and 'name="new_name___i__"' in ed
+      and 'name="new_min___i__"' in ed and 'name="new_icon___i__"' in ed and 'name="new_codes___i__"' in ed
+      and 'name="new_op___i__"' in ed and "Any chair" in ed and "+ Add service" in ed)
 check("the lunch break hint doesn't talk about a GHL calendar's hours (an Open Dental form has none of its own)",
       "left out of its GHL calendar" not in ed)
 appmod._ghl_calendar_names = lambda cid: {"CAL-3": "New Patient", "CAL-2": "Emergency"}
@@ -160,8 +160,10 @@ page = a.get(base).get_data(as_text=True)
 check("the Forms list: both forms, each with its code",
       "widget.js?form=emergencies" in page and "od-scheduler-emergencies" in page and "the current form" in page)
 ed = a.get(base + "/forms/main").get_data(as_text=True)
-check("Form 1 can be edited ('All visit types' ticked, no chair ticked = every chair)",
-      re.search(r'name="all_types" value="1" checked', ed) is not None and not re.search(r'name="op_\d" value="1" checked', ed))
+check("Form 1 can be edited (every service switched on, no chair switched on = every chair)",
+      re.search(r'name="type_np-exam" value="1"[^>]*checked', ed) is not None
+      and re.search(r'name="type_emergency-exam" value="1"[^>]*checked', ed) is not None
+      and not re.search(r'name="op_\d" value="1" checked', ed))
 save(base + "/forms/main", title="", all_types="1", hours_mode="clinic", break_on="1", break_from="12:00", break_to="13:00")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
 check("editing Form 1: still 'main', first, all types; a lunch break added",
@@ -295,7 +297,7 @@ save(base + "/forms/kids", title="Kids", **{"type_root-canal-consult": "1", "typ
 kept = (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"])
 r = save(base + "/forms/main", **main_post, **{"remove_root-canal-consult": "1"})
 check("Remove needs 'Yes, remove them' ticked too: nothing removed without it",
-      r.status_code == 200 and "also tick" in r.get_data(as_text=True)
+      r.status_code == 200 and "also switch on" in r.get_data(as_text=True)
       and (st()["CFG_SCHEDULER_TYPES"], st()["CFG_SCHEDULER_FORMS"]) == kept)
 r = save(base + "/forms/main", **main_post, **{"remove_root-canal-consult": "1"}, confirm_remove="1")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
@@ -340,8 +342,8 @@ check("a form: Form 1 first, then it, booking only Dr. Lee's calendar; its calen
       and {k: oxst[k] for k in ox_before} == ox_before and ghl_calls == [])
 ed = a.get(ox + "/forms/dr-lee-only").get_data(as_text=True)
 check("the Oryx editor: minutes and pictures, new rows with a preferred calendar and no codes box",
-      'name="min_consult"' in ed and 'name="new_op_0"' in ed and "Any calendar" in ed and "Dr. Lee" in ed
-      and 'name="new_codes_0"' not in ed)
+      'name="min_consult"' in ed and 'name="new_op___i__"' in ed and "Any calendar" in ed and "Dr. Lee" in ed
+      and 'name="new_codes___i__"' not in ed)
 r = save(ox + "/forms/dr-lee-only", title="Dr. Lee only", all_types="1", **{"op_provider:14": "1"},
          hours_mode="clinic", new_name_0="Whitening", new_min_0="60", new_icon_0="sparkle", new_op_0="provider:14")
 oxst = clinic_registry.get("ox100001")["settings"]

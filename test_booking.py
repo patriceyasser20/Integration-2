@@ -232,7 +232,7 @@ page = n.get(N).get_data(as_text=True)
 assert 'dot green"></span>linked: Hygiene (GHL)' in page                         # the calendar it's linked to
 assert page.count('dot green"></span>linked<') == 1                             # a name GHL didn't give: just "linked"
 ed = b.get(N + "/forms/main").get_data(as_text=True)          # (a dashboard clinic: services are on its forms)
-assert 'name="svc_op_' in ed and '<option value="5"' in ed.split('name="new_op_0"')[1].split("</select>")[0]  # both chairs offered now
+assert 'name="svc_op_' in ed and '<option value="5"' in ed.split('name="new_op___i__"')[1].split("</select>")[0]  # both chairs offered now
 # unticking keeps the calendar (online: false); saving again makes nothing new
 r = n.post(N + "/chairs", data={"csrf": tok, "online_3": "1", "prov_3": "2", "prov_5": "1"}).get_data(as_text=True)
 assert len(made) == 2
@@ -240,7 +240,7 @@ cmap = json.loads(clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"
 assert cmap[1]["online"] is False and cmap[1]["ghl_calendar_id"] == "CAL-2" and cmap[0].get("online") is None
 page = n.get(N).get_data(as_text=True)
 ed = b.get(N + "/forms/main").get_data(as_text=True)
-assert '<option value="5"' not in ed.split('name="new_op_0"')[1].split("</select>")[0]   # not bookable online any more
+assert '<option value="5"' not in ed.split('name="new_op___i__"')[1].split("</select>")[0]   # not bookable online any more
 # GHL refuses one: the calendars already made are still saved
 booking.CHAIRS = (lambda old: lambda cid: dict(old(cid), chairs=old(cid)["chairs"] + [
     {"num": "8", "name": "Ortho", "hidden": False, "prov": ""}, {"num": "9", "name": "Surgery", "hidden": False, "prov": ""}]))(booking.CHAIRS)

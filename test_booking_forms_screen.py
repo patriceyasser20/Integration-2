@@ -223,6 +223,22 @@ json.dump([{"when": "2099-01-05T09:00", "type": "Dental Emergency", "name": "Ann
 bk = a.get("/dashboard/ghl_only/bk100001/bookings").get_data(as_text=True)
 check("the Bookings tab has a Form column with the form's name", ">Form<" in bk and "Urgent care" in bk)
 
+print("--- the editor's new look (Dec 2, part 5)")
+html = a.get(base + "/forms/new").get_data(as_text=True)
+check("booking-only editor: '+ Add service' (no empty rows), switches, drag handles, the picture drop-down",
+      "+ Add service" in html and 'name="new_name_0"' not in html and 'name="new_name___i__"' in html
+      and 'class="grip"' in html and '<details class="icpick">' in html and 'name="order"' in html
+      and "form_editor.js" in html and "data-preview" not in html)
+ed = a.get(base + "/forms/lunch-test").get_data(as_text=True)
+check("a saved form has Preview (its own page, in a new tab)",
+      re.search(r'<a [^>]*href="[^"]*/c/bk100001/scheduler\?form=lunch-test"[^>]*target="_blank"[^>]*data-preview', ed) is not None)
+cat_before = [t["id"] for t in json.loads(st()["CFG_SCHEDULER_TYPES"])]
+r = save(base + "/forms/lunch-test", title="Lunch test", type_emergency="1", calendar="CAL-EM", hours_mode="clinic",
+         order="new_4," + ",".join(reversed(cat_before)), new_name_4="Sealants", new_min_4="30", new_icon_4="child")
+check("dragged order and an 'Add service' row (row 4): saved in that order",
+      r.status_code == 302 and [t["id"] for t in json.loads(st()["CFG_SCHEDULER_TYPES"])]
+      == ["sealants"] + list(reversed(cat_before)))
+
 if failed:
     print(f"{failed} failed")
     sys.exit(1)

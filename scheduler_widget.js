@@ -18,6 +18,7 @@
   }
   var host = (FORM && document.getElementById("od-scheduler-" + FORM)) || document.getElementById("od-scheduler");
   if (!host) return;
+  if (host.shadowRoot) return;   // already showing (a React site can load this script twice): one form
   var root = host.attachShadow({ mode: "open" });
 
   var ICONS = {
