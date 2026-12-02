@@ -143,7 +143,7 @@ NOT_SET_UP = "Online booking isn't set up yet."
 
 def _forms():
     """The clinic's booking forms ([] when it has none: then it has its one form, as before). A booking-only clinic's
-    form books into its GHL calendar; an Open Dental clinic's into its chairs ("ops")."""
+    form books into its GHL calendar; an Open Dental / Oryx clinic's into any chair bookable online (Dec 2)."""
     fs = _cfg("SCHEDULER_FORMS", [])
     return [f for f in fs if isinstance(f, dict) and f.get("id")] if isinstance(fs, list) else []
 
@@ -665,11 +665,8 @@ def _free_calendar(busy, start, end, want_op=None):
     gap = timedelta(minutes=_gap_minutes())
     cals = list(config.CALENDAR_MAP)
     f = _cur_form()
-    if f is not None and "ops" in f:   # an Open Dental clinic's form: only its chairs (none listed = every chair)
-        ops = {str(o) for o in f.get("ops") or []}
-        if ops:
-            cals = [c for c in cals if str(c.get("op")) in ops]
-    elif f is not None:   # a booking-only clinic's form books into its own calendar only
+    if f is not None and "ops" not in f:   # a booking-only clinic's form books into its own calendar only
+        # (an Open Dental / Oryx form uses every chair bookable online, Dec 2; its old "ops" list no longer applies)
         cal = dict(f.get("calendar") or {})
         cals = [dict(cal, op=cs.ANY_CHAIR)] if cal.get("ghl_calendar_id") else []
     if want_op is not None:

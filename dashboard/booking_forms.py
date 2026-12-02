@@ -307,10 +307,7 @@ def _parse_chairs(form, catalog, old, taken, bookable):
         types = [t["id"] for t in catalog if t["id"] in picked]   # in the clinic's order
         if not types:
             return None, None, "Switch on at least one service (or add one)."
-    asked = [k[3:] for k in form.keys() if k.startswith("op_") and form.get(k)]
-    if any(o not in bookable for o in asked):
-        return None, None, "That chair isn't bookable online: tick it under Chairs for online booking first."
-    ops = [o for o in bookable if o in asked]
+    ops = []   # every chair / calendar bookable online; each service's preferred one is tried first (Dec 2)
     hours, breaks, err = _hours_and_break(form)
     if err:
         return None, None, err

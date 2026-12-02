@@ -36,7 +36,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <td>{{ grip('the new service') }}</td><td></td>
 <td><input type="text" name="new_name_{{ i }}" maxlength="60" placeholder="Service name" style="width:170px" value="{{ f.get('new_name_' ~ i, '') if f else '' }}" aria-label="New service name"></td>
 <td><input type="number" name="new_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('new_min_' ~ i, 30) if f else 30 }}" aria-label="Minutes"></td>
-<td><select name="new_op_{{ i }}" aria-label="{{ 'Preferred calendar' if c.system_key == 'oryx' else 'Chair' }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any chair' }}</option>
+<td><select name="new_op_{{ i }}" aria-label="{{ 'Preferred calendar' if c.system_key == 'oryx' else 'Preferred chair' }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any chair' }}</option>
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if f and f.get('new_op_' ~ i) == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
 {% if c.system_key != 'oryx' %}<td><input type="text" name="new_codes_{{ i }}" style="width:100px" placeholder="Codes" aria-label="Procedure codes, separated by commas" value="{{ f.get('new_codes_' ~ i, '') if f else '' }}"></td>{% endif %}
 <td>{{ picker('new_icon_' ~ i, (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth'), 'New service') }}</td>
@@ -63,7 +63,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 {% if mode == 'chairs' %}{% set oryx = c.system_key == 'oryx' %}<fieldset><legend class="small">Services on this form</legend>
 {% set every = form and form.types == '*' %}
 <div class="svcs"><table>
-<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">{{ 'Preferred calendar' if oryx else 'Chair' }}</th>{% if not oryx %}<th style="text-align:left">Codes</th>{% endif %}<th style="text-align:left">Icon</th><th></th></tr>
+<tr class="small muted"><th></th><th style="text-align:left">On</th><th style="text-align:left">Service</th><th style="text-align:left">Minutes</th><th style="text-align:left">{{ 'Preferred calendar' if oryx else 'Preferred chair' }}</th>{% if not oryx %}<th style="text-align:left">Codes</th>{% endif %}<th style="text-align:left">Icon</th><th></th></tr>
 <tbody data-svcs>
 {% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}
 {% set op_now = f.get('svc_op_' ~ t.id, t.op|string if t.op is defined and t.op is not none else '') if f else (t.op|string if t.op is defined and t.op is not none else '') %}
@@ -72,7 +72,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <td><input type="checkbox" name="type_{{ t.id }}" value="1" aria-label="{{ t.name }}: on this form" {{ 'checked' if (f.get('type_' ~ t.id) if f else (every or (form and t.id in form.types))) }}></td>
 <td><input type="text" name="name_{{ t.id }}" maxlength="60" style="width:170px" value="{{ f.get('name_' ~ t.id, t.name) if f else t.name }}" aria-label="Service name"></td>
 <td style="white-space:nowrap"><input type="number" name="min_{{ t.id }}" min="5" max="480" step="5" value="{{ f.get('min_' ~ t.id, t.minutes) if f else t.minutes }}" aria-label="{{ t.name }}: minutes"></td>
-<td><select name="svc_op_{{ t.id }}" aria-label="{{ t.name }}: {{ 'preferred calendar' if oryx else 'chair' }}"><option value="">{{ 'Any calendar' if oryx else 'Any chair' }}</option>
+<td><select name="svc_op_{{ t.id }}" aria-label="{{ t.name }}: {{ 'preferred calendar' if oryx else 'preferred chair' }}"><option value="">{{ 'Any calendar' if oryx else 'Any chair' }}</option>
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op_now == ch.num }}>{{ ch.name }}</option>{% endfor %}
 {% if own and own not in chairs|map(attribute='num')|list %}<option value="{{ own }}" {{ 'selected' if op_now == own }}>{{ chair_names.get(own, ('Calendar ' if oryx else 'Chair ') ~ own) }} (not bookable online)</option>{% endif %}</select></td>
 {% if not oryx %}<td><input type="text" name="codes_{{ t.id }}" style="width:100px" placeholder="Codes" aria-label="{{ t.name }}: procedure codes, separated by commas" title="Procedure codes added to the Open Dental appointment, separated by commas" value="{{ f.get('codes_' ~ t.id, (t.codes or [])|join(', ')) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
@@ -85,12 +85,6 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <p class="addsvc"><button type="button" data-add-svc>+ Add service</button></p>
 <input type="hidden" name="order" value="{{ catalog|map(attribute='id')|join(',') }}">
 <label class="rmconfirm small"><input type="checkbox" name="confirm_remove" value="1" {{ 'checked' if f and f.get('confirm_remove') }}> Yes, remove them from every form</label>
-</fieldset>
-
-<fieldset><legend class="small">{% if c.system_key == 'oryx' %}Calendars (this form's bookings go into them; from the clinic's calendar list){% else %}Chairs (this form's bookings go into them; its GHL calendar follows each chair){% endif %}</legend>
-{% for ch in chairs %}<label style="display:block;margin:4px 0"><input type="checkbox" name="op_{{ ch.num }}" value="1" {{ 'checked' if (f.get('op_' ~ ch.num) if f else (form and ch.num in (form.ops or []))) }}> {{ ch.name }}{% if ch.ghl %} <span class="small muted">→ GHL calendar: {{ ch.ghl }}</span>{% endif %}</label>
-{% else %}<p class="small muted" style="margin:0">{{ "The clinic's calendar list has no calendar to pick: the form uses all of them." if c.system_key == 'oryx' else 'No chair is bookable online yet: tick them under Chairs for online booking.' }}</p>{% endfor %}
-<p class="small muted" style="margin:8px 0 0">None switched on: {{ 'all of its calendars' if c.system_key == 'oryx' else 'every bookable chair' }}, as today. The visit's preferred {{ 'calendar' if c.system_key == 'oryx' else 'chair' }} is tried first when it is one of these.</p>
 </fieldset>
 
 {% else %}<fieldset><legend class="small">Services on this form</legend>

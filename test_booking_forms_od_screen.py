@@ -124,8 +124,8 @@ check("a Render (not moved) Open Dental clinic: no Forms, and no editor (404)",
       ">Forms<" not in a.get("/dashboard/opendental/aroma/booking").get_data(as_text=True)
       and a.get("/dashboard/opendental/aroma/booking/forms/new").status_code == 404)
 ed = a.get(base + "/forms/new").get_data(as_text=True)
-check("the editor: its chairs to switch on (not a GHL calendar), its visit types (no 'All visit types' box), hours (no lunch break)",
-      'name="op_3"' in ed and 'name="op_2"' in ed and "Post-OP" in ed and 'name="calendar"' not in ed
+check("the editor: no chairs list (Dec 2: each service's preferred chair), its visit types (no 'All visit types' box), hours",
+      'name="op_3"' not in ed and 'name="op_2"' not in ed and "Post-OP" in ed and 'name="calendar"' not in ed
       and 'name="assign"' not in ed and 'name="all_types"' not in ed and 'name="type_emergency-exam"' in ed
       and 'name="break_on"' not in ed and 'name="ex_from_0"' in ed)
 check("the editor looks like a booking-only clinic's: minutes and pictures on each service, 'Add service' rows "
@@ -134,15 +134,10 @@ check("the editor looks like a booking-only clinic's: minutes and pictures on ea
       and 'name="new_min___i__"' in ed and 'name="new_icon___i__"' in ed and 'name="new_codes___i__"' in ed
       and 'name="new_op___i__"' in ed and "Any chair" in ed and "+ Add service" in ed)
 check("no lunch break hint (each day's Exclude does it)", "left out of its GHL calendar" not in ed and "Lunch break" not in ed)
-appmod._ghl_calendar_names = lambda cid: {"CAL-3": "New Patient", "CAL-2": "Emergency"}
+appmod._ghl_calendar_names = lambda cid: {}   # GHL not reachable: the editor still opens, its chairs to prefer listed
 ed = a.get(base + "/forms/new").get_data(as_text=True)
-check("each chair shows the GHL calendar its bookings land on",
-      re.search(r'name="op_2"[^>]*>\s*Post-OP\s*<span[^>]*>→ GHL calendar: Emergency</span>', ed) is not None
-      and "→ GHL calendar: New Patient" in ed)
-appmod._ghl_calendar_names = lambda cid: {}   # GHL not reachable: the chairs still show, without calendar names
-ed = a.get(base + "/forms/new").get_data(as_text=True)
-check("GHL not reachable: the editor still opens, chairs without calendar names",
-      'name="op_2"' in ed and "→ GHL calendar" not in ed)
+check("GHL not reachable: the editor still opens, the preferred chairs listed",
+      ">Post-OP</option>" in ed and "→ GHL calendar" not in ed)
 r = save(base + "/forms/new", title="Emergencies", **{"type_emergency-exam": "1"}, op_2="1", hours_mode="own",
          open_0="1", from_0="08:00", to_0="11:00", **{"min_np-exam": "60", "icon_np-exam": "user-plus",
                                                        "min_emergency-exam": "60", "icon_emergency-exam": "alert"},
@@ -151,7 +146,7 @@ forms = json.loads(st().get("CFG_SCHEDULER_FORMS") or "[]")
 check("the first new form: Form 1 (the current form) is kept first, then the new one",
       r.status_code == 302 and [f["id"] for f in forms] == ["main", "emergencies"]
       and forms[0]["types"] == "*" and forms[0]["ops"] == [] and forms[0]["hours"] is None
-      and forms[1]["ops"] == ["2"] and forms[1]["types"] == ["emergency-exam"])
+      and forms[1]["ops"] == [] and forms[1]["types"] == ["emergency-exam"])   # (op_2: an old field, ignored)
 check("its chairs' calendars and its visit types are untouched, and nothing is written to GHL",
       {k: st()[k] for k in before} == before and ghl_calls == [])
 page = a.get(base).get_data(as_text=True)
@@ -332,13 +327,13 @@ check("nothing is read from Open Dental, no Open Dental schedule option",
 menu = a.get("/dashboard/oryx/ox100001/pipeline").get_data(as_text=True)
 check("its ⚙ menu offers Online booking", "/dashboard/oryx/ox100001/booking" in menu)
 ed = a.get(ox + "/forms/new").get_data(as_text=True)
-check("the editor: its calendars to tick (Dr. Sam, Dr. Lee), never another GHL calendar",
-      'name="op_provider:13"' in ed and 'name="op_provider:14"' in ed and 'name="calendar"' not in ed and od_reads == [])
+check("the editor: Dr. Sam and Dr. Lee as preferred calendars (no calendars list), never another GHL calendar",
+      'name="op_provider:13"' not in ed and '<option value="provider:14"' in ed and 'name="calendar"' not in ed and od_reads == [])
 r = save(ox + "/forms/new", title="Dr. Lee only", all_types="1", **{"op_provider:14": "1"}, hours_mode="clinic")
 oxst = clinic_registry.get("ox100001")["settings"]
 forms = json.loads(oxst.get("CFG_SCHEDULER_FORMS") or "[]")
-check("a form: Form 1 first, then it, booking only Dr. Lee's calendar; its calendar list untouched",
-      r.status_code == 302 and [f["id"] for f in forms] == ["main", "dr-lee-only"] and forms[1]["ops"] == ["provider:14"]
+check("a form: Form 1 first, then it (any of its calendars); its calendar list untouched",
+      r.status_code == 302 and [f["id"] for f in forms] == ["main", "dr-lee-only"] and forms[1]["ops"] == []
       and {k: oxst[k] for k in ox_before} == ox_before and ghl_calls == [])
 ed = a.get(ox + "/forms/dr-lee-only").get_data(as_text=True)
 check("the Oryx editor: minutes and pictures, new rows with a preferred calendar and no codes box",

@@ -142,15 +142,15 @@ def odparse(old=None, **kw):
 
 
 rec, cat, err = odparse(op_2="1")
-check("a form with its chairs: no calendar needed, its chair(s) saved",
-      err is None and rec["ops"] == ["2"] and rec["types"] == ["emergency-exam"] and "calendar" not in rec
+check("a form: no calendar needed, every chair bookable online (Dec 2: no chairs list; op_2 ignored)",
+      err is None and rec["ops"] == [] and rec["types"] == ["emergency-exam"] and "calendar" not in rec
       and cat == OD_CATALOG)
 rec, _c, err = odparse()
 check("no chair ticked: every bookable chair (as today)", err is None and rec["ops"] == [])
 rec, _c, err = odparse(all_types="1")
 check("'All visit types': every visit type, new ones included", err is None and rec["types"] == "*")
 _r, _c, err = odparse(op_9="1")
-check("refused: a chair that isn't bookable online", err is not None and "chair" in err.lower())
+check("an old chairs field is ignored (no chairs list any more)", err is None and _r["ops"] == [])
 _r, cat2, err = odparse(**{"type_emergency-exam": None})
 check("refused: no service", err is not None and "service" in err.lower())
 _r, cat3, err = odparse(new_name_0="Toothache", new_min_0="45", new_icon_0="alert", min_emergency_exam="10",

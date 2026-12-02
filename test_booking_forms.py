@@ -208,10 +208,10 @@ try:
         scheduler._use_form("emergency")
         check("the emergency form: its service only", [t["id"] for t in scheduler._types()] == ["emergency"])
         check("its own hours replace the Open Dental schedule's (Tue 8-11)", scheduler._windows(TUE) == [(480, 660)])
-        check("it books chair 2 only, even when the visit's preferred chair is 3",
-              scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="3")["ghl_calendar_id"] == "CAL-2")
-        check("chair 2 busy: no time, never chair 3 instead",
-              scheduler._free_calendar(two_busy, s10, s10 + timedelta(minutes=30)) is None)
+        check("its saved chairs list no longer applies (Dec 2): the visit's preferred chair 3 first",
+              scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="3")["ghl_calendar_id"] == "CAL-3")
+        check("chair 2 busy: chair 3 instead",
+              scheduler._free_calendar(two_busy, s10, s10 + timedelta(minutes=30))["ghl_calendar_id"] == "CAL-3")
     j = c.get("/scheduler/config?form=emergency").get_json()
     check("its page: only its service", [t["id"] for t in j["types"]] == ["emergency"] and j["form"] == "emergency")
 finally:
@@ -230,9 +230,8 @@ busy13 = {"CAL-P13": [], "CAL-P14": [(s10, s10 + timedelta(hours=1))]}
 try:
     with app.test_request_context():
         scheduler._use_form("lee")
-        check("the Dr. Lee form books only Dr. Lee's calendar; busy there means no time",
-              scheduler._free_calendar(busy13, s10, s10 + timedelta(minutes=30)) is None
-              and scheduler._free_calendar(free | {"CAL-P13": [], "CAL-P14": []}, s10, s10 + timedelta(minutes=30))["ghl_calendar_id"] == "CAL-P14")
+        check("an older Dr. Lee form (its calendars list) now books any calendar: Dr. Lee busy, Dr. Sam's",
+              scheduler._free_calendar(busy13, s10, s10 + timedelta(minutes=30))["ghl_calendar_id"] == "CAL-P13")
         scheduler._use_form("main")
         check("Form 1: any of its calendars, as today",
               scheduler._free_calendar(busy13, s10, s10 + timedelta(minutes=30))["ghl_calendar_id"] == "CAL-P13")
