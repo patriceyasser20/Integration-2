@@ -19,7 +19,7 @@ print("ok  booking form: type boxes centred and sized to their number; one type 
 # times grouped; every type's times pre-loaded when the form opens
 for piece in ('function rangeLabel(', 'class="wkh"', '" ok" : " no"', 'data-act="nexta"', 'Next available',
               '"Week view" : "Month view"', 'if (S.monthOpen) h += monthGrid(today);', '"Morning"', '"Afternoon"', '"Evening"',
-              'function preload()', 'S.cfg = c; preload(); render();', 'if (S.list.length || !PRE[id])'):
+              'function preload()', 'S.cfg = c; track(c.clinic || {}); preload(); render();', 'if (S.list.length || !PRE[id])'):
     assert piece in src, piece
 assert 'data-act="month" aria-label=' not in src, "the old round month button is gone"
 print("ok  booking form: clearer week calendar, Next available, month view, times by part of day; times pre-loaded")

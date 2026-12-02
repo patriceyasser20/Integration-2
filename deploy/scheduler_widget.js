@@ -224,9 +224,24 @@
     return '<div class="fld' + (extra && extra.full ? " full" : "") + '"><label for="' + id + '">' + label + ' <span class="rq">*</span></label><input id="' + id + '" name="' + id + '" type="' + type + '" value="' + esc(S.f[id]) + '"' + ((extra && extra.attrs) || "") + '></div>';
   }
 
+  function track(cl) {   // GHL's External Tracking (the clinic's tracking ID): loaded once, unless the site has it
+    var id = String((cl && cl.tracking_id) || "");
+    if (!/^tk_[A-Za-z0-9]{8,64}$/.test(id) || track.done || document.querySelector('script[data-tracking-id]')) return;
+    track.done = true;
+    var sc = document.createElement("script");
+    sc.src = "https://link.msgsndr.com/js/external-tracking.js";
+    sc.setAttribute("data-tracking-id", id);
+    document.body.appendChild(sc);
+  }
+
+  function formName() {   // the name GHL files the patient details under ("external form: <name>")
+    var c = S.cfg || {};
+    return "Online booking" + (c.title ? " - " + c.title : "");
+  }
+
   function stepInfo() {
     var f = S.f;
-    return '<form class="card" novalidate data-form><div class="q">Patient Information</div><div class="g2">' +
+    return '<form class="card" novalidate data-form name="' + esc(formName()) + '"><div class="q">Patient Information</div><div class="g2">' +
       field("first_name", "First name", "text", { attrs: ' autocomplete="given-name"' }) +
       field("last_name", "Last name", "text", { attrs: ' autocomplete="family-name"' }) +
       field("birth_date", "Birth Date", "date", { attrs: ' autocomplete="bday" min="' + iso(new Date(new Date().getFullYear() - 120, new Date().getMonth(), new Date().getDate())) + '" max="' + iso(addDays(new Date(), -1)) + '"' }) +
@@ -433,7 +448,7 @@
   root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">Loading…</div>';
   fetch(API + "/config" + (FORM ? "?form=" + encodeURIComponent(FORM) : "")).then(function (r) { return r.json(); }).then(function (c) {
     if (c.error) { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">' + esc(c.error) + '</div>'; return; }
-    S.cfg = c; preload(); render();
+    S.cfg = c; track(c.clinic || {}); preload(); render();
   })
     .catch(function () { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#b42318">Online booking is unavailable right now. Please call the clinic.</div>'; });
 })();

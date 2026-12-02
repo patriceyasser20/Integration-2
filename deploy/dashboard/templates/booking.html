@@ -67,6 +67,9 @@
 </div>
 <label class="small" style="display:block;margin-top:12px">Logo address (optional: leave empty if the clinic has no logo)<br>
 <input type="text" name="c_logo" class="wide" placeholder="https://www.clinic.ca/logo.png" value="{{ f.get('c_logo') if f else (v.clinic.logo or '') }}"></label>
+<label class="small" style="display:block;margin-top:12px">GHL tracking ID (optional: from the clinic's GHL, Settings &gt; External Tracking; paste the ID or the whole code)<br>
+<input type="text" name="c_tracking" class="wide" placeholder="tk_1b8336..." value="{{ f.get('c_tracking') if f else (v.clinic.tracking_id or '') }}"></label>
+<p class="small muted" style="margin:4px 0 0">With it, GHL records visits to the booking form and each patient's details (as a form submission) in its External Tracking.</p>
 <p class="small muted" style="margin:12px 0 0">Booking alerts for the front desk come from GHL: in the clinic's GHL, a workflow with the trigger <b>Customer Booked Appointment</b> and the action <b>Send Internal Notification</b> (email).</p>
 </div>
 

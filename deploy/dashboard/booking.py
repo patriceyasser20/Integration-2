@@ -153,7 +153,8 @@ def _clinic_details(form, cur):
     name = form.get("c_name", "").strip()[:80]
     if not name:
         raise ValueError("Clinic details: the clinic's name is needed (it's shown on the booking form)")
-    out = {k: v for k, v in (cur.get("clinic") or {}).items() if k not in ("name", "phone", "email", "logo")}
+    out = {k: v for k, v in (cur.get("clinic") or {}).items()
+           if k not in ("name", "phone", "email", "logo", "tracking_id")}
     out["name"] = name
     phone = form.get("c_phone", "").strip()[:30]
     if phone:
@@ -170,6 +171,14 @@ def _clinic_details(form, cur):
         if not re.match(r"^https://[^\s\"'<>]+$", logo):
             raise ValueError("Clinic details: the logo must be a web address starting with https://")
         out["logo"] = logo
+    tracking = form.get("c_tracking", "").strip()[:2000]
+    if tracking:   # GHL's External Tracking ID (tk_...), or the whole snippet GHL gives, pasted as is (Dec 2)
+        m = re.search(r"data-tracking-id=[\"']([^\"']*)[\"']", tracking)
+        tk = (m.group(1) if m else tracking).strip()
+        if not re.fullmatch(r"tk_[A-Za-z0-9]{8,64}", tk):
+            raise ValueError("Clinic details: the tracking ID should look like tk_1b8336… (in the clinic's GHL: "
+                             "Settings > External Tracking; you can paste the whole code)")
+        out["tracking_id"] = tk
     return out
 
 
