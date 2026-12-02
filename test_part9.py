@@ -40,4 +40,10 @@ d, _ = login("desk@welland.ca")
 page = d.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
 assert 'class="newclinic' not in page                                     # only for those who may add clinics
 print("ok  not shown to clinic accounts")
+ui = open(os.path.join(HERE, "dashboard", "static", "ui.js"), encoding="utf-8").read()
+hover = ui.split("// The top bar's Add a clinic menu opens on hover")[1] if "// The top bar's Add a clinic menu opens on hover" in ui else ""
+assert 'details.newclinic' in hover and '"mouseenter"' in hover and '"mouseleave"' in hover and "(hover: hover)" in hover
+assert "clearTimeout" in hover                                            # a short wait before closing: no flicker
+assert "e.detail > 0 && d.hasAttribute(\"open\")" in hover                # a mouse click keeps it open; Enter still toggles
+print("ok  the menu opens when the mouse is on the button (a click still works, phones too)")
 print("\nALL PART 9 TESTS PASSED")

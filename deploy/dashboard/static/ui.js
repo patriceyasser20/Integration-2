@@ -165,3 +165,22 @@ document.addEventListener("click", function (e) {
     r.readAsDataURL(file);
   });
 })();
+
+// The top bar's Add a clinic menu opens on hover (Dec 2), on computers with a mouse; a click (or a tap on a phone)
+// still opens and closes it. A short wait before closing, so moving down to the menu doesn't close it.
+(function () {
+  if (!(window.matchMedia && window.matchMedia("(hover: hover)").matches)) return;
+  var d = document.querySelector("details.newclinic");
+  if (!d) return;
+  var timer = null;
+  d.addEventListener("mouseenter", function () {
+    clearTimeout(timer);
+    d.setAttribute("open", "");
+  });
+  d.addEventListener("mouseleave", function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () { d.removeAttribute("open"); }, 250);
+  });
+  var sum = d.querySelector("summary");   // already open from the hover: a mouse click keeps it open
+  if (sum) sum.addEventListener("click", function (e) { if (e.detail > 0 && d.hasAttribute("open")) e.preventDefault(); });
+})();
