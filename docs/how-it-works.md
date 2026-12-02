@@ -90,9 +90,9 @@ through a `ghl_card` job. An open card the contact already has is reused. Catch-
 timer, win dates and production don't run, and `/opendental` and `/pms` answer 404.
 
 On the dashboard such a clinic is added with "No practice system" and listed under "Booking-only
-clinics". Its Setup page picks the pipeline, the Appointment Booked column and the booking
-calendar(s) and who bookings are assigned to. GHL tells the clinic about each booking (the
-calendar's own notifications, set up in GHL).
+clinics". Its Setup page picks the pipeline and its Appointment Booked column; each booking
+form picks its own calendar and who its bookings are assigned to. GHL tells the clinic about
+each booking (the calendar's own notifications, set up in GHL).
 It has no Results, Numbers, Appointments or Contacts tabs. Its Online booking tab sets the form's
 hours and also sets them on the GHL booking calendar (`dashboard/calendars.py`). Its Bookings tab
 lists the form's bookings (`bookings.json` in its folder: time, visit type, name and form only).

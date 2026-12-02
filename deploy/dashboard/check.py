@@ -70,7 +70,8 @@ def no_calendar_item(has_pms):
     clinic's form has nowhere to book without one."""
     if has_pms:
         return {"what": "GHL: calendars", "ok": True, "detail": "none linked yet (Online booking > Chairs for online booking)"}
-    return {"what": "GHL: calendars", "ok": False, "detail": "no booking calendar chosen yet: pick it in step 3"}
+    return {"what": "GHL: calendars", "ok": False,
+            "detail": "no booking form yet: add one on the Online booking tab (it picks the form's calendar)"}
 
 
 def check_ghl(config):
