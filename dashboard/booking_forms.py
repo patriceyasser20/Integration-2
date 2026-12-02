@@ -380,9 +380,9 @@ def settings_for(forms, catalog, chairs=False):
 
 def embed(base, cid, form_id, legacy=False):
     """The form's own page, and the website code: an iframe of that page (Dec 2: one code for every site,
-    Lovable included). Height 1500: the tallest step on a computer; on a phone the form scrolls a little inside it.
+    Lovable included). The screen's height: the form scrolls inside it, its band and bottom bar staying put.
     legacy: an Open Dental clinic's Form 1, whose page has no form name (it opens the first form)."""
     root = f"{base.rstrip('/')}/c/{cid}/scheduler"
     link = root if legacy else f"{root}?form={form_id}"
-    return {"link": link, "code": f'<iframe src="{link}" title="Book an appointment" width="100%" height="1500" '
-                                  f'frameborder="0" loading="lazy"></iframe>'}
+    return {"link": link, "code": f'<iframe src="{link}" title="Book an appointment" '
+                                  f'style="width:100%;height:100vh;border:0" loading="lazy"></iframe>'}

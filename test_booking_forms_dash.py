@@ -100,7 +100,7 @@ check("load: the saved forms, [] when none or broken",
 e = bf.embed("https://profound-connector.onrender.com", "bk514768", "emergencies")
 check("the form's link and website code (an iframe of the link)", e == {
     "link": "https://profound-connector.onrender.com/c/bk514768/scheduler?form=emergencies",
-    "code": '<iframe src="https://profound-connector.onrender.com/c/bk514768/scheduler?form=emergencies" title="Book an appointment" width="100%" height="1500" frameborder="0" loading="lazy"></iframe>'})
+    "code": '<iframe src="https://profound-connector.onrender.com/c/bk514768/scheduler?form=emergencies" title="Book an appointment" style="width:100%;height:100vh;border:0" loading="lazy"></iframe>'})
 
 from dashboard import booking as dbooking  # noqa: E402
 js = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()

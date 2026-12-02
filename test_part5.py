@@ -86,9 +86,9 @@ print("ok  drag order saved to the clinic's services (new ones too); any 'Add se
 # ── 3. website code: an iframe only (Dec 2: works on Lovable and any other site) ──
 e = booking_forms.embed("https://pc.example.com", "od100001", "kids")
 assert e == {"link": "https://pc.example.com/c/od100001/scheduler?form=kids",
-             "code": '<iframe src="https://pc.example.com/c/od100001/scheduler?form=kids" title="Book an appointment" width="100%" height="1500" frameborder="0" loading="lazy"></iframe>'}
+             "code": '<iframe src="https://pc.example.com/c/od100001/scheduler?form=kids" title="Book an appointment" style="width:100%;height:100vh;border:0" loading="lazy"></iframe>'}
 legacy = booking_forms.embed("https://pc.example.com", "od100001", "main", legacy=True)
-assert legacy["code"] == '<iframe src="https://pc.example.com/c/od100001/scheduler" title="Book an appointment" width="100%" height="1500" frameborder="0" loading="lazy"></iframe>'
+assert legacy["code"] == '<iframe src="https://pc.example.com/c/od100001/scheduler" title="Book an appointment" style="width:100%;height:100vh;border:0" loading="lazy"></iframe>'
 page = a.get(base).get_data(as_text=True)
 card = page.split('id="forms"')[1]
 assert "react-" not in card and "React site" not in card and "BookingForm" not in card

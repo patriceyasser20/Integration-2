@@ -36,8 +36,8 @@ r = save(base, **HOURS, c_address="<script>x</script>")
 assert 'class="saved"' not in r.get_data(as_text=True) and "address" not in cfg("SCHEDULER_CLINIC")
 widget = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()
 assert "https://www.google.com/maps/search/?api=1&query=' +\n        encodeURIComponent(cl.address)" in widget and "esc(cl.address)" in widget
-help_box = widget.split('<div class="help">')[1].split("'</div></div>';")[0]
-assert "cl.address" in help_box                                     # inside the contact box, not below it
+top = widget.split('<header class="clinic">')[1].split("</header>")[0]
+assert "cl.address" in top                                          # with the clinic's details at the top (Dec 2)
 print("ok  location: saved with the clinic details, shown on the booking form with a map link; odd text refused")
 
 # ── 2. hours excluded from a day ──

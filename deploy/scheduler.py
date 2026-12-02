@@ -765,8 +765,9 @@ def scheduler_page():
     box, src = (f"od-scheduler-{form}", f"scheduler/widget.js?form={form}") if form else ("od-scheduler", "scheduler/widget.js")
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>Book an appointment</title></head><body style="margin:0;background:#fff">'
-            f'<div id="{box}"></div><script src="{src}"></script></body></html>')
+            '<title>Book an appointment</title></head><body style="margin:0;background:#eef1f5">'
+            '<style>@media (min-width:641px){body{padding:28px 16px 40px}}</style>'   # the form on grey (Dec 2 look)
+            f'<div id="{box}" data-standalone></div><script src="{src}"></script></body></html>')
     return Response(html, mimetype="text/html")
 
 
