@@ -88,3 +88,44 @@
     if (e.key === "Escape" && document.body.classList.contains("nav-open")) set(false);
   });
 })();
+
+// ☀/☾ (Dec 2): flips light / dark and remembers it in this browser (theme.js applies it on the next page)
+(function () {
+  var root = document.documentElement;
+  function now() {
+    var t = root.getAttribute("data-theme");
+    if (t) return t;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  var btns = document.querySelectorAll("[data-theme-toggle]");
+  function label() {
+    for (var i = 0; i < btns.length; i++) btns[i].setAttribute("aria-label", now() === "dark" ? "Switch to light mode" : "Switch to dark mode");
+  }
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener("click", function () {
+      var next = now() === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem("pc-theme", next); } catch (e) {}
+      label();
+    });
+  }
+  label();
+})();
+
+// The Overview tab's menu on touch screens (no hover, Dec 2): the first tap opens the menu, a tap elsewhere closes it
+(function () {
+  if (!(window.matchMedia && window.matchMedia("(hover: none)").matches)) return;
+  var drops = document.querySelectorAll(".tabdrop");
+  for (var i = 0; i < drops.length; i++) {
+    (function (d) {
+      var head = d.querySelector(".tabhead");
+      if (!head) return;
+      head.addEventListener("click", function (e) {
+        if (!d.classList.contains("open")) { e.preventDefault(); d.classList.add("open"); }
+      });
+    })(drops[i]);
+  }
+  document.addEventListener("click", function (e) {
+    for (var i = 0; i < drops.length; i++) if (!drops[i].contains(e.target)) drops[i].classList.remove("open");
+  });
+})();
