@@ -209,6 +209,10 @@ def _clinic_details(form, cur, logo=None):
         out["logo"] = logo
     elif old.get("logo") and not form.get("c_logo_remove"):
         out["logo"] = old["logo"]
+    if "c_tracking" not in form:   # not on the page (a clinic's own account, Dec 3): kept as it is
+        if old.get("tracking_id"):
+            out["tracking_id"] = old["tracking_id"]
+        return out
     tracking = form.get("c_tracking", "").strip()[:2000]
     if tracking:   # GHL's External Tracking ID (tk_...), or the whole snippet GHL gives, pasted as is (Dec 2)
         m = re.search(r"data-tracking-id=[\"']([^\"']*)[\"']", tracking)

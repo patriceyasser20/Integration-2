@@ -27,6 +27,13 @@ table.ov td.name a{font-weight:600}
 {% if can('problems') and r.o.failing %}<a href="{{ url_for('dashboard.problems', system=r.c.system_key, cid=r.c.id) }}">Open Problems</a>{% endif %}</div>
 {% endfor %}
 
+{% if notes %}<div class="card" style="border-color:var(--amber)"><h3 style="margin:0 0 4px">Comments from clinics</h3>
+<p class="small muted" style="margin:0 0 10px">Sent from a clinic's Online booking tab about one of its forms. Mark one as done on that form.</p>
+{% for n in notes %}<div style="border-top:1px solid var(--line);padding:10px 0;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+<div style="flex:1;min-width:240px"><b>{{ n.clinic }}</b> · {{ n.form_name }} <span class="small muted">· {{ n.by }} · {{ n.at }} UTC</span>
+<p style="margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere">{{ n.text|truncate(400) }}</p></div>
+{% if n.link %}<a class="btnlink ghost" href="{{ n.link }}">Open the form</a>{% endif %}</div>{% endfor %}</div>{% endif %}
+
 {% for g in groups %}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.label }} clinics</h3>

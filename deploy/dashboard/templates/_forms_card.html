@@ -1,19 +1,48 @@
+{% set profound = session_role in ('profound_admin', 'profound_staff') %}<style>
+.fcomment{position:relative}.fcomment>summary{list-style:none;cursor:pointer;display:inline-block;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);color:var(--accent);font-weight:500}.fcomment>summary::-webkit-details-marker{display:none}
+.fcomment[open]>summary{background:var(--accent-soft);border-color:var(--accent)}
+.fcpanel{position:absolute;right:0;top:calc(100% + 8px);z-index:30;width:380px;max-width:calc(100vw - 48px);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(10,20,30,.22);padding:14px;display:flex;flex-direction:column;gap:10px}
+.fcpanel textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);resize:vertical;min-height:90px}
+.fcpanel button{align-self:flex-start}
+.fcms{margin:10px 0 0;display:flex;flex-direction:column;gap:8px}
+.fcm{border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:10px;padding:9px 12px}
+.fcm.done{border-left-color:var(--green)}.fcm .t{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0}
+.fcm .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.fcm .meta button{margin-left:auto;padding:5px 14px;font-size:13px}
+.chip{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--amber-soft);color:var(--amber)}
+.chip.ok{background:var(--green-soft);color:var(--green)}
+.fcold>summary{cursor:pointer;color:var(--muted);font-size:13px;margin:4px 0}
+@media (max-width:900px){.fcpanel{position:static;width:auto;max-width:none;margin-top:8px;box-shadow:none}}
+</style>
+{% macro note_box(x) %}<div class="fcm{{ ' done' if x.done_at }}"><div class="meta small"><span class="muted">{{ x.by }} · {{ x.at }} UTC</span>
+{% if x.done_at %}<span class="chip ok">Done</span>{% else %}<span class="chip">Waiting for Profound</span>{% endif %}
+{% if session_role == 'profound_admin' and not x.done_at %}<button class="ghost" formaction="{{ url_for('dashboard.form_comment_done', system=c.system_key, cid=c.id, cmid=x.id) }}" formnovalidate>Mark as done</button>{% endif %}</div>
+<p class="t">{{ x.text }}</p>{% if x.done_at %}<p class="small muted" style="margin:4px 0 0">Done on {{ x.done_at }} UTC{{ ' by ' ~ x.done_by if profound }}</p>{% endif %}</div>{% endmacro %}
 <div class="card" id="forms"><h3 style="margin:0 0 6px">Forms</h3>
-<p class="small muted" style="margin:0 0 10px">{% if c.system_key in ('opendental', 'oryx') %}Each form has its own services, {{ 'calendars' if c.system_key == 'oryx' else 'chairs' }} and hours; its services are edited on the form. Form 1 is the form already on the clinic's website.{% else %}Each form has its own services and GHL calendar.{% endif %} Each form can be put on a different page of the website.</p>
+<p class="small muted" style="margin:0 0 10px">{% if c.system_key in ('opendental', 'oryx') %}Each form has its own services, {{ 'calendars' if c.system_key == 'oryx' else 'chairs' }} and hours; its services are edited on the form. Form 1 is the form already on the clinic's website.{% else %}Each form has its own services and GHL calendar.{% endif %} {{ 'Each form can be put on a different page of the website.' if profound else 'Preview opens a form as patients see it.' }}</p>
 {% if session_role == 'profound_admin' and registered %}<p style="margin:0 0 12px"><a class="btnlink" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id) }}">+ Add form</a></p>{% endif %}
 {% for fm in forms %}
 <div id="form-{{ fm.id }}" style="border:1px solid {{ 'var(--accent)' if made == fm.id else 'var(--line)' }};border-radius:10px;padding:12px 14px;margin:0 0 10px">
 <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
 <b>{{ fm.name }}</b><span class="small muted">{% if c.system_key not in ('opendental', 'oryx') %}{% set cn = ([fm.calendar.name] + ((fm.svc_calendars or {}).values()|map(attribute='name')|list))|unique|list %}calendar{{ 's' if cn|length > 1 }}: {{ cn|join(', ') }} · {% endif %}{{ 'its own hours' if fm.hours else "the clinic's hours" }} · {% if fm.types == '*' %}all visit types{% else %}{{ fm.types|length }} service{{ '' if fm.types|length == 1 else 's' }}{% endif %}</span>
-{% if session_role == 'profound_admin' %}<span style="margin-left:auto;display:flex;gap:8px">
-<a class="btnlink ghost" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id, fid=fm.id) }}">Edit</a>
-{% if not (c.system_key in ('opendental', 'oryx') and fm.id == 'main') %}<button class="ghost" formaction="{{ url_for('dashboard.booking_form_delete', system=c.system_key, cid=c.id, fid=fm.id) }}" formnovalidate>Delete</button>{% endif %}</span>{% endif %}
+<span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+<a class="btnlink ghost" href="{{ fm.embed.link }}" target="_blank" rel="noopener">Preview</a>
+{% if not profound %}<details class="fcomment"{{ ' open' if f and ('comment_' ~ fm.id) in f }}><summary>Comment</summary>
+<div class="fcpanel"><label class="small muted" for="comment-{{ fm.id }}">What would you like Profound to change on this form?</label>
+<textarea id="comment-{{ fm.id }}" name="comment_{{ fm.id }}" maxlength="2000" placeholder="For example: please add Saturday mornings">{{ f.get('comment_' ~ fm.id, '') if f else '' }}</textarea>
+<button formaction="{{ url_for('dashboard.form_comment', system=c.system_key, cid=c.id, fid=fm.id) }}" formnovalidate>Send to Profound</button></div></details>{% endif %}
+{% if session_role == 'profound_admin' %}<a class="btnlink ghost" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id, fid=fm.id) }}">Edit</a>
+{% if not (c.system_key in ('opendental', 'oryx') and fm.id == 'main') %}<button class="ghost" formaction="{{ url_for('dashboard.booking_form_delete', system=c.system_key, cid=c.id, fid=fm.id) }}" formnovalidate>Delete</button>{% endif %}{% endif %}</span>
 </div>
+{% if sent == fm.id %}<div class="saved" style="margin:8px 0" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Sent to Profound</div>{% endif %}
+{% set open_notes = fm.notes|rejectattr('done_at')|list %}{% set done_notes = fm.notes|selectattr('done_at')|list %}
+{% if open_notes or done_notes %}<div class="fcms">{% if open_notes %}<b class="small">{{ 'Comments from the clinic' if profound else 'Your comments' }}</b>{% endif %}
+{% for x in open_notes %}{{ note_box(x) }}{% endfor %}
+{% if done_notes %}<details class="fcold"><summary>Done ({{ done_notes|length }})</summary><div class="fcms" style="margin:6px 0 0">{% for x in done_notes|reverse %}{{ note_box(x) }}{% endfor %}</div></details>{% endif %}</div>{% endif %}
 {% if made == fm.id %}<div class="saved" style="margin:8px 0" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% endif %}
-<p class="small" style="margin:10px 0 4px">Link</p>
+{% if profound %}<p class="small" style="margin:10px 0 4px">Link</p>
 <div style="display:flex;gap:8px"><input type="text" id="link-{{ fm.id }}" class="wide" style="flex:1" readonly value="{{ fm.embed.link }}"><button type="button" class="ghost" data-copy="link-{{ fm.id }}">Copy</button></div>
 <p class="small" style="margin:10px 0 4px">Website code (an iframe: paste it where the form should appear)</p>
-<div style="display:flex;gap:8px;align-items:flex-start"><textarea id="code-{{ fm.id }}" class="wide" rows="2" readonly>{{ fm.embed.code }}</textarea><button type="button" class="ghost" data-copy="code-{{ fm.id }}">Copy</button></div>
+<div style="display:flex;gap:8px;align-items:flex-start"><textarea id="code-{{ fm.id }}" class="wide" rows="2" readonly>{{ fm.embed.code }}</textarea><button type="button" class="ghost" data-copy="code-{{ fm.id }}">Copy</button></div>{% endif %}
 </div>
 {% else %}<p class="small muted" style="margin:0">No forms yet: patients can't book online until a form is added.</p>{% endfor %}
 </div>

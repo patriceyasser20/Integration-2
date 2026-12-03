@@ -23,7 +23,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, booking_forms, calendars, clinics, contacts_scan, golive, keylinks, odkey, store
+from . import booking, booking_forms, calendars, clinics, comments, contacts_scan, golive, keylinks, odkey, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -315,7 +315,16 @@ def overview():
              "appointments": sum(o["appointments"] for o in os_),
              "problems": sum(o["problems"] for o in os_), "failing": sum(o["failing"] for o in os_),
              "unhealthy": [r for r in rows if r["o"]["health"] in ("amber", "red")]}
-    return render_template("overview.html", groups=groups, total=total)
+    notes = []
+    if current_user()["role"] in store.PROFOUND:   # the clinics' comments on their forms, until marked done (Dec 3)
+        by_id = {r["c"]["id"]: r["c"] for r in rows}
+        for x in comments.open_all():
+            cl = by_id.get(x["cid"])
+            if cl:
+                notes.append(dict(x, clinic=cl["name"], link=(url_for("dashboard.booking_page", system=cl["system_key"],
+                                                                      cid=cl["id"]) + f"#form-{x['form']}")
+                                  if can("booking") else ""))
+    return render_template("overview.html", groups=groups, total=total, notes=notes)
 
 
 def visible(user, cs):
@@ -676,20 +685,7 @@ def booking_page(system, cid):
         return render_template("message.html", title="Online booking",
                                text="Online booking settings are for Open Dental and booking-only clinics."), 404
     me = current_user()
-    cur = booking.current(c)
-    if booking_only:   # no practice system: no chairs to read, no days that follow its schedule
-        cur["od_days"], ch = [], {"chairs": []}
-    elif oryx:   # Oryx: its calendars come from its calendar list; nothing is read from Open Dental
-        cur["od_days"], ch = [], {"chairs": _map_chairs(c)}
-    else:
-        ch = booking.chairs_cached(cid, fresh=bool(request.args.get("refresh")))
-    names = {x["num"]: x["name"] for x in ch.get("chairs") or []}
-    chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
-    try:
-        reg = _registry()
-        registered = bool(reg.available() and reg.get(cid))
-    except Exception:
-        reg, registered = None, False
+    cur, ch, chairs, reg, registered = _booking_state(c, cid)
     error = note = None
     paste = None
     if request.method == "POST" and me.get("preview"):
@@ -698,7 +694,11 @@ def booking_page(system, cid):
         try:
             forms_here = registered and c.get("system_key") in ("opendental", "oryx")   # services edited on its forms
             logo = _save_logo(cid, request.files.get("c_logo_file"))
-            values = booking.parse(request.form, cur, {x["num"] for x in chairs},
+            data = request.form
+            if me["role"] not in store.PROFOUND:   # the GHL tracking ID is Profound's to set (Dec 3): never from a clinic
+                data = request.form.copy()
+                data.poplist("c_tracking")
+            values = booking.parse(data, cur, {x["num"] for x in chairs},
                                    with_types=not booking_only and not forms_here, logo=logo)
         except ValueError as ex:
             error = str(ex)
@@ -725,6 +725,74 @@ def booking_page(system, cid):
                 store.audit(me["email"], "sent online booking changes to Profound", cid)
                 note = "Sent to Profound. They'll put it live and tell you when the booking form uses it."
     return _booking_render(c, cid, me, cur, ch, chairs, registered, error, note, paste)
+
+
+def _booking_state(c, cid):
+    """What the Online booking tab shows: (its settings, its chairs as read, the chairs bookable online, the clinic
+    registry, whether the clinic is run from the dashboard)."""
+    booking_only = c.get("system_key") == "ghl_only" and _added_here(cid)
+    oryx = c.get("system_key") == "oryx" and _added_here(cid)
+    cur = booking.current(c)
+    if booking_only:   # no practice system: no chairs to read, no days that follow its schedule
+        cur["od_days"], ch = [], {"chairs": []}
+    elif oryx:   # Oryx: its calendars come from its calendar list; nothing is read from Open Dental
+        cur["od_days"], ch = [], {"chairs": _map_chairs(c)}
+    else:
+        ch = booking.chairs_cached(cid, fresh=bool(request.args.get("refresh")))
+    names = {x["num"]: x["name"] for x in ch.get("chairs") or []}
+    chairs = [{"num": op, "name": names.get(op, f"Chair {op}")} for op in cur["bookable"]]
+    try:
+        reg = _registry()
+        registered = bool(reg.available() and reg.get(cid))
+    except Exception:
+        reg, registered = None, False
+    return cur, ch, chairs, reg, registered
+
+
+def _clinic_forms(c, cid, registered=True):
+    """The clinic's booking forms as the Forms card lists them (an Open Dental / Oryx clinic with none saved: its
+    current form, as Form 1). [] for a clinic not run from the dashboard."""
+    if c.get("system_key") not in ("ghl_only", "opendental", "oryx") or not registered:
+        return []
+    saved = booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))
+    if c.get("system_key") in ("opendental", "oryx") and not saved:
+        saved = [booking_forms.form1(c.get("name") or cid)]   # its current form, shown as Form 1 (not saved yet)
+    return saved
+
+
+@bp.route("/<system>/<cid>/booking/forms/<fid>/comment", methods=["POST"])
+@needs("booking")
+def form_comment(system, cid, fid):
+    """A clinic account's comment on one of its forms, for Profound (Dec 3). Profound sees it on the form and on the
+    Overview until an admin marks it done."""
+    c = _clinic_or_404(system, cid)
+    me = current_user()
+    if me["role"] in store.PROFOUND and not me.get("preview"):
+        abort(403)   # comments come from the clinic
+    cur, ch, chairs, _reg, registered = _booking_state(c, cid)
+    fm = next((x for x in _clinic_forms(c, cid, registered) if x["id"] == fid), None) or abort(404)
+    if me.get("preview"):
+        error = "This is a preview of a clinic account: nothing is saved or sent."
+    else:
+        try:
+            comments.add(cid, fid, fm.get("name") or fid, me["email"], request.form.get(f"comment_{fid}", ""))
+        except ValueError as ex:
+            error = str(ex)
+        else:
+            store.audit(me["email"], "sent a form comment", f"{cid}: {fm.get('name') or fid}")
+            return redirect(url_for("dashboard.booking_page", system=system, cid=cid, sent=fid) + f"#form-{fid}")
+    return _booking_render(c, cid, me, cur, ch, chairs, registered, error=error)
+
+
+@bp.route("/<system>/<cid>/booking/comments/<cmid>/done", methods=["POST"])
+@needs("connect")
+def form_comment_done(system, cid, cmid):
+    """Profound admin: a clinic's form comment is dealt with."""
+    _clinic_or_404(system, cid)
+    hit = next((x for x in comments.for_clinic(cid) if x["id"] == cmid), None) or abort(404)
+    comments.done(cmid, current_user()["email"])
+    store.audit(current_user()["email"], "marked a form comment done", f"{cid}: {hit.get('form_name')}")
+    return redirect(url_for("dashboard.booking_page", system=system, cid=cid) + f"#form-{hit['form']}")
 
 
 LOGO_TYPES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg", b"GIF87a": "gif", b"GIF89a": "gif"}
@@ -835,16 +903,15 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
     if req and request.args.get("use") == "request":
         paste = booking.paste_lines(cid, req["values"])
     forms = []
-    if c.get("system_key") in ("ghl_only", "opendental", "oryx") and registered:   # its forms, with their website code
+    saved = _clinic_forms(c, cid, registered)
+    if saved:   # its forms, with their website code and the clinic's comments on each (Dec 3)
         base = _public_base()
-        saved = booking_forms.load(dict((_registry().get(cid) or {}).get("settings") or {}))
         chairs_mode = c.get("system_key") in ("opendental", "oryx")
-        if chairs_mode and not saved:
-            saved = [booking_forms.form1(c.get("name") or cid)]   # its current form, shown as Form 1 (not saved yet)
-        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main" and chairs_mode))
-                 for f in saved]
+        notes = comments.for_clinic(cid)
+        forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main" and chairs_mode),
+                      notes=[x for x in notes if x["form"] == f["id"]]) for f in saved]
     return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
-                           forms=forms, made=request.args.get("made", ""),
+                           forms=forms, made=request.args.get("made", ""), sent=request.args.get("sent", ""),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
                            note=note, paste=paste, req=req, session_role=me["role"],

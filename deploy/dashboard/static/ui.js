@@ -184,3 +184,22 @@ document.addEventListener("click", function (e) {
   var sum = d.querySelector("summary");   // already open from the hover: a mouse click keeps it open
   if (sum) sum.addEventListener("click", function (e) { if (e.detail > 0 && d.hasAttribute("open")) e.preventDefault(); });
 })();
+
+// A form's "Comment" panel (Online booking, Dec 3): closes on a click elsewhere or Escape; the box gets the focus
+(function () {
+  var panels = document.querySelectorAll("details.fcomment");
+  if (!panels.length) return;
+  for (var i = 0; i < panels.length; i++) {
+    panels[i].addEventListener("toggle", function (e) {
+      var d = e.target, box = d.querySelector("textarea");
+      if (d.open && box) box.focus();
+    });
+  }
+  document.addEventListener("click", function (e) {
+    for (var i = 0; i < panels.length; i++) if (panels[i].open && !panels[i].contains(e.target)) panels[i].open = false;
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    for (var i = 0; i < panels.length; i++) if (panels[i].open) { panels[i].open = false; panels[i].querySelector("summary").focus(); }
+  });
+})();
