@@ -71,7 +71,7 @@ def no_calendar_item(has_pms):
     if has_pms:
         return {"what": "GHL: calendars", "ok": True, "detail": "none linked yet (Online booking > Chairs for online booking)"}
     return {"what": "GHL: calendars", "ok": False,
-            "detail": "no booking form yet: add one on the Online booking tab (it picks the form's calendar)"}
+            "detail": "no booking form yet: add one on the Online booking tab (each service picks its GHL calendar)"}
 
 
 def check_ghl(config):

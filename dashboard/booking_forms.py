@@ -81,7 +81,7 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
     """The posted editor -> (form record, the clinic's services, None) or (None, None, the reason for the person).
     catalog: the clinic's services. calendars: {calendar id: {"name", "user", "team"}} of the clinic's GHL.
     old: the form being edited (None for a new one). taken: the ids of the clinic's other forms.
-    users: {user id: name} of the GHL sub-account, for "Assign bookings to" ("" = the calendar's main team member).
+    users: no longer used (Dec 3: "Assign bookings to" is gone; bookings go to each calendar's main team member).
     mode "chairs": an Open Dental clinic's form (chairs, not a GHL calendar): see _parse_chairs; bookable: its chairs
     bookable online."""
     if mode == "chairs":
@@ -151,55 +151,32 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
     catalog = _reorder(catalog, form, made)
     if not types:
         return None, None, "Tick at least one service (or type a new one)."
-    cal_id = (form.get("calendar") or "").strip()
-    if not cal_id:
-        return None, None, "Pick the form's GHL calendar."
-    cal = calendars.get(cal_id)
-    if not cal:
-        return None, None, "That calendar isn't in this clinic's GHL any more: pick another calendar."
-    if not cal.get("user"):
-        return None, None, (f"The calendar \"{cal['name']}\" has no team member, so GHL would refuse its bookings. "
-                            f"In GHL: Calendars › that calendar › Team members: add one.")
-    assign = (form.get("assign") or "").strip()
-    who = cal.get("user")
-    if assign:   # GHL books only for someone on the calendar's team ("assignedUserId is missing / invalid")
-        names = users or {}
-        if assign not in names:
-            return None, None, "That person isn't a user of this clinic's GHL sub-account."
-        if assign not in (cal.get("team") or []):
-            return None, None, (f"{names[assign]} isn't on the team of the calendar \"{cal['name']}\", so GHL would "
-                                f"refuse the bookings. In GHL: Calendars › that calendar › Team members: add them, or "
-                                f"pick another person.")
-        who = assign
-    # Dec 3: a service on this form can have its own GHL calendar (its bookings go there instead of the form's)
+    # Dec 3 (part 18): no calendar of the form's own and no "Assign bookings to": each service on the form books into
+    # its own GHL calendar, for that calendar's main team member
     svc_cals, by_id = {}, {t["id"]: t for t in catalog}
-    picks = [(t["id"], form.get(f"svc_cal_{t['id']}")) for t in catalog]
-    picks += [(made[f"new_{i}"], form.get(f"new_svccal_{i}")) for i in _new_rows(form) if f"new_{i}" in made]
-    for sid, pick in picks:
-        pick = (pick or "").strip()
-        if not pick or sid not in types or sid in svc_cals:
-            continue        # "The form's calendar", or a service that isn't on this form
-        label, sc = by_id[sid]["name"], calendars.get(pick)
+    picks = dict((t["id"], form.get(f"svc_cal_{t['id']}")) for t in catalog)
+    for i in _new_rows(form):
+        if f"new_{i}" in made and not (picks.get(made[f"new_{i}"]) or "").strip():
+            picks[made[f"new_{i}"]] = form.get(f"new_svccal_{i}")
+    for sid in types:
+        pick, label = (picks.get(sid) or "").strip(), by_id[sid]["name"]
+        if not pick:
+            return None, None, (f"\"{label}\": pick its GHL calendar (or make one with \"Create new calendar in "
+                                f"GHL\").")
+        sc = calendars.get(pick)
         if not sc:
             return None, None, f"\"{label}\": that calendar isn't in this clinic's GHL any more: pick another calendar."
         if not sc.get("user"):
             return None, None, (f"\"{label}\": the calendar \"{sc['name']}\" has no team member, so GHL would refuse "
                                 f"its bookings. In GHL: Calendars › that calendar › Team members: add one.")
-        if assign and assign not in (sc.get("team") or []):
-            return None, None, (f"{(users or {}).get(assign, assign)} isn't on the team of the calendar "
-                                f"\"{sc['name']}\" (used by \"{label}\"), so GHL would refuse the bookings. In GHL: "
-                                f"Calendars › that calendar › Team members: add them, or pick another person.")
-        svc_cals[sid] = {"ghl_calendar_id": pick, "name": sc["name"], "ghl_user_id": assign or sc["user"]}
+        svc_cals[sid] = {"ghl_calendar_id": pick, "name": sc["name"], "ghl_user_id": sc["user"]}
     hours, breaks, err = _hours_and_break(form)
     if err:
         return None, None, err
     fid = old["id"] if old else make_id(name, set(taken))
-    rec = {"id": fid, "name": name, "title": title, "color": "", "types": types,
-           "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
-           "hours": hours, "breaks": breaks, "assign": assign}
-    if svc_cals:
-        rec["svc_calendars"] = svc_cals
-    return rec, catalog, None
+    return ({"id": fid, "name": name, "title": title, "color": "", "types": types,
+             "calendar": dict(svc_cals[types[0]]),   # its first service's: what older code reads as "the form's"
+             "svc_calendars": svc_cals, "hours": hours, "breaks": breaks}, catalog, None)
 
 
 def calendars_of(f):

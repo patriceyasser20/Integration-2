@@ -5,6 +5,7 @@
 //    the order goes in the hidden field name=order (saved ids, new_<n> for added rows)
 //  * the picture drop-down (details.icpick): shows the picked picture and closes
 //  * Preview: once something is changed, a note says the preview shows the saved form
+//  * "Create new calendar in GHL" (details.newcal): closes on a click elsewhere or Escape; Enter in it makes the calendar
 (function () {
   var form = document.querySelector("form.bf");
   if (!form) return;
@@ -67,14 +68,21 @@
     dirty();
   });
   form.addEventListener("input", dirty);
-  document.addEventListener("click", function (e) {   // a click elsewhere closes an open picture drop-down
-    var open = document.querySelectorAll(".icpick[open]");
+  document.addEventListener("click", function (e) {   // a click elsewhere closes an open drop-down / panel
+    var open = document.querySelectorAll(".icpick[open], .newcal[open]");
     for (var i = 0; i < open.length; i++) if (!open[i].contains(e.target)) open[i].open = false;
   });
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    var open = document.querySelector(".icpick[open]");
+    var open = document.querySelector(".icpick[open], .newcal[open]");
     if (open) { open.open = false; var s = open.querySelector("summary"); if (s) s.focus(); }
+  });
+  // "Create new calendar in GHL": Enter in its name box makes the calendar (elsewhere, Enter saves the form)
+  form.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !e.target.closest || !e.target.closest(".ncpanel") || e.target.tagName !== "INPUT") return;
+    e.preventDefault();
+    var make = form.querySelector(".ncpanel button[name=action]");
+    if (make) make.click();
   });
 
   // drag a service by its dots (pointer events: mouse, pen and finger alike)

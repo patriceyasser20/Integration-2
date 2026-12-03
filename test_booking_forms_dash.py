@@ -34,7 +34,8 @@ CATALOG = [{"id": "emergency", "name": "Dental Emergency", "minutes": 30, "icon"
            {"id": "cleaning", "name": "Cleaning", "minutes": 60, "icon": "tooth"}]
 CALS = {"CAL-EM": {"name": "Emergencies", "user": "U-1", "team": ["U-1", "U-3"]},
         "CAL-0": {"name": "Nobody", "user": "", "team": []}}
-OK = {"title": "Emergencies", "calendar": "CAL-EM", "type_emergency": "1", "hours_mode": "clinic"}
+OK = {"title": "Emergencies", "svc_cal_emergency": "CAL-EM", "type_emergency": "1", "hours_mode": "clinic"}
+EMCAL = {"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"}
 
 
 def parse(**kw):
@@ -43,15 +44,16 @@ def parse(**kw):
 
 
 rec, cat, err = parse()
-check("a good form: one title (also its name in the dashboard), the clinic's colour", err is None and rec == {
+check("a good form: one title (also its name in the dashboard), the clinic's colour, each service's calendar "
+      "(Dec 3: no calendar of the form's own, no 'assign')", err is None and rec == {
     "id": "emergencies", "name": "Emergencies", "title": "Emergencies", "color": "",
-    "types": ["emergency"], "calendar": {"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"},
-    "hours": None, "breaks": None, "assign": ""} and cat == CATALOG)
+    "types": ["emergency"], "calendar": EMCAL, "svc_calendars": {"emergency": EMCAL},
+    "hours": None, "breaks": None} and cat == CATALOG)
 for what, kw, word in (("no title", {"title": ""}, "title"),
                        ("no service", {"type_emergency": None}, "service"),
-                       ("no calendar", {"calendar": ""}, "calendar"),
-                       ("a calendar not in GHL", {"calendar": "CAL-X"}, "calendar"),
-                       ("a calendar with no team member", {"calendar": "CAL-0"}, "team member"),
+                       ("no calendar", {"svc_cal_emergency": ""}, "calendar"),
+                       ("a calendar not in GHL", {"svc_cal_emergency": "CAL-X"}, "calendar"),
+                       ("a calendar with no team member", {"svc_cal_emergency": "CAL-0"}, "team member"),
                        ("its own hours, none open", {"hours_mode": "own"}, "open"),
                        ("its own hours, closing before opening",
                         {"hours_mode": "own", "open_1": "1", "from_1": "11:00", "to_1": "08:00"}, "before"),
@@ -61,7 +63,7 @@ for what, kw, word in (("no title", {"title": ""}, "title"),
     check(f"refused: {what}", err is not None and word in err.lower())
 rec, cat, err = parse(hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
 check("its own hours: kept per weekday (0 = Monday)", err is None and rec["hours"] == {"1": [["08:00", "11:00"]]})
-rec, cat, err = parse(new_name_0="Toothache", new_min_0="45", new_icon_0="alert")
+rec, cat, err = parse(new_name_0="Toothache", new_min_0="45", new_icon_0="alert", new_svccal_0="CAL-EM")
 check("a typed service: added to the clinic's services with a new id, and on this form",
       err is None and rec["types"] == ["emergency", "toothache"]
       and cat[-1] == {"id": "toothache", "name": "Toothache", "minutes": 45, "icon": "alert"} and len(cat) == 3)
@@ -73,18 +75,13 @@ _r, cat3, err = parse(min_emergency="45", icon_emergency="checkup", min_cleaning
 check("a standard service's minutes and icon can be changed (for every form using it)",
       err is None and cat3[0] == {"id": "emergency", "name": "Dental Emergency", "minutes": 45, "icon": "checkup"}
       and cat3[1]["minutes"] == 50 and CATALOG[0]["minutes"] == 30)
-_r, cat2, err = parse(new_name_0="cleaning", new_min_0="30", new_icon_0="tooth")
+_r, cat2, err = parse(new_name_0="cleaning", new_min_0="30", new_icon_0="tooth", new_svccal_0="CAL-EM")
 check("a typed service named like an existing one: the existing one is used (no duplicate)",
       err is None and len(cat2) == 2 and _r["types"] == ["emergency", "cleaning"])
 USERS = {"U-1": "Dr. Amal", "U-2": "Front Desk", "U-3": "Hygienist"}
 rec3, _c, err = bf.parse(MultiDict(dict(OK, assign="U-3")), CATALOG, CALS, None, set(), USERS)
-check("assign bookings to a chosen user on the calendar's team",
-      err is None and rec3["assign"] == "U-3" and rec3["calendar"]["ghl_user_id"] == "U-3")
-_r, _c, err = bf.parse(MultiDict(dict(OK, assign="U-2")), CATALOG, CALS, None, set(), USERS)
-check("refused: a user who isn't on the calendar's team (GHL would refuse), named in the reason",
-      err is not None and "Front Desk" in err and "team" in err)
-_r, _c, err = bf.parse(MultiDict(dict(OK, assign="U-404")), CATALOG, CALS, None, set(), USERS)
-check("refused: someone who isn't a user of the sub-account", err is not None and "user" in err)
+check("Dec 3: 'Assign bookings to' is gone: bookings go to the calendar's main team member",
+      err is None and "assign" not in rec3 and rec3["calendar"]["ghl_user_id"] == "U-1")
 old = dict(rec, id="emergencies")
 rec2, _c, err = bf.parse(MultiDict(dict(OK, title="Urgent care")), CATALOG, CALS, old, {"emergencies"})
 check("editing keeps the form's id (it is in the website code)", err is None and rec2["id"] == "emergencies")

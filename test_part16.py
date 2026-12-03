@@ -20,7 +20,9 @@ CATALOG = [{"id": "emergency", "name": "Dental Emergency", "minutes": 30, "icon"
            {"id": "cleaning", "name": "Cleaning", "minutes": 60, "icon": "tooth"},
            {"id": "test", "name": "test", "minutes": 10, "icon": "brush"}]
 GCALS = {"CAL-EM": {"name": "Emergencies", "user": "U-1", "team": ["U-1"]}}
-OK = {"title": "Emergencies", "calendar": "CAL-EM", "type_emergency": "1", "hours_mode": "clinic"}
+OK = {"title": "Emergencies", "type_emergency": "1", "hours_mode": "clinic",   # Dec 3: each service its calendar
+      "svc_cal_emergency": "CAL-EM", "svc_cal_cleaning": "CAL-EM", "svc_cal_test": "CAL-EM", "new_svccal_0": "CAL-EM"}
+ALLCAL = {f"svc_cal_{i}": "CAL-EM" for i in ("cosmetic", "emergency", "aligners", "np-adult", "np-child", "np-exam")}
 
 
 def parse(**kw):
@@ -83,7 +85,7 @@ print("--- saving")
 
 
 def make(title, *types):
-    data = {"title": title, "calendar": "CAL-EM", "hours_mode": "clinic"}
+    data = dict(ALLCAL, title=title, hours_mode="clinic")
     data.update({f"type_{t}": "1" for t in types})
     r = save(base + "/forms/new", **data)
     assert r.status_code == 302, r.get_data(as_text=True)[:500]
@@ -93,20 +95,20 @@ def make(title, *types):
 fa = make("Emergencies", "emergency", "cosmetic")
 fb = make("Cosmetic", "cosmetic")
 before = dict(st())
-r = save(f"{base}/forms/{fa['id']}", title="Emergencies", calendar="CAL-EM", hours_mode="clinic",
+r = save(f"{base}/forms/{fa['id']}", title="Emergencies", hours_mode="clinic", **ALLCAL,
          type_emergency="1", remove_cosmetic="1", confirm_remove="1")
 check("refused: removing the only service of another form (named), nothing saved",
       r.status_code == 200 and "Cosmetic" in r.get_data(as_text=True) and "no service left" in
       r.get_data(as_text=True) and st() == before)
 make("Cosmetic 2", "cosmetic", "aligners")
 before = dict(st())
-r = save(f"{base}/forms/{fa['id']}", title="Emergencies", calendar="CAL-EM", hours_mode="clinic",
+r = save(f"{base}/forms/{fa['id']}", title="Emergencies", hours_mode="clinic", **ALLCAL,
          type_emergency="1", type_aligners="1", remove_cosmetic="1", remove_aligners="1", confirm_remove="1",
          **{"name_np-exam": "Exam Only"})
 check("refused again: 'Cosmetic' would still be left with nothing", r.status_code == 200 and st() == before)
-save(f"{base}/forms/{fb['id']}", title="Cosmetic", calendar="CAL-EM", hours_mode="clinic", type_cosmetic="1",
+save(f"{base}/forms/{fb['id']}", title="Cosmetic", hours_mode="clinic", **ALLCAL, type_cosmetic="1",
      **{"type_np-exam": "1"})
-r = save(f"{base}/forms/{fa['id']}", title="Emergencies", calendar="CAL-EM", hours_mode="clinic",
+r = save(f"{base}/forms/{fa['id']}", title="Emergencies", hours_mode="clinic", **ALLCAL,
          type_emergency="1", remove_cosmetic="1", confirm_remove="1", **{"name_np-exam": "Exam Only"})
 saved = {x["title"]: x for x in json.loads(st()["CFG_SCHEDULER_FORMS"])}
 types = json.loads(st()["CFG_SCHEDULER_TYPES"])

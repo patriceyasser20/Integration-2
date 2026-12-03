@@ -884,7 +884,9 @@ def _catalog(settings):
         [dict(t) for t in booking.DEFAULT_TYPES]
 
 
-def _form_editor(c, cid, form, settings, error=None):
+def _form_editor(c, cid, form, settings, error=None, note=None, cal_error=None, extra_cals=()):
+    """A booking-only clinic's form editor. note: a calendar just made in GHL; cal_error: why it couldn't be made (shown
+    in the open "Create new calendar in GHL" panel); extra_cals: calendars just made (GHL may list them a moment late)."""
     loc = _ghl_status(cid).get("location_id")
     cals, users, gerr = [], [], None
     try:
@@ -892,11 +894,12 @@ def _form_editor(c, cid, form, settings, error=None):
         users = calendars.ghl_users(cid, loc)
     except Exception as ex:
         gerr = f"Couldn't read the clinic's GHL: {str(ex)[:200]}"
+    cals = cals + [x for x in extra_cals if x["id"] not in {y["id"] for y in cals}]
     f = request.form if request.method == "POST" else None
     return render_template("booking_form.html", c=c, cid=cid, form=form, f=f, catalog=_catalog(settings),
                            calendars=cals, users=users, days=booking_forms.DAYS, icons=booking_forms.ICONS,
-                           icon_svg=booking_forms.icon_svg, error=error or gerr, preview=_preview(c, cid, form),
-                           tab="booking")
+                           icon_svg=booking_forms.icon_svg, error=error or gerr, note=note, cal_error=cal_error,
+                           preview=_preview(c, cid, form), tab="booking")
 
 
 @bp.route("/<system>/<cid>/booking/forms/new", methods=["GET", "POST"])
@@ -915,32 +918,14 @@ def booking_form_edit(system, cid, fid=None):
         return _form_editor(c, cid, old, s)
     me = current_user()
     loc = _ghl_status(cid).get("location_id")
+    if request.form.get("action") == "new_calendar":   # "Create new calendar in GHL": the form isn't saved
+        return _new_calendar(c, cid, old, s, loc, me)
     try:
         known = {x["id"]: x for x in _location_calendars(cid, loc)}
     except Exception as ex:
         return _form_editor(c, cid, old, s, error=f"Couldn't read the calendars from GHL: {str(ex)[:200]}")
     data = request.form.copy()
-    if data.get("calendar") == "__new__":   # a new calendar, made in the clinic's GHL for this form
-        name = " ".join(data.get("new_cal_name", "").split())[:100]
-        who = data.get("new_cal_user", "").strip()
-        if not name or not who:
-            return _form_editor(c, cid, old, s, error="A new calendar needs a name and a team member.")
-        try:
-            if who not in {u["id"] for u in calendars.ghl_users(cid, loc)}:
-                return _form_editor(c, cid, old, s, error="That person isn't a user of this clinic's GHL sub-account.")
-            new_id = calendars.create_calendar(cid, loc, name, who, description=(
-                "Made by the Profound dashboard for one of this clinic's online booking forms. Bookings stay in GHL."))
-        except Exception as ex:
-            return _form_editor(c, cid, old, s, error=str(ex)[:300])
-        store.audit(me["email"], "made booking calendar", f"{cid}: {name} ({new_id})")
-        known[new_id] = {"id": new_id, "name": name, "user": who, "team": [who]}
-        data["calendar"] = new_id
-    try:
-        users = {u["id"]: u["name"] for u in calendars.ghl_users(cid, loc)}
-    except Exception:
-        users = {}
-    rec, catalog, err = booking_forms.parse(data, _catalog(s), known, old,
-                                            {x["id"] for x in forms if x is not old}, users)
+    rec, catalog, err = booking_forms.parse(data, _catalog(s), known, old, {x["id"] for x in forms if x is not old})
     if err:
         return _form_editor(c, cid, old, s, error=err)
     gone = {t["id"] for t in _catalog(s)} - {t["id"] for t in catalog}   # removed (trash icon): off every form
@@ -953,6 +938,8 @@ def booking_form_edit(system, cid, fid=None):
                     x["svc_calendars"] = {k: v for k, v in x["svc_calendars"].items() if k not in gone}
                     if not x["svc_calendars"]:
                         x.pop("svc_calendars")
+                if x["types"] and x["types"][0] in (x.get("svc_calendars") or {}):   # "the form's" = its first's
+                    x["calendar"] = dict(x["svc_calendars"][x["types"][0]])
                 if not x["types"]:
                     return _form_editor(c, cid, old, s, error=(
                         f"The form \"{x['name']}\" would have no service left. Add another service to it first, or "
@@ -972,6 +959,28 @@ def booking_form_edit(system, cid, fid=None):
                             cals=[dict(x, breaks=rec.get("breaks")) for x in booking_forms.calendars_of(rec)])
     _apply(cid)
     return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"]) + f"#form-{rec['id']}")
+
+
+def _new_calendar(c, cid, old, s, loc, me):
+    """ "Create new calendar in GHL" on a booking-only clinic's form: makes the calendar in the clinic's GHL (a name and
+    the team member its bookings go to) and shows the editor again with everything typed kept, the new calendar
+    offered on every service. Nothing of the form is saved."""
+    name = " ".join(request.form.get("new_cal_name", "").split())[:100]
+    who = request.form.get("new_cal_user", "").strip()
+    if not name:
+        return _form_editor(c, cid, old, s, cal_error="Give the new calendar a name.")
+    if not who:
+        return _form_editor(c, cid, old, s, cal_error="Pick its team member (GHL books for them).")
+    try:
+        if who not in {u["id"] for u in calendars.ghl_users(cid, loc)}:
+            return _form_editor(c, cid, old, s, cal_error="That person isn't a user of this clinic's GHL sub-account.")
+        new_id = calendars.create_calendar(cid, loc, name, who, description=(
+            "Made by the Profound dashboard for one of this clinic's online booking forms. Bookings stay in GHL."))
+    except Exception as ex:
+        return _form_editor(c, cid, old, s, cal_error=f"GHL didn't make the calendar: {str(ex)[:300]}")
+    store.audit(me["email"], "made booking calendar", f"{cid}: {name} ({new_id})")
+    return _form_editor(c, cid, old, s, note=f'Calendar "{name}" made in GHL. Pick it for the services that should use it.',
+                        extra_cals=[{"id": new_id, "name": name, "user": who, "team": [who]}])
 
 
 def _od_form_edit(system, cid, fid, c, reg, s):

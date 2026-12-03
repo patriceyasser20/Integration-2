@@ -117,10 +117,10 @@ ed = a.get(base + "/forms/new")
 html = ed.get_data(as_text=True)
 check("the editor: one title (no separate name, no colour), services with their pictures, calendars, a new "
       "calendar, hours",
-      ed.status_code == 200 and all(f'name="{n}"' in html for n in ("title", "calendar", "hours_mode"))
+      ed.status_code == 200 and all(f'name="{n}"' in html for n in ("title", "svc_cal_emergency", "hours_mode"))
       and 'name="name"' not in html and 'name="color"' not in html
       and all(f'value="{i}"' in html for i in ("tooth", "user-plus", "alert", "clipboard", "checkup", "braces"))
-      and html.count("<svg") >= 4 and 'value="CAL-EM"' in html and 'value="__new__"' in html
+      and html.count("<svg") >= 4 and 'value="CAL-EM"' in html and "Create new calendar in GHL" in html
       and "Front Desk" in html and "The clinic's opening hours" in html and "Its own hours" in html)
 check("its own hours: day names never wrap (Dec 1: 'Wednesday' broke under its box)",
       '<td style="white-space:nowrap;padding-right:14px"><label><input type="checkbox" name="open_2"' in html
@@ -128,11 +128,11 @@ check("its own hours: day names never wrap (Dec 1: 'Wednesday' broke under its b
 check("the editor offers the clinic's services to tick, each with its minutes and picture to change",
       'name="type_emergency"' in html and 'name="min_emergency" min="5" max="480" step="5" value="30"' in html
       and re.search(r'name="icon_emergency" value="alert" checked', html) is not None)
-sel = html[html.index('name="assign"'):html.index("</select>", html.index('name="assign"'))]
-check("the editor: 'Assign bookings to' with every GHL user, the calendar's main team member by default",
-      "The calendar's main team member" in sel and all(f'value="{u["id"]}"' in sel for u in USERS))
+sel = html[html.index('name="new_cal_user"'):html.index("</select>", html.index('name="new_cal_user"'))]
+check("the editor: a new calendar's team member can be any GHL user (Dec 3: no 'Assign bookings to')",
+      'name="assign"' not in html and all(f'value="{u["id"]}"' in sel for u in USERS))
 r = save(base + "/forms/new", title="Emergencies", type_emergency="1", min_emergency="45", icon_emergency="checkup",
-         calendar="CAL-EM", hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
+         svc_cal_emergency="CAL-EM", hours_mode="own", open_1="1", from_1="08:00", to_1="11:00")
 forms = json.loads(st().get("CFG_SCHEDULER_FORMS") or "[]")
 check("saving a form: saved, back on the Online booking tab", r.status_code == 302 and [f["id"] for f in forms] == ["emergencies"])
 check("a standard service's new minutes and picture are saved",
@@ -146,9 +146,12 @@ page = a.get(base).get_data(as_text=True)
 check("the Forms list: its name, calendar, link and website code, with Copy buttons",
       "Emergencies" in page and "https://pc.example.com/c/bk100001/scheduler?form=emergencies" in page
       and "&lt;iframe src=&#34;https://pc.example.com/c/bk100001/scheduler?form=emergencies&#34;" in page and page.count("Copy") >= 2)
-r = save(base + "/forms/new", title="Our services", calendar="__new__",
-         new_cal_name="Online Booking", new_cal_user="U-2", hours_mode="clinic",
-         new_name_0="Toothache", new_min_0="45", new_icon_0="alert", type_emergency="1")
+r = save(base + "/forms/new", action="new_calendar", new_cal_name="Online Booking", new_cal_user="U-2",
+         title="Our services")
+check("'Create new calendar in GHL': made, nothing saved yet", made == [("Online Booking", "U-2")]
+      and len(json.loads(st()["CFG_SCHEDULER_FORMS"])) == 1)
+r = save(base + "/forms/new", title="Our services", hours_mode="clinic", new_name_0="Toothache", new_min_0="45",
+         new_icon_0="alert", new_svccal_0="CAL-NEW", type_emergency="1", svc_cal_emergency="CAL-NEW")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
 check("a second form with a new calendar made in GHL for it, and a typed service",
       made == [("Online Booking", "U-2")] and [f["id"] for f in forms] == ["emergencies", "our-services"]
@@ -158,25 +161,17 @@ check("the clinic's hours are set on that form's calendar (it uses the clinic's 
       hours_set[-1] == ("CAL-NEW", {"1": [["13:00", "17:00"]]}))
 check("CALENDAR_MAP = both forms' calendars",
       [c["ghl_calendar_id"] for c in json.loads(st()["CFG_CALENDAR_MAP"])] == ["CAL-EM", "CAL-NEW"])
-r = save(base + "/forms/new", title="Broken", calendar="CAL-EM", hours_mode="clinic")
+r = save(base + "/forms/new", title="Broken", hours_mode="clinic")
 check("a form with no service: refused, the reason on the page, nothing saved",
       r.status_code == 200 and "service" in r.get_data(as_text=True)
       and len(json.loads(st()["CFG_SCHEDULER_FORMS"])) == 2)
 ed = a.get(base + "/forms/emergencies").get_data(as_text=True)
 check("editing shows what is saved", 'value="Emergencies"' in ed)
 save(base + "/forms/emergencies", title="Urgent care", type_emergency="1",
-     calendar="CAL-EM", hours_mode="clinic")
-save(base + "/forms/emergencies", title="Urgent care", type_emergency="1",
-     calendar="CAL-EM", hours_mode="clinic", assign="U-2")
-check("assigning to someone not on the calendar's team: refused, nothing changed",
-      json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-1")
-CALS["calendars"][0]["teamMembers"].append({"userId": "U-2"})
-save(base + "/forms/emergencies", title="Urgent care", type_emergency="1",
-     calendar="CAL-EM", hours_mode="clinic", assign="U-2")
-check("assigning to a team member: saved, CALENDAR_MAP books for them, and the editor shows the choice",
-      json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-2"
-      and json.loads(st()["CFG_CALENDAR_MAP"])[0]["ghl_user_id"] == "U-2"
-      and 'value="U-2" selected' in a.get(base + "/forms/emergencies").get_data(as_text=True))
+     svc_cal_emergency="CAL-EM", hours_mode="clinic")
+check("bookings go to the calendar's main team member (Dec 3: no 'Assign bookings to')",
+      json.loads(st()["CFG_SCHEDULER_FORMS"])[0]["calendar"]["ghl_user_id"] == "U-1"
+      and json.loads(st()["CFG_CALENDAR_MAP"])[0]["ghl_user_id"] == "U-1")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
 check("an edit keeps the form's id (the website code still works)",
       forms[0]["id"] == "emergencies" and forms[0]["name"] == "Urgent care" and forms[0]["hours"] is None)
@@ -205,7 +200,7 @@ html = a.get(base + "/forms/new").get_data(as_text=True)
 check("the editor: no lunch break; Exclude on each day of its own hours (empty unless filled)",
       'name="break_on"' not in html and 'name="ex_from_0" value=""' in html and 'name="ex_to_6" value=""' in html)
 hours_set.clear()
-r = save(base + "/forms/new", title="Lunch test", type_emergency="1", calendar="CAL-EM", hours_mode="own",
+r = save(base + "/forms/new", title="Lunch test", type_emergency="1", svc_cal_emergency="CAL-EM", hours_mode="own",
          open_0="1", from_0="09:00", to_0="17:00", ex_from_0="12:00", ex_to_0="13:00")
 fm = [f for f in json.loads(st()["CFG_SCHEDULER_FORMS"]) if f["id"] == "lunch-test"]
 check("saved with Monday's excluded time, and GHL's calendar gets 9-12 and 1-5",
@@ -231,8 +226,9 @@ ed = a.get(base + "/forms/lunch-test").get_data(as_text=True)
 check("a saved form has Preview (its own page, in a new tab)",
       re.search(r'<a [^>]*href="[^"]*/c/bk100001/scheduler\?form=lunch-test"[^>]*target="_blank"[^>]*data-preview', ed) is not None)
 cat_before = [t["id"] for t in json.loads(st()["CFG_SCHEDULER_TYPES"])]
-r = save(base + "/forms/lunch-test", title="Lunch test", type_emergency="1", calendar="CAL-EM", hours_mode="clinic",
-         order="new_4," + ",".join(reversed(cat_before)), new_name_4="Sealants", new_min_4="30", new_icon_4="child")
+r = save(base + "/forms/lunch-test", title="Lunch test", type_emergency="1", svc_cal_emergency="CAL-EM", hours_mode="clinic",
+         order="new_4," + ",".join(reversed(cat_before)), new_name_4="Sealants", new_min_4="30", new_icon_4="child",
+         new_svccal_4="CAL-EM")
 check("dragged order and an 'Add service' row (row 4): saved in that order",
       r.status_code == 302 and [t["id"] for t in json.loads(st()["CFG_SCHEDULER_TYPES"])]
       == ["sealants"] + list(reversed(cat_before)))

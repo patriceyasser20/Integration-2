@@ -22,7 +22,10 @@ GCALS = {"CAL-EM": {"name": "Emergencies", "user": "U-1", "team": ["U-1", "U-3"]
          "CAL-OP2": {"name": "Operatory 2", "user": "U-2", "team": ["U-2", "U-3"]},
          "CAL-0": {"name": "Nobody", "user": "", "team": []}}
 GUSERS = {"U-1": "Dr. Amal", "U-2": "Front Desk", "U-3": "Hygienist"}
-OK = {"title": "Emergencies", "calendar": "CAL-EM", "type_emergency": "1", "type_cleaning": "1", "hours_mode": "clinic"}
+OK = {"title": "Emergencies", "svc_cal_emergency": "CAL-EM", "type_emergency": "1", "type_cleaning": "1",
+      "svc_cal_cleaning": "CAL-EM", "hours_mode": "clinic"}   # Dec 3 (part 18): every service picks its calendar
+EMC = {"ghl_calendar_id": "CAL-EM", "name": "Emergencies", "ghl_user_id": "U-1"}
+OP2 = {"ghl_calendar_id": "CAL-OP2", "name": "Operatory 2", "ghl_user_id": "U-2"}
 
 
 def parse(**kw):
@@ -31,32 +34,20 @@ def parse(**kw):
 
 
 print("--- the form: a calendar per service")
-rec, cat, err = parse(svc_cal_cleaning="CAL-OP2", svc_cal_emergency="")
-check("a service with its own calendar: kept on the form with that calendar's team member; the others use the form's",
-      err is None and rec.get("svc_calendars") == {"cleaning": {"ghl_calendar_id": "CAL-OP2", "name": "Operatory 2",
-                                                            "ghl_user_id": "U-2"}}
-      and rec["calendar"]["ghl_calendar_id"] == "CAL-EM" and cat == CATALOG)
-rec, _c, err = parse()
-check("none chosen (or an older page): no service calendars, the form as before",
-      err is None and "svc_calendars" not in rec)
+rec, cat, err = parse(svc_cal_cleaning="CAL-OP2")
+check("each service with its calendar, for that calendar's main team member",
+      err is None and rec.get("svc_calendars") == {"emergency": EMC, "cleaning": OP2} and cat == CATALOG)
 rec, _c, err = parse(type_cleaning=None, svc_cal_cleaning="CAL-OP2")
-check("a service not on the form: its calendar isn't kept", err is None and "svc_calendars" not in rec)
+check("a service not on the form: its calendar isn't kept", err is None and rec["svc_calendars"] == {"emergency": EMC})
 _r, _c, err = parse(svc_cal_cleaning="CAL-X")
 check("refused: a calendar no longer in GHL, naming the service", err is not None and "Cleaning" in err
       and "calendar" in err)
 _r, _c, err = parse(svc_cal_cleaning="CAL-0")
 check("refused: a calendar with no team member (GHL would refuse its bookings)", err is not None and "Cleaning" in err
       and "team member" in err)
-rec, _c, err = parse(svc_cal_cleaning="CAL-OP2", assign="U-3")
-check("'Assign bookings to' someone on both teams: both calendars book for them",
-      err is None and rec["calendar"]["ghl_user_id"] == "U-3" and (rec.get("svc_calendars") or {}).get("cleaning", {}).get("ghl_user_id") == "U-3")
-_r, _c, err = parse(svc_cal_cleaning="CAL-OP2", assign="U-1")
-check("refused: 'Assign bookings to' someone not on the service's calendar team (named, with the service)",
-      err is not None and "Dr. Amal" in err and "Operatory 2" in err and "Cleaning" in err)
 rec, cat, err = parse(new_name_0="Whitening", new_min_0="45", new_icon_0="sparkle", new_svccal_0="CAL-OP2")
-check("a service added on the form can get its calendar too",
-      err is None and rec.get("svc_calendars") == {"whitening": {"ghl_calendar_id": "CAL-OP2", "name": "Operatory 2",
-                                                             "ghl_user_id": "U-2"}})
+check("a service added on the form gets its calendar too",
+      err is None and rec.get("svc_calendars", {}).get("whitening") == OP2)
 fm = dict(rec, id="em", svc_calendars={"cleaning": {"ghl_calendar_id": "CAL-OP2", "name": "Operatory 2",
                                                      "ghl_user_id": "U-2"}})
 check("a form's calendars: its own first, then its services' (each once)",
@@ -72,16 +63,16 @@ CALS["calendars"].append({"id": "CAL-OP2", "name": "Operatory 2", "teamMembers":
 ed = a.get(base + "/forms/new").get_data(as_text=True)
 head = ed.split('class="small muted"><th></th>')[1].split("</tr>")[0]
 rows = re.findall(r'<tr class="svc-row" data-id="([^"]+)">(.*?)</tr>', ed, re.S)
-check("a GHL calendar column: each service picks the form's calendar or one of the clinic's",
+check("a GHL calendar column: each service picks one of the clinic's calendars",
       ">GHL calendar</th>" in head and len(rows) == 6
-      and all(re.search(rf'<select name="svc_cal_{re.escape(i)}"[^>]*>\s*<option value="" selected>The form\'s '
-                        rf'calendar</option>.*value="CAL-OP2"', r, re.S) for i, r in rows))
+      and all(re.search(rf'<select name="svc_cal_{re.escape(i)}"[^>]*>\s*<option value="" selected>Pick a '
+                        rf'calendar…</option>.*value="CAL-OP2"', r, re.S) for i, r in rows))
 tpl = ed.split('<template id="newsvc">')[1].split("</template>")[0]
-check("... an added service too", 'name="new_svccal___i__"' in tpl and "The form's calendar" in tpl)
+check("... an added service too", 'name="new_svccal___i__"' in tpl and "Pick a calendar…" in tpl)
 
 print("--- saving")
 hours_set.clear()
-r = save(base + "/forms/new", title="Emergency", calendar="CAL-EM", hours_mode="clinic", type_emergency="1",
+r = save(base + "/forms/new", title="Emergency", svc_cal_emergency="CAL-EM", hours_mode="clinic", type_emergency="1",
          type_cosmetic="1", svc_cal_cosmetic="CAL-OP2")
 forms = json.loads(st()["CFG_SCHEDULER_FORMS"])
 em = [x for x in forms if x["title"] == "Emergency"][0]
@@ -92,24 +83,25 @@ check("GHL gets the clinic's hours on the service's calendar too", {c for c, _h 
 ed = a.get(f"{base}/forms/{em['id']}").get_data(as_text=True)
 check("reopened: the service's calendar is chosen",
       re.search(r'name="svc_cal_cosmetic"[^>]*>.*?<option value="CAL-OP2" selected>', ed, re.S) is not None
-      and re.search(r'name="svc_cal_emergency"[^>]*>\s*<option value="" selected>', ed) is not None)
+      and re.search(r'name="svc_cal_emergency"[^>]*>.*?<option value="CAL-EM" selected>', ed, re.S) is not None)
 page = a.get(base).get_data(as_text=True)
-check("the Forms list names both calendars", "calendars: Emergencies, Operatory 2" in page)
+check("the Forms list names both calendars (in the services' order)", "calendars: Operatory 2, Emergencies" in page)
 hours_set.clear()
 r = a.post(base, data={"csrf": csrf_of(a.get(base)), "c_name": "Bright Smile", "open_1": "1", "from_1": "09:00",
                        "to_1": "12:00", "step": "60", "notice": "4", "window": "60"})
 check("the clinic's hours changed: they go to the services' own calendars too", {c for c, _h in hours_set} >=
       {"CAL-EM", "CAL-OP2"} and len(hours_set) == len({c for c, _h in hours_set}))
-r = save(base + "/forms/new", title="Other", calendar="CAL-EM", hours_mode="clinic", type_emergency="1",
-         type_aligners="1", svc_cal_emergency="CAL-OP2")
+r = save(base + "/forms/new", title="Other", hours_mode="clinic", type_emergency="1", type_aligners="1",
+         svc_cal_emergency="CAL-OP2", svc_cal_aligners="CAL-EM")
 check("another form can send the same service elsewhere",
       [x for x in json.loads(st()["CFG_SCHEDULER_FORMS"]) if x["title"] == "Other"][0].get("svc_calendars")
-      == {"emergency": {"ghl_calendar_id": "CAL-OP2", "name": "Operatory 2", "ghl_user_id": "U-2"}})
-r = save(f"{base}/forms/{em['id']}", title="Emergency", calendar="CAL-EM", hours_mode="clinic", type_cosmetic="1",
+      == {"emergency": OP2, "aligners": EMC})
+r = save(f"{base}/forms/{em['id']}", title="Emergency", hours_mode="clinic", type_cosmetic="1",
          svc_cal_cosmetic="CAL-OP2", remove_emergency="1", confirm_remove="1")
 forms = {x["title"]: x for x in json.loads(st()["CFG_SCHEDULER_FORMS"])}
-check("a service removed (trash icon): its calendar comes off the other forms too",
-      r.status_code == 302 and forms["Other"]["types"] == ["aligners"] and not forms["Other"].get("svc_calendars"))
+check("a service removed (trash icon): its calendar comes off the other forms too (their first calendar follows)",
+      r.status_code == 302 and forms["Other"]["types"] == ["aligners"]
+      and forms["Other"]["svc_calendars"] == {"aligners": EMC} and forms["Other"]["calendar"] == EMC)
 
 if failed:
     print(f"{failed} failed")
