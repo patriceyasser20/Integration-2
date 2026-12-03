@@ -4,6 +4,16 @@
 .srcf input{accent-color:var(--accent)}.sw{display:inline-block;width:10px;height:10px;border-radius:2px}
 details.raw>summary{cursor:pointer;display:inline-block;padding:7px 14px;border:1px solid var(--accent);border-radius:8px;color:var(--accent);font-weight:600;list-style:none}
 details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summary{margin-bottom:10px}
+/* the weekly table (Dec 3): fits the page, no scroll bar; narrow screens: one card per week */
+.wkt{table-layout:fixed;width:100%}.wkt col.cw{width:92px}
+.wkt th{font-size:11.5px;line-height:1.25;white-space:normal;overflow-wrap:break-word;hyphens:auto;padding:8px 4px;vertical-align:bottom}
+.wkt td{padding:9px 4px;font-size:14px;vertical-align:middle}.wkt td.wk b{font-weight:600}.wkt td.wk small{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
+.wkt td.wk .yr{font-size:12px;color:var(--muted)}.wkt th:first-child,.wkt td:first-child{padding-left:8px}
+@media (max-width:1100px){.wkt,.wkt tbody{display:block}.wkt colgroup,.wkt tr:first-child{display:none}
+.wkt tr{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:2px 14px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.wkt td{display:flex;justify-content:space-between;gap:8px;border:0;padding:3px 0;font-size:13.5px}
+.wkt td.wk{grid-column:1/-1;display:block;font-size:15px;padding-bottom:6px}.wkt td.wk small{display:inline;margin-left:6px}
+.wkt td[data-l]::before{content:attr(data-l);color:var(--muted);font-size:12.5px;text-align:left}.wkt td[data-l]:empty::after{content:'–';color:var(--muted)}}
 </style>
 <p class="sub">Appointments synced each week, and where those patients came from. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday). Counts only, no patient details.</span></span></p>
 <div class="tiles">
@@ -47,13 +57,15 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 </div>
 
 <div class="card">
-<div style="overflow-x:auto"><table>
-<tr><th>Week</th><th class="n">Appointments</th>{% for k in shown %}<th class="n">{{ k }}</th>{% endfor %}<th class="n">Came in</th><th class="n">No-shows</th><th class="n">Cancelled</th></tr>
+{% set MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}
+<table class="wkt">
+<colgroup><col class="cw">{% for k in range(shown|length + 4) %}<col>{% endfor %}</colgroup>
+<tr><th>Week</th><th class="n">Total</th>{% for k in shown %}<th class="n">{{ k }}</th>{% endfor %}<th class="n">Came in</th><th class="n">No-shows</th><th class="n">Cancelled</th></tr>
 {% for w in a.weeks|reverse %}
-<tr{% if w.future %} class="muted"{% endif %}><td style="white-space:nowrap">{{ w.week }}{% if w.week == a.this_week %} <span class="small muted">(this week)</span>{% elif w.future %} <span class="small muted">(to come)</span>{% endif %}</td>
-<td class="n">{{ w.total }}</td>{% for k in shown %}<td class="n">{{ w.by.get(k, 0) }}</td>{% endfor %}
-<td class="n">{{ w.came if not w.future else '' }}</td><td class="n">{{ w.noshow if not w.future else '' }}</td><td class="n">{{ w.cancelled if c.system_key != 'oryx' else '–' }}</td></tr>
+<tr{% if w.future %} class="muted"{% endif %}><td class="wk"><b>{{ MON[w.week[5:7]|int - 1] }} {{ w.week[8:10]|int }}</b>{% if w.week[:4] != a.this_week[:4] %}<span class="yr">, {{ w.week[:4] }}</span>{% endif %}{% if w.week == a.this_week %}<small>this week</small>{% elif w.future %}<small>to come</small>{% endif %}</td>
+<td class="n" data-l="Total">{{ w.total }}</td>{% for k in shown %}<td class="n" data-l="{{ k }}">{{ w.by.get(k, 0) }}</td>{% endfor %}
+<td class="n" data-l="Came in">{{ w.came if not w.future else '' }}</td><td class="n" data-l="No-shows">{{ w.noshow if not w.future else '' }}</td><td class="n" data-l="Cancelled">{{ w.cancelled if c.system_key != 'oryx' else '–' }}</td></tr>
 {% endfor %}
-</table></div>
+</table>
 <p class="small muted" style="margin:8px 0 0"><b>Came in</b>: arrived or completed in the practice system. <b>No-shows</b>: a first visit that didn't happen. <b>Not recorded</b>: the GHL contact has no source.</p>
 </div>

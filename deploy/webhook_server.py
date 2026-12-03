@@ -51,12 +51,14 @@ if __name__ == "__main__" and os.environ.get("CLINICS", "").strip() and not os.e
     raise SystemExit(0)
 
 import requests
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 import config
 import envconfig
 envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
 import booking_card
+import error_page
 import calendar_sync
 import handlers
 import problems
@@ -318,7 +320,18 @@ def log_incoming():
 def not_found(e):
     log(f"404 - nothing is listening at {request.method} {request.path}. "
         f"Check the URL set in Open Dental / GHL.")
+    if error_page.wants_html(request):   # a person in a browser: a proper page (Dec 3)
+        return Response(error_page.html(404), status=404, mimetype="text/html")
     return jsonify(error="not found"), 404
+
+
+@app.errorhandler(HTTPException)
+def http_error(e):
+    """Other errors (a bad request, a wrong method): a proper page in a browser, JSON for webhooks and the booking
+    form (Dec 3; before, Flask's bare "Bad Request" page)."""
+    if error_page.wants_html(request):
+        return Response(error_page.html(e.code or 500), status=e.code or 500, mimetype="text/html")
+    return jsonify(error=(e.name or "error").lower()), e.code or 500
 
 
 # ── Endpoints ───────────────────────────────────────────────────────

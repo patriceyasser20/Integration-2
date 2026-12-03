@@ -127,7 +127,11 @@ def _session_rules():
             session["last"] = time.time()
     session.setdefault("csrf", secrets.token_urlsafe(24))
     if request.method == "POST" and request.form.get("csrf") != session.get("csrf"):
-        abort(400)
+        # a form from a page left open too long (Dec 3: a proper page, not "Bad Request"); nothing was saved
+        if not session.get("email"):   # signed out meanwhile: sign in (a key link: its own page) and try again
+            flash("Nothing was saved: the page had expired. Please try again.")
+            return redirect(request.path if request.path.startswith("/dashboard/key/") else url_for("dashboard.login"))
+        abort(400, description="expired")
 
 
 @bp.after_request
@@ -1823,6 +1827,52 @@ def _forbidden(e):
                            text="Your role can't open this screen."), 403
 
 
+# ── error pages (Dec 3): the dashboard's own layout, never Flask's bare "Bad Request" / "Not Found" ──
+
+def _back_here():
+    """Where "try again" goes: the page the person came from (this site only), else the dashboard's start."""
+    ref = request.referrer or ""
+    return ref if ref.startswith(request.host_url) else url_for("dashboard.home")
+
+
+def _error_page(code, e=None):
+    if code == 400 and getattr(e, "description", "") == "expired":
+        return render_template("message.html", title="This page had expired",
+                               text="Nothing was saved: the page was open for a long time. Reload it and try again.",
+                               retry=_back_here()), 400
+    pages = {400: ("That didn't work", "The page sent something the dashboard couldn't read. Go back and try again."),
+             404: ("Page not found", "This address doesn't lead to a page of the dashboard. The link may be "
+                                     "mistyped, or the page has moved."),
+             405: ("That didn't work", "This page can't be used that way. Go back and try again."),
+             500: ("Something went wrong", "The dashboard ran into a problem showing this page. Try again in a moment; "
+                                           "if it keeps happening, tell the Profound team.")}
+    title, text = pages.get(code, pages[500])
+    return render_template("message.html", title=title, text=text,
+                           retry=_back_here() if code in (400, 405, 500) else None), code
+
+
+@bp.errorhandler(400)
+def _bad_request(e):
+    return _error_page(400, e)
+
+
+@bp.errorhandler(404)
+def _not_found(e):
+    return _error_page(404, e)
+
+
+@bp.errorhandler(500)
+def _server_error(e):
+    return _error_page(500, e)
+
+
+@bp.route("/<path:rest>", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+def _nowhere(rest):
+    """An address under /dashboard that isn't a page: the dashboard's "Page not found" (the front door would
+    otherwise pass it on to a clinic, which answers in JSON)."""
+    abort(404)
+
+
 # ── mounting ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def register(app):
@@ -1833,6 +1883,13 @@ def register(app):
         print("Dashboard is OFF: set DASHBOARD_SECRET_KEY (a random string of 32+ characters).", flush=True)
         return False
     app.secret_key = key
+
+    def _app_errors(e):   # errors found before a dashboard page is picked (a wrong method, an unknown address)
+        if request.path == "/dashboard" or request.path.startswith("/dashboard/"):
+            return _error_page(e.code, e)
+        return e
+    for code in (404, 405):
+        app.register_error_handler(code, _app_errors)
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=os.environ.get("DASHBOARD_INSECURE_COOKIES") != "1",
                       SESSION_COOKIE_NAME="profound_dash")

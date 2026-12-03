@@ -62,6 +62,8 @@ from datetime import datetime
 import requests
 from flask import Flask, Response, jsonify, request
 
+import error_page
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHILD_CMD = [sys.executable, os.path.join(HERE, "webhook_server.py")]   # what runs one clinic (tests replace it)
 INTERNAL_BASE_PORT = 9101
@@ -338,12 +340,20 @@ def health():
     return jsonify(status="ok", clinics=state)
 
 
+def _unavailable(code, message):
+    """A person opening the link in a browser gets a proper page (Dec 3); webhooks and the booking form's own calls
+    keep the JSON answer."""
+    if error_page.wants_html(request):
+        return Response(error_page.html(code), status=code, mimetype="text/html")
+    return jsonify(error=message), code
+
+
 def forward(cid, path):
     clinic = CLINICS.get(cid)
     if clinic is None:
-        return jsonify(error=f"no clinic called '{cid}'"), 404
+        return _unavailable(404, f"no clinic called '{cid}'")
     if clinic.problem:
-        return jsonify(error=f"clinic '{cid}' is not set up: {clinic.problem}"), 503
+        return _unavailable(503, f"clinic '{cid}' is not set up: {clinic.problem}")
     url = f"http://127.0.0.1:{clinic.port}{path}"
     qs = request.query_string.decode("latin-1")
     if qs:
@@ -353,7 +363,7 @@ def forward(cid, path):
         r = requests.request(request.method, url, headers=headers, data=request.get_data(), timeout=120,
                              allow_redirects=False)
     except requests.RequestException:
-        return jsonify(error=f"clinic '{cid}' is starting or restarting; try again in a moment"), 503
+        return _unavailable(503, f"clinic '{cid}' is starting or restarting; try again in a moment")
     resp = Response(r.content, status=r.status_code)
     for k, v in r.headers.items():
         if k.lower() not in HOP_BY_HOP | {"content-encoding", "content-length"}:
