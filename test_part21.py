@@ -55,9 +55,12 @@ try:
     check("none there yet: created, by email when booked, to the team member and to the extra emails",
           [c[0] for c in calls] == ["get", "post"] and posts[0][1] == "https://ghl.test/calendars/CAL-1/notifications"
           and posts[0][3] == "2021-04-15" and posts[0][2] == [
-              {"receiverType": "assignedUser", "channel": "email", "notificationType": "booked", "isActive": True},
-              {"receiverType": "emails", "channel": "email", "notificationType": "booked", "isActive": True,
-               "additionalEmailIds": ["front@clinic.com"]}])
+              {"receiverType": "assignedUser", "channel": "email", "notificationType": k, "isActive": True}
+              if r == "a" else {"receiverType": "emails", "channel": "email", "notificationType": k, "isActive": True,
+                                "additionalEmailIds": ["front@clinic.com"]}
+              for k in ("booked", "confirmation") for r in ("a", "e")])
+    check("... both of GHL's 'Appointment booked': unconfirmed ('booked') AND confirmed ('confirmation', what the "
+          "form books)", {x["notificationType"] for x in posts[0][2]} == {"booked", "confirmation"})
     calls.clear()
     existing[:] = [{"_id": "N1", "receiverType": "assignedUser", "channel": "email", "notificationType": "booked",
                     "isActive": False},
@@ -67,8 +70,8 @@ try:
                     "isActive": True}]
     calendars.set_booking_alerts("bk100001", "CAL-1", ["a@clinic.com", "b@clinic.com"])
     puts = {c[1].rsplit("/", 1)[1]: c[2] for c in calls if c[0] == "put"}
-    check("already there: updated (switched on, the new emails); the patient's own notification left alone",
-          [c[0] for c in calls] == ["get", "put", "put"] and puts["N1"]["isActive"] is True
+    check("already there: updated (switched on, the new emails); the confirmed ones made; the patient's own left alone",
+          [c[0] for c in calls] == ["get", "put", "put", "post"] and puts["N1"]["isActive"] is True
           and puts["N2"]["additionalEmailIds"] == ["a@clinic.com", "b@clinic.com"] and puts["N2"]["isActive"] is True
           and "N3" not in puts)
     calls.clear()
@@ -88,7 +91,8 @@ try:
     existing[:] = [{"_id": "N9", "receiverType": "emails", "channel": "email", "notificationType": "booked",
                     "isActive": True, "additionalEmailIds": ["x@y.com"], "deleted": True}]
     calendars.set_booking_alerts("bk100001", "CAL-1", ["a@clinic.com"])
-    check("a deleted one doesn't count: made again", [c[0] for c in calls] == ["get", "post"])
+    check("a deleted one doesn't count: made again", [c[0] for c in calls] == ["get", "post"]
+          and len([x for x in calls[1][2] if x["receiverType"] == "emails"]) == 2)
 finally:
     requests.get, requests.post, requests.put = real
     calendars._token = real_token

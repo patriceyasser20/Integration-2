@@ -195,7 +195,7 @@ def _why(r):
 
 
 def set_booking_alerts(cid, calendar_id, emails):
-    """The calendar's alert when a booking is made, by email: to its team member (GHL's "assigned user") and, when
+    """The calendar's alert when a booking is made (GHL's "Appointment booked", unconfirmed and confirmed), by email: to its team member (GHL's "assigned user") and, when
     given, to these extra emails. Updates GHL's own notification settings for that calendar (one per kind, so an
     existing one is changed, never doubled); the patient's own notifications are left as they are. RuntimeError with
     GHL's reason when GHL refuses."""
@@ -207,9 +207,13 @@ def set_booking_alerts(cid, calendar_id, emails):
         raise RuntimeError(_why(r))
     data = r.json()
     have = data if isinstance(data, list) else (data or {}).get("notifications") or []
-    want = [{"receiverType": "assignedUser", "channel": "email", "notificationType": "booked", "isActive": True},
-            {"receiverType": "emails", "channel": "email", "notificationType": "booked", "isActive": bool(emails),
-             "additionalEmailIds": list(emails)}]
+    # GHL has two "Appointment booked" notifications: unconfirmed ("booked") and confirmed ("confirmation"). The
+    # booking form books confirmed appointments, so both are set (Dec 3: "booked" alone stayed silent)
+    want = []
+    for kind in ("booked", "confirmation"):
+        want += [{"receiverType": "assignedUser", "channel": "email", "notificationType": kind, "isActive": True},
+                 {"receiverType": "emails", "channel": "email", "notificationType": kind, "isActive": bool(emails),
+                  "additionalEmailIds": list(emails)}]
     new = []
     for w in want:
         old = next((x for x in have if isinstance(x, dict) and not x.get("deleted") and x.get("_id")
