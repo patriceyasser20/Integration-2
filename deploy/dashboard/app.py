@@ -780,8 +780,8 @@ def _ghl_calendar_hours(cid, hours, who, cals=None):
     if cals is None:
         reg = _registry()
         forms = booking_forms.load(dict((reg.get(cid) or {}).get("settings") or {}))
-        cals = list({f["calendar"]["ghl_calendar_id"]: dict(f["calendar"], breaks=f.get("breaks")) for f in forms
-                     if not f.get("hours") and (f.get("calendar") or {}).get("ghl_calendar_id")}.values())
+        cals = list({c["ghl_calendar_id"]: dict(c, breaks=f.get("breaks")) for f in forms if not f.get("hours")
+                     for c in booking_forms.calendars_of(f)}.values())   # services' own calendars too (Dec 3)
     bad = []
     for cal in cals:
         if not cal.get("ghl_calendar_id"):
@@ -949,6 +949,10 @@ def booking_form_edit(system, cid, fid=None):
         for x in forms:
             if x is not old and isinstance(x.get("types"), list):
                 x = dict(x, types=[t for t in x["types"] if t not in gone])
+                if x.get("svc_calendars"):   # a removed service's own calendar on that form goes too
+                    x["svc_calendars"] = {k: v for k, v in x["svc_calendars"].items() if k not in gone}
+                    if not x["svc_calendars"]:
+                        x.pop("svc_calendars")
                 if not x["types"]:
                     return _form_editor(c, cid, old, s, error=(
                         f"The form \"{x['name']}\" would have no service left. Add another service to it first, or "
@@ -964,7 +968,8 @@ def booking_form_edit(system, cid, fid=None):
     except ValueError:
         hours = None
     if isinstance(hours, dict) and hours:
-        _ghl_calendar_hours(cid, hours, me["email"], cals=[dict(rec["calendar"], breaks=rec.get("breaks"))])
+        _ghl_calendar_hours(cid, hours, me["email"],
+                            cals=[dict(x, breaks=rec.get("breaks")) for x in booking_forms.calendars_of(rec)])
     _apply(cid)
     return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"]) + f"#form-{rec['id']}")
 

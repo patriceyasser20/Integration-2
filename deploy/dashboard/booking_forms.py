@@ -171,13 +171,45 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
                                 f"refuse the bookings. In GHL: Calendars › that calendar › Team members: add them, or "
                                 f"pick another person.")
         who = assign
+    # Dec 3: a service on this form can have its own GHL calendar (its bookings go there instead of the form's)
+    svc_cals, by_id = {}, {t["id"]: t for t in catalog}
+    picks = [(t["id"], form.get(f"svc_cal_{t['id']}")) for t in catalog]
+    picks += [(made[f"new_{i}"], form.get(f"new_svccal_{i}")) for i in _new_rows(form) if f"new_{i}" in made]
+    for sid, pick in picks:
+        pick = (pick or "").strip()
+        if not pick or sid not in types or sid in svc_cals:
+            continue        # "The form's calendar", or a service that isn't on this form
+        label, sc = by_id[sid]["name"], calendars.get(pick)
+        if not sc:
+            return None, None, f"\"{label}\": that calendar isn't in this clinic's GHL any more: pick another calendar."
+        if not sc.get("user"):
+            return None, None, (f"\"{label}\": the calendar \"{sc['name']}\" has no team member, so GHL would refuse "
+                                f"its bookings. In GHL: Calendars › that calendar › Team members: add one.")
+        if assign and assign not in (sc.get("team") or []):
+            return None, None, (f"{(users or {}).get(assign, assign)} isn't on the team of the calendar "
+                                f"\"{sc['name']}\" (used by \"{label}\"), so GHL would refuse the bookings. In GHL: "
+                                f"Calendars › that calendar › Team members: add them, or pick another person.")
+        svc_cals[sid] = {"ghl_calendar_id": pick, "name": sc["name"], "ghl_user_id": assign or sc["user"]}
     hours, breaks, err = _hours_and_break(form)
     if err:
         return None, None, err
     fid = old["id"] if old else make_id(name, set(taken))
-    return ({"id": fid, "name": name, "title": title, "color": "", "types": types,
-             "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
-             "hours": hours, "breaks": breaks, "assign": assign}, catalog, None)
+    rec = {"id": fid, "name": name, "title": title, "color": "", "types": types,
+           "calendar": {"ghl_calendar_id": cal_id, "name": cal["name"], "ghl_user_id": who},
+           "hours": hours, "breaks": breaks, "assign": assign}
+    if svc_cals:
+        rec["svc_calendars"] = svc_cals
+    return rec, catalog, None
+
+
+def calendars_of(f):
+    """A booking-only clinic's form's GHL calendars: its own first, then its services' own (each once)."""
+    out, seen = [], set()
+    for c in [f.get("calendar") or {}] + list((f.get("svc_calendars") or {}).values()):
+        if isinstance(c, dict) and c.get("ghl_calendar_id") and c["ghl_calendar_id"] not in seen:
+            seen.add(c["ghl_calendar_id"])
+            out.append(c)
+    return out
 
 
 def _hours_and_break(form):
@@ -388,11 +420,11 @@ def settings_for(forms, catalog, chairs=False):
         return out
     cmap, seen = [], set()
     for f in forms:
-        c = f.get("calendar") or {}
-        if c.get("ghl_calendar_id") and c["ghl_calendar_id"] not in seen:
-            seen.add(c["ghl_calendar_id"])
-            cmap.append({"op": "*", "name": c.get("name", ""), "ghl_calendar_id": c["ghl_calendar_id"],
-                         "ghl_user_id": c.get("ghl_user_id", "")})
+        for c in calendars_of(f):   # the form's calendar and its services' own
+            if c["ghl_calendar_id"] not in seen:
+                seen.add(c["ghl_calendar_id"])
+                cmap.append({"op": "*", "name": c.get("name", ""), "ghl_calendar_id": c["ghl_calendar_id"],
+                             "ghl_user_id": c.get("ghl_user_id", "")})
     return {"CFG_SCHEDULER_FORMS": json.dumps(forms), "CFG_SCHEDULER_TYPES": json.dumps(catalog),
             "CFG_CALENDAR_MAP": json.dumps(cmap)}
 

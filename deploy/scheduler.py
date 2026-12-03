@@ -557,7 +557,10 @@ def _read_busy(first, last):
     ops = (_booking_ops() or [None]) if _caps().has_pms else []   # no practice system: only the GHL calendars
     cals = list(dict.fromkeys([c["ghl_calendar_id"] for c in config.CALENDAR_MAP]
                               + [f["calendar"]["ghl_calendar_id"] for f in _forms()   # every booking form's calendar
-                                 if (f.get("calendar") or {}).get("ghl_calendar_id")]))
+                                 if (f.get("calendar") or {}).get("ghl_calendar_id")]
+                              + [c["ghl_calendar_id"] for f in _forms()   # and its services' own (Dec 3)
+                                 for c in (f.get("svc_calendars") or {}).values()
+                                 if isinstance(c, dict) and c.get("ghl_calendar_id")]))
 
     def od_read(op):
         kw = {} if op is None else {"op": op}
@@ -624,11 +627,11 @@ def _parse_holds(text):
     return out
 
 
-def _with_holds(busy, holds, want_op=None):
+def _with_holds(busy, holds, want_op=None, type_id=None):
     """A copy of `busy` where each held time already uses up the first free chair, exactly like booking will."""
     busy = {k: list(v) for k, v in busy.items()}
     for st, en in holds:
-        cal = _free_calendar(busy, st, en, want_op)
+        cal = _free_calendar(busy, st, en, want_op, type_id)
         if cal:
             busy[cal["ghl_calendar_id"]].append((st, en))
     return busy
@@ -655,19 +658,22 @@ def _booking_ops():
     return ops or None
 
 
-def _free_calendar(busy, start, end, want_op=None):
+def _free_calendar(busy, start, end, want_op=None, type_id=None):
     """The first calendar whose chair is free from start to end, or None. A calendar entry with "online": False
     (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time.
     SCHEDULER_GAP_MINUTES: that many free minutes must stay before and after the other appointments in the chair.
     want_op: the chair this appointment type asks for ("op" on its SCHEDULER_TYPES entry, e.g. emergencies in the
     clinic's emergency column). It is tried first and the rest are kept in their usual order behind it, so a busy
-    chair never makes the form look full -- the booking simply goes where it fits, as before."""
+    chair never makes the form look full -- the booking simply goes where it fits, as before.
+    type_id: the service being booked. On a booking-only clinic's form a service can have its own GHL calendar
+    ("svc_calendars", Dec 3): it books there only, else into the form's calendar."""
     gap = timedelta(minutes=_gap_minutes())
     cals = list(config.CALENDAR_MAP)
     f = _cur_form()
     if f is not None and "ops" not in f:   # a booking-only clinic's form books into its own calendar only
         # (an Open Dental / Oryx form uses every chair bookable online, Dec 2; its old "ops" list no longer applies)
-        cal = dict(f.get("calendar") or {})
+        own = (f.get("svc_calendars") or {}).get(type_id) if type_id else None
+        cal = dict(own or f.get("calendar") or {})
         cals = [dict(cal, op=cs.ANY_CHAIR)] if cal.get("ghl_calendar_id") else []
     if want_op is not None:
         cals.sort(key=lambda c: str(c.get("op")) != str(want_op))   # stable: only the wanted chair moves to the front
@@ -795,13 +801,13 @@ def scheduler_availability():
         except Exception:
             pass
     version = _version[0]   # read BEFORE looking at the schedule: a change meanwhile just causes one more refresh
-    busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")), t.get("op"))
+    busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")), t.get("op"), t["id"])
     days = {}
     d = first
     while d <= last:
         free = []
         for s in _candidates(d, t["minutes"], earliest, busy):
-            if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"]), t.get("op")):
+            if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"]), t.get("op"), t["id"]):
                 free.append(s.strftime("%H:%M"))
         days[d.isoformat()] = free
         d += timedelta(days=1)
@@ -898,7 +904,7 @@ def scheduler_book():
     od, ghl = _clients()
     taken = jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True), 409
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
-        cal = _free_calendar(_busy(start.date(), start.date(), fresh=True), start, end, t.get("op"))
+        cal = _free_calendar(_busy(start.date(), start.date(), fresh=True), start, end, t.get("op"), t["id"])
         if not cal:
             return taken
         info = {}
@@ -994,7 +1000,7 @@ def scheduler_book_many():
                                               fresh=True).items()}
         cals = []
         for i, (t, f, start, end) in enumerate(parsed):   # every patient needs a free chair, or nothing is booked
-            cal = _free_calendar(busy, start, end, t.get("op"))
+            cal = _free_calendar(busy, start, end, t.get("op"), t["id"])
             if not cal:
                 return jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True, index=i), 409
             busy[cal["ghl_calendar_id"]].append((start, end))

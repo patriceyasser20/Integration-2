@@ -4,7 +4,7 @@
 {% for fm in forms %}
 <div id="form-{{ fm.id }}" style="border:1px solid {{ 'var(--accent)' if made == fm.id else 'var(--line)' }};border-radius:10px;padding:12px 14px;margin:0 0 10px">
 <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-<b>{{ fm.name }}</b><span class="small muted">{% if c.system_key not in ('opendental', 'oryx') %}calendar: {{ fm.calendar.name }} · {% endif %}{{ 'its own hours' if fm.hours else "the clinic's hours" }} · {% if fm.types == '*' %}all visit types{% else %}{{ fm.types|length }} service{{ '' if fm.types|length == 1 else 's' }}{% endif %}</span>
+<b>{{ fm.name }}</b><span class="small muted">{% if c.system_key not in ('opendental', 'oryx') %}{% set cn = ([fm.calendar.name] + ((fm.svc_calendars or {}).values()|map(attribute='name')|list))|unique|list %}calendar{{ 's' if cn|length > 1 }}: {{ cn|join(', ') }} · {% endif %}{{ 'its own hours' if fm.hours else "the clinic's hours" }} · {% if fm.types == '*' %}all visit types{% else %}{{ fm.types|length }} service{{ '' if fm.types|length == 1 else 's' }}{% endif %}</span>
 {% if session_role == 'profound_admin' %}<span style="margin-left:auto;display:flex;gap:8px">
 <a class="btnlink ghost" href="{{ url_for('dashboard.booking_form_edit', system=c.system_key, cid=c.id, fid=fm.id) }}">Edit</a>
 {% if not (c.system_key in ('opendental', 'oryx') and fm.id == 'main') %}<button class="ghost" formaction="{{ url_for('dashboard.booking_form_delete', system=c.system_key, cid=c.id, fid=fm.id) }}" formnovalidate>Delete</button>{% endif %}</span>{% endif %}
