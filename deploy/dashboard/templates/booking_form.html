@@ -90,6 +90,8 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <label>Calendar name<input type="text" name="new_cal_name" maxlength="100" value="{{ f.get('new_cal_name', '') if (f and cal_error) else '' }}" placeholder="Emergencies"></label>
 <label>Team member (bookings go to them)<select name="new_cal_user"><option value="">Pick a user…</option>
 {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if f and cal_error and f.get('new_cal_user') == u.id }}>{{ u.name }}</option>{% endfor %}</select></label>
+<label><span>More emails for booking alerts (optional)</span><input type="text" name="new_cal_alerts" maxlength="1000" value="{{ f.get('new_cal_alerts', '') if (f and cal_error) else '' }}" placeholder="frontdesk@clinic.com, dr@clinic.com"></label>
+<p class="small muted" style="margin:-4px 0 0">Booking alerts go to the team member by email, and to these emails. Change them later under Online booking › Booking alerts.</p>
 {% if cal_error %}<div class="err" style="margin:0">{{ cal_error }}</div>{% endif %}
 <button name="action" value="new_calendar" formnovalidate>Create calendar</button>
 </div></details>{% endif %}</div>

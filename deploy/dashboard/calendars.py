@@ -163,3 +163,64 @@ def set_open_hours(cid, calendar_id, hours):
         except ValueError:
             why = ""
         raise RuntimeError(f"HTTP {r.status_code}{': ' + str(why)[:150] if why else ''}")
+
+
+# ── Booking alerts: the calendar's own notification (Dec 3: instead of a GHL workflow) ──────────────────────────
+EMAIL = __import__("re").compile(r"^[^@\s,;]{1,64}@[^@\s,;]+\.[A-Za-z]{2,}$")
+MAX_ALERT_EMAILS = 10
+
+
+def parse_emails(text):
+    """([emails], None) or (None, the reason): typed with commas, semicolons, spaces or one per line; each once."""
+    out = []
+    for e in __import__("re").split(r"[\s,;]+", str(text or "")):
+        e = e.strip().lower()
+        if not e:
+            continue
+        if not EMAIL.match(e):
+            return None, f"\"{e[:60]}\" isn't an email address."
+        if e not in out:
+            out.append(e)
+    if len(out) > MAX_ALERT_EMAILS:
+        return None, f"{MAX_ALERT_EMAILS} emails at most for one calendar."
+    return out, None
+
+
+def _why(r):
+    try:
+        why = (r.json() or {}).get("message") or ""
+    except (ValueError, AttributeError):
+        why = ""
+    return f"HTTP {r.status_code}{': ' + str(why)[:150] if why else ''}"
+
+
+def set_booking_alerts(cid, calendar_id, emails):
+    """The calendar's alert when a booking is made, by email: to its team member (GHL's "assigned user") and, when
+    given, to these extra emails. Updates GHL's own notification settings for that calendar (one per kind, so an
+    existing one is changed, never doubled); the patient's own notifications are left as they are. RuntimeError with
+    GHL's reason when GHL refuses."""
+    api, tok = _token(cid)
+    head = {"Authorization": f"Bearer {tok}", "Version": GHL_VERSION, "Accept": "application/json"}
+    url = f"{api}/calendars/{calendar_id}/notifications"
+    r = requests.get(url, headers=head, timeout=30)
+    if r.status_code >= 400:
+        raise RuntimeError(_why(r))
+    data = r.json()
+    have = data if isinstance(data, list) else (data or {}).get("notifications") or []
+    want = [{"receiverType": "assignedUser", "channel": "email", "notificationType": "booked", "isActive": True},
+            {"receiverType": "emails", "channel": "email", "notificationType": "booked", "isActive": bool(emails),
+             "additionalEmailIds": list(emails)}]
+    new = []
+    for w in want:
+        old = next((x for x in have if isinstance(x, dict) and not x.get("deleted") and x.get("_id")
+                    and all(x.get(k) == w[k] for k in ("receiverType", "channel", "notificationType"))), None)
+        if old:
+            r = requests.put(f"{url}/{old['_id']}", json=w, headers=head, timeout=30)
+            if r.status_code >= 400:
+                raise RuntimeError(_why(r))
+        elif w["isActive"]:
+            new.append(w)
+    if new:
+        r = requests.post(url, json=new, headers=head, timeout=30)
+        if r.status_code >= 400:
+            raise RuntimeError(_why(r))
