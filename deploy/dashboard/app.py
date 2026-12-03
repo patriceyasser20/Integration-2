@@ -943,7 +943,19 @@ def booking_form_edit(system, cid, fid=None):
                                             {x["id"] for x in forms if x is not old}, users)
     if err:
         return _form_editor(c, cid, old, s, error=err)
-    forms = [rec if x is old else x for x in forms] if old else forms + [rec]
+    gone = {t["id"] for t in _catalog(s)} - {t["id"] for t in catalog}   # removed (trash icon): off every form
+    if gone:
+        others = []
+        for x in forms:
+            if x is not old and isinstance(x.get("types"), list):
+                x = dict(x, types=[t for t in x["types"] if t not in gone])
+                if not x["types"]:
+                    return _form_editor(c, cid, old, s, error=(
+                        f"The form \"{x['name']}\" would have no service left. Add another service to it first, or "
+                        f"delete that form."))
+            others.append(x)
+        forms = others
+    forms = [rec if (old and x["id"] == old["id"]) else x for x in forms] if old else forms + [rec]
     reg.update_settings(cid, booking_forms.settings_for(forms, catalog))
     clinics._cache.pop(cid, None)
     store.audit(me["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})")

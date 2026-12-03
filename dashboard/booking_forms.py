@@ -93,7 +93,20 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
         return None, None, "Give the form a title (patients see it)."
     name = title
     catalog = [dict(t) for t in catalog]
-    for t in catalog:   # a standard service's minutes and picture can be changed here (for every form using it)
+    # Dec 3: as on an Open Dental / Oryx clinic's form, a service can be renamed or removed (for every form using it)
+    if any(form.get(f"remove_{t['id']}") for t in catalog) and not form.get("confirm_remove"):
+        return None, None, ("To remove the services marked with the trash icon from every form, also switch on "
+                            "'Yes, remove them from every form' and save again.")
+    gone = {t["id"] for t in catalog if form.get(f"remove_{t['id']}")}   # never reused for a new service
+    catalog = [t for t in catalog if t["id"] not in gone]
+    if not catalog:
+        return None, None, "The clinic needs at least one service: undo the trash icon on one of them."
+    for t in catalog:   # a service's name, minutes and picture can be changed here (for every form using it)
+        if form.get(f"name_{t['id']}") is not None:
+            nm = " ".join((form.get(f"name_{t['id']}") or "").split())[:60]
+            if not nm:
+                return None, None, f"\"{t['name']}\": give it a name (to take it off every form, use the trash icon)."
+            t["name"] = nm
         if form.get(f"min_{t['id']}") is not None:
             try:
                 minutes = int(form.get(f"min_{t['id']}") or 0)
@@ -106,6 +119,10 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
             if form.get(f"icon_{t['id']}") not in dict(ICONS):
                 return None, None, f"\"{t['name']}\": pick one of the icons."
             t["icon"] = form.get(f"icon_{t['id']}")
+    names = [str(t.get("name", "")).lower() for t in catalog]
+    twice = next((t["name"] for t in catalog if names.count(str(t.get("name", "")).lower()) > 1), None)
+    if twice:
+        return None, None, f"Two services are called \"{twice}\": the clinic already has one by that name."
     types = [t["id"] for t in catalog if form.get(f"type_{t['id']}")]
     made = {}
     for i in _new_rows(form):   # services added on this form ("Add service")
@@ -127,7 +144,7 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
         icon = form.get(f"new_icon_{i}") or ""
         if icon not in dict(ICONS):
             return None, None, f"\"{nm}\": pick one of the icons."
-        t = {"id": make_id(nm, {x["id"] for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
+        t = {"id": make_id(nm, {x["id"] for x in catalog} | gone), "name": nm, "minutes": minutes, "icon": icon}
         catalog.append(t)
         types.append(t["id"])
         made[f"new_{i}"] = t["id"]
@@ -223,7 +240,8 @@ def _parse_chairs(form, catalog, old, taken, bookable):
     if any(form.get(f"remove_{t['id']}") for t in catalog) and not form.get("confirm_remove"):
         return None, None, ("To remove the services marked with the trash icon from every form, also switch on "
                             "'Yes, remove them from every form' and save again.")
-    catalog = [t for t in catalog if not form.get(f"remove_{t['id']}")]
+    gone = {str(t["id"]) for t in catalog if form.get(f"remove_{t['id']}")}   # never reused for a new service
+    catalog = [t for t in catalog if str(t["id"]) not in gone]
     if not catalog:
         return None, None, "The clinic needs at least one visit type: undo the trash icon on one of them."
     for t in catalog:   # every detail of a visit type (Dec 2: the Visit types card is gone): for every form using it
@@ -281,7 +299,8 @@ def _parse_chairs(form, catalog, old, taken, bookable):
         icon = form.get(f"new_icon_{i}") or ""
         if icon not in dict(ICONS):
             return None, None, f"\"{nm}\": pick one of the icons."
-        t = {"id": make_id(nm, {str(x.get("id")) for x in catalog}), "name": nm, "minutes": minutes, "icon": icon}
+        t = {"id": make_id(nm, {str(x.get("id")) for x in catalog} | gone), "name": nm, "minutes": minutes,
+             "icon": icon}
         op = (form.get(f"new_op_{i}") or "").strip()
         if op:
             if op not in bookable:
