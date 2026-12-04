@@ -1,7 +1,7 @@
 """Part 33 on the dashboard (Dec 4):  python test_part33_dash.py
 Profound's GHL app asks for one more permission, sending messages (conversations/message.write: the confirmation for
 a patient booked with someone else's email). A clinic connected before that has to connect GHL again once: the
-connection says which permissions it's missing, and the Booking alerts card says so, with the way to fix it."""
+connection says which permissions it's missing (the card doesn't show a reminder: removed Dec 4)."""
 import os
 import sys
 import time
@@ -32,12 +32,8 @@ real_status = appmod._ghl_status
 appmod._ghl_status = lambda cid: dict(real_status(cid), missing=["conversations/message.write"])
 pg = a.get(base).get_data(as_text=True)
 card = pg[pg.index('id="alerts"'):].split("</section>")[0]
-check("missing it: the card says to connect GHL again, linking the clinic's Setup page",
-      "connect GHL again" in card and 'href="/dashboard/clinics/bk100001/setup"' in card)
-appmod._ghl_status = lambda cid: dict(real_status(cid), missing=[])
-pg = a.get(base).get_data(as_text=True)
-card = pg[pg.index('id="alerts"'):].split("</section>")[0]
-check("has it: nothing said", "connect GHL again" not in card)
+check("no reminder on the card, even when the permission is missing (Dec 4: removed)",
+      "connect GHL again" not in card and "/setup" not in card)
 appmod._ghl_status = real_status
 
 if failed:

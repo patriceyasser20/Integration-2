@@ -989,8 +989,6 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
                            alert_cals=(_alert_calendars(c, cid, registered) if me["role"] == "profound_admin" else []),
                            alert_emails=(_alert_emails(cid) if me["role"] == "profound_admin" and registered else {}),
                            patient_emails=(_patient_emails(cid) if me["role"] == "profound_admin" and registered else {}),
-                           send_missing=bool(me["role"] == "profound_admin" and registered and _alert_calendars(c, cid, registered)
-                                             and "conversations/message.write" in (_ghl_status(cid).get("missing") or [])),
                            alerts_saved=bool(request.args.get("alerts")),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
