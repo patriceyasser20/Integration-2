@@ -1,0 +1,57 @@
+{# The Results section of a booking-only clinic (no practice system), counted from its GHL (ghl_overview.py, Dec 4);
+   Profound only, like the other clinics' Results. #}
+<style>
+.vchart{display:grid;grid-template-columns:56px 1fr;gap:8px;margin-top:10px}
+.vchart .yax{position:relative;height:200px;font-size:11px;color:var(--muted)}
+.vchart .yax span{position:absolute;right:0;transform:translateY(-50%)}
+.vchart .plot{position:relative;height:200px;border-bottom:1px solid var(--line)}
+.vchart .grid{position:absolute;left:0;right:0;border-top:1px dashed var(--line)}
+.vchart .cols{position:absolute;inset:0;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.vchart .col{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;position:relative}
+.vchart .bar{width:100%;max-width:46px;background:var(--bar);border-radius:6px 6px 0 0;min-height:2px}
+.vchart .col.pre .bar{background:transparent;border:1px dashed var(--line);border-bottom:0}
+.vchart .col:hover .bar{filter:brightness(1.2)}
+.vchart .col .val{display:none;position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.vchart .col:hover .val{display:block}
+.vchart .xax{grid-column:2;display:flex;gap:8px;padding:0 4px}.vchart .xax span{flex:1;text-align:center;font-size:11px;color:var(--muted)}
+</style>
+<p class="small muted" style="margin-top:-6px">Profound team only: clinics don't see these numbers.</p>
+<div class="tiles">
+  <div class="tile"><div class="k">New patients: booked</div><div class="v">{{ r.booked|num }}</div><div class="small muted">leads with an appointment</div></div>
+  <div class="tile"><div class="k">Treatment value</div><div class="v">{{ r.value|money }}</div><div class="small muted">Won cards' values in GHL</div></div>
+  <div class="tile"><div class="k">Showed</div><div class="v">{{ r.showed|num }}</div><div class="small muted">marked Showed in GHL</div></div>
+  <div class="tile"><div class="k">Won</div><div class="v">{{ r.won|num }}</div><div class="small muted">{{ r.per_won|money }} per won patient</div></div>
+  <div class="tile"><div class="k">Integration started</div><div class="v" style="font-size:20px">{{ r.started or '—' }}</div>{% if not r.start_set %}<div class="small muted">guessed: this clinic's integration start date isn't set</div>{% endif %}</div>
+</div>
+<details class="how"><summary>How is this counted?</summary><div>
+This clinic has no practice system, so everything comes from its GHL. <b>A lead:</b> a GHL contact added on or after the integration started.
+<b>Booked:</b> a lead with an appointment on the clinic's booking calendars (counted in the month they booked). <b>Showed:</b> a lead whose appointment the front desk marked Showed in GHL. <b>Won:</b> a lead whose card in the clinic's pipeline is marked Won.
+<b>Treatment value:</b> the values typed on those Won cards in GHL, in the month they were won. A card with no value counts as $0.</div></details>
+{% if r.months %}
+<div class="card">
+<h3 style="margin:0">Treatment value by month</h3>
+<div class="vchart" role="img" aria-label="Treatment value by month">
+  <div class="yax">{% for t in r.chart.ticks %}<span style="top:{{ 100 - t.pct }}%">{{ t.label }}</span>{% endfor %}</div>
+  <div class="plot">
+    {% for t in r.chart.ticks %}<div class="grid" style="top:{{ 100 - t.pct }}%"></div>{% endfor %}
+    <div class="cols">{% for m in r.chart.bars %}
+      <div class="col {{ 'pre' if m.pre }}" tabindex="0"><div class="bar" style="height:{{ m.h if not m.pre else 3 }}%"></div>
+        <div class="val"><b>{{ m.label }}</b><br>{% if m.pre %}before the integration started{% else %}C${{ '{:,.2f}'.format(m.value) }} · {{ m.wins }} won{% endif %}</div></div>
+    {% endfor %}</div>
+  </div>
+  <div class="xax">{% for m in r.chart.bars %}<span>{{ m.short }}</span>{% endfor %}</div>
+</div>
+</div>
+<div class="card">
+<table>
+<tr><th>Month</th><th class="n">Booked</th><th class="n">Showed</th><th class="n">Won</th><th class="n">Treatment value</th></tr>
+{% for m in r.months|reverse %}
+<tr><td>{{ m.label }}</td><td class="n">{{ m.booked }}</td><td class="n">{{ m.showed }}</td><td class="n">{{ m.won }}</td><td class="n">{{ m.value|money }}</td></tr>
+{% endfor %}
+<tr><th>Total</th><th class="n">{{ r.booked }}</th><th class="n">{{ r.showed }}</th><th class="n">{{ r.won }}</th><th class="n">{{ r.value|money }}</th></tr>
+</table>
+</div>
+{% else %}
+<div class="card muted">Nothing read from GHL yet.</div>
+{% endif %}

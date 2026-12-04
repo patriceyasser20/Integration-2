@@ -76,7 +76,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <option value="{{ st.id }}" {{ 'selected' if st.id == s['CFG_' ~ key] or (not s['CFG_' ~ key] and st.id == guess[key]) }}>{{ st.name }}</option>{% endfor %}</optgroup>{% endfor %}
 </select></label></p>
 {% endfor %}
-{% if not booking_only %}<p><label>Integration start (Results count leads from this day)<br><input type="date" name="INTEGRATION_START" value="{{ s.CFG_INTEGRATION_START }}"></label></p>{% endif %}
+<p><label>Integration start ({{ "the Overview counts GHL contacts added from this day as leads" if booking_only else "Results count leads from this day" }})<br><input type="date" name="INTEGRATION_START" value="{{ s.CFG_INTEGRATION_START }}"></label></p>
 <p class="small muted">The columns must be in the pipeline chosen above.</p>
 <button type="submit">Save</button>
 </form>

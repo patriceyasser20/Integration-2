@@ -134,27 +134,35 @@ real_status = appmod._ghl_status
 appmod._ghl_status = lambda cid: dict(real_status(cid), connected=True, location_id="LOC-B")
 appmod._ghl_get = fake_ghl_get
 base = "/dashboard/ghl_only/bk100001"
-for path in ("", "/numbers", "/appointments", "/contacts"):
-    check(f"booking-only: the {path.strip('/') or 'results'} page is not there (404)", a.get(base + path).status_code == 404)
+from dashboard import ghl_overview as _gov   # Dec 4: the Overview is read from the clinic's GHL (no thread here)
+_gov.FETCH = lambda *a, **k: {"contacts": {}, "events": [], "opps": []}
+_real_refresh = _gov.refresh
+_gov.refresh = lambda *a, **k: _real_refresh(*a, **dict(k, wait=True))
+check("booking-only: its Overview opens (Dec 4: read from its GHL)", a.get(base).status_code == 200)
+for path in ("/numbers", "/appointments"):
+    r = a.get(base + path)
+    check(f"booking-only: the old {path.strip('/')} address goes to its Overview section",
+          r.status_code == 302 and r.headers["Location"].endswith("bk100001#" + path.strip("/")))
+check("booking-only: the contacts page is not there (404)", a.get(base + "/contacts").status_code == 404)
 check("booking-only: 'All Booking-only clinics' page is not there (404)", a.get("/dashboard/ghl_only/").status_code == 404)
 pg = a.get(base + "/pipeline")
 html = pg.get_data(as_text=True)
 tabs = html[html.index('<nav class="tabs"'):html.index("</nav>", html.index('<nav class="tabs"'))]
-check("booking-only: the Pipeline page still opens (hidden from the tabs, Dec 2) and its tabs have no Results / "
-      "Numbers / Appointments / Contacts",
-      pg.status_code == 200 and ">Pipeline<" not in tabs
-      and not any(w in tabs for w in (">Results<", ">Numbers<", ">Appointments<", ">Contacts<")))
+check("booking-only: the Pipeline page still opens (hidden from the tabs, Dec 2); its tabs: the Overview (Results / "
+      "Numbers / Appointments, Dec 4), no Contacts",
+      pg.status_code == 200 and ">Pipeline<" not in tabs and ">Contacts<" not in tabs
+      and all(w in tabs for w in (">Overview ", ">Results<", ">Numbers<", ">Appointments<")))
 ov = a.get("/dashboard/overview").get_data(as_text=True)
-check("the menu and the Overview open a booking-only clinic on its first tab, Online booking (Dec 1)",
-      ov.count('href="/dashboard/ghl_only/bk100001/booking"') >= 2 and 'href="/dashboard/ghl_only/bk100001"' not in ov
+check("the menu and the Overview open a booking-only clinic on its first tab, the Overview (Dec 4; Online booking before)",
+      ov.count('href="/dashboard/ghl_only/bk100001"') >= 2 and 'href="/dashboard/ghl_only/bk100001/booking"' not in ov
       and 'href="/dashboard/ghl_only/"' not in ov)
 check("an Open Dental clinic's pages are unchanged", a.get("/dashboard/opendental/demo").status_code == 200)
 
 setup = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
-check("setup: no booking calendars, no 'Assign bookings to', no 'Create a booking calendar', no Integration start "
-      "(Dec 1: each booking form picks its calendar and team member; there's no Results tab)",
+check("setup: no booking calendars, no 'Assign bookings to', no 'Create a booking calendar' (Dec 1: each booking "
+      "form picks its calendar and team member); the Integration start is back (Dec 4: its Overview counts leads from it)",
       'name="calendar"' not in setup and 'name="ghl_user"' not in setup and "Create a booking calendar" not in setup
-      and "Integration start" not in setup and 'name="INTEGRATION_START"' not in setup)
+      and 'name="INTEGRATION_START"' in setup)
 check("setup: no customer key, no preview of a first sync, no import of past appointments",
       "customer key" not in setup.lower() and "Preview the first start" not in setup
       and "Import past appointments" not in setup)
@@ -167,8 +175,10 @@ clinic_registry.update_settings("bk100001", {"CFG_CALENDAR_MAP": json.dumps(
     [{"op": "*", "name": "From a form", "ghl_calendar_id": "CAL-F", "ghl_user_id": "U-1"}])})
 tok = csrf_of(a.get("/dashboard/clinics/bk100001/setup"))
 r = a.post("/dashboard/clinics/bk100001/pipeline", data={"csrf": tok, "pipeline": "PIPE-B",
-                                                         "GHL_STAGE_ID_NEW_APPOINTMENT": "ST-BOOKED"})
+                                                         "GHL_STAGE_ID_NEW_APPOINTMENT": "ST-BOOKED",
+                                                         "INTEGRATION_START": "2026-11-15"})
 st = clinic_registry.get("bk100001")["settings"]
+check("setup saves the Integration start of a booking-only clinic (Dec 4)", st.get("CFG_INTEGRATION_START") == "2026-11-15")
 check("setup saves just the pipeline and the Appointment Booked column, and leaves the forms' calendars alone",
       st.get("CFG_GHL_PIPELINE_ID") == "PIPE-B" and st.get("CFG_GHL_STAGE_ID_NEW_APPOINTMENT") == "ST-BOOKED"
       and json.loads(st["CFG_CALENDAR_MAP"]) == [{"op": "*", "name": "From a form", "ghl_calendar_id": "CAL-F",
@@ -233,18 +243,19 @@ tabs_html = a.get(base + "/pipeline").get_data(as_text=True)
 check("booking-only: the clinic's tabs offer Online booking", "Online booking" in tabs_html)
 bar = tabs_html[tabs_html.index('<nav class="tabs"'):]
 bar = bar[:bar.index("</nav>")]
-check("booking-only: exactly these tabs, in this order: Online booking, Setup, Bookings (Pipeline hidden, Dec 2)",
-      "<details" not in bar and "⚙" not in bar
-      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Online booking", "Setup", "Bookings"])
+check("booking-only: exactly these tabs, in this order: Overview (Results, Numbers, Appointments), Online booking, "
+      "Setup, Bookings (Pipeline hidden, Dec 2; Overview, Dec 4)",
+      "<details" not in bar and "⚙" not in bar and bar.index(">Overview ") < bar.index(">Online booking<")
+      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Results", "Numbers", "Appointments", "Online booking", "Setup", "Bookings"])
 sp = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
 sbar = sp[sp.index('<nav class="tabs"'):]
 sbar = sbar[:sbar.index("</nav>")]
 check("booking-only: the Setup page keeps the clinic's tabs, with Setup selected",
-      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Online booking", "Setup", "Bookings"]
+      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Results", "Numbers", "Appointments", "Online booking", "Setup", "Bookings"]
       and re.search(r'<a data-tab="setup" class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
 check("booking-only Setup: the side menu highlights the clinic, not 'Add a clinic' (Dec 1)",
       re.search(r'<a href="/dashboard/clinics/new" class="on">', sp) is None
-      and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001/booking">', sp) is not None)
+      and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001">', sp) is not None)   # (its Overview, Dec 4)
 check("'Add a clinic' is the top bar's button (Dec 2), not a side menu item",
       'class="newclinic kebab"' in a.get("/dashboard/clinics/new").get_data(as_text=True)
       and 'href="/dashboard/clinics/new"' not in sp.split('<nav class="side"')[1].split("</nav>")[0])

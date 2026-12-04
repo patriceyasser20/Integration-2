@@ -49,7 +49,7 @@ SCREENS = {
     "activity_full": {"profound_admin"},                          # the full lines (may hold patient names; audited)
 }
 PHASE1_ROLES = store.PROFOUND
-SYNCED_SCREENS = {"results", "numbers", "appointments", "contacts"}   # pages about synced patients: not for ghl_only
+SYNCED_SCREENS = {"contacts"}   # pages about synced patients: not for ghl_only (its Overview is read from GHL, Dec 4)
 
 
 def clinic_access_open():
@@ -175,8 +175,10 @@ def _move_pending(cid):
 
 
 def _booking_only_home(u, cid):
-    """Where a booking-only clinic opens: the first of its tabs this person can see (Online booking, Bookings,
-    Pipeline: Setup is never the first one, Online booking always comes before it)."""
+    """Where a booking-only clinic opens: the first of its tabs this person can see (the Overview (Dec 4), Online
+    booking, Bookings, Pipeline: Setup is never the first one, Online booking always comes before it)."""
+    if any(can(x, u) for x in ("results", "numbers", "appointments")):
+        return url_for("dashboard.clinic", system="ghl_only", cid=cid)
     if can("booking", u) and _added_here(cid):
         return url_for("dashboard.booking_page", system="ghl_only", cid=cid)
     if can("bookings", u):
@@ -347,7 +349,7 @@ def _clinic_or_404(system, cid):
 @bp.route("/<system>/")
 @needs("results")   # every clinic of one system side by side: Profound only
 def section(system):
-    if system not in clinics.SYSTEMS and system != "unknown":
+    if (system not in clinics.SYSTEMS and system != "unknown") or system == "ghl_only":   # (booking-only: per clinic)
         abort(404)
     cs = clinics.by_system(system)
     rows = [{"c": c, "r": clinics.results(c["id"], c.get("value_mode", "fees"), start=clinics.setting(c, "INTEGRATION_START"))} for c in cs]
@@ -364,10 +366,12 @@ def clinic(system, cid):
     """A clinic's Overview (Dec 2): Results, Numbers and Appointments on one page, each section for those who may see
     it; the Overview menu jumps to a section (#results, #numbers, #appointments)."""
     c = _clinic_or_404(system, cid)
-    out = {"c": c, "tab": "overview", "r": None, "n": None, "a": None,
+    out = {"c": c, "tab": "overview", "r": None, "n": None, "a": None, "ghl": None,
            "keep_num": {k: request.args[k] for k in NUMBERS_ARGS if request.args.get(k)},
            "keep_src": request.args.getlist("src")}
     start = clinics.setting(c, "INTEGRATION_START")
+    if c.get("system_key") == "ghl_only":   # no practice system: the Overview is read from its GHL (Dec 4)
+        return _ghl_overview_page(c, cid, out, start)
     if can("results"):
         out["r"] = clinics.results(cid, c.get("value_mode", "fees"), start=start)
     if can("numbers"):
@@ -380,6 +384,61 @@ def clinic(system, cid):
         out.update(_appointments_view(cid))
     store.audit(current_user()["email"], "opened overview", cid)
     return render_template("clinic_overview.html", **out)
+
+
+def _ghl_sources(c, cid):
+    """(location, booking calendars, pipeline) of a booking-only clinic, for reading its GHL."""
+    sets = dict((_registry().get(cid) or {}).get("settings") or {})
+    cals = [x["ghl_calendar_id"] for fm in booking_forms.load(sets) for x in booking_forms.calendars_of(fm)]
+    try:
+        cals += [x.get("ghl_calendar_id") for x in json.loads(sets.get("CFG_CALENDAR_MAP") or "[]") if isinstance(x, dict)]
+    except ValueError:
+        pass
+    pipe = clinics.setting(c, "GHL_PIPELINE_ID") or sets.get("CFG_GHL_PIPELINE_ID") or sets.get("GHL_PIPELINE_ID") or ""
+    return _ghl_status(cid).get("location_id"), [x for x in dict.fromkeys(cals) if x], pipe
+
+
+def _ghl_overview_page(c, cid, out, start):
+    """A booking-only clinic's Overview, counted from its GHL snapshot; read again in the background when it's over an
+    hour old (not from a preview: nothing is started there)."""
+    from . import ghl_overview
+    snap = ghl_overview.load(cid)
+    if ghl_overview.stale(snap) and snap.get("state") != "running" and not current_user().get("preview"):
+        loc, cals, pipe = _ghl_sources(c, cid)
+        if loc:
+            ghl_overview.refresh(cid, current_user()["email"], loc, cals, pipe, start)
+            snap = ghl_overview.load(cid)
+    out["ghl"] = {k: snap.get(k) for k in ("state", "at", "error")}
+    if can("results"):
+        out["r"] = ghl_overview.results(cid, start)
+    if can("numbers"):
+        frm, to, choice = clinics.date_range(request.args.get("range", ""), request.args.get("from", ""),
+                                             request.args.get("to", ""), start)
+        out["n"] = ghl_overview.numbers(cid, start, frm=frm, to=to, group=request.args.get("by", "month"))
+        out.update(choice=choice, ranges=clinics.RANGES, groups=clinics.GROUPS)
+    if can("appointments"):
+        out.update(_appointments_view(cid, ghl_overview.appointments(cid)))
+    store.audit(current_user()["email"], "opened overview", cid)
+    return render_template("clinic_overview.html", **out)
+
+
+@bp.route("/<system>/<cid>/overview/ghl", methods=["POST"])
+@needs(("results", "numbers", "appointments"))
+def ghl_overview_refresh(system, cid):
+    """'Update from GHL' on a booking-only clinic's Overview."""
+    from . import ghl_overview
+    c = _clinic_or_404(system, cid)
+    if system != "ghl_only":
+        abort(404)
+    me = current_user()
+    loc, cals, pipe = _ghl_sources(c, cid)
+    why = ("this is a preview of a clinic account: nothing is started" if me.get("preview") else
+           "this clinic isn't connected to Profound's GHL app" if not loc else
+           ghl_overview.refresh(cid, me["email"], loc, cals, pipe, clinics.setting(c, "INTEGRATION_START")))
+    store.audit(me["email"], "read the overview from GHL" if not why else "overview not read", cid)
+    if why:
+        flash(f"Not started: {why}.")
+    return redirect(url_for("dashboard.clinic", system=system, cid=cid))
 
 
 @bp.route("/<system>/<cid>/numbers")
@@ -419,10 +478,11 @@ def appointments(system, cid):
                     + "#appointments")
 
 
-def _appointments_view(cid):
-    """The Appointments section: the weeks, their sources and the source filter ("src", none = every source)."""
+def _appointments_view(cid, a=None):
+    """The Appointments section: the weeks, their sources and the source filter ("src", none = every source).
+    a: the weeks already counted (a booking-only clinic's, from its GHL)."""
     from . import sources
-    a = clinics.appointments(cid)
+    a = a if a is not None else clinics.appointments(cid)
     picked = [k for k in request.args.getlist("src") if sources.is_group(k)]      # the filter (none = every source)
     shown = [k for k in a["cats"] if not picked or k in picked]
     a["shown_total"] = sum(a["by_total"].get(k, 0) for k in shown)

@@ -15,7 +15,8 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 .wkt td.wk{grid-column:1/-1;display:block;font-size:15px;padding-bottom:6px}.wkt td.wk small{display:inline;margin-left:6px}
 .wkt td[data-l]::before{content:attr(data-l);color:var(--muted);font-size:12.5px;text-align:left}.wkt td[data-l]:empty::after{content:'–';color:var(--muted)}}
 </style>
-<p class="sub">Appointments synced each week, and where those patients came from. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday). Counts only, no patient details.</span></span></p>
+{% if c.system_key == 'ghl_only' %}<p class="sub">Appointments each week, and where those patients came from. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">The appointments on the clinic's booking calendars in GHL, by the week they're for (Monday to Sunday). Counts only, no patient details.</span></span></p>
+{% else %}<p class="sub">Appointments synced each week, and where those patients came from. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">The appointments the sync linked between {{ c.system }} and GHL, by the week they're for (Monday to Sunday). Counts only, no patient details.</span></span></p>{% endif %}
 <div class="tiles">
 <div class="tile"><div class="k">Appointments, last 12 weeks</div><div class="v">{{ a.totals.total }}</div></div>
 {% if picked %}<div class="tile"><div class="k">From the sources picked below</div><div class="v">{{ a.shown_total }}</div></div>{% endif %}
@@ -27,7 +28,7 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 <div class="card">
 <h3 style="margin:0 0 4px">Where the patients came from</h3>
 <p class="small muted" style="margin:0 0 10px">From each patient's GHL contact: its "Contact source", else how its first visit was attributed, else the number they called (its call tag, or their first call).
-{% if a.sources.at %}Read from GHL {{ a.sources.at }} UTC (every night, or with the button).{% else %}Not read from GHL yet: use the button.{% endif %}
+{% if c.system_key == 'ghl_only' %}Read with the rest of this page from the clinic's GHL.{% elif a.sources.at %}Read from GHL {{ a.sources.at }} UTC (every night, or with the button).{% else %}Not read from GHL yet: use the button.{% endif %}
 {% if a.sources.state == 'running' %}<b>Reading now…</b>{% elif a.sources.state == 'error' %}<span style="color:var(--red)">Last read failed: {{ a.sources.error }}</span>{% endif %}</p>
 <form method="get" class="srcf" action="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}#appointments">
 {% for k, v in keep_num.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
@@ -43,8 +44,8 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 {% endfor %}
 </div>
 <div class="xlbl">{% for w in a.weeks %}<span>{{ w.week[5:] }}</span>{% endfor %}</div>
-<form method="post" action="{{ url_for('dashboard.appointments_sources', system=c.system_key, cid=c.id) }}" style="margin-top:10px">
-<input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" {{ 'disabled' if a.sources.state == 'running' or user.preview }}>Read the sources from GHL again</button></form>
+{% if c.system_key != 'ghl_only' %}<form method="post" action="{{ url_for('dashboard.appointments_sources', system=c.system_key, cid=c.id) }}" style="margin-top:10px">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" {{ 'disabled' if a.sources.state == 'running' or user.preview }}>Read the sources from GHL again</button></form>{% endif %}
 </div>
 
 <div class="card">
@@ -67,5 +68,6 @@ details.raw>summary::-webkit-details-marker{display:none}details.raw[open]>summa
 <td class="n" data-l="Came in">{{ w.came if not w.future else '' }}</td><td class="n" data-l="No-shows">{{ w.noshow if not w.future else '' }}</td><td class="n" data-l="Cancelled">{{ w.cancelled if c.system_key != 'oryx' else '–' }}</td></tr>
 {% endfor %}
 </table>
-<p class="small muted" style="margin:8px 0 0"><b>Came in</b>: arrived or completed in the practice system. <b>No-shows</b>: a first visit that didn't happen. <b>Not recorded</b>: the GHL contact has no source.</p>
+{% if c.system_key == 'ghl_only' %}<p class="small muted" style="margin:8px 0 0"><b>Came in</b>: marked Showed in GHL. <b>No-shows</b>: marked No-show in GHL. <b>Cancelled</b>: marked Cancelled in GHL. <b>Not recorded</b>: the GHL contact has no source.</p>
+{% else %}<p class="small muted" style="margin:8px 0 0"><b>Came in</b>: arrived or completed in the practice system. <b>No-shows</b>: a first visit that didn't happen. <b>Not recorded</b>: the GHL contact has no source.</p>{% endif %}
 </div>

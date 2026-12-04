@@ -1,0 +1,36 @@
+{# The Numbers section of a booking-only clinic (no practice system), counted from its GHL (ghl_overview.py, Dec 4).
+   The ROI is Profound's only, as for the other clinics. #}
+{% set roi = user and user.role in ('profound_admin', 'profound_staff') %}
+<form class="card range" method="get" action="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}#numbers">
+  {% for v in keep_src %}<input type="hidden" name="src" value="{{ v }}">{% endfor %}
+  <label>Dates
+    <select name="range">{% for k, label in ranges %}<option value="{{ k }}"{% if k == choice %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>From <input type="date" name="from" value="{{ n['from'] }}"></label>
+  <label>To <input type="date" name="to" value="{{ n.to }}"></label>
+  <label>Show
+    <select name="by">{% for k, label in groups %}<option value="{{ k }}"{% if k == n.group %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <button class="btn" type="submit">Show</button>
+</form>
+<div class="tiles">
+  <div class="tile"><div class="k">Production</div><div class="v">{{ n.production|money }}</div>
+    <div class="small muted">Won cards in GHL · {{ n.procedures|num }} visit(s) showed</div></div>
+  <div class="tile"><div class="k">From our marketing</div><div class="v">{{ n.marketing|money }}</div>
+    <div class="small muted">treatment value</div></div>
+  <div class="tile"><div class="k">New patients from marketing</div><div class="v">{{ n.booked|num }}</div>
+    <div class="small muted">booked · {{ n.showed|num }} showed · {{ n.won|num }} won</div></div>
+  <div class="tile"><div class="k">Marketing investment</div><div class="v" id="investment">–</div></div>
+  {% if roi %}<div class="tile"><div class="k">Return on investment</div><div class="v" id="roi">–</div></div>{% endif %}
+</div>
+<div class="card">
+<table>
+<tr><th>{{ {'day': 'Day', 'week': 'Week', 'month': 'Month'}[n.group] }}</th><th class="n">Production</th><th class="n">Visits showed</th>
+<th class="n">Booked</th><th class="n">Showed</th><th class="n">Won</th><th class="n">Treatment value from marketing</th><th class="n">Investment</th>{% if roi %}<th class="n">ROI</th>{% endif %}</tr>
+{% for r in n.rows|reverse %}
+<tr><td style="white-space:nowrap">{{ r.label }}</td><td class="n">{{ r.production|money }}</td><td class="n">{{ r.procedures|num }}</td>
+<td class="n">{{ r.booked|num }}</td><td class="n">{{ r.showed|num }}</td><td class="n">{{ r.won|num }}</td><td class="n">{{ r.marketing|money }}</td><td class="n">–</td>{% if roi %}<td class="n">–</td>{% endif %}</tr>
+{% endfor %}
+<tr><th>Total</th><th class="n">{{ n.production|money }}</th><th class="n">{{ n.procedures|num }}</th><th class="n">{{ n.booked|num }}</th><th class="n">{{ n.showed|num }}</th><th class="n">{{ n.won|num }}</th>
+<th class="n">{{ n.marketing|money }}</th><th class="n">–</th>{% if roi %}<th class="n">–</th>{% endif %}</tr>
+</table>
+<p class="small muted" style="margin-bottom:0">From the clinic's GHL: production = the values of the cards marked Won; visits = appointments marked Showed; new patients = leads since the integration started.</p>
+</div>

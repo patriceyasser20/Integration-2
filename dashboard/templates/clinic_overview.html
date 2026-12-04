@@ -1,5 +1,5 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Overview{% endblock %}
-{% block head %}{% if a and a.sources.state == 'running' %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
+{% block head %}{% if (a and a.sources.state == 'running') or (ghl and ghl.state == 'running') %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
 {# Dec 2: Results, Numbers and Appointments on one page; the Overview menu jumps to a section #}
@@ -9,11 +9,19 @@
 .ovsec+.ovsec{border-top:1px solid var(--line);padding-top:22px}
 @media (prefers-reduced-motion: no-preference){html{scroll-behavior:smooth}}
 </style>
+{% if ghl is defined and ghl is not none %}{# a booking-only clinic: everything below is read from its GHL (Dec 4) #}
+<div class="card ghlsnap" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 18px">
+<span class="small">{% if ghl.state == 'running' %}<b>Reading the clinic's GHL now…</b> (this page refreshes by itself)
+{% elif ghl.at %}Read from the clinic's GHL {{ ghl.at }} UTC (every hour when this page is opened).{% else %}Not read from the clinic's GHL yet.{% endif %}
+{% if ghl.state == 'error' %}<span style="color:var(--red)"> The last read failed: {{ ghl.error }}</span>{% endif %}</span>
+<form method="post" action="{{ url_for('dashboard.ghl_overview_refresh', system=c.system_key, cid=c.id) }}" style="margin-left:auto">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" {{ 'disabled' if ghl.state == 'running' or user.preview }}>Update from GHL</button></form>
+</div>{% endif %}
 {% if r is not none %}<section class="ovsec" id="results"><h2>Results</h2>
-{% include "results.html" %}
+{% include ("results_ghl.html" if c.system_key == 'ghl_only' else "results.html") %}
 </section>{% endif %}
 {% if n is not none %}<section class="ovsec" id="numbers"><h2>Numbers</h2>
-{% include "numbers.html" %}
+{% include ("numbers_ghl.html" if c.system_key == 'ghl_only' else "numbers.html") %}
 </section>{% endif %}
 {% if a is not none %}<section class="ovsec" id="appointments"><h2>Appointments</h2>
 {% include "appointments.html" %}
