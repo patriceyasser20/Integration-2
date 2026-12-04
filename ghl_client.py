@@ -766,6 +766,20 @@ class GHLClient:
     def add_contact_tags(self, contact_id, tags):
         return self._cal("POST", f"/contacts/{contact_id}/tags", json={"tags": tags})
 
+    def patient_email_on(self, calendar_id):
+        """Whether the calendar's own "Appointment confirmed" email to the patient (the contact) is on in GHL (Dec 4)."""
+        d = self._cal("GET", f"/calendars/{calendar_id}/notifications")
+        rows = d if isinstance(d, list) else (d or {}).get("notifications") or []
+        return any(isinstance(n, dict) and n.get("receiverType") == "contact" and n.get("channel") == "email"
+                   and n.get("notificationType") == "confirmation" and n.get("isActive") and not n.get("deleted")
+                   for n in rows)
+
+    def send_email(self, contact_id, subject, html):
+        """An email to the contact from the clinic's GHL (it shows in their conversation). GHL needs the app's
+        conversations/message.write permission (Dec 4: a clinic connected before then connects GHL again)."""
+        return self._cal("POST", "/conversations/messages",
+                         json={"type": "Email", "contactId": contact_id, "subject": subject, "html": html})
+
     def create_calendar_appointment(self, calendar_id, contact_id, start_iso, end_iso, title,
                                     user_id=None, notify=True):
         """Book a patient into a GHL calendar (used by the online scheduler). Returns the new event id."""

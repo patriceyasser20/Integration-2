@@ -969,6 +969,10 @@ def scheduler_book():
         pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
     except Exception as e:
         log(f"Scheduler: couldn't send the clinic alert: {e}")
+    if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
+        _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True),
+                                "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
+                                "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"]}])
     return jsonify(ok=True, when=_when(start), type=t["name"])
 
 
@@ -1014,7 +1018,7 @@ def scheduler_book_many():
             return jsonify(error="That time isn't available any more. Please pick another one.", taken=True, index=i), 409
 
     od, ghl = _clients()
-    results, booked = [], []
+    results, booked, family, owners = [], [], [], {}   # family / owners: the confirmation for a shared email (Dec 4)
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
                                               fresh=True).items()}
@@ -1035,6 +1039,10 @@ def scheduler_book_many():
                                and (e["first"].lower(), e["last"].lower()) != (f["first"].lower(), f["last"].lower())), None)
                 info = {}
                 contact_id = _contact(ghl, f, shares=shares, info=info)
+                if info.get("email_kept"):   # (Dec 4) whose contact has each email given in this visit
+                    owners.setdefault(f["email"], contact_id)
+                elif info.get("email_owner"):
+                    owners.setdefault(f["email"], info["email_owner"])
                 try:   # remembered for when the sync creates the patient in Open Dental
                     contacts = handlers.load_contacts()
                     contacts.setdefault(contact_id, {})["gender"] = f["gender"]
@@ -1045,6 +1053,9 @@ def scheduler_book_many():
                     cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), t["name"],
                     user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
                 row["ok"] = True
+                family.append({"email": f["email"], "kept": info.get("email_kept", True),
+                               "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
+                               "when": row["when"], "cal": cal["ghl_calendar_id"]})
                 booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
                                "phone": f["phone"], "email": f["email"], "dob": f["dob"], "gender": f["gender"],
                                "notes": f["notes"],
@@ -1077,6 +1088,9 @@ def scheduler_book_many():
                 row["error"] = "We couldn't book this one. Please call us."
             results.append(row)
         invalidate()
+    for r in family:   # booked with an email another patient of the visit (or another contact) has: theirs gets it
+        r["owner"] = r["owner"] or owners.get(r["email"])
+    _family_in_background(family)
     if booked:   # the clinic hears about it at once (email / webhook); never holds up or breaks the booking
         try:
             import clinic_notify
@@ -1100,6 +1114,68 @@ def _card_for_booking(ghl, contact_id, f, start=None, type_name="", event_id="")
     if start is not None:
         booking_card.record(start, type_name, name, (_cur_form() or {}).get("name", ""), event_id)
     return booking_card.ensure_card(ghl, contact_id, name)
+
+
+def _family_in_background(rows):
+    """_send_family_emails without holding up the patient's answer (a thread)."""
+    if any(not r.get("kept") and r.get("email") for r in rows):
+        threading.Thread(target=_send_family_emails, args=(rows,), daemon=True).start()
+
+
+def _send_family_emails(rows):
+    """(Dec 4) A patient booked with an email another contact has gets a contact WITHOUT it (never on the other
+    person's chart), so GHL's own "Appointment confirmed" email can't reach them: that address gets it from here,
+    through the clinic's GHL (it shows in that contact's conversation). One email per contact for the visit; only
+    for calendars whose own "Email the patient" is on in GHL. Best effort: any failure is logged, nothing else."""
+    try:
+        _od, ghl = _clients()
+        on, by_owner = {}, {}
+        for r in rows:
+            if r.get("kept") or not r.get("email"):
+                continue   # their own contact has the email: GHL's own email reaches them
+            if r["cal"] not in on:
+                try:
+                    on[r["cal"]] = bool(ghl.patient_email_on(r["cal"]))
+                except Exception as e:
+                    log(f"Scheduler: couldn't read whether calendar {r['cal']} emails the patient ({str(e)[:150]}): "
+                        f"no confirmation sent for it")
+                    on[r["cal"]] = False
+            if not on[r["cal"]]:
+                continue
+            owner = r.get("owner") or (_lookup_contact(ghl, email=r["email"]) or {}).get("id")
+            if owner:
+                by_owner.setdefault(owner, []).append(r)
+        for owner, items in by_owner.items():
+            subject, body = _family_message(items)
+            try:
+                ghl.send_email(owner, subject, body)
+                log(f"Scheduler: emailed the confirmation of {len(items)} appointment(s) booked with an email "
+                    f"another contact has.")
+            except Exception as e:
+                log(f"Scheduler: couldn't email that confirmation ({str(e)[:200]}). If GHL says the token isn't "
+                    f"authorized for this scope: connect GHL again (the clinic's Setup page).")
+    except Exception as e:
+        log(f"Scheduler: the confirmation for a shared email failed: {e}")
+
+
+def _family_message(items):
+    """(subject, html) of that email: who was booked, the service, when; the clinic's name, phone and address."""
+    import html as _h
+    clinic = _cfg("SCHEDULER_CLINIC", {}) or {}
+    name = str(clinic.get("name") or "").strip()
+    one = len(items) == 1
+    subject = ("Appointment confirmed" if one else "Appointments confirmed") + (f" - {name}" if name else "")
+    lis = "".join(f"<li><b>{_h.escape(i['name'])}</b>: {_h.escape(i['type'])}, {_h.escape(i['when'])}</li>"
+                  for i in items)
+    out = [f"<p>Hello,</p><p>{'This appointment was' if one else 'These appointments were'} booked online"
+           f"{' at <b>' + _h.escape(name) + '</b>' if name else ''} with this email address, and "
+           f"{'is' if one else 'are'} confirmed:</p><ul>{lis}</ul>"]
+    if clinic.get("phone"):
+        out.append(f"<p>Questions or changes? Call us at {_h.escape(str(clinic['phone']))}.</p>")
+    sig = "<br>".join(_h.escape(str(x)) for x in (name, clinic.get("address") or "") if x)
+    if sig:
+        out.append(f"<p>{sig}</p>")
+    return subject, "".join(out)
 
 
 def _when(dt):
@@ -1156,45 +1232,53 @@ def _upsert(ghl, f, phone, email, tags):
 def _contact(ghl, f, shares=None, info=None):
     """The GHL contact id for this patient. A phone / email that already belongs to ANOTHER person (a family
     member) never overwrites that person's contact: the patient gets a contact of their own, without them."""
+    info = {} if info is None else info   # (Dec 4) also says whether the contact got the email, and whose it is
     tags = ["Online Booking"]
     phone, email = f["phone"], f["email"]
-    if shares:   # same phone / email as another patient of this visit
-        phone, email = "", ""
+    if shares:   # same phone / email as another patient of this visit: only what they share is left out (Dec 4:
+        # a family member with their own email keeps it, so GHL's own confirmation reaches them)
+        phone = "" if shares["phone"] == phone else phone
+        email = "" if shares["email"] == email else email
         tags = tags + ["Shared contact details"]
-    else:
-        # Who already owns this email / phone? The same person (same first and last name) is the same contact.
-        # Someone ELSE (a family member) must never be renamed or reused: that is how one patient's booking
-        # ended up on another's chart.
-        want = (f["first"].strip().lower(), f["last"].strip().lower())
-        same_id, other = None, None
-        for kind, val in (("email", email), ("phone", phone)):
-            hit = _lookup_contact(ghl, **{kind: val}) if val else None
-            if not hit:
-                continue
-            nm = (str(hit.get("firstName", "")).strip().lower(), str(hit.get("lastName", "")).strip().lower())
-            if nm == want:
-                same_id = same_id or hit.get("id")
-            else:
-                other = other or (hit, kind)
-        if other and not same_id:
-            hit, kind = other
-            if info is not None:
-                info["dup_name"] = f"{hit.get('firstName', '')} {hit.get('lastName', '')}".strip() or "another contact"
-            phone, email = ("" if kind == "phone" else phone), ("" if kind == "email" else email)
+    # Who already owns this email / phone? The same person (same first and last name) is the same contact.
+    # Someone ELSE (a family member) must never be renamed or reused: that is how one patient's booking
+    # ended up on another's chart.
+    want = (f["first"].strip().lower(), f["last"].strip().lower())
+    same_id, other = None, None
+    for kind, val in (("email", email), ("phone", phone)):
+        hit = _lookup_contact(ghl, **{kind: val}) if val else None
+        if not hit:
+            continue
+        nm = (str(hit.get("firstName", "")).strip().lower(), str(hit.get("lastName", "")).strip().lower())
+        if nm == want:
+            same_id = same_id or hit.get("id")
+        else:
+            other = other or (hit, kind)
+    if other and not same_id:
+        hit, kind = other
+        info["dup_name"] = f"{hit.get('firstName', '')} {hit.get('lastName', '')}".strip() or "another contact"
+        if kind == "email":
+            info["email_owner"] = hit.get("id")   # who gets this patient's confirmation instead (Dec 4)
+        phone, email = ("" if kind == "phone" else phone), ("" if kind == "email" else email)
+        if "Shared contact details" not in tags:
             tags = tags + ["Shared contact details"]
     try:
         res = _upsert(ghl, f, phone, email, tags)
+        info["email_kept"] = bool(email)
     except _Duplicate as d:
         name = str(d.meta.get("contactName", "")).strip().lower()
         if name == f"{f['first']} {f['last']}".strip().lower() and d.meta.get("contactId"):
+            info["email_kept"] = True
             return d.meta["contactId"]   # the same person is already a contact: use it
-        if info is not None:
-            info["dup_name"] = d.meta.get("contactName") or "another contact"
+        info["dup_name"] = d.meta.get("contactName") or "another contact"
         field = str(d.meta.get("matchingField", "")).lower()   # drop what clashed first, then both
+        if field == "email" and d.meta.get("contactId"):
+            info["email_owner"] = d.meta["contactId"]
         res = None
         for ph, em in (("" if field == "phone" else phone, "" if field in ("email",) else email), ("", "")):
             try:
                 res = _upsert(ghl, f, ph, em, tags + ["Shared contact details"])
+                info["email_kept"] = bool(em)
                 break
             except _Duplicate:
                 continue

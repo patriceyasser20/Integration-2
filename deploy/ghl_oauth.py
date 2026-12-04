@@ -27,7 +27,9 @@ SCOPES = ("contacts.readonly contacts.write opportunities.readonly opportunities
           "calendars.write calendars/events.readonly calendars/events.write locations.readonly "
           "locations/customFields.readonly locations/customFields.write users.readonly "
           # the calls and numbers: where a contact with no source came from (the number it called)
-          "conversations.readonly conversations/message.readonly phonenumbers.read numberpools.read").split()
+          "conversations.readonly conversations/message.readonly phonenumbers.read numberpools.read "
+          # (Dec 4) the confirmation for a patient booked with an email another contact has (scheduler.py)
+          "conversations/message.write").split()
 
 
 _CACHE = {}                   # clinic -> (access token, expires_at), in this process only
@@ -118,9 +120,11 @@ def status(clinic):
         return {"connected": False, "error": str(e)[:200]}
     if not r:
         return {"connected": False}
+    granted = str(r.get("scope") or "").split()   # (Dec 4) a clinic connected before a permission was added
     return {"connected": True, "location_id": r.get("location_id"), "connected_at": _toronto(r.get("connected_at")),
             "connected_by": r.get("connected_by"), "refreshed_at": _toronto(r.get("refreshed_at")),
-            "expires_in_min": int((float(r.get("expires_at") or 0) - time.time()) // 60), "error": r.get("error")}
+            "expires_in_min": int((float(r.get("expires_at") or 0) - time.time()) // 60), "error": r.get("error"),
+            "missing": [x for x in SCOPES if x not in granted] if granted else []}
 
 
 def _toronto(utc_text):
