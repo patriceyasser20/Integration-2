@@ -1121,7 +1121,7 @@ def _create_appointment(ghl, cal, contact_id, start, end, title, f):
     kw = dict(user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
     args = (cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), title)
     try:
-        return ghl.create_calendar_appointment(*args, description=f"Phone: {f['phone']}\nEmail: {f['email']}", **kw)
+        return ghl.create_calendar_appointment(*args, description=f"Phone: {f['phone']}<br>\nEmail: {f['email']}", **kw)   # <br>: a new line in GHL's email
     except TypeError:
         return ghl.create_calendar_appointment(*args, **kw)
 
