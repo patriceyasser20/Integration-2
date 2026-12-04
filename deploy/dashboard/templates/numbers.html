@@ -1,6 +1,6 @@
 {# The Numbers section of a clinic's Overview page (clinic_overview.html). The ROI is Profound's only (Dec 4): a
    clinic's own account (or Profound viewing as one) sees everything else. #}
-{% set roi = user and user.role in ('profound_admin', 'profound_staff') %}
+{% set roi = user and user.role in ('profound_admin', 'profound_staff') %}{# Profound only: the investment and the ROI (clinics: part 24, 26) #}
 <form class="card range" method="get" action="{{ url_for('dashboard.clinic', system=c.system_key, cid=c.id) }}#numbers">
   {% for v in keep_src %}<input type="hidden" name="src" value="{{ v }}">{% endfor %}
   <label>Dates
@@ -17,8 +17,8 @@
   <div class="tile"><div class="k">From our marketing</div><div class="v">{{ n.marketing|money }}</div>
     <div class="small muted">treatment value</div></div>
   <div class="tile"><div class="k">New patients from marketing</div><div class="v">{{ n.wins|num }}</div></div>
-  <div class="tile"><div class="k">Marketing investment</div><div class="v" id="investment">–</div></div>
-  {% if roi %}<div class="tile"><div class="k">Return on investment</div><div class="v" id="roi">–</div></div>{% endif %}
+  {% if roi %}<div class="tile"><div class="k">Marketing investment</div><div class="v" id="investment">–</div></div>
+  <div class="tile"><div class="k">Return on investment</div><div class="v" id="roi">–</div></div>{% endif %}
 </div>
 {% if n.production is none %}
 <div class="card muted">Production isn't available yet for this clinic.</div>
@@ -26,13 +26,13 @@
 <div class="card">
 <table>
 <tr><th>{{ {'day': 'Day', 'week': 'Week', 'month': 'Month'}[n.group] }}</th><th class="n">Production</th><th class="n">Procedures done</th>
-<th class="n">New patients from marketing</th><th class="n">Treatment value from marketing</th><th class="n">Investment</th>{% if roi %}<th class="n">ROI</th>{% endif %}</tr>
+<th class="n">New patients from marketing</th><th class="n">Treatment value from marketing</th>{% if roi %}<th class="n">Investment</th><th class="n">ROI</th>{% endif %}</tr>
 {% for r in n.rows|reverse %}
 <tr><td style="white-space:nowrap">{{ r.label }}</td><td class="n">{{ r.production|money }}</td><td class="n">{{ r.procedures|num }}</td>
-<td class="n">{{ r.wins|num }}</td><td class="n">{{ r.marketing|money }}</td><td class="n">–</td>{% if roi %}<td class="n">–</td>{% endif %}</tr>
+<td class="n">{{ r.wins|num }}</td><td class="n">{{ r.marketing|money }}</td>{% if roi %}<td class="n">–</td><td class="n">–</td>{% endif %}</tr>
 {% endfor %}
 <tr><th>Total</th><th class="n">{{ n.production|money }}</th><th class="n">{{ n.procedures|num }}</th><th class="n">{{ n.wins|num }}</th>
-<th class="n">{{ n.marketing|money }}</th><th class="n">–</th>{% if roi %}<th class="n">–</th>{% endif %}</tr>
+<th class="n">{{ n.marketing|money }}</th>{% if roi %}<th class="n">–</th><th class="n">–</th>{% endif %}</tr>
 </table>
 {% if n.production_updated %}<p class="small muted" style="margin-bottom:0">Production updated {{ n.production_updated|ago }}.</p>{% endif %}
 </div>

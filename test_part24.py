@@ -33,9 +33,8 @@ for who, cl in (("a clinic account", desk), ("Profound viewing as the clinic", N
             sess["view_as"] = {"role": "clinic_admin", "clinic": "welland"}
     sec = numbers(cl.get(W).get_data(as_text=True))
     assert "Return on investment" not in sec and 'id="roi"' not in sec and "ROI" not in sec, who
-    assert all(k in sec for k in ("Production", "From our marketing", "New patients from marketing",
-                                  "Marketing investment")), who
-    assert heads(sec)[-1] == "Investment", (who, heads(sec))
+    assert all(k in sec for k in ("Production", "From our marketing", "New patients from marketing")), who
+    # (the investment is hidden from clinics too since part 26: test_part26.py)
     rows = re.findall(r"<tr>(.*?)</tr>", sec, re.S)
     assert len({len(re.findall(r"<t[dh][ >]", r)) for r in rows}) == 1, (who, "every row the same number of cells")
     print(f"ok  {who}: the Numbers without the ROI (box and column), the rest as before")
