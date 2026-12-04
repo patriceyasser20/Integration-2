@@ -65,6 +65,8 @@ subject, text = sent[0][1], sent[0][2]
 check("it says who booked, what, when, the calendar and the clinic", "Leo Tester" in subject and "Demo Dental" in subject
       and all(x in text for x in ("Leo Tester", "New Patient Exam", "Saturday, December 5, 2026 at 11:00 AM",
                                   "New Patient", "Demo Dental")))
+check("no line about the dashboard at the end (Dec 4: removed)", "hidden copy" not in text and "dashboard" not in text
+      and text.rstrip().endswith("Demo Dental"))
 check("the note is gone once sent", booking_bcc.pending(B1) == [])
 sent.clear()
 booking_bcc.queue(dict(ENTRY, cal="CAL-B"), folder=B1)

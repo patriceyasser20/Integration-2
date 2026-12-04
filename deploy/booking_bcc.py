@@ -88,8 +88,7 @@ def message(note, clinic):
              f"Service:  {note.get('type') or '-'}",
              f"When:     {note.get('when') or '-'}",
              f"Calendar: {note.get('cal_name') or note.get('cal') or '-'}",
-             f"Clinic:   {clinic}", "",
-             "You get this as a hidden copy (BCC): set on the Profound dashboard, Online booking > Booking alerts."]
+             f"Clinic:   {clinic}"]
     return subject, "\n".join(lines)
 
 
