@@ -7,6 +7,7 @@ and at the server itself, and emails ALERT_EMAIL_TO:
   - its practice system (Open Dental / Oryx) not answering for 15+ minutes
   - errors: a crash (HTTP 500) in a clinic or in the dashboard; 3+ changes failing to sync within an hour
   - something unusual: 10+ wrong dashboard passwords in 15 minutes, the disk 90% full, a clinic's queue stuck above 200
+  - 5+ events from Profound's GHL app refused in an hour for their signature (e.g. GHL switched its key)
 One email when it starts, again at most every ALERT_REPEAT_HOURS (6) while it lasts, and "Fixed" when it's over.
 No patient details and no secrets in an email: which clinic, what, since when, where to look.
 
@@ -206,7 +207,10 @@ def _since(t):
     return _stamp(t) if t else "unknown"
 
 
-def check(clinics, data_root, now=None, audit=None, disk=None):
+REFUSED_PER_HOUR = 5   # GHL app events refused for their signature
+
+
+def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
     """What's wrong right now: {key: (title, text)}. clinics: {id: launcher.Clinic}; audit: the dashboard's newest
     audit entries ({"at": ISO, "action"}); disk: (total, used) bytes of the data disk."""
     now = time.time() if now is None else now
@@ -263,6 +267,13 @@ def check(clinics, data_root, now=None, audit=None, disk=None):
             out[f"failed:{cid}"] = (f"{cid}: changes failing to sync",
                                     f"{failed} changes failed after every retry in the last hour at '{cid}'. "
                                     f"The dashboard's Problems tab lists them.")
+    if refused >= REFUSED_PER_HOUR:
+        out["ghl_signature"] = ("GHL app events refused (signature)",
+                                f"{refused} events from Profound's GHL app were refused in the last hour: their "
+                                f"signature didn't match GHL's public key on the server. If GHL switched keys "
+                                f"(Dec 21, 2026), put the new key in GHL_WEBHOOK_PUBLIC_KEY on Render (Environment) "
+                                f"and empty GHL_WEBHOOK_PUBLIC_KEY_2. Until then, clinics using the app's events "
+                                f"don't get GHL's changes.")
     if disk:
         total, used = disk
         if total and used / total >= DISK_FULL:
@@ -294,12 +305,20 @@ def new_errors(clinics, data_root):
     return found
 
 
+def _refused(now):
+    try:
+        from dashboard import events
+        return events.refused_since(now - 3600)
+    except Exception:
+        return 0
+
+
 def tick(clinics, data_root, now=None, audit=None, disk=None):
     """One look: new problems emailed, ongoing ones repeated when due, the ones that are over "Fixed"."""
     now = time.time() if now is None else now
     if now - _started[0] < GRACE:
         return {}
-    wrong = check(clinics, data_root, now, audit, disk)
+    wrong = check(clinics, data_root, now, audit, disk, refused=_refused(now))
     for key, (title, text) in wrong.items():
         problem(key, title, text, now)
     for key, entry in list(active().items()):

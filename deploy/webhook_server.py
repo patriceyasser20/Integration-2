@@ -685,7 +685,7 @@ def main():
     log(f"Listening on port {port}. Waiting for changes...")
     try:
         from waitress import serve
-        serve(app, host="0.0.0.0", port=port)
+        serve(app, host="0.0.0.0", port=port, threads=16)   # Dec 4: was waitress's 4 (the booking form's bursts)
     except ImportError:
         app.run(host="0.0.0.0", port=port)
 

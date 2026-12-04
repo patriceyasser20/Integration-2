@@ -11,7 +11,9 @@ it passed on to its own /ghl address, exactly as its GHL workflows did, with the
   deleted cards and appointments are not passed on (the workflows didn't either).
 Only events with a valid signature are passed on.
   * the signature: X-GHL-Signature (Ed25519) checked with GHL's public key, GHL_WEBHOOK_PUBLIC_KEY on the server
-    (copied from GHL's webhook documentation). Without the key, events are counted as "not checked".
+    (copied from GHL's webhook documentation). Without the key, events are counted as "not checked". While GHL
+    switches keys (Dec 21, 2026), GHL_WEBHOOK_PUBLIC_KEY_2 holds the next one: either passes. Refused events are
+    counted (refused_since) and 5+ in an hour email the owner (server_alerts.py).
   * which clinic: the event's locationId compared with each clinic's GHL_LOCATION_ID.
   * per clinic: how many of each type, when the last came, and the NAMES of the fields an event has (never the
     values: no names, phones or emails are kept), in DATA_ROOT/dashboard/app_events.json.
@@ -53,18 +55,35 @@ def _save(data):
     os.replace(tmp, _file())
 
 
+def _keys():
+    """GHL's public keys: GHL_WEBHOOK_PUBLIC_KEY (the one in use) and GHL_WEBHOOK_PUBLIC_KEY_2 (the next one, while
+    GHL switches keys: Dec 21, 2026). Each as PEM or the bare base64 GHL's email shows; one setting may hold several
+    PEM blocks. A key that can't be read is skipped (the others still work)."""
+    import re
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    out = []
+    for name in ("GHL_WEBHOOK_PUBLIC_KEY", "GHL_WEBHOOK_PUBLIC_KEY_2"):
+        text = os.environ.get(name, "").replace("\\n", "\n").strip()
+        if not text:
+            continue
+        blocks = re.findall(r"-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----", text, re.S) or [
+            "-----BEGIN PUBLIC KEY-----\n" + re.sub(r"\s+", "", text) + "\n-----END PUBLIC KEY-----"]
+        for block in blocks:
+            try:
+                out.append(load_pem_public_key(block.encode()))
+            except Exception:
+                continue
+    return out
+
+
 def verify(raw, signature):
-    """True / False when GHL's public key is set; None when it isn't (can't tell)."""
-    pem = os.environ.get("GHL_WEBHOOK_PUBLIC_KEY", "").strip()
-    if not pem:
+    """True / False when GHL's public key is set (either key passes, during a key switch); None when none is set
+    (can't tell)."""
+    if not (os.environ.get("GHL_WEBHOOK_PUBLIC_KEY", "").strip() or os.environ.get("GHL_WEBHOOK_PUBLIC_KEY_2", "").strip()):
         return None
     if not signature:
         return False
     try:
-        from cryptography.hazmat.primitives.serialization import load_pem_public_key
-        if "BEGIN" not in pem:
-            pem = "-----BEGIN PUBLIC KEY-----\n" + pem + "\n-----END PUBLIC KEY-----"
-        key = load_pem_public_key(pem.replace("\\n", "\n").encode())
         sig = base64.b64decode(signature)
     except Exception:
         return False
@@ -74,13 +93,22 @@ def verify(raw, signature):
         tries.append(json.dumps(json.loads(raw), separators=(",", ":"), ensure_ascii=False).encode())
     except ValueError:
         pass
-    for body in tries:
-        try:
-            key.verify(sig, body)
-            return True
-        except Exception:
-            continue
+    for key in _keys():
+        for body in tries:
+            try:
+                key.verify(sig, body)
+                return True
+            except Exception:
+                continue
     return False
+
+
+_REFUSED = deque(maxlen=500)    # when events were refused for their signature (the alert email counts them)
+
+
+def refused_since(t):
+    """How many events were refused for their signature since t (epoch seconds)."""
+    return sum(1 for x in list(_REFUSED) if x >= t)
 
 
 def clinic_for(location_id):
@@ -165,6 +193,7 @@ def receive():
     raw = request.get_data() or b""
     ok = verify(raw, request.headers.get("X-GHL-Signature", ""))
     if ok is False:
+        _REFUSED.append(time.time())
         return jsonify(error="bad signature"), 401
     try:
         ev = json.loads(raw or b"{}")
