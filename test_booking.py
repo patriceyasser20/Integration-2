@@ -129,9 +129,16 @@ vals = {k: json.loads(html.unescape(v)) for k, v in
         re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r.get_data(as_text=True))}
 assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {"name": "Welland Dental", "phone": "(905) 555-0100",
                                                  "email": "desk@welland.example"}          # no "logo" at all
-for change, msg in [({"c_name": ""}, "name is needed"), ({"c_email": "nope"}, "doesn't look right"),
-                    ({"c_phone": "call me"}, "may only use")]:
+for change, msg in [({"c_email": "nope"}, "doesn't look right"), ({"c_phone": "call me"}, "may only use")]:
     assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
+# Dec 4: the clinic's name, phone and email are optional too (the form then just doesn't show them)
+r = b.post(W, data=dict(f, c_name="", c_phone="", c_email="", c_logo_remove="1"))
+vals = {k: json.loads(html.unescape(v)) for k, v in
+        re.findall(r"<code>(WELLAND__CFG_\w+)</code></td><td><textarea[^>]*>([^<]*)</textarea>", r.get_data(as_text=True))}
+assert vals["WELLAND__CFG_SCHEDULER_CLINIC"] == {}, vals.get("WELLAND__CFG_SCHEDULER_CLINIC")
+labels = re.findall(r'<span>(Clinic name|Phone|Email) <em>Optional</em></span><input type="text" name="c_(name|phone|email)"',
+                    b.get(W).get_data(as_text=True))
+assert [x[0] for x in labels] == ["Clinic name", "Phone", "Email"], labels   # each labelled Optional, like Location
 page_w = b.get(W).get_data(as_text=True)
 assert "Customer Booked Appointment" not in page_w and 'name="alerts"' not in page_w   # Dec 2: that hint is gone
 assert vals["WELLAND__CFG_SCHEDULER_STEP_MINUTES"] == 30 and vals["WELLAND__CFG_SCHEDULER_CLOSED_DATES"] == []

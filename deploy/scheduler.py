@@ -80,6 +80,14 @@ DEFAULT_HOURS = {d: [("08:30", "17:00")] for d in range(5)}   # Monday-Friday
 _lock = threading.Lock()
 _clients_cache = {}
 _busy_cache = {}
+STALE_OK = 600   # seconds (Dec 4): while Open Dental can't be read, times read this recently are still offered
+UNREADABLE = "We can't check the clinic's schedule right now. Please try again in a minute, or call the clinic."
+
+
+class ScheduleUnreadable(Exception):
+    """The schedule couldn't be read (Open Dental slow or down): the patient is told UNREADABLE (503), not a crash."""
+
+
 _version = [0]   # bumped whenever Open Dental or the GHL calendar changes: open forms watch it and refresh instantly
 
 
@@ -541,7 +549,13 @@ def _busy(first, last, fresh=False):
         hit = _busy_cache.get(key)
         if not fresh and hit and time.time() - hit[0] < ttl:
             return hit[1]   # another form read it while this one waited
-        busy = _read_busy(first, last)
+        try:
+            busy = _read_busy(first, last)
+        except Exception as e:   # Dec 4: Open Dental took over 30 s (ReadTimeout) and the form crashed
+            log(f"Scheduler: couldn't read the schedule ({type(e).__name__}: {str(e)[:200]})")
+            if not fresh and hit and time.time() - hit[0] < STALE_OK:
+                return hit[1]    # times read a few minutes ago (it keeps its time); a booking still reads fresh
+            raise ScheduleUnreadable(str(e)[:200]) from e
         _busy_cache[key] = (time.time(), busy)
         return busy
 
@@ -718,6 +732,12 @@ def _origin_header():
 def _preflight():
     if request.method == "OPTIONS":
         return Response(status=204)
+
+
+@bp.errorhandler(ScheduleUnreadable)
+def _unreadable(_e):
+    """Times or a booking while the schedule can't be read: a plain message for the patient; nothing is booked."""
+    return jsonify(error=UNREADABLE), 503
 
 
 @bp.after_request

@@ -87,9 +87,9 @@
 {% if v.clinic.logo %}<label class="rmlogo small"><input type="checkbox" name="c_logo_remove" value="1"> Remove logo</label>{% endif %}
 </div>
 <div class="cdfields">
-<label class="full">Clinic name<input type="text" name="c_name" maxlength="80" value="{{ f.get('c_name') if f else (v.clinic.name or '') }}"></label>
-<label>Phone<input type="text" name="c_phone" maxlength="30" placeholder="(905) 555-0123" value="{{ f.get('c_phone') if f else (v.clinic.phone or '') }}"></label>
-<label>Email<input type="text" name="c_email" maxlength="120" placeholder="frontdesk@clinic.ca" value="{{ f.get('c_email') if f else (v.clinic.email or '') }}"></label>
+<label class="full"><span>Clinic name <em>Optional</em></span><input type="text" name="c_name" maxlength="80" value="{{ f.get('c_name') if f else (v.clinic.name or '') }}"></label>
+<label><span>Phone <em>Optional</em></span><input type="text" name="c_phone" maxlength="30" placeholder="(905) 555-0123" value="{{ f.get('c_phone') if f else (v.clinic.phone or '') }}"></label>
+<label><span>Email <em>Optional</em></span><input type="text" name="c_email" maxlength="120" placeholder="frontdesk@clinic.ca" value="{{ f.get('c_email') if f else (v.clinic.email or '') }}"></label>
 <label class="full"><span>Location <em>Optional · shown with a map link</em></span><input type="text" name="c_address" maxlength="200" placeholder="320 Niagara St, Welland, ON" value="{{ f.get('c_address') if f else (v.clinic.address or '') }}"></label>
 {% if session_role in ('profound_admin', 'profound_staff') %}<label class="full"><span>GHL tracking ID <em>Optional · from the clinic's GHL: Settings &gt; External Tracking (the ID or the whole code)</em></span><input type="text" name="c_tracking" placeholder="tk_1b8336..." value="{{ f.get('c_tracking') if f else (v.clinic.tracking_id or '') }}"></label>{% endif %}
 </div>

@@ -182,14 +182,14 @@ ADDRESS = re.compile(r"^[\w\s,.#'&()/\-]{3,200}$", re.UNICODE)
 
 
 def _clinic_details(form, cur, logo=None):
-    """What the booking form shows about the clinic: name (needed), phone, email, location, and a logo only if it has
-    one. logo: the address of a logo just uploaded; None keeps the current one (or removes it, c_logo_remove)."""
+    """What the booking form shows about the clinic, each only if given (Dec 4: the name is optional too): name,
+    phone, email, location, logo. logo: the address of a logo just uploaded; None keeps the current one (or removes
+    it, c_logo_remove)."""
     name = form.get("c_name", "").strip()[:80]
-    if not name:
-        raise ValueError("Clinic details: the clinic's name is needed (it's shown on the booking form)")
     old = cur.get("clinic") or {}
     out = {k: v for k, v in old.items() if k not in ("name", "phone", "email", "logo", "tracking_id", "address")}
-    out["name"] = name
+    if name:
+        out["name"] = name
     phone = form.get("c_phone", "").strip()[:30]
     if phone:
         if not re.fullmatch(r"[0-9+()\-. ]{7,30}", phone):
