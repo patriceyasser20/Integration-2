@@ -2,7 +2,7 @@
 {% block head %}<style>td.acts{width:48px;text-align:right}</style>{% endblock %}
 {% block body %}
 <h1>Your team</h1>
-<p class="sub">The accounts of {{ clinic_name }}. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip"><b>Front desk</b> accounts see the Pipeline and Problems (with patient names, so they can fix them). <b>Clinic admin</b> accounts also see Online booking and the Sync settings, and can manage this team. A new account gets a first password the person must change at their first sign-in.</span></span></p>
+<p class="sub">The accounts of {{ clinic_name }}.</p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if new_pw %}<div class="flash"><b>First password for {{ new_pw[0] }}:</b> <code>{{ new_pw[1] }}</code><br>
 <span class="small">Shown only now. Give it to them in person or by phone, never by email or chat.</span></div>{% endif %}

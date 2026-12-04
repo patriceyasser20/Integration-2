@@ -49,6 +49,8 @@ w = client("admin@welland.ca")
 page = w.get(T).get_data(as_text=True)
 assert "Your team" in page and "desk@welland.ca" in page and "admin@welland.ca" in page
 assert "desk@aroma.ca" not in page and "boss@profoundmarketing.com" not in page and "staff@" not in page
+sub = page[page.index('<p class="sub">'):].split("</p>")[0]
+assert "The accounts of" in sub and 'class="info"' not in sub and 'class="tip"' not in sub, sub   # no ⓘ (Dec 4)
 tok = csrf_of(w.get(T))
 # add a front desk account: shown once, belongs to Welland, audited
 r = w.post(T, data={"csrf": tok, "action": "add", "email": "New.Desk@Welland.ca", "role": "clinic_viewer"}).get_data(as_text=True)
