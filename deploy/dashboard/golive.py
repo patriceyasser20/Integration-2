@@ -41,6 +41,18 @@ def load(cid=None):
     return data.get(cid, {}) if cid else data
 
 
+def _replace(tmp, dst, tries=50):
+    """os.replace, tried again for up to a second: Windows refuses it ("Access is denied") while another thread has
+    the file open for reading (the page polls it; found Dec 4 in test_clinic_form.py). Linux never refuses."""
+    for i in range(tries):
+        try:
+            return os.replace(tmp, dst)
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.02)
+
+
 def _save(cid, **parts):
     with _LOCK:
         data = load()
@@ -48,7 +60,7 @@ def _save(cid, **parts):
         tmp = _state_file() + ".tmp"
         with open(tmp, "w") as f:
             json.dump(data, f)
-        os.replace(tmp, _state_file())
+        _replace(tmp, _state_file())
 
 
 def _now():
@@ -185,7 +197,7 @@ def reset(cid):
         tmp = _state_file() + ".tmp"
         with open(tmp, "w") as f:
             json.dump(data, f)
-        os.replace(tmp, _state_file())
+        _replace(tmp, _state_file())
 
 
 def three_done(cid, frm, to):
