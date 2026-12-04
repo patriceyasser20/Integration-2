@@ -75,6 +75,7 @@
 </form>
 {% endif %}
 <form method="post" class="bk" enctype="multipart/form-data" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">
+<button class="defsave" tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);border:0">Save</button>{# Enter in any box = Save (Dec 4: it was a form's Delete) #}
 <input type="hidden" name="csrf" value="{{ csrf }}">
 
 <div class="card cd"><h3 style="margin:0 0 4px">Clinic details</h3>
