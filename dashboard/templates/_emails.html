@@ -1,0 +1,9 @@
+{# One email per box, "+ Add email" for another, × to remove one (Dec 4). The boxes share one name: the server reads
+   them all (request.form.getlist). ui.js adds / removes boxes; without it the boxes still work. #}
+{% macro email_boxes(name, values, label, max=10) %}
+{% set vals = (values or [])|list %}
+<div class="mails" data-mails data-max="{{ max }}">
+{% for v in (vals if vals else ['']) %}<div class="mailrow"><input type="text" inputmode="email" autocomplete="off" name="{{ name }}" maxlength="120" aria-label="{{ label }}" placeholder="frontdesk@clinic.com" value="{{ v }}"><button type="button" class="ghost mailx" data-rmmail aria-label="Remove this email" title="Remove this email">×</button></div>
+{% endfor %}<button type="button" class="ghost mailadd" data-addmail{{ ' hidden' if vals|length >= max }}>+ Add email</button>
+</div>
+{% endmacro %}

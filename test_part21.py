@@ -156,7 +156,8 @@ check("saved: set on GHL, kept, back on the card", r.status_code == 302 and r.he
       and applied == [("CAL-EM", ["front@clinic.com", "b@clinic.com"])]
       and alerts().get("CAL-EM") == ["front@clinic.com", "b@clinic.com"])
 pg = a.get(base + "?alerts=1").get_data(as_text=True)
-check("the card shows them, and 'Saved'", 'value="front@clinic.com, b@clinic.com"' in pg and "Booking alerts saved" in pg)
+check("the card shows them (one per box since Dec 4, part 32), and 'Saved'", re.findall(
+    r'name="alerts_CAL-EM"[^>]*value="([^"]*)"', pg) == ["front@clinic.com", "b@clinic.com"] and "Booking alerts saved" in pg)
 applied.clear()
 before = alerts()
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "front@clinic, x"}))

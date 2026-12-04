@@ -203,3 +203,31 @@ document.addEventListener("click", function (e) {
     for (var i = 0; i < panels.length; i++) if (panels[i].open) { panels[i].open = false; panels[i].querySelector("summary").focus(); }
   });
 })();
+
+// Booking alert emails, one per box (Dec 4): "+ Add email" adds a box (up to data-max), × removes one (the last one
+// left is only emptied). The boxes share one name, so the server gets them all.
+document.addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target : null;
+  if (!t) return;
+  var add = t.closest("[data-addmail]"), rm = t.closest("[data-rmmail]");
+  if (!add && !rm) return;
+  var box = (add || rm).closest("[data-mails]"), max = +(box.getAttribute("data-max") || 10);
+  var rows = box.querySelectorAll(".mailrow"), btn = box.querySelector("[data-addmail]");
+  if (add) {
+    if (rows.length >= max) return;
+    var row = rows[rows.length - 1].cloneNode(true), inp = row.querySelector("input");
+    inp.value = "";
+    box.insertBefore(row, add);
+    inp.focus();
+  } else {
+    var gone = rm.closest(".mailrow"), prev = gone.previousElementSibling;
+    if (rows.length > 1) {
+      gone.parentNode.removeChild(gone);
+      (prev && prev.querySelector ? prev.querySelector("input") : box.querySelector("input")).focus();
+    } else {
+      gone.querySelector("input").value = "";
+      gone.querySelector("input").focus();
+    }
+  }
+  if (btn) btn.hidden = box.querySelectorAll(".mailrow").length >= max;
+});

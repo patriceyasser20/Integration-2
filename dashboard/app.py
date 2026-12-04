@@ -1116,7 +1116,7 @@ def _new_calendar(c, cid, old, s, loc, me):
         return _form_editor(c, cid, old, s, cal_error="Give the new calendar a name.")
     if not who:
         return _form_editor(c, cid, old, s, cal_error="Pick its team member (GHL books for them).")
-    extra, why = calendars.parse_emails(request.form.get("new_cal_alerts", ""))
+    extra, why = calendars.parse_emails(", ".join(request.form.getlist("new_cal_alerts")))   # one per box (Dec 4)
     if why:
         return _form_editor(c, cid, old, s, cal_error=f"Booking alerts: {why}")
     try:
@@ -1196,7 +1196,7 @@ def _alert_inputs(cals, form):
         k = cal["ghl_calendar_id"]
         if f"alerts_{k}" not in form:
             continue
-        emails, why = calendars.parse_emails(form.get(f"alerts_{k}", ""))
+        emails, why = calendars.parse_emails(", ".join(form.getlist(f"alerts_{k}")))   # one per box (Dec 4)
         if why:
             return {}, {}, f"Booking alerts, {cal['name']}: {why}"
         wanted[k], patient[k] = emails, bool(form.get(f"patient_{k}"))   # (Dec 4)

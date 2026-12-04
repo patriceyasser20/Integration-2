@@ -1,4 +1,5 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · {{ form.name if form else 'New form' }}{% endblock %}
+{% from "_emails.html" import email_boxes %}
 {% block body %}
 {% include "clinic_tabs.html" %}
 <style>
@@ -18,7 +19,7 @@
 .newcal>summary::-webkit-details-marker{display:none}.newcal>summary:hover,.newcal[open]>summary{background:var(--accent-soft);border-color:var(--accent)}
 .newcal>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ncpanel{position:absolute;right:0;top:calc(100% + 8px);z-index:30;width:340px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(10,20,30,.22);padding:16px;display:flex;flex-direction:column;gap:12px}
-.ncpanel label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}.ncpanel button{align-self:flex-start}
+.ncpanel label,.ncmails{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}.ncmails .mails{font-size:15px}.ncpanel button{align-self:flex-start}
 /* Hours: two choices side by side */
 .seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
 .seg label{position:relative;cursor:pointer}.seg input{position:absolute;opacity:0;width:1px;height:1px}
@@ -90,7 +91,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <label>Calendar name<input type="text" name="new_cal_name" maxlength="100" value="{{ f.get('new_cal_name', '') if (f and cal_error) else '' }}" placeholder="Emergencies"></label>
 <label>Team member (bookings go to them)<select name="new_cal_user"><option value="">Pick a user…</option>
 {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if f and cal_error and f.get('new_cal_user') == u.id }}>{{ u.name }}</option>{% endfor %}</select></label>
-<label><span>More emails for booking alerts (optional)</span><input type="text" name="new_cal_alerts" maxlength="1000" value="{{ f.get('new_cal_alerts', '') if (f and cal_error) else '' }}" placeholder="frontdesk@clinic.com, dr@clinic.com"></label>
+<div class="ncmails"><span>More emails for booking alerts (optional)</span>{{ email_boxes('new_cal_alerts', f.getlist('new_cal_alerts') if (f and cal_error) else [], "An email for booking alerts") }}</div>
 <p class="small muted" style="margin:-4px 0 0">Booking alerts go to the team member by email, and to these emails; the patient gets GHL's "Appointment confirmed" email. Change them later under Online booking › Booking alerts.</p>
 {% if cal_error %}<div class="err" style="margin:0">{{ cal_error }}</div>{% endif %}
 <button name="action" value="new_calendar" formnovalidate>Create calendar</button>
