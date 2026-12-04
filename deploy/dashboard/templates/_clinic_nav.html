@@ -1,0 +1,21 @@
+{# A clinic's sections: Overview (Results, Numbers, Appointments), Online booking, Setup, Problems or Bookings...
+   side=True: under the clinic's name in the side menu (Dec 4), its Overview sections always shown (no ▾ pop-up);
+   otherwise the row of tabs above the page (where the side menu doesn't list the clinic). #}
+{% macro clinic_nav(c, tab, side=False) %}
+{% set ov = [] %}{% set home = url_for('dashboard.clinic', system=c.system_key, cid=c.id) %}
+{% if can('results') %}{% set _ = ov.append(('results', 'Results', home ~ '#results')) %}{% endif %}
+{% if can('numbers') %}{% set _ = ov.append(('numbers', 'Numbers', home ~ '#numbers')) %}{% endif %}
+{% if can('appointments') %}{% set _ = ov.append(('appointments', 'Appointments', home ~ '#appointments')) %}{% endif %}
+{% set ghl_only = c.system_key == 'ghl_only' %}
+<nav class="tabs" aria-label="{{ c.name }}">
+  {% if ov %}<div class="tabdrop {{ 'on' if tab == 'overview' }}" data-tab="overview">
+    <a class="tabhead" href="{{ home }}"{% if not side %} aria-haspopup="true"{% endif %}{% if tab == 'overview' %} aria-current="page"{% endif %}>Overview{% if not side %} <span aria-hidden="true">▾</span>{% endif %}</a>
+    <div class="tabmenu-list"{% if not side %} role="menu"{% endif %}>{% for key, label, href in ov %}<a{% if not side %} role="menuitem"{% endif %} href="{{ href }}">{{ label }}</a>{% endfor %}</div>
+  </div>{% endif %}
+  {% if can('booking') and ((ghl_only and added_here(c.id)) or c.system_key == 'opendental' or (c.system_key == 'oryx' and added_here(c.id))) %}<a data-tab="booking" class="{{ 'on' if tab=='booking' }}" href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">Online booking</a>{% endif %}
+  {% if can('connect') and added_here(c.id) %}<a data-tab="setup" class="{{ 'on' if tab=='setup' }}" href="{{ url_for('dashboard.clinic_setup', cid=c.id) }}">Setup</a>{% endif %}
+  {% if ghl_only %}{% if can('bookings') %}<a data-tab="bookings" class="{{ 'on' if tab=='bookings' }}" href="{{ url_for('dashboard.bookings_page', system=c.system_key, cid=c.id) }}">Bookings</a>{% endif %}
+  {% else %}{% if can('problems') %}<a data-tab="problems" class="{{ 'on' if tab=='problems' }}" href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">Problems</a>{% endif %}
+  {% if can('connect') and move_pending(c.id) %}<a class="tabextra {{ 'on' if tab=='move' }}" href="{{ url_for('dashboard.clinic_move_page', cid=c.id) }}">{{ 'Moved from Render' if added_here(c.id) else 'Move to the dashboard' }}</a>{% endif %}{% endif %}
+</nav>
+{% endmacro %}

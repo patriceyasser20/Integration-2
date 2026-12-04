@@ -35,7 +35,7 @@ print("ok  a successful save says just 'Saved' (green); a warning keeps its word
 
 # ── 2. the sidebar ──
 page = a.get(base).get_data(as_text=True)
-side = page.split('<nav class="side"')[1].split("</nav>")[0]
+side = page.split('<nav class="side"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 links = re.findall(r"<a [^>]*>(?:<svg.*?</svg>)?([^<]+)</a>", side, re.S)
 assert links[-1] == "Activity log", links
 assert "Change password" not in side and ">You<" not in side

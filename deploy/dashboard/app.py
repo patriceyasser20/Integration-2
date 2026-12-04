@@ -200,7 +200,11 @@ def _ctx():
         other = visible(u, [c for c in clinics.all_clinics() if c["system_key"] not in clinics.SYSTEMS])
         if other:
             nav["unknown"] = other
+    ids = [c["id"] for cs in nav.values() for c in cs]   # (Dec 4) the clinics open in the side menu, with their sections:
+    here = (request.view_args or {}).get("cid")            # the one you're on, or the only one; in clinic accounts only
+    side_open = {x for x in ids if x == here or len(ids) == 1} if u and u["role"] not in store.PROFOUND else set()
     return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here,
+            "side_open": side_open,
             "first_tab": lambda cid: _booking_only_home(u, cid),
             "move_pending": _move_pending,
             "systems": dict(clinics.SYSTEMS, unknown="Not recognised"), "csrf": session.get("csrf", "")}
@@ -1518,7 +1522,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
         c = clinics.info(cid)
     except Exception:
         c = None
-    return render_template("clinic_setup.html", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
+    return render_template("clinic_setup.html", tab="setup", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),

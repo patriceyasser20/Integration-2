@@ -81,7 +81,7 @@ def login(email):
 
 b = login("boss@profound.ca")
 page = b.get("/dashboard/overview").get_data(as_text=True)
-side = page.split('id="sidenav"')[1].split("</nav>")[0]
+side = page.split('id="sidenav"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 assert 'href="/dashboard/activity"' in side and ">Activity log</a>" in side
 assert ">Accounts</a>" in side and "audit log" not in side.lower()
 acc = b.get("/dashboard/users").get_data(as_text=True)

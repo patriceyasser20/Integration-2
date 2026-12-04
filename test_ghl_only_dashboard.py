@@ -258,7 +258,7 @@ check("booking-only Setup: the side menu highlights the clinic, not 'Add a clini
       and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001">', sp) is not None)   # (its Overview, Dec 4)
 check("'Add a clinic' is the top bar's button (Dec 2), not a side menu item",
       'class="newclinic kebab"' in a.get("/dashboard/clinics/new").get_data(as_text=True)
-      and 'href="/dashboard/clinics/new"' not in sp.split('<nav class="side"')[1].split("</nav>")[0])
+      and 'href="/dashboard/clinics/new"' not in sp.split('<nav class="side"')[1].split("<main>")[0])
 form = {"csrf": csrf_of(a.get(base + "/booking")), "c_name": "Bright Smile", "open_0": "1", "from_0": "13:00",
         "to_0": "17:00", "open_5": "1", "from_5": "13:00", "to_5": "17:00", "t_name_0": "Cleaning", "t_min_0": "60",
         "t_icon_0": "tooth", "step": "60", "notice": "4", "window": "60"}

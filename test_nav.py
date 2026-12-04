@@ -57,7 +57,7 @@ page = b.get("/dashboard/opendental/welland").get_data(as_text=True)
 tabs = page.split('class="tabs"')[1].split("</nav>")[0]
 top = re.findall(r'data-tab="([a-z]+)"', tabs)
 assert top == ["overview", "booking", "problems"], top          # Welland runs on Render: no Setup tab
-menu = tabs.split('class="tabdrop')[1].split("</div>")[0]
+menu = tabs.split('class="tabmenu-list')[1].split("</div>")[0]   # (the Overview's own items)
 assert re.findall(r'>([A-Za-z]+)</a>', menu) == ["Results", "Numbers", "Appointments"], menu
 assert 'class="tabdrop on' in tabs and re.search(r'class="tabhead"[^>]*aria-current="page"', tabs)   # one Overview page
 for hidden in (">Pipeline<", ">Contacts<", ">Activity log<", ">Sync settings<"):
@@ -74,7 +74,7 @@ d, _ = login("desk@welland.ca")
 page = d.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
 tabs = page.split('class="tabs"')[1].split("</nav>")[0]
 assert re.findall(r'data-tab="([a-z]+)"', tabs) == ["overview", "problems"], tabs   # a clinic viewer: what they may see
-menu = tabs.split('class="tabdrop')[1].split("</div>")[0]
+menu = tabs.split('class="tabmenu-list')[1].split("</div>")[0]   # (the Overview's own items)
 assert re.findall(r'>([A-Za-z]+)</a>', menu) == ["Numbers", "Appointments"], menu     # no Results (Profound only)
 print("ok  clinic tabs: Overview (Results, Numbers, Appointments) -> Online booking -> Setup -> Problems; others hidden, "
       "their pages still open")

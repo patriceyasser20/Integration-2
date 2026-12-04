@@ -18,7 +18,7 @@ page = a.get("/dashboard/clinics/od100001/setup").get_data(as_text=True)
 tabs = page.split('<nav class="tabs"')[1].split("</nav>")[0]
 assert re.search(r'data-tab="setup" class="on"', tabs), tabs                   # the clinic's tabs, Setup on
 assert "data-tab=\"overview\"" in tabs and 'data-tab="booking"' in tabs
-side = page.split('<nav class="side"')[1].split("</nav>")[0]
+side = page.split('<nav class="side"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 assert "/dashboard/clinics/new" not in side                                    # "Add a clinic" isn't in the side menu
 assert re.search(r'class="on" href="/dashboard/opendental/od100001"', side)    # the clinic is
 assert "<h1>Set up " not in page and page.count("<h1>") == 1

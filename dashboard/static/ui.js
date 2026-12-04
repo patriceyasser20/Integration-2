@@ -115,7 +115,7 @@
 // The Overview tab's menu on touch screens (no hover, Dec 2): the first tap opens the menu, a tap elsewhere closes it
 (function () {
   if (!(window.matchMedia && window.matchMedia("(hover: none)").matches)) return;
-  var drops = document.querySelectorAll(".tabdrop");
+  var drops = document.querySelectorAll("main .tabdrop");   // (the side menu's is always open, Dec 4)
   for (var i = 0; i < drops.length; i++) {
     (function (d) {
       var head = d.querySelector(".tabhead");
@@ -133,7 +133,7 @@
 // The Overview menu's items jump to a section of the same page (Dec 2): a click closes the menu
 document.addEventListener("click", function (e) {
   var item = e.target.closest ? e.target.closest(".tabmenu-list a") : null;
-  if (!item) return;
+  if (!item || item.closest("nav.side")) return;            // (the side menu's stay shown, Dec 4)
   var d = item.closest(".tabdrop");
   if (d) { d.classList.remove("open"); d.classList.add("shut"); setTimeout(function () { d.classList.remove("shut"); }, 400); }
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();

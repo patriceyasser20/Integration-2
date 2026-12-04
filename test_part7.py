@@ -22,7 +22,7 @@ assert 'name="range"' in page.split('id="numbers"')[1] and "Production" in page.
 assert "Where the patients came from" in page.split('id="appointments"')[1]
 assert page.count("<h1>") == 1 and page.count('class="tabs"') == 1                         # one header, one tab row
 tabs = page.split('class="tabs"')[1].split("</nav>")[0]
-menu = tabs.split('class="tabdrop')[1].split("</div>")[0]
+menu = tabs.split('class="tabmenu-list')[1].split("</div>")[0]   # (the Overview's own items)
 assert re.findall(r'href="([^"]+)"[^>]*>([A-Za-z]+)</a>', menu) == [
     (W + "#results", "Results"), (W + "#numbers", "Numbers"), (W + "#appointments", "Appointments")], menu
 assert 'class="tabdrop on' in tabs
@@ -61,9 +61,9 @@ assert r.status_code == 200
 page = r.get_data(as_text=True)
 assert re.findall(r'<section class="ovsec" id="([a-z]+)"', page) == ["numbers", "appointments"]
 assert "Treatment value by month" not in page and "Profound team only" not in page
-side = page.split('<nav class="side"')[1].split("</nav>")[0]
+side = page.split('<nav class="side"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 assert f'href="{W}"' in side                                                    # their clinic's link opens it
-menu = page.split('class="tabdrop')[1].split("</div>")[0]
+menu = page.split('class="tabmenu-list')[1].split("</div>")[0]   # (the Overview's own items)
 assert re.findall(r">([A-Za-z]+)</a>", menu) == ["Numbers", "Appointments"]
 print("ok  a clinic viewer sees Numbers and Appointments on the page (Results stays Profound-only)")
 

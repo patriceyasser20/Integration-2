@@ -1,34 +1,7 @@
+{% from "_clinic_nav.html" import clinic_nav with context %}
 <p class="crumbs">{% if can('results') and c.system_key != 'ghl_only' %}<a href="{{ url_for('dashboard.section', system=c.system_key) }}">{{ systems.get(c.system_key, c.system) }} clinics</a>{% else %}{{ systems.get(c.system_key, c.system) }} clinics{% endif %} › {{ c.name }}</p>
 <h1>{{ c.name }}</h1>
 <p class="sub">{{ c.system }} clinic{% if c.error %} · <span style="color:var(--red)">{{ c.error }}</span>{% endif %}</p>
-{% if c.system_key == 'ghl_only' %}{# booking-only clinics (Dec 1); Pipeline hidden on Dec 2 (its page still opens); Overview from GHL (Dec 4) #}
-{% set ov = [] %}{% set home = url_for('dashboard.clinic', system=c.system_key, cid=c.id) %}
-{% if can('results') %}{% set _ = ov.append(('results', 'Results', home ~ '#results')) %}{% endif %}
-{% if can('numbers') %}{% set _ = ov.append(('numbers', 'Numbers', home ~ '#numbers')) %}{% endif %}
-{% if can('appointments') %}{% set _ = ov.append(('appointments', 'Appointments', home ~ '#appointments')) %}{% endif %}
-<nav class="tabs" aria-label="Clinic">
-  {% if ov %}<div class="tabdrop {{ 'on' if tab == 'overview' }}" data-tab="overview">
-    <a class="tabhead" href="{{ home }}" aria-haspopup="true"{% if tab == 'overview' %} aria-current="page"{% endif %}>Overview <span aria-hidden="true">▾</span></a>
-    <div class="tabmenu-list" role="menu">{% for key, label, href in ov %}<a role="menuitem" href="{{ href }}">{{ label }}</a>{% endfor %}</div>
-  </div>{% endif %}
-  {% if can('booking') and added_here(c.id) %}<a data-tab="booking" class="{{ 'on' if tab=='booking' }}" href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">Online booking</a>{% endif %}
-  {% if can('connect') and added_here(c.id) %}<a data-tab="setup" class="{{ 'on' if tab=='setup' }}" href="{{ url_for('dashboard.clinic_setup', cid=c.id) }}">Setup</a>{% endif %}
-  {% if can('bookings') %}<a data-tab="bookings" class="{{ 'on' if tab=='bookings' }}" href="{{ url_for('dashboard.bookings_page', system=c.system_key, cid=c.id) }}">Bookings</a>{% endif %}
-</nav>
-{% else %}{# Dec 2: Overview (one page: Results, Numbers, Appointments; the menu jumps to each) -> Online booking -> Setup -> Problems. Pipeline, Contacts,
-   Activity log, Import past appointments and Sync settings are hidden here; their pages still open. #}
-{% set ov = [] %}{% set home = url_for('dashboard.clinic', system=c.system_key, cid=c.id) %}
-{% if can('results') %}{% set _ = ov.append(('results', 'Results', home ~ '#results')) %}{% endif %}
-{% if can('numbers') %}{% set _ = ov.append(('numbers', 'Numbers', home ~ '#numbers')) %}{% endif %}
-{% if can('appointments') %}{% set _ = ov.append(('appointments', 'Appointments', home ~ '#appointments')) %}{% endif %}
-<nav class="tabs" aria-label="Clinic">
-  {% if ov %}<div class="tabdrop {{ 'on' if tab == 'overview' }}" data-tab="overview">
-    <a class="tabhead" href="{{ home }}" aria-haspopup="true"{% if tab == 'overview' %} aria-current="page"{% endif %}>Overview <span aria-hidden="true">▾</span></a>
-    <div class="tabmenu-list" role="menu">{% for key, label, href in ov %}<a role="menuitem" href="{{ href }}">{{ label }}</a>{% endfor %}</div>
-  </div>{% endif %}
-  {% if can('booking') and (c.system_key == 'opendental' or (c.system_key == 'oryx' and added_here(c.id))) %}<a data-tab="booking" class="{{ 'on' if tab=='booking' }}" href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">Online booking</a>{% endif %}
-  {% if can('connect') and added_here(c.id) %}<a data-tab="setup" class="{{ 'on' if tab=='setup' }}" href="{{ url_for('dashboard.clinic_setup', cid=c.id) }}">Setup</a>{% endif %}
-  {% if can('problems') %}<a data-tab="problems" class="{{ 'on' if tab=='problems' }}" href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">Problems</a>{% endif %}
-  {% if can('connect') and move_pending(c.id) %}<a class="tabextra {{ 'on' if tab=='move' }}" href="{{ url_for('dashboard.clinic_move_page', cid=c.id) }}">{{ 'Moved from Render' if added_here(c.id) else 'Move to the dashboard' }}</a>{% endif %}
-</nav>
-{% endif %}
+{# Dec 4: the clinic's tabs are sub-sections of the side menu, under its name (_clinic_nav.html); the row above the
+   page only where the side menu doesn't list this clinic #}
+{% if not (side_open is defined and c.id in side_open) %}{{ clinic_nav(c, tab) }}{% endif %}

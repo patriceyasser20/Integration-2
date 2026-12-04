@@ -21,7 +21,7 @@ items = re.findall(r'<a class="kitem" href="([^"]+)">([^<]+)</a>', add)
 assert items == [("/dashboard/clinics/new?pms=opendental", "Open Dental clinic"),
                  ("/dashboard/clinics/new?pms=oryx", "Oryx clinic"),
                  ("/dashboard/clinics/new?pms=ghl_only", "Booking-only clinic (no practice system)")], items
-side = page.split('<nav class="side"')[1].split("</nav>")[0]
+side = page.split('<nav class="side"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 assert "Add a clinic" not in side and "/dashboard/clinics/new" not in side
 css = "".join(x.split("</style>")[0] for x in page.split("<style>")[1:])
 assert re.search(r"details\.newclinic>summary\{[^}]*background:var\(--btn\)[^}]*color:var\(--btn-ink\)", css)

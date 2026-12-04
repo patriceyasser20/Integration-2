@@ -240,6 +240,19 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
 }
 @media (max-width:380px){.tiles{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){nav.side{transition:none}}
+/* Dec 4: the open clinic's sections under its name in the side menu (the tabs' markup, as a list) */
+nav.side a.open{font-weight:600}
+nav.side a.on.open,nav.side a.on.open:hover{background:transparent;color:var(--ink)}
+nav.side a.on.open:hover{background:var(--accent-soft)}
+nav.side nav.tabs{display:block;margin:2px 0 10px 25px;padding:0 0 0 10px;border-left:1px solid var(--line)}
+nav.side nav.tabs a{display:block;padding:8px 12px;border:0;border-radius:12px;background:transparent;color:var(--ink);font-size:14px;font-weight:500;white-space:normal}
+nav.side nav.tabs a:hover{background:var(--accent-soft);border:0}
+nav.side nav.tabs a.on,nav.side nav.tabs .tabdrop.on>.tabhead{background:var(--btn);color:var(--btn-ink)}
+nav.side .tabdrop{display:block;position:static}
+nav.side .tabmenu-list{display:block;position:static;min-width:0;margin:2px 0 4px;padding:0 0 0 12px;background:none;border:0;box-shadow:none}
+nav.side .tabmenu-list a{padding:6px 12px;font-size:13px;font-weight:400;color:var(--muted)}
+nav.side .tabmenu-list a:hover{color:var(--ink)}
+nav.side nav.tabs a.tabextra{margin:4px 0 0;border:1px dashed var(--line);font-size:13px}
 </style>
 </head>
 <body>
@@ -267,13 +280,16 @@ form.range label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-
 {% if user and nav is defined and nav %}
 <div class="layout">
 <div class="navshade" aria-hidden="true"></div>
+{% from "_clinic_nav.html" import clinic_nav with context %}
 <nav class="side" id="sidenav" aria-label="Menu">
   <button class="navclose" type="button" aria-label="Close the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   {% if can('overview') %}<a href="{{ url_for('dashboard.overview') }}" class="{{ 'on' if request.endpoint=='dashboard.overview' }}">{{ icon('grid') }}Overview</a>{% endif %}
   {% for key, cs in nav.items() %}
     <h4>{{ systems[key] }} clinics</h4>
     {% if can('results') and key != 'ghl_only' %}<a class="sys {{ 'on' if request.endpoint=='dashboard.section' and request.view_args.system==key }}" href="{{ url_for('dashboard.section', system=key) }}">{{ icon('layers') }}All {{ systems[key] }} clinics</a>{% endif %}
-    {% for c in cs %}{% if (can('results') or can('numbers') or can('appointments')) and key != 'ghl_only' %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ 'on' if request.view_args and request.view_args.get('cid')==c.id }}" href="{{ first_tab(c.id) if key == 'ghl_only' else url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}{% endfor %}
+    {% for c in cs %}{% set opened = side_open is defined and c.id in side_open %}{% set cls = ('on ' if request.view_args and request.view_args.get('cid')==c.id else '') ~ ('open' if opened else '') %}
+    {% if (can('results') or can('numbers') or can('appointments')) and key != 'ghl_only' %}<a class="{{ cls|trim }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ cls|trim }}" href="{{ first_tab(c.id) if key == 'ghl_only' else url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}
+    {% if opened %}{{ clinic_nav(c, tab if tab is defined else '', side=True) }}{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a>{% endif %}
   {% if can('users') %}<a href="{{ url_for('dashboard.activity_all') }}" class="{{ 'on' if request.endpoint=='dashboard.activity_all' }}">{{ icon('pulse') }}Activity log</a>{% endif %}
