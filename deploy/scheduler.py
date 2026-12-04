@@ -972,7 +972,7 @@ def scheduler_book():
     if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
         _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start))
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
-        _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True),
+        _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                 "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
                                 "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"]}])
     return jsonify(ok=True, when=_when(start), type=t["name"])
@@ -1056,7 +1056,7 @@ def scheduler_book_many():
                     user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
                 row["ok"] = True
                 _bcc_note(cal, row["name"], t["name"], row["when"])
-                family.append({"email": f["email"], "kept": info.get("email_kept", True),
+                family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"]})
                 booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
@@ -1146,6 +1146,14 @@ def _send_family_emails(rows):
         for r in rows:
             if r.get("kept") or not r.get("email"):
                 continue   # their own contact has the email: GHL's own email reaches them
+            try:   # (Dec 4) the contact the booking landed on, as GHL has it: saving can reuse the same person's
+                # existing contact (found by phone), which may have an email: then GHL's own email reaches it
+                if ((ghl.get_contact(r["contact"]) or {}).get("contact") or {}).get("email"):
+                    continue
+            except Exception as e:
+                log(f"Scheduler: couldn't read the patient's contact ({str(e)[:150]}): no confirmation sent for it, "
+                    f"so it can't be a second one")
+                continue
             if r["cal"] not in on:
                 try:
                     on[r["cal"]] = bool(ghl.patient_email_on(r["cal"]))

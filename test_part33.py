@@ -36,6 +36,20 @@ def send_email(contact_id, subject, html):
 
 
 ghl.patient_email_on, ghl.send_email = patient_email_on, send_email
+ghl.extra_emails = {}
+
+
+def get_contact(cid):   # the contact as GHL has it (the patient's own, or an existing one it was saved on)
+    for i, x in enumerate(ghl.contacts, 1):
+        if f"C{i}" == cid:
+            return {"contact": {"id": cid, "email": x[3]}}
+    for e, o in ghl.owners.items():
+        if o[0] == cid:
+            return {"contact": {"id": cid, "email": e}}
+    return {"contact": {"id": cid, "email": ghl.extra_emails.get(cid, "")}}
+
+
+ghl.get_contact = get_contact
 scheduler._family_in_background = scheduler._send_family_emails   # inline here (a thread on the server)
 config.SCHEDULER_CLINIC = {"name": "Demo Dental", "phone": "(416) 555-0100", "address": "1 Main St, Toronto"}
 D2 = (d + timedelta(days=7)).isoformat()
@@ -74,6 +88,24 @@ r = one(first_name="Janat", last_name="Lewis", email="fam@t.com", phone="1416555
 check("the calendar's 'Email the patient' off in GHL: no email", r.status_code == 200 and not ghl.sent)
 ghl.switch["CAL1"] = ghl.switch["CAL2"] = True
 ghl.owners = {}
+
+print("--- the booking lands on a contact that already has that email (Dec 4: two emails for one booking)")
+ghl.owners = {"fam@t.com": ("OLDA", "Allan", "Lewis")}
+real_upsert = ghl.upsert_contact
+ghl.upsert_contact = lambda first, last, phone, email, tags=None, extra=None: {"contact": {"id": "OLDJ"}}
+ghl.extra_emails = {"OLDJ": "fam@t.com"}      # the same person's contact, found by phone, has the email
+r = one(first_name="Janat", last_name="Lewis", email="fam@t.com", phone="14165550222", time="15:00")
+check("GHL's own confirmation reaches that contact: NO second email from us", r.status_code == 200 and not ghl.sent)
+ghl.extra_emails = {"OLDJ": ""}
+r = one(first_name="Janat", last_name="Lewis", email="fam@t.com", phone="14165550222", time="16:00")
+check("... and when that contact has no email: ours goes, as before", r.status_code == 200 and len(ghl.sent) == 1)
+ghl.upsert_contact, ghl.extra_emails, ghl.sent = real_upsert, {}, []
+real_get = ghl.get_contact
+ghl.get_contact = lambda cid: (_ for _ in ()).throw(RuntimeError("GHL down"))
+r = one(first_name="Janat", last_name="Lewis", email="fam@t.com", phone="14165550222", time="12:00")
+check("the patient's contact can't be read: nothing sent (never risk a second email)", r.status_code == 200
+      and not ghl.sent)
+ghl.get_contact, ghl.owners = real_get, {}
 
 print("--- several patients in one visit, the same email")
 nc = len(ghl.contacts)
