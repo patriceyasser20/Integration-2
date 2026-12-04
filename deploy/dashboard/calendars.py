@@ -194,11 +194,13 @@ def _why(r):
     return f"HTTP {r.status_code}{': ' + str(why)[:150] if why else ''}"
 
 
-def set_booking_alerts(cid, calendar_id, emails):
+def set_booking_alerts(cid, calendar_id, emails, patient=None):
     """The calendar's alert when a booking is made (GHL's "Appointment booked", unconfirmed and confirmed), by email: to its team member (GHL's "assigned user") and, when
     given, to these extra emails. Updates GHL's own notification settings for that calendar (one per kind, so an
-    existing one is changed, never doubled); the patient's own notifications are left as they are. RuntimeError with
-    GHL's reason when GHL refuses."""
+    existing one is changed, never doubled). patient (Dec 4): True / False switches on / off GHL's "Appointment
+    confirmed" email to the patient (the contact; what the form books, in GHL's own words unless the clinic changes
+    them in GHL); None leaves it as it is. The patient's other notifications are always left as they are.
+    RuntimeError with GHL's reason when GHL refuses."""
     api, tok = _token(cid)
     head = {"Authorization": f"Bearer {tok}", "Version": GHL_VERSION, "Accept": "application/json"}
     url = f"{api}/calendars/{calendar_id}/notifications"
@@ -214,6 +216,9 @@ def set_booking_alerts(cid, calendar_id, emails):
         want += [{"receiverType": "assignedUser", "channel": "email", "notificationType": kind, "isActive": True},
                  {"receiverType": "emails", "channel": "email", "notificationType": kind, "isActive": bool(emails),
                   "additionalEmailIds": list(emails)}]
+    if patient is not None:
+        want.append({"receiverType": "contact", "channel": "email", "notificationType": "confirmation",
+                     "isActive": bool(patient)})
     new = []
     for w in want:
         old = next((x for x in have if isinstance(x, dict) and not x.get("deleted") and x.get("_id")

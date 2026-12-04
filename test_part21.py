@@ -99,7 +99,7 @@ finally:
     existing[:] = []
 
 applied = []
-calendars.set_booking_alerts = lambda cid, cal, emails: applied.append((cal, emails))
+calendars.set_booking_alerts = lambda cid, cal, emails, patient=None: applied.append((cal, emails))
 
 
 def alerts():
@@ -125,7 +125,7 @@ check("refused before anything is made: an email that isn't one", not made and n
       and "nope" in r.get_data(as_text=True) and '<details class="newcal" open>' in r.get_data(as_text=True))
 
 
-def failing(cid, cal, emails):
+def failing(cid, cal, emails, patient=None):
     raise RuntimeError("HTTP 403: no access")
 
 
@@ -136,7 +136,7 @@ h = r.get_data(as_text=True).replace("&#34;", '"')
 check("GHL refuses the alert: the calendar is still made, and the page says the alert wasn't set",
       made == [("Hygiene 3", "U-2")] and 'Calendar "Hygiene 3" made in GHL' in h and "booking alert" in h
       and "HTTP 403" in h)
-calendars.set_booking_alerts = lambda cid, cal, emails: applied.append((cal, emails))
+calendars.set_booking_alerts = lambda cid, cal, emails, patient=None: applied.append((cal, emails))
 
 print("--- the Booking alerts card")
 pg = a.get(base).get_data(as_text=True)

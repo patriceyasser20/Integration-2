@@ -978,6 +978,7 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
                            forms=forms, made=request.args.get("made", ""), sent=request.args.get("sent", ""),
                            alert_cals=(_alert_calendars(c, cid, registered) if me["role"] == "profound_admin" else []),
                            alert_emails=(_alert_emails(cid) if me["role"] == "profound_admin" and registered else {}),
+                           patient_emails=(_patient_emails(cid) if me["role"] == "profound_admin" and registered else {}),
                            alerts_saved=bool(request.args.get("alerts")),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
@@ -1117,9 +1118,10 @@ def _new_calendar(c, cid, old, s, loc, me):
         return _form_editor(c, cid, old, s, cal_error=f"GHL didn't make the calendar: {str(ex)[:300]}")
     store.audit(me["email"], "made booking calendar", f"{cid}: {name} ({new_id})")
     note = f'Calendar "{name}" made in GHL. Pick it for the services that should use it.'
-    try:   # its booking alert (Dec 3): the calendar's own email to its team member, and to the extra emails
-        calendars.set_booking_alerts(cid, new_id, extra)
+    try:   # its booking alert (Dec 3): the calendar's own email to its team member, and to the extra emails; and
+        calendars.set_booking_alerts(cid, new_id, extra, patient=True)   # the patient's own (Dec 4)
         _save_alert_emails(cid, {new_id: extra})
+        _save_patient_emails(cid, {new_id: True})
         store.audit(me["email"], "set booking alerts", f"{cid}: {name} (+{len(extra)} emails)")
     except Exception as ex:
         note += (f" GHL didn't set its booking alert ({str(ex)[:200]}): set it under Online booking › Booking "
@@ -1141,14 +1143,38 @@ def _save_alert_emails(cid, changes):
     _registry().update_settings(cid, {"CFG_GHL_BOOKING_ALERTS": json.dumps(dict(_alert_emails(cid), **changes))})
 
 
+def _patient_emails(cid):
+    """{calendar id: True / False} whether each calendar emails the patient when they book (CFG_GHL_PATIENT_EMAIL,
+    Dec 4). A calendar not in it: on (the card shows it on; nothing is set in GHL until it's saved)."""
+    raw = ((_registry().get(cid) or {}).get("settings") or {}).get("CFG_GHL_PATIENT_EMAIL")
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return {k: bool(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def _save_patient_emails(cid, changes):
+    _registry().update_settings(cid, {"CFG_GHL_PATIENT_EMAIL": json.dumps(dict(_patient_emails(cid), **changes))})
+
+
 def _alert_calendars(c, cid, registered):
-    """The GHL calendars a booking-only clinic's forms book into ({"ghl_calendar_id", "name"}), each once."""
-    if c.get("system_key") != "ghl_only":
-        return []
+    """The GHL calendars a clinic's forms book into ({"ghl_calendar_id", "name"}), each once: a booking-only
+    clinic's forms' calendars; an Open Dental / Oryx clinic run from the dashboard (Dec 4): its chairs' calendars that
+    are bookable online (CALENDAR_MAP), named as in its GHL."""
     out = {}
-    for fm in _clinic_forms(c, cid, registered):
-        for cal in booking_forms.calendars_of(fm):
-            out.setdefault(cal["ghl_calendar_id"], cal)
+    if c.get("system_key") == "ghl_only":
+        for fm in _clinic_forms(c, cid, registered):
+            for cal in booking_forms.calendars_of(fm):
+                out.setdefault(cal["ghl_calendar_id"], cal)
+    elif c.get("system_key") in ("opendental", "oryx") and registered:
+        cmap = ((c.get("settings") or {}).get("CALENDAR_MAP") or {}).get("value") or []
+        rows = [x for x in cmap if isinstance(x, dict) and x.get("ghl_calendar_id") and "op" in x
+                and str(x["op"]) != "*" and x.get("online") is not False]
+        names = _ghl_calendar_names(cid) if rows else {}
+        for x in rows:
+            out.setdefault(x["ghl_calendar_id"], {"ghl_calendar_id": x["ghl_calendar_id"],
+                                                  "name": names.get(x["ghl_calendar_id"]) or str(x.get("name") or x["op"])})
     return list(out.values())
 
 
@@ -1161,21 +1187,24 @@ def booking_alerts(system, cid):
     me = current_user()
     cur, ch, chairs, _reg, registered = _booking_state(c, cid)
     cals = _alert_calendars(c, cid, registered)
-    wanted = {}
+    wanted, patient = {}, {}
     for cal in cals:
         emails, why = calendars.parse_emails(request.form.get(f"alerts_{cal['ghl_calendar_id']}", ""))
         if why:
             return _booking_render(c, cid, me, cur, ch, chairs, registered, error=f"Booking alerts, {cal['name']}: {why}")
         wanted[cal["ghl_calendar_id"]] = emails
+        patient[cal["ghl_calendar_id"]] = bool(request.form.get(f"patient_{cal['ghl_calendar_id']}"))   # (Dec 4)
     done, bad = {}, []
     for cal in cals:
         try:
-            calendars.set_booking_alerts(cid, cal["ghl_calendar_id"], wanted[cal["ghl_calendar_id"]])
+            calendars.set_booking_alerts(cid, cal["ghl_calendar_id"], wanted[cal["ghl_calendar_id"]],
+                                         patient=patient[cal["ghl_calendar_id"]])
             done[cal["ghl_calendar_id"]] = wanted[cal["ghl_calendar_id"]]
         except Exception as ex:
             bad.append(f"{cal['name']} ({str(ex)[:160]})")
     if done:
         _save_alert_emails(cid, done)
+        _save_patient_emails(cid, {k: patient[k] for k in done})
         clinics._cache.pop(cid, None)
     store.audit(me["email"], "set booking alerts", f"{cid}: " + ("ok" if not bad else "refused: " + "; ".join(bad))[:400])
     if bad:

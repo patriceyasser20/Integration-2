@@ -144,12 +144,13 @@
 
 {% else %}{% include "_forms_card.html" %}{% endif %}
 {% if alert_cals %}<section class="card" id="alerts"><h3 style="margin:0 0 4px">Booking alerts</h3>
-<p class="small muted" style="margin:0 0 12px">When someone books online, each calendar emails its team member. Add more emails to tell others too (the front desk, a doctor). Set in the clinic's GHL when you save.</p>
+<p class="small muted" style="margin:0 0 12px">When someone books online, each calendar emails its team member. Add more emails to tell others too (the front desk, a doctor). With <b>Email the patient</b> on, the patient gets GHL's "Appointment confirmed" email (its text can be changed in GHL: Calendars › the calendar › Notifications). Set in the clinic's GHL when you save.</p>
 {% if alerts_saved %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Booking alerts saved</div>{% endif %}
 {% for cal in alert_cals %}{% set fid = 'alerts_' ~ cal.ghl_calendar_id %}
 <div style="display:grid;grid-template-columns:minmax(160px,220px) 1fr;gap:6px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--line)">
 <div><b>{{ cal.name }}</b><div class="small muted">to its team member, and:</div></div>
-<input type="text" name="{{ fid }}" aria-label="{{ cal.name }}: more emails for booking alerts" maxlength="1000" placeholder="frontdesk@clinic.com, dr@clinic.com" value="{{ f.get(fid) if f and fid in f else (alert_emails.get(cal.ghl_calendar_id) or [])|join(', ') }}"></div>
+<input type="text" name="{{ fid }}" aria-label="{{ cal.name }}: more emails for booking alerts" maxlength="1000" placeholder="frontdesk@clinic.com, dr@clinic.com" value="{{ f.get(fid) if f and fid in f else (alert_emails.get(cal.ghl_calendar_id) or [])|join(', ') }}">
+{% set pid = 'patient_' ~ cal.ghl_calendar_id %}<div></div><label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="{{ pid }}" value="1"{% if (f.get(pid) if f and 'alerts_' ~ cal.ghl_calendar_id in f else patient_emails.get(cal.ghl_calendar_id, True)) %} checked{% endif %}> Email the patient when they book</label></div>
 {% endfor %}
 <p style="margin:12px 0 0"><button formaction="{{ url_for('dashboard.booking_alerts', system=c.system_key, cid=c.id) }}" formnovalidate>Save booking alerts</button></p>
 </section>{% endif %}
