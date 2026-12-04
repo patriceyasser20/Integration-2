@@ -201,10 +201,14 @@ def unset_recommended(own):
     return [n for n in PER_CLINIC_RECOMMENDED if not str(own.get(n) or own.get("CFG_" + n) or "").strip()]
 
 
+ALERT_SETTINGS = ("ALERT_EMAIL_TO", "ALERT_SMTP_USER", "ALERT_SMTP_PASSWORD", "ALERT_SMTP_HOST", "ALERT_SMTP_PORT",
+                  "ALERT_REPEAT_HOURS")
+
+
 def child_environment(cid, ids, environ, port, data_root):
     shared, own = split_environment(cid, ids, environ)
     env = dict(shared)
-    for drop in ("CLINICS", "DEFAULT_CLINIC", "PORT", "DATA_DIR"):
+    for drop in ("CLINICS", "DEFAULT_CLINIC", "PORT", "DATA_DIR") + ALERT_SETTINGS:   # the alert mailbox: front door only
         env.pop(drop, None)
     env.update(own)
     # A key left empty (e.g. imported from a template and not filled in yet) means "not set": the default is
@@ -475,6 +479,11 @@ def main(environ=None):
         pass   # not the main thread (tests)
     start_keepalive(environ)
     start_dashboard(environ, environ.get("DATA_DIR") or os.path.abspath("clinic_data"))
+    try:   # Dec 4: emails the owner when something needs fixing now (server_alerts.py)
+        import server_alerts
+        server_alerts.start(clinics, environ.get("DATA_DIR") or os.path.abspath("clinic_data"))
+    except Exception as e:
+        log(f"WARNING: the alert emails didn't start ({e}); the clinics are not affected.")
     port = int(environ.get("PORT", "8080"))
     log(f"Listening on port {port}. Waiting for changes...")
     try:

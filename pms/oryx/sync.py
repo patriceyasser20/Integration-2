@@ -34,6 +34,7 @@ from datetime import datetime, timedelta
 
 import calendar_sync as cs
 import config
+import pms_health
 import handlers
 from handlers import log, _load, _save
 
@@ -521,7 +522,9 @@ def run_forever(oryx, ghl, stop=None):
             if failures:
                 log("Oryx answers normally again; back to checking every few seconds.")
             failures = 0
+            pms_health.ok()
         except Exception as e:
+            pms_health.failed()   # for the server's alert email (Dec 4): Oryx down a while
             pause = _backoff_seconds(e, failures + 1)
             if pause:
                 failures += 1

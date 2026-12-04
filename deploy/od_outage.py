@@ -7,6 +7,7 @@ server that replaces one of them is still followed.
 from datetime import datetime
 
 import handlers
+import pms_health
 
 _OD_DOWN = {"since": None}     # when the 15-minute check first found Open Dental not answering (None = answering)
 
@@ -20,12 +21,14 @@ def od_outage_check(od):
     try:
         od.get_appointments(date_start=today, date_end=today)
     except Exception as e:
+        pms_health.failed()   # for the server's alert email (Dec 4)
         if _OD_DOWN["since"] is None:
             _OD_DOWN["since"] = datetime.now()
             handlers.log(f"WARNING: Open Dental isn't answering ({str(e)[:120]}). The office computer that runs the "
                          f"eConnector may be asleep or turned off. When it's back on, the sync checks what it missed "
                          f"and does it.")
         return "down"
+    pms_health.ok()
     return "back" if _od_back("the 15-minute check") else "up"
 
 

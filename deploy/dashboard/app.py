@@ -2026,6 +2026,16 @@ def _not_found(e):
 
 @bp.errorhandler(500)
 def _server_error(e):
+    err = getattr(e, "original_exception", None)
+    if err is not None:   # a crash in the dashboard: the owner gets an email (server_alerts.py, Dec 4)
+        try:
+            import server_alerts
+            where = server_alerts.where_from(err)
+            server_alerts.event_in_background(
+                f"error:dashboard:{err.__class__.__name__}:{where}", f"dashboard: a crash ({err.__class__.__name__})",
+                f"A dashboard page crashed.\nPage: {request.path[:200]}\nWhere: {where}")
+        except Exception:
+            pass
     return _error_page(500, e)
 
 

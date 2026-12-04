@@ -55,6 +55,7 @@ from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 import config
+import pms_health
 import envconfig
 envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
 import booking_card
@@ -325,10 +326,35 @@ def not_found(e):
     return jsonify(error="not found"), 404
 
 
+def record_crash(e):
+    """A request that crashed (HTTP 500): one line in server_errors.json in the clinic's folder (the last 50), which
+    the front door's watchdog emails (server_alerts.py, Dec 4). The page and the place in our code only: never the
+    error's text (it can hold a patient's name)."""
+    import json
+    import server_alerts
+    err = getattr(e, "original_exception", None) or e
+    entry = {"at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "path": request.path[:200],
+             "type": err.__class__.__name__, "where": server_alerts.where_from(err)}
+    try:
+        try:
+            with open("server_errors.json") as f:
+                items = json.load(f)
+        except (OSError, ValueError):
+            items = []
+        items = ([x for x in items if isinstance(x, dict)] + [entry])[-50:]
+        with open("server_errors.json.tmp", "w") as f:
+            json.dump(items, f)
+        os.replace("server_errors.json.tmp", "server_errors.json")
+    except Exception:
+        pass
+
+
 @app.errorhandler(HTTPException)
 def http_error(e):
     """Other errors (a bad request, a wrong method): a proper page in a browser, JSON for webhooks and the booking
     form (Dec 3; before, Flask's bare "Bad Request" page)."""
+    if (e.code or 500) >= 500 and getattr(e, "original_exception", None) is not None:
+        record_crash(e)
     if error_page.wants_html(request):
         return Response(error_page.html(e.code or 500), status=e.code or 500, mimetype="text/html")
     return jsonify(error=(e.name or "error").lower()), e.code or 500
@@ -589,7 +615,8 @@ def start_heartbeat():
         while True:
             try:
                 with open("heartbeat.json.tmp", "w") as f:
-                    json.dump({"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize()}, f)
+                    json.dump({"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize(),
+                               "pms_down_since": pms_health.down_since()}, f)   # Dec 4: for the alert email
                 os.replace("heartbeat.json.tmp", "heartbeat.json")
             except Exception:
                 pass
