@@ -781,13 +781,16 @@ class GHLClient:
                          json={"type": "Email", "contactId": contact_id, "subject": subject, "html": html})
 
     def create_calendar_appointment(self, calendar_id, contact_id, start_iso, end_iso, title,
-                                    user_id=None, notify=True):
-        """Book a patient into a GHL calendar (used by the online scheduler). Returns the new event id."""
+                                    user_id=None, notify=True, description=None):
+        """Book a patient into a GHL calendar (used by the online scheduler). Returns the new event id.
+        description (Dec 4): the phone and email typed on the form, for the team's booking email."""
         body = {"calendarId": calendar_id, "locationId": config.GHL_LOCATION_ID, "contactId": contact_id,
                 "startTime": start_iso, "endTime": end_iso, "title": title,
                 "appointmentStatus": "confirmed", "ignoreFreeSlotValidation": True, "toNotify": bool(notify)}
         if user_id:
             body["assignedUserId"] = user_id
+        if description:
+            body["description"] = description
         data = self._cal("POST", "/calendars/events/appointments", json=body)
         return (data.get("id") or (data.get("appointment") or {}).get("id")
                 or (data.get("event") or {}).get("id"))
