@@ -349,6 +349,20 @@ def _disk(data_root):
         return None
 
 
+def look(clinics, data_root):
+    """One minute's work: the problem alerts (after the first 5 minutes) and the bookings' BCC copies (Dec 4: always,
+    booking_bcc.py). Never raises."""
+    try:
+        tick(clinics, data_root, audit=_audit(), disk=_disk(data_root))
+    except Exception as e:
+        log(f"the watchdog's look failed ({e.__class__.__name__}: {str(e)[:150]})")
+    try:
+        import booking_bcc
+        booking_bcc.send_pending(clinics, data_root)
+    except Exception as e:
+        log(f"the bookings' BCC copies failed ({e.__class__.__name__}: {str(e)[:150]})")
+
+
 def start(clinics, data_root):
     """The watchdog thread (launcher.main). Says once in the log whether emails are set up."""
     _started[0] = time.time()
@@ -358,8 +372,5 @@ def start(clinics, data_root):
     def loop():
         while True:
             time.sleep(EVERY)
-            try:
-                tick(clinics, data_root, audit=_audit(), disk=_disk(data_root))
-            except Exception as e:
-                log(f"the watchdog's look failed ({e.__class__.__name__}: {str(e)[:150]})")
+            look(clinics, data_root)
     threading.Thread(target=loop, name="alerts", daemon=True).start()

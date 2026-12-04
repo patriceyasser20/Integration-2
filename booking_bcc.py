@@ -1,0 +1,149 @@
+"""BCC on booking alerts (Dec 4): a hidden copy of each online booking, to the BCC addresses of its calendar.
+
+GHL's own booking alert (the calendar's notification) can't BCC, so the server sends these copies itself, with the
+alert Gmail (ALERT_SMTP_*). Those settings live only in the front door's process (launcher.py drops them from the
+clinics'), so:
+  - the clinic's booking form (scheduler.py) leaves one small note per booking in its folder, booking_bcc/<id>.json:
+    who, the service, when, which calendar (never a phone, email or birth date);
+  - the front door's watchdog (server_alerts.look, every minute) sends each note to that calendar's BCC addresses
+    (CFG_GHL_BOOKING_BCC, set on the dashboard's Booking alerts card), one email per address, then deletes it.
+A calendar without BCC: the note is deleted, nothing sent. Gmail not taking it: kept and tried again, for a day.
+"""
+import json
+import os
+import smtplib
+import time
+import uuid
+from email.message import EmailMessage
+
+FOLDER = "booking_bcc"
+KEEP_HOURS = 24
+FIELDS = ("cal", "cal_name", "name", "type", "when")
+
+
+def log(msg):
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] booking BCC: {msg}", flush=True)
+
+
+def queue(entry, folder=None):
+    """The clinic's booking form: a note for this booking (never raises: a booking is never held up by it). Only in a
+    clinic started by the front door (CLINIC_CHILD, its folder DATA_DIR): elsewhere nobody would send it."""
+    if folder is None:
+        if os.environ.get("CLINIC_CHILD") != "1":
+            return
+        folder = os.environ.get("DATA_DIR") or os.getcwd()
+    try:
+        d = os.path.join(folder, FOLDER)
+        os.makedirs(d, exist_ok=True)
+        note = {k: str(entry.get(k) or "") for k in FIELDS}
+        note["at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+        path = os.path.join(d, f"{time.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}.json")
+        with open(path + ".tmp", "w") as f:
+            json.dump(note, f)
+        os.replace(path + ".tmp", path)
+    except Exception as e:
+        log(f"couldn't leave the note ({e.__class__.__name__})")
+
+
+def pending(folder):
+    """[(path, note)] of the notes in a clinic's folder, oldest first."""
+    d = os.path.join(folder, FOLDER)
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            with open(p) as f:
+                note = json.load(f)
+        except (OSError, ValueError):
+            note = None
+        out.append((p, note if isinstance(note, dict) else None))
+    return out
+
+
+def lists(cid):
+    """{calendar id: [BCC emails]} of a clinic added from the dashboard (CFG_GHL_BOOKING_BCC)."""
+    import clinic_registry
+    raw = ((clinic_registry.get(cid) or {}).get("settings") or {}).get("CFG_GHL_BOOKING_BCC")
+    data = json.loads(raw or "{}")
+    return data if isinstance(data, dict) else {}
+
+
+def clinic_name(cid):
+    try:
+        import clinic_registry
+        return (clinic_registry.get(cid) or {}).get("name") or cid
+    except Exception:
+        return cid
+
+
+def message(note, clinic):
+    """(subject, text) of the hidden copy."""
+    subject = f"New online booking: {note.get('name') or 'a patient'} - {clinic}"
+    lines = ["A patient booked online.", "",
+             f"Patient:  {note.get('name') or '-'}",
+             f"Service:  {note.get('type') or '-'}",
+             f"When:     {note.get('when') or '-'}",
+             f"Calendar: {note.get('cal_name') or note.get('cal') or '-'}",
+             f"Clinic:   {clinic}", "",
+             "You get this as a hidden copy (BCC): set on the Profound dashboard, Online booking > Booking alerts."]
+    return subject, "\n".join(lines)
+
+
+def send_one(to, subject, text, environ=None):
+    """One email to one address, from the alert Gmail. True when the mail server took it; never raises."""
+    import server_alerts
+    s = server_alerts.settings(environ)
+    if not (s["user"] and s["password"]):
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = s["user"]
+    msg["To"] = to
+    msg.set_content(text)
+    try:
+        with smtplib.SMTP(s["host"], s["port"], timeout=20) as smtp:
+            smtp.starttls()
+            smtp.login(s["user"], s["password"])
+            smtp.send_message(msg)
+        return True
+    except Exception as e:
+        log(f"the alert Gmail didn't take a copy ({e.__class__.__name__}: {str(e)[:120]})")
+        return False
+
+
+def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, send=None):
+    """The front door: every clinic's notes sent to their calendars' BCC addresses. Returns the emails sent."""
+    now = time.time() if now is None else now
+    lists_for, name_of, send = lists_for or lists, name_of or clinic_name, send or send_one
+    total = 0
+    for cid in clinics:
+        notes = pending(os.path.join(data_root, cid))
+        if not notes:
+            continue
+        try:
+            bcc = lists_for(cid) or {}
+        except Exception as e:      # the lists can't be read right now: the notes wait for the next look
+            log(f"{cid}: couldn't read its BCC lists ({e.__class__.__name__})")
+            continue
+        for path, note in notes:
+            to = [x for x in (bcc.get((note or {}).get("cal")) or []) if x] if note else []
+            ok = True
+            if to:
+                subject, text = message(note, name_of(cid))
+                for addr in to:
+                    if send(addr, subject, text):
+                        total += 1
+                    else:
+                        ok = False
+                        break
+            old = now - os.path.getmtime(path) > KEEP_HOURS * 3600 if os.path.exists(path) else True
+            if ok or old:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+    return total

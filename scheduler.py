@@ -969,6 +969,8 @@ def scheduler_book():
         pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
     except Exception as e:
         log(f"Scheduler: couldn't send the clinic alert: {e}")
+    if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
+        _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start))
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
         _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True),
                                 "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
@@ -1053,6 +1055,7 @@ def scheduler_book_many():
                     cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), t["name"],
                     user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
                 row["ok"] = True
+                _bcc_note(cal, row["name"], t["name"], row["when"])
                 family.append({"email": f["email"], "kept": info.get("email_kept", True),
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"]})
@@ -1114,6 +1117,16 @@ def _card_for_booking(ghl, contact_id, f, start=None, type_name="", event_id="")
     if start is not None:
         booking_card.record(start, type_name, name, (_cur_form() or {}).get("name", ""), event_id)
     return booking_card.ensure_card(ghl, contact_id, name)
+
+
+def _bcc_note(cal, name, type_name, when):
+    """A note for the BCC copies of this booking (booking_bcc.py: the front door sends them). Never raises."""
+    try:
+        import booking_bcc
+        booking_bcc.queue({"cal": cal.get("ghl_calendar_id"), "cal_name": cal.get("name") or "", "name": name,
+                           "type": type_name, "when": when})
+    except Exception as e:
+        log(f"Scheduler: couldn't leave the BCC note ({e.__class__.__name__})")
 
 
 def _family_in_background(rows):

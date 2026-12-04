@@ -759,6 +759,7 @@ def booking_page(system, cid):
             # (Dec 4) Booking alerts typed before this Save (or Enter) aren't lost: checked first, set below if changed
             alert_cals = _alert_calendars(c, cid, registered) if registered and me["role"] == "profound_admin" else []
             wanted, patient, why = _alert_inputs(alert_cals, request.form)
+            bcc, why = (_bcc_inputs(alert_cals, request.form) if not why else ({}, why))
             if why:
                 raise ValueError(why)
             forms_here = registered and c.get("system_key") in ("opendental", "oryx")   # services edited on its forms
@@ -782,6 +783,9 @@ def booking_page(system, cid):
                         cid, booking.minus_day_breaks(values["SCHEDULER_HOURS"], values.get("SCHEDULER_BREAKS")), me["email"])
                 note = _saved(cid, f"Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and "
                                    f"that one wins until it's removed there." if over else "")
+                had_b = _bcc_emails(cid)
+                if any(bcc[k] != (had_b.get(k) or []) for k in bcc):
+                    _save_bcc(cid, {k: v for k, v in bcc.items() if v != (had_b.get(k) or [])}, me["email"])
                 had_e, had_p = _alert_emails(cid), _patient_emails(cid)   # as the card showed them (patient: on)
                 changed = [k for k in wanted if wanted[k] != (had_e.get(k) or []) or patient[k] != had_p.get(k, True)]
                 bad = _apply_alerts(cid, alert_cals, {k: wanted[k] for k in changed}, patient, me["email"]) if changed else []
@@ -989,6 +993,7 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
                            alert_cals=(_alert_calendars(c, cid, registered) if me["role"] == "profound_admin" else []),
                            alert_emails=(_alert_emails(cid) if me["role"] == "profound_admin" and registered else {}),
                            patient_emails=(_patient_emails(cid) if me["role"] == "profound_admin" and registered else {}),
+                           bcc_emails=(_bcc_emails(cid) if me["role"] == "profound_admin" and registered else {}),
                            alerts_saved=bool(request.args.get("alerts")),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
@@ -1203,6 +1208,35 @@ def _alert_inputs(cals, form):
     return wanted, patient, None
 
 
+def _bcc_inputs(cals, form):
+    """({calendar: [BCC emails]}, None) from the card's BCC boxes, or ({}, the reason). Only the calendars on the page."""
+    out = {}
+    for cal in cals:
+        k = cal["ghl_calendar_id"]
+        if f"bcc_{k}" not in form and f"alerts_{k}" not in form:
+            continue
+        emails, why = calendars.parse_emails(", ".join(form.getlist(f"bcc_{k}")))
+        if why:
+            return {}, f"Booking alerts, {cal['name']}, BCC: {why}"
+        out[k] = emails
+    return out, None
+
+
+def _bcc_emails(cid):
+    """{calendar id: [emails]} that get a hidden copy of each booking (CFG_GHL_BOOKING_BCC, Dec 4; booking_bcc.py)."""
+    raw = ((_registry().get(cid) or {}).get("settings") or {}).get("CFG_GHL_BOOKING_BCC")
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_bcc(cid, changes, who):
+    _registry().update_settings(cid, {"CFG_GHL_BOOKING_BCC": json.dumps(dict(_bcc_emails(cid), **changes))})
+    store.audit(who, "set booking BCC", f"{cid}: " + ", ".join(f"{k} ({len(v)})" for k, v in changes.items())[:300])
+
+
 def _apply_alerts(cid, cals, wanted, patient, who):
     """Sets these booking alerts in the clinic's GHL and keeps those GHL took. [] or "calendar (GHL's reason)" of each
     one GHL refused."""
@@ -1232,8 +1266,11 @@ def booking_alerts(system, cid):
     cur, ch, chairs, _reg, registered = _booking_state(c, cid)
     cals = _alert_calendars(c, cid, registered)
     wanted, patient, why = _alert_inputs(cals, request.form)
+    bcc, why = (_bcc_inputs(cals, request.form) if not why else ({}, why))
     if why:
         return _booking_render(c, cid, me, cur, ch, chairs, registered, error=why)
+    if bcc:   # the hidden copies are sent by the server (booking_bcc.py): nothing in GHL
+        _save_bcc(cid, bcc, me["email"])
     bad = _apply_alerts(cid, cals, wanted, patient, me["email"])
     if bad:
         return _booking_render(c, cid, me, cur, ch, chairs, registered,

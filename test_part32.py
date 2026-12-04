@@ -39,7 +39,7 @@ check("several boxes saved as a list (empty ones ignored)", r.status_code == 302
       and applied == [("CAL-EM", ["front@clinic.com", "dr@clinic.com"], True)])
 c1 = card(a.get(base).get_data(as_text=True))
 check("shown one email per box", boxes(c1, "alerts_CAL-EM") == ["front@clinic.com", "dr@clinic.com"])
-rows = re.findall(r'<div class="mailrow">(.*?)</div>', c1, re.S)
+rows = [x for x in re.findall(r'<div class="mailrow">(.*?)</div>', c1, re.S) if 'name="alerts_CAL-EM"' in x]
 check("each box with its own × (Remove this email)", len(rows) == 2 and all(
     'aria-label="Remove this email"' in x and 'type="button"' in x for x in rows))
 check("the Add button doesn't send the page", re.search(r'<button type="button"[^>]*data-addmail[^>]*>\+ Add email</button>',
