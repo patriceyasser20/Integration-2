@@ -75,6 +75,17 @@ check("the integration start is given", d["integration_start"] == "2026-09-01")
 check("no patient names, contact ids or keys in it", "Jane" not in r.get_data(as_text=True) and "C1" not in r.get_data(as_text=True)
       and KEY not in r.get_data(as_text=True))
 
+print("--- 2a. the marketing wins broken down by month: source, already a patient, how far they got")
+os.makedirs(os.path.join(ROOT, "dashboard", "sources"), exist_ok=True)
+with open(os.path.join(ROOT, "dashboard", "sources", "mississauga.json"), "w") as f:
+    json.dump({"sources": {"C1": "Facebook Lead Form"}}, f)
+w = client.get("/dashboard/feed/mississauga", headers={"Authorization": "Bearer " + KEY}).get_json()["wins"]["months"]
+sep = w.get("2026-09") or {}
+check("September: 1 win, came in, its visit's fee", sep.get("wins") == 1 and sep.get("came") == 1 and sep.get("value") == 200.0)
+check("... grouped by its GHL source", list(sep.get("by_source", {})) == ["Facebook / Instagram / social"]
+      and sep["by_source"]["Facebook / Instagram / social"]["came"] == 1 and sep.get("raw") == [["Facebook Lead Form", 1]])
+check("still no names or contact ids", "C1" not in json.dumps(w) and "Jane" not in json.dumps(w))
+
 print("--- 2b. patient value by acquisition month (cohorts.json) comes with it, when saved")
 check("no cohorts.json yet: no cohorts in the answer", "cohorts" not in d)
 write("mississauga", "cohorts.json", {"version": 1, "updated": "2026-12-05T05:00:00", "since": "2025-01", "basis": "net",
