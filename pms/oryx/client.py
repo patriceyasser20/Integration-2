@@ -383,7 +383,8 @@ class OryxClient:
                 resp = self._send("GET", path, params=params,
                                   headers={"Content-Type": "application/json",
                                            "Cookie": f"EXSessionId={self._token}"})
-                if resp.status_code in (401, 440) and attempt == 1:   # the session expired: log in again once
+                if resp.status_code in (401, 403, 440) and attempt == 1:   # the session expired: log in again once
+                    # (Dec 5: Mississauga's Oryx said 403, not 401, for hours: the session was never renewed)
                     self._token = None
                     continue
                 resp.raise_for_status()

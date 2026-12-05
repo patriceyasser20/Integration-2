@@ -488,7 +488,7 @@ def _backoff_seconds(error, failures):
     (the normal pace)."""
     resp = getattr(error, "response", None)
     code = getattr(resp, "status_code", None)
-    if code not in (429, 502, 503, 504):
+    if code not in (403, 429, 502, 503, 504):   # 403 even after a fresh sign-in (Dec 5): refused; don't hammer it
         return None
     try:
         retry_after = int(float((getattr(resp, "headers", None) or {}).get("Retry-After") or 0))
@@ -529,7 +529,10 @@ def run_forever(oryx, ghl, stop=None):
             if pause:
                 failures += 1
                 wait = pause
-                log(f"Oryx: check failed ({e}). Oryx is busy or limiting us: waiting {pause} s before the next look.")
+                why = ("Oryx refuses us even after a fresh sign-in (password changed or access removed?)"
+                       if getattr(getattr(e, "response", None), "status_code", None) == 403
+                       else "Oryx is busy or limiting us")
+                log(f"Oryx: check failed ({e}). {why}: waiting {pause} s before the next look.")
             else:
                 log(f"Oryx: check failed: {e}")
         if wait > every:

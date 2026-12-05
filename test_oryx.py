@@ -468,7 +468,7 @@ try:
     o28b.get_appointments("2026-11-02", "2026-11-02")
 finally:
     handlers.log = _orig_log
-assert _kois_calls(o28b) == 1 and len(_logged) == 1 and "real chairs" in _logged[0], (_kois_calls(o28b), _logged)
+assert _kois_calls(o28b) == 2 and len(_logged) == 1 and "real chairs" in _logged[0], (_kois_calls(o28b), _logged)   # (Dec 5: a 403 gets one fresh sign-in, then no more for 30 min)
 print("    ... ORYX_REAL_CHAIRS = False: never read; a long range (adding up visits) never reads it either")
 config.ORYX_REAL_CHAIRS = False
 o28c = Fake(); o28c.rows = [_v2(1, 1, 9)]; o28c.kois = o28.kois
