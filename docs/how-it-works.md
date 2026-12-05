@@ -136,6 +136,12 @@ with no saved form works exactly as before.
   read-only query (completed procedures, fee x units, by procedure date: the "Production" column of Open Dental's
   Production and Income report). Saved per day and per month. Shown on each clinic's Numbers tab, for any dates
   (This month, Last month, Last 3 months, This year, since the start, or From/To), by day, week or month.
+- **Cohorts** (`cohort_job.py`, Oryx): patient value by acquisition month, saved in `cohorts.json` (no patient
+  ids). 10 minutes after start-up if missing or over a day old, then every night at 5 AM. A patient's acquisition
+  month is the lead's day for a marketing win, else their first real appointment (kept in `first_visits.json`);
+  before `COHORT_SINCE` (default 2025-01-01) they are existing patients. Production is net (total minus write-off)
+  of completed procedures by completed date, kept per procedure in `cohort_procs.json`: a night reads only what
+  changed, Sunday nights read it all again. Read by the report feed (`dashboard/feed.py`).
 - **Keep-alive**: calls `/health` every 10 minutes (`KEEPALIVE_MINUTES`) so Render doesn't put the
   service to sleep.
 
@@ -186,7 +192,7 @@ Not part of the server:
 
 `contact_map.json` (GHL contact ↔ patient, with status), `apt_map.json`, `block_map.json` (blocked
 slots and GHL bookings), `heartbeat.json`, `problems.json`, `pipeline_last.json`,
-`pipeline_daily.json`, `production.json`, `ghl_auth.json`, `reverse_sync_state.json`, `win_dates_job.json`; for Oryx,
+`pipeline_daily.json`, `production.json`, `cohorts.json`, `cohort_procs.json`, `first_visits.json`, `ghl_auth.json`, `reverse_sync_state.json`, `win_dates_job.json`; for Oryx,
 `oryx_state.json` and `oryx_contacts_done.json`. Backups go in `backups/`. None of these ever go into
 git.
 
