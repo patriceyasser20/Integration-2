@@ -172,6 +172,10 @@ The server's program:
 The dashboard (`dashboard/`): `dashboard/app.py` (pages), `dashboard/clinics.py` (reads the clinics'
 files), `dashboard/store.py` (accounts and audit log), plus one file per tab (`dashboard/booking.py`,
 `dashboard/activity.py`, `dashboard/sources.py`, ...).
+`dashboard/feed.py`: a read-only JSON feed for Profound's agency dashboard (clients.profoundmarketing.com),
+`/dashboard/feed/<id>` with the key in the `Authorization: Bearer` header: production by day and month, the
+marketing results and the appointment counts (no patient details). Off unless the Render environment variable
+`<ID>__REPORT_FEED_KEY` (or the shared `REPORT_FEED_KEY`, 24+ characters) is set.
 
 Not part of the server:
 
