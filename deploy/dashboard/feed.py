@@ -12,7 +12,7 @@ It only READS what the sync and production_job.py already saved (the same number
 import hmac
 import os
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from . import clinics
 
@@ -59,8 +59,69 @@ def payload(cid, today=None):
     co = clinics.load_json(cid, "cohorts.json")          # cohort_job.py: patient value by acquisition month (no ids)
     if co.get("months"):
         out["cohorts"] = {k: co.get(k) for k in ("updated", "since", "basis", "months", "cohorts")}
+    out["wins"] = wins_breakdown(cid, out["value_mode"], start, today)
     a = clinics.appointments(cid, today=today)
     out["appointments"] = {"weeks": [{k: w.get(k) for k in ("week", "to", "total", "came", "noshow", "cancelled", "by",
                                                              "future")} for w in a.get("weeks", [])],
                            "totals": a.get("totals")}
     return out
+
+
+def wins_breakdown(cid, value_mode="fees", start=None, today=None):
+    """The marketing wins (the Results' "new patients from marketing") of each month, broken down: by where the lead
+    came from (the contact's source in GHL, grouped as on the Appointments tab), whether they were already a patient,
+    and how far they got (came in / booked / missed / no appointment yet), with the fees of the visits completed
+    since the lead. Counts and amounts only: no names or contact ids."""
+    from . import sources as src
+    today = (today or date.today()).isoformat() if not isinstance(today, str) else today
+    wins, _days, _values, _contacts = clinics._marketing(cid, value_mode, start)
+    known = (src.load(cid).get("sources") or {})
+    start_day = str(start or "")[:10]
+    by_contact = {}
+    for e in clinics._load(cid, "apt_map.json").values():
+        if isinstance(e, dict) and e.get("contact_id") in wins:
+            by_contact.setdefault(e["contact_id"], []).append(e)
+    months = {}
+    for k, v in wins.items():
+        since = str(v.get("since") or "")[:10]
+        frm = max(since, start_day) if (since or start_day) else ""
+        row = months.setdefault(since[:7] or "undated", {"wins": 0, "lead_first": 0, "came": 0, "booked": 0, "missed": 0,
+                                                         "no_appointment": 0, "value": 0.0, "by_source": {}, "raw": {}})
+        raw = str(known.get(k, "") or "").strip()
+        cat = src.category(raw)
+        grp = row["by_source"].setdefault(cat, {"wins": 0, "lead_first": 0, "came": 0, "value": 0.0})
+        es = by_contact.get(k, [])
+        when = lambda e: str(e.get("datetime") or e.get("ghl_dt") or "")[:10]
+        came = [e for e in es if e.get("arrived") and not e.get("cancelled") and e.get("count_value") is not False
+                and (not frm or when(e) >= frm)]
+        fee = 0.0
+        if value_mode != "payments":
+            fee = sum(float(e.get("counted_fee") if e.get("counted_fee") is not None else e.get("fee") or 0) for e in came)
+        if came:
+            state = "came"
+        elif any(not e.get("cancelled") and not e.get("noshow") and not e.get("arrived") and when(e) >= today for e in es):
+            state = "booked"
+        elif es:
+            state = "missed"
+        else:
+            state = "no_appointment"
+        row["wins"] += 1
+        row[state] += 1
+        row["value"] += fee
+        grp["wins"] += 1
+        grp["value"] += fee
+        if state == "came":
+            grp["came"] += 1
+        if v.get("lead_first"):
+            row["lead_first"] += 1
+            grp["lead_first"] += 1
+        label = raw or "Not recorded"
+        row["raw"][label] = row["raw"].get(label, 0) + 1
+    for row in months.values():
+        row["value"] = round(row["value"], 2)
+        for g in row["by_source"].values():
+            g["value"] = round(g["value"], 2)
+        row["by_source"] = dict(sorted(row["by_source"].items(), key=lambda kv: -kv[1]["wins"]))
+        row["raw"] = sorted(row["raw"].items(), key=lambda kv: -kv[1])[:12]
+    return {"months": dict(sorted(months.items()))}
+
