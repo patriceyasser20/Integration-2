@@ -109,6 +109,44 @@ def _write(cid, d):
     os.replace(p + ".tmp", p)
 
 
+CHANNELS = {}             # {clinic: {contact_id: channel}}: the first-click channel fetch() found, saved by refresh()
+NOT_TRACKED = "Not tracked"
+
+
+def channel_of(c):
+    """The contact's FIRST-CLICK channel from its GHL attribution (the visit that brought it): Google Ads, Meta / Social,
+    Google Business, Organic Search, Direct, Referral, else Not tracked. A Google Ads / Business Profile call tag counts
+    too (calls carry no click). Unlike the Contact source ("Appointment Form"), it says whether the visit was paid."""
+    atts = [a for a in [c.get("attributionSource")] + list(c.get("attributions") or []) if isinstance(a, dict) and a]
+    first = next((a for a in atts if a.get("isFirst")), atts[0] if atts else {})
+    ss = str(first.get("utmSessionSource") or first.get("sessionSource") or "").strip().lower()
+    us = str(first.get("utmSource") or "").lower()
+    um = str(first.get("utmMedium") or first.get("medium") or "").lower()
+    ad = str(first.get("adSource") or "").lower()
+    if first.get("gclid") or first.get("gbraid") or first.get("wbraid") or "google_ads" in us or "adwords" in us \
+            or ss == "paid search" or (us == "google" and um in ("cpc", "ppc", "paid", "paidsearch")):
+        return "Google Ads"
+    if first.get("fbclid") or ad in ("facebook", "instagram") or "facebook" in us or "instagram" in us or us in ("fb", "ig") \
+            or ss in ("paid social", "social media") or um in ("facebook", "instagram", "paid_social", "paidsocial"):
+        return "Meta / Social"
+    if "gmb" in us or "gbp" in us or "google_my_business" in us or "business profile" in us:
+        return "Google Business"
+    if ss == "organic search":
+        return "Organic Search"
+    if ss == "direct traffic":
+        return "Direct"
+    if ss == "referral":
+        return "Referral"
+    for t in c.get("tags") or []:
+        t = str(t).lower()
+        if CALL_TAG.match(t):
+            if "google ads" in t or "adwords" in t:
+                return "Google Ads"
+            if "gmb" in t or "gbp" in t or "business profile" in t:
+                return "Google Business"
+    return NOT_TRACKED
+
+
 def _attribution(c):
     for a in [c.get("attributionSource") or {}] + list(c.get("attributions") or []):
         if isinstance(a, dict):
@@ -216,13 +254,14 @@ def fetch(cid, ghl_get=None, location=None):
     _ghl_get = ghl_get
     if not loc:
         raise RuntimeError("this clinic isn't connected to Profound's GHL app")
-    out, params, unknown = {}, {"locationId": loc, "limit": 100}, []
+    out, params, unknown, chans = {}, {"locationId": loc, "limit": 100}, [], {}
     for _ in range(500):                                  # at most 50,000 contacts
         d = _ghl_get(cid, "/contacts/", params)
         rows = d.get("contacts") or []
         for c in rows:
             if c.get("id"):
                 out[c["id"]] = raw_source(c)
+                chans[c["id"]] = channel_of(c)
                 if explain(c)[1] == "nothing to go on":
                     unknown.append(c)
         meta = d.get("meta") or {}
@@ -248,6 +287,7 @@ def fetch(cid, ghl_get=None, location=None):
             if name:
                 out[c["id"]] = raw_source(c, name)
             time.sleep(0.1)
+    CHANNELS[cid] = chans
     return out
 
 
@@ -264,7 +304,9 @@ def refresh(cid, who, wait=False):
 
     def go():
         try:
-            data = {"state": "done", "sources": FETCH(cid), "at": time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "by": who}
+            found = FETCH(cid)
+            data = {"state": "done", "sources": found, "channels": CHANNELS.pop(cid, None) or old.get("channels") or {},
+                    "at": time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "by": who}
         except Exception as e:
             data = dict(old, state="error", error=str(e)[:200])
         finally:
