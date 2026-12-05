@@ -109,6 +109,63 @@ def _write(cid, d):
     os.replace(p + ".tmp", p)
 
 
+CHANNELS = {}             # {clinic: {contact_id: channel}}: the first-click channel fetch() found, saved by refresh()
+NOT_TRACKED = "Not tracked"
+
+
+def channel_of(c):
+    """The contact's FIRST-CLICK channel from its GHL attribution (the visit that brought it): Google Ads, Meta / Social,
+    Google Business, Organic Search, Direct, Referral, else Not tracked. Without a tracked visit, its call tag decides
+    ("call source: google ads extension", "website call: gmb marketing", "call source: meta phone", ...): calls to the
+    single tracking numbers carry no click; fetch() also uses the number the contact first called. Unlike the Contact source ("Appointment Form"), it says whether the visit was paid."""
+    atts = [a for a in [c.get("attributionSource")] + list(c.get("attributions") or []) if isinstance(a, dict) and a]
+    first = next((a for a in atts if a.get("isFirst")), atts[0] if atts else {})
+    ss = str(first.get("utmSessionSource") or first.get("sessionSource") or "").strip().lower()
+    us = str(first.get("utmSource") or "").lower()
+    um = str(first.get("utmMedium") or first.get("medium") or "").lower()
+    ad = str(first.get("adSource") or "").lower()
+    if first.get("gclid") or first.get("gbraid") or first.get("wbraid") or "google_ads" in us or "adwords" in us \
+            or ss == "paid search" or (us == "google" and um in ("cpc", "ppc", "paid", "paidsearch")):
+        return "Google Ads"
+    if first.get("fbclid") or ad in ("facebook", "instagram") or "facebook" in us or "instagram" in us or us in ("fb", "ig") \
+            or ss in ("paid social", "social media") or um in ("facebook", "instagram", "paid_social", "paidsocial"):
+        return "Meta / Social"
+    if "gmb" in us or "gbp" in us or "google_my_business" in us or "business profile" in us:
+        return "Google Business"
+    if ss == "organic search":
+        return "Organic Search"
+    if ss == "direct traffic":
+        return "Direct"
+    if ss == "referral":
+        return "Referral"
+    for t in c.get("tags") or []:
+        m = CALL_TAG.match(str(t).strip())
+        if m and "recall" not in str(t).lower():
+            ch = channel_of_text(m.group(1))
+            if ch:
+                return ch
+    return NOT_TRACKED
+
+
+def channel_of_text(v):
+    """The channel a call tag's text or a tracking number's name points to ("google ads extension", "gmb marketing",
+    "website paid search", "meta phone", "website organic search", ...), or None (e.g. "email phone")."""
+    v = str(v or "").lower()
+    if re.search(r"google ads|adwords|paid search|ppc", v):
+        return "Google Ads"
+    if re.search(r"gmb|gbp|business profile|google business|google maps", v):
+        return "Google Business"
+    if re.search(r"meta|facebook|instagram|paid social|social media", v):
+        return "Meta / Social"
+    if "organic" in v:
+        return "Organic Search"
+    if "referral" in v:
+        return "Referral"
+    if "direct" in v:
+        return "Direct"
+    return None
+
+
 def _attribution(c):
     for a in [c.get("attributionSource") or {}] + list(c.get("attributions") or []):
         if isinstance(a, dict):
@@ -216,13 +273,14 @@ def fetch(cid, ghl_get=None, location=None):
     _ghl_get = ghl_get
     if not loc:
         raise RuntimeError("this clinic isn't connected to Profound's GHL app")
-    out, params, unknown = {}, {"locationId": loc, "limit": 100}, []
+    out, params, unknown, chans = {}, {"locationId": loc, "limit": 100}, [], {}
     for _ in range(500):                                  # at most 50,000 contacts
         d = _ghl_get(cid, "/contacts/", params)
         rows = d.get("contacts") or []
         for c in rows:
             if c.get("id"):
                 out[c["id"]] = raw_source(c)
+                chans[c["id"]] = channel_of(c)
                 if explain(c)[1] == "nothing to go on":
                     unknown.append(c)
         meta = d.get("meta") or {}
@@ -247,7 +305,10 @@ def fetch(cid, ghl_get=None, location=None):
                 break
             if name:
                 out[c["id"]] = raw_source(c, name)
+                if chans.get(c["id"]) == NOT_TRACKED and channel_of_text(name):
+                    chans[c["id"]] = channel_of_text(name)    # "GMB Marketing", "Google Ads Extension (New)", "META Phone"
             time.sleep(0.1)
+    CHANNELS[cid] = chans
     return out
 
 
@@ -264,7 +325,9 @@ def refresh(cid, who, wait=False):
 
     def go():
         try:
-            data = {"state": "done", "sources": FETCH(cid), "at": time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "by": who}
+            found = FETCH(cid)
+            data = {"state": "done", "sources": found, "channels": CHANNELS.pop(cid, None) or old.get("channels") or {},
+                    "at": time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "by": who}
         except Exception as e:
             data = dict(old, state="error", error=str(e)[:200])
         finally:

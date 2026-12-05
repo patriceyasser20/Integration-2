@@ -75,6 +75,41 @@ check("the integration start is given", d["integration_start"] == "2026-09-01")
 check("no patient names, contact ids or keys in it", "Jane" not in r.get_data(as_text=True) and "C1" not in r.get_data(as_text=True)
       and KEY not in r.get_data(as_text=True))
 
+print("--- 2a. the marketing wins broken down by month: source, already a patient, how far they got")
+os.makedirs(os.path.join(ROOT, "dashboard", "sources"), exist_ok=True)
+with open(os.path.join(ROOT, "dashboard", "sources", "mississauga.json"), "w") as f:
+    json.dump({"sources": {"C1": "Facebook Lead Form"}, "channels": {"C1": "Meta / Social"}}, f)
+w = client.get("/dashboard/feed/mississauga", headers={"Authorization": "Bearer " + KEY}).get_json()["wins"]["months"]
+sep = w.get("2026-09") or {}
+check("September: 1 win, came in, its visit's fee", sep.get("wins") == 1 and sep.get("came") == 1 and sep.get("value") == 200.0)
+check("... grouped by its GHL source", list(sep.get("by_source", {})) == ["Facebook / Instagram / social"]
+      and sep["by_source"]["Facebook / Instagram / social"]["came"] == 1 and sep.get("raw") == [["Facebook Lead Form", 1]])
+check("still no names or contact ids", "C1" not in json.dumps(w) and "Jane" not in json.dumps(w))
+check("... and by its first-click channel", list(sep.get("by_channel", {})) == ["Meta / Social"]
+      and sep["by_channel"]["Meta / Social"]["value"] == 200.0)
+
+print("--- 2a+. the first-click channel of a GHL contact")
+from dashboard import sources as srcmod
+ch = srcmod.channel_of
+check("a Google Ads click (gclid) or Paid Search", ch({"attributionSource": {"gclid": "x", "sessionSource": "Organic Search"}}) == "Google Ads"
+      and ch({"attributionSource": {"sessionSource": "Paid Search"}}) == "Google Ads")
+check("Meta: fbclid, a Facebook ad source or Paid Social", ch({"attributionSource": {"fbclid": "y"}}) == "Meta / Social"
+      and ch({"attributions": [{"isFirst": True, "utmSessionSource": "Paid Social"}]}) == "Meta / Social")
+check("the first click counts, not a later one", ch({"attributions": [{"sessionSource": "Paid Search"}, {"isFirst": True, "sessionSource": "Organic Search"}]}) == "Organic Search")
+check("Business Profile link (utm gmb), organic, direct, referral",
+      ch({"attributionSource": {"utmSource": "gmb", "sessionSource": "Organic Search"}}) == "Google Business"
+      and ch({"attributionSource": {"sessionSource": "Direct traffic"}}) == "Direct" and ch({"attributionSource": {"sessionSource": "Referral"}}) == "Referral")
+check("a Google Ads call tag on a call with no click", ch({"tags": ["call source: google ads extension"]}) == "Google Ads")
+check("nothing to go on: Not tracked", ch({"source": "Appointment Form"}) == "Not tracked")
+check("every call tag names its channel", [ch({"tags": [t]}) for t in ("website call: gmb marketing", "call source: meta phone",
+      "call source: website paid search", "call source: website paid social", "call source: website organic search",
+      "call source: website direct traffic", "call source: website direct referral", "call source: email phone", "recall due: 6 months")]
+      == ["Google Business", "Meta / Social", "Google Ads", "Meta / Social", "Organic Search", "Direct", "Referral", "Not tracked", "Not tracked"])
+check("a tracked click wins over the call tag", ch({"attributionSource": {"sessionSource": "Organic Search"}, "tags": ["call source: google ads extension"]}) == "Organic Search")
+check("the number a contact called names its channel", srcmod.channel_of_text("GMB Marketing") == "Google Business"
+      and srcmod.channel_of_text("Google Ads Extension (New)") == "Google Ads" and srcmod.channel_of_text("META Phone") == "Meta / Social"
+      and srcmod.channel_of_text("Email Phone Number") is None)
+
 print("--- 2b. patient value by acquisition month (cohorts.json) comes with it, when saved")
 check("no cohorts.json yet: no cohorts in the answer", "cohorts" not in d)
 write("mississauga", "cohorts.json", {"version": 1, "updated": "2026-12-05T05:00:00", "since": "2025-01", "basis": "net",
