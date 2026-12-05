@@ -115,8 +115,9 @@ NOT_TRACKED = "Not tracked"
 
 def channel_of(c):
     """The contact's FIRST-CLICK channel from its GHL attribution (the visit that brought it): Google Ads, Meta / Social,
-    Google Business, Organic Search, Direct, Referral, else Not tracked. A Google Ads / Business Profile call tag counts
-    too (calls carry no click). Unlike the Contact source ("Appointment Form"), it says whether the visit was paid."""
+    Google Business, Organic Search, Direct, Referral, else Not tracked. Without a tracked visit, its call tag decides
+    ("call source: google ads extension", "website call: gmb marketing", "call source: meta phone", ...): calls to the
+    single tracking numbers carry no click; fetch() also uses the number the contact first called. Unlike the Contact source ("Appointment Form"), it says whether the visit was paid."""
     atts = [a for a in [c.get("attributionSource")] + list(c.get("attributions") or []) if isinstance(a, dict) and a]
     first = next((a for a in atts if a.get("isFirst")), atts[0] if atts else {})
     ss = str(first.get("utmSessionSource") or first.get("sessionSource") or "").strip().lower()
@@ -138,13 +139,31 @@ def channel_of(c):
     if ss == "referral":
         return "Referral"
     for t in c.get("tags") or []:
-        t = str(t).lower()
-        if CALL_TAG.match(t):
-            if "google ads" in t or "adwords" in t:
-                return "Google Ads"
-            if "gmb" in t or "gbp" in t or "business profile" in t:
-                return "Google Business"
+        m = CALL_TAG.match(str(t).strip())
+        if m and "recall" not in str(t).lower():
+            ch = channel_of_text(m.group(1))
+            if ch:
+                return ch
     return NOT_TRACKED
+
+
+def channel_of_text(v):
+    """The channel a call tag's text or a tracking number's name points to ("google ads extension", "gmb marketing",
+    "website paid search", "meta phone", "website organic search", ...), or None (e.g. "email phone")."""
+    v = str(v or "").lower()
+    if re.search(r"google ads|adwords|paid search|ppc", v):
+        return "Google Ads"
+    if re.search(r"gmb|gbp|business profile|google business|google maps", v):
+        return "Google Business"
+    if re.search(r"meta|facebook|instagram|paid social|social media", v):
+        return "Meta / Social"
+    if "organic" in v:
+        return "Organic Search"
+    if "referral" in v:
+        return "Referral"
+    if "direct" in v:
+        return "Direct"
+    return None
 
 
 def _attribution(c):
@@ -286,6 +305,8 @@ def fetch(cid, ghl_get=None, location=None):
                 break
             if name:
                 out[c["id"]] = raw_source(c, name)
+                if chans.get(c["id"]) == NOT_TRACKED and channel_of_text(name):
+                    chans[c["id"]] = channel_of_text(name)    # "GMB Marketing", "Google Ads Extension (New)", "META Phone"
             time.sleep(0.1)
     CHANNELS[cid] = chans
     return out

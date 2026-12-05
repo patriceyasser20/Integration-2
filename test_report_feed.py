@@ -101,6 +101,14 @@ check("Business Profile link (utm gmb), organic, direct, referral",
       and ch({"attributionSource": {"sessionSource": "Direct traffic"}}) == "Direct" and ch({"attributionSource": {"sessionSource": "Referral"}}) == "Referral")
 check("a Google Ads call tag on a call with no click", ch({"tags": ["call source: google ads extension"]}) == "Google Ads")
 check("nothing to go on: Not tracked", ch({"source": "Appointment Form"}) == "Not tracked")
+check("every call tag names its channel", [ch({"tags": [t]}) for t in ("website call: gmb marketing", "call source: meta phone",
+      "call source: website paid search", "call source: website paid social", "call source: website organic search",
+      "call source: website direct traffic", "call source: website direct referral", "call source: email phone", "recall due: 6 months")]
+      == ["Google Business", "Meta / Social", "Google Ads", "Meta / Social", "Organic Search", "Direct", "Referral", "Not tracked", "Not tracked"])
+check("a tracked click wins over the call tag", ch({"attributionSource": {"sessionSource": "Organic Search"}, "tags": ["call source: google ads extension"]}) == "Organic Search")
+check("the number a contact called names its channel", srcmod.channel_of_text("GMB Marketing") == "Google Business"
+      and srcmod.channel_of_text("Google Ads Extension (New)") == "Google Ads" and srcmod.channel_of_text("META Phone") == "Meta / Social"
+      and srcmod.channel_of_text("Email Phone Number") is None)
 
 print("--- 2b. patient value by acquisition month (cohorts.json) comes with it, when saved")
 check("no cohorts.json yet: no cohorts in the answer", "cohorts" not in d)
