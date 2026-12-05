@@ -350,6 +350,24 @@ def _clinic_or_404(system, cid):
     return c
 
 
+@bp.route("/feed/<cid>")
+def report_feed(cid):
+    """Read-only JSON for Profound's agency dashboard (dashboard/feed.py): production, marketing results, appointment
+    counts. No sign-in: a key per clinic in the Authorization header. Off (404) unless the clinic's key is set."""
+    from . import feed
+    cid = cid.lower()
+    if cid not in clinics.clinic_ids():
+        abort(404)
+    ok = feed.allowed(cid, request.headers.get("Authorization", ""))
+    if ok is None:
+        abort(404)
+    if not ok:
+        abort(403)
+    resp = jsonify(feed.payload(cid))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @bp.route("/<system>/")
 @needs("results")   # every clinic of one system side by side: Profound only
 def section(system):
