@@ -100,7 +100,7 @@ server_alerts.look(["bk1"], root)
 check("... the BCC copies don't (sent at every look)", looked == [(["bk1"], root)])
 booking_bcc.send_pending = real
 
-print("--- one email, by the alert Gmail")
+print("--- one email, by the booking mailbox (Dec 5: never the alert Gmail)")
 smtp = []
 
 
@@ -118,7 +118,7 @@ class FakeSMTP:
         smtp.append(("tls",))
 
     def login(self, user, password):
-        smtp.append(("login", user))
+        smtp.append(("login", user, password))
 
     def send_message(self, msg):
         smtp.append(("send", msg["To"], msg["From"], msg["Subject"], msg.get("Bcc")))
@@ -127,14 +127,40 @@ class FakeSMTP:
 import smtplib  # noqa: E402
 real_smtp = smtplib.SMTP
 smtplib.SMTP = FakeSMTP
-env = {"ALERT_EMAIL_TO": "owner@x.com", "ALERT_SMTP_USER": "alerts@gmail.test", "ALERT_SMTP_PASSWORD": "abcd efgh"}
+ALERT = {"ALERT_EMAIL_TO": "owner@x.com", "ALERT_SMTP_USER": "patrice@gmail.test", "ALERT_SMTP_PASSWORD": "abcd efgh"}
 try:
+    check("only the alert Gmail set: NO copy sent (it's for server problems only)",
+          booking_bcc.send_one("lina@profound.test", "s", "t", environ=ALERT) is False and not smtp)
+    env = dict(ALERT, BOOKING_SMTP_USER="bookings@profound.test", BOOKING_SMTP_PASSWORD="wxyz 1234",
+               BOOKING_SMTP_FROM_NAME="Profound Connector")
     ok = booking_bcc.send_one("lina@profound.test", "New online booking", "text", environ=env)
-    check("sent to that address only, from the alert Gmail (TLS, signed in)", ok and smtp[-1] == (
-        "send", "lina@profound.test", "alerts@gmail.test", "New online booking", None) and ("tls",) in smtp)
-    check("the alert Gmail not set up: nothing sent", booking_bcc.send_one("x@y.com", "s", "t", environ={}) is False)
+    check("the booking mailbox set: sent from it (its own sign-in, never the alert Gmail's), to that address only",
+          ok and ("login", "bookings@profound.test", "wxyz1234") in smtp and smtp[-1][:4] == (
+              "send", "lina@profound.test", "Profound Connector <bookings@profound.test>", "New online booking")
+          and smtp[-1][4] is None and not any("patrice@gmail.test" in str(x) for x in smtp))
+    smtp.clear()
+    booking_bcc.send_one("x@y.com", "s", "t", environ={"BOOKING_SMTP_USER": "b@p.test", "BOOKING_SMTP_PASSWORD": "pw",
+                                                       "BOOKING_SMTP_HOST": "smtp.office365.com"})
+    check("no sender name: just the address; another mail server can be set", smtp[0] == ("open", "smtp.office365.com", 587)
+          and smtp[-1][2] == "b@p.test")
 finally:
     smtplib.SMTP = real_smtp
+smtplib.SMTP = FakeSMTP
+try:
+    smtp.clear()
+    ok = booking_bcc.send_one("lina@profound.test", "New online booking", "t", environ={
+        "BOOKING_SMTP_HOST": "smtp.resend.com", "BOOKING_SMTP_USER": "resend", "BOOKING_SMTP_PASSWORD": "re_key",
+        "BOOKING_SMTP_FROM": "notification@profoundconnector.com", "BOOKING_SMTP_FROM_NAME": "Profound Connector"})
+    check("a sending service (Dec 5): signs in with its own user name, sends FROM notification@profoundconnector.com",
+          ok and ("login", "resend", "re_key") in smtp and smtp[-1][2] == "Profound Connector <notification@profoundconnector.com>")
+finally:
+    smtplib.SMTP = real_smtp
+import launcher  # noqa: E402
+child = launcher.child_environment("bk1", ["bk1"], {"BOOKING_SMTP_USER": "b@p.test", "BOOKING_SMTP_PASSWORD": "pw",
+                                                     "BOOKING_SMTP_FROM": "n@p.test"},
+                                   9000, root)
+check("the booking mailbox is kept out of the clinics' processes (front door only)",
+      "BOOKING_SMTP_USER" not in child and "BOOKING_SMTP_PASSWORD" not in child and "BOOKING_SMTP_FROM" not in child)
 
 if failed:
     print(f"{failed} failed")

@@ -203,12 +203,14 @@ def unset_recommended(own):
 
 ALERT_SETTINGS = ("ALERT_EMAIL_TO", "ALERT_SMTP_USER", "ALERT_SMTP_PASSWORD", "ALERT_SMTP_HOST", "ALERT_SMTP_PORT",
                   "ALERT_REPEAT_HOURS")
+BOOKING_SETTINGS = ("BOOKING_SMTP_USER", "BOOKING_SMTP_PASSWORD", "BOOKING_SMTP_HOST", "BOOKING_SMTP_PORT",
+                    "BOOKING_SMTP_FROM", "BOOKING_SMTP_FROM_NAME")   # the booking copies' mailbox (booking_bcc.py, Dec 5)
 
 
 def child_environment(cid, ids, environ, port, data_root):
     shared, own = split_environment(cid, ids, environ)
     env = dict(shared)
-    for drop in ("CLINICS", "DEFAULT_CLINIC", "PORT", "DATA_DIR") + ALERT_SETTINGS:   # the alert mailbox: front door only
+    for drop in ("CLINICS", "DEFAULT_CLINIC", "PORT", "DATA_DIR") + ALERT_SETTINGS + BOOKING_SETTINGS:   # the mailboxes: front door only
         env.pop(drop, None)
     env.update(own)
     # A key left empty (e.g. imported from a template and not filled in yet) means "not set": the default is

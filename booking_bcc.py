@@ -1,13 +1,14 @@
 """BCC on booking alerts (Dec 4): a hidden copy of each online booking, to the BCC addresses of its calendar.
 
-GHL's own booking alert (the calendar's notification) can't BCC, so the server sends these copies itself, with the
-alert Gmail (ALERT_SMTP_*). Those settings live only in the front door's process (launcher.py drops them from the
-clinics'), so:
+GHL's own booking alert (the calendar's notification) can't BCC, so the server sends these copies itself, from its
+own mailbox (BOOKING_SMTP_*; Dec 5: never the alert Gmail, which is only for server problems). Those settings live
+only in the front door's process (launcher.py drops them from the clinics'), so:
   - the clinic's booking form (scheduler.py) leaves one small note per booking in its folder, booking_bcc/<id>.json:
     who, the service, when, which calendar (never a phone, email or birth date);
   - the front door's watchdog (server_alerts.look, every minute) sends each note to that calendar's BCC addresses
     (CFG_GHL_BOOKING_BCC, set on the dashboard's Booking alerts card), one email per address, then deletes it.
-A calendar without BCC: the note is deleted, nothing sent. Gmail not taking it: kept and tried again, for a day.
+A calendar without BCC: the note is deleted, nothing sent. The mailbox not set or not taking it: kept and tried
+again, for a day.
 """
 import json
 import os
@@ -92,15 +93,35 @@ def message(note, clinic):
     return subject, "\n".join(lines)
 
 
+BOOKING_SETTINGS = ("BOOKING_SMTP_USER", "BOOKING_SMTP_PASSWORD", "BOOKING_SMTP_HOST", "BOOKING_SMTP_PORT",
+                    "BOOKING_SMTP_FROM", "BOOKING_SMTP_FROM_NAME")
+
+
+def mailbox(environ=None):
+    """The mailbox that sends the copies: BOOKING_SMTP_* on Render, its own (Dec 5, Patrice: never the alert Gmail,
+    which is only for server problems). Not set: no copies are sent."""
+    env = os.environ if environ is None else environ
+    try:
+        port = int(env.get("BOOKING_SMTP_PORT") or 587)
+    except ValueError:
+        port = 587
+    return {"user": str(env.get("BOOKING_SMTP_USER") or "").strip(),
+            "password": str(env.get("BOOKING_SMTP_PASSWORD") or "").replace(" ", ""),
+            "host": str(env.get("BOOKING_SMTP_HOST") or "smtp.gmail.com").strip(), "port": port,
+            "name": str(env.get("BOOKING_SMTP_FROM_NAME") or "").strip(),
+            # the address it's sent from (Dec 5: e.g. notification@profoundconnector.com through a sending service,
+            # whose sign-in user is often not an address, like "apikey"); not set: the sign-in user
+            "from": str(env.get("BOOKING_SMTP_FROM") or env.get("BOOKING_SMTP_USER") or "").strip()}
+
+
 def send_one(to, subject, text, environ=None):
-    """One email to one address, from the alert Gmail. True when the mail server took it; never raises."""
-    import server_alerts
-    s = server_alerts.settings(environ)
+    """One email to one address, from the booking mailbox. True when the mail server took it; never raises."""
+    s = mailbox(environ)
     if not (s["user"] and s["password"]):
         return False
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = s["user"]
+    msg["From"] = f"{s['name']} <{s['from']}>" if s["name"] else s["from"]
     msg["To"] = to
     msg.set_content(text)
     try:
@@ -110,7 +131,7 @@ def send_one(to, subject, text, environ=None):
             smtp.send_message(msg)
         return True
     except Exception as e:
-        log(f"the alert Gmail didn't take a copy ({e.__class__.__name__}: {str(e)[:120]})")
+        log(f"the booking mailbox didn't take a copy ({e.__class__.__name__}: {str(e)[:120]})")
         return False
 
 
