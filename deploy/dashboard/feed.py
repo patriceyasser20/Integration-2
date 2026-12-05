@@ -1,5 +1,5 @@
 """Read-only report feed for Profound's agency dashboard (clients.profoundmarketing.com): one clinic's production,
-marketing results and appointment counts as JSON, so the clinic's reporting page there can show them next to its
+marketing results, appointment counts and patient value by acquisition month (cohorts.json) as JSON, so the clinic's reporting page there can show them next to its
 ads and leads. Counts and amounts only: no patient names, contact ids, phone numbers or emails.
 
     GET /dashboard/feed/<clinic>        header  Authorization: Bearer <key>
@@ -56,6 +56,9 @@ def payload(cid, today=None):
                                              "undated_value", "start_set")}
     out["results"]["months"] = [{k: m.get(k) for k in ("month", "wins", "lead_first", "value", "visits")}
                                 for m in (r.get("months") or [])]
+    co = clinics.load_json(cid, "cohorts.json")          # cohort_job.py: patient value by acquisition month (no ids)
+    if co.get("months"):
+        out["cohorts"] = {k: co.get(k) for k in ("updated", "since", "basis", "months", "cohorts")}
     a = clinics.appointments(cid, today=today)
     out["appointments"] = {"weeks": [{k: w.get(k) for k in ("week", "to", "total", "came", "noshow", "cancelled", "by",
                                                              "future")} for w in a.get("weeks", [])],

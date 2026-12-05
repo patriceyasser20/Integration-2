@@ -75,6 +75,15 @@ check("the integration start is given", d["integration_start"] == "2026-09-01")
 check("no patient names, contact ids or keys in it", "Jane" not in r.get_data(as_text=True) and "C1" not in r.get_data(as_text=True)
       and KEY not in r.get_data(as_text=True))
 
+print("--- 2b. patient value by acquisition month (cohorts.json) comes with it, when saved")
+check("no cohorts.json yet: no cohorts in the answer", "cohorts" not in d)
+write("mississauga", "cohorts.json", {"version": 1, "updated": "2026-12-05T05:00:00", "since": "2025-01", "basis": "net",
+                                      "months": {"2026-11": {"total": 10.0, "new": {"marketing": 1.0, "other": 2.0},
+                                                             "earlier": {"marketing": 3.0, "other": 4.0}, "existing": 0.0}},
+                                      "cohorts": {"2026-11": {"patients": {"marketing": 1, "other": 2}, "production": {}}}})
+d = client.get("/dashboard/feed/mississauga", headers={"Authorization": "Bearer " + KEY}).get_json()
+check("cohorts in the answer", d["cohorts"]["months"]["2026-11"]["new"]["other"] == 2.0 and d["cohorts"]["since"] == "2025-01")
+
 print("--- 3. a booking-only clinic has nothing synced to report")
 os.environ["BOOKING__REPORT_FEED_KEY"] = KEY
 b = client.get("/dashboard/feed/booking", headers={"Authorization": "Bearer " + KEY}).get_json()
