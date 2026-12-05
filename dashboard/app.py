@@ -2045,6 +2045,44 @@ def welcome_message(email, role, clinic=None, password=""):
             f"password, and the one-time password stops working.")
 
 
+@bp.route("/email-sending", methods=["GET", "POST"])
+@needs("users")
+def email_sending():
+    """Admin > Email sending (Dec 5): the Resend API key for the bookings' BCC copies (kept encrypted in the vault,
+    never shown again), the From address and name; a test email; removing the key. Profound admins only."""
+    import email_sender
+    me = current_user()
+    error = note = None
+    if request.method == "POST":
+        action = request.form.get("action")
+        try:
+            if action == "save":
+                email_sender.save(request.form.get("resend_key", ""), request.form.get("from_email", ""),
+                                  request.form.get("from_name", ""), me["email"])
+                store.audit(me["email"], "email sending: saved", "Resend key and From"
+                            if request.form.get("resend_key", "").strip() else "From only")
+                note = "Saved."
+            elif action == "test":
+                ok, why = email_sender.send(me["email"], "Test email from the Profound Connector",
+                                            "This is a test of the bookings' email sending (Resend).")
+                store.audit(me["email"], "email sending: test", "sent" if ok else why[:200])
+                if ok:
+                    note = f"Test email sent to {me['email']}."
+                else:
+                    error = f"Not sent: {why}"
+            elif action == "remove":
+                email_sender.remove()
+                store.audit(me["email"], "email sending: key removed", "")
+                note = "Key removed: the BCC copies stop until a key is saved again."
+        except ValueError as e:
+            error = str(e)
+        except Exception as e:
+            error = f"Couldn't save it ({e.__class__.__name__}): is the vault set up on Render?"
+    s = email_sender.settings()
+    return render_template("email_sending.html", s=s, error=error, note=note,
+                           default_from=email_sender.DEFAULT_FROM, default_name=email_sender.DEFAULT_NAME)
+
+
 @bp.route("/users", methods=["GET", "POST"])
 @needs("users")
 def users():

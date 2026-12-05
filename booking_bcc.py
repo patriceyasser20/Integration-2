@@ -115,7 +115,18 @@ def mailbox(environ=None):
 
 
 def send_one(to, subject, text, environ=None):
-    """One email to one address, from the booking mailbox. True when the mail server took it; never raises."""
+    """One email to one address. True when it was taken; never raises.
+    Resend first (the key saved on the dashboard, Admin > Email sending); without one, the booking mailbox on Render."""
+    try:
+        import email_sender
+        if email_sender.configured():
+            ok, why = email_sender.send(to, subject, text)
+            if not ok:
+                log(f"Resend didn't take a copy ({why})")
+            return ok
+    except Exception as e:
+        log(f"Resend: {e.__class__.__name__}")
+        return False
     s = mailbox(environ)
     if not (s["user"] and s["password"]):
         return False

@@ -1,0 +1,24 @@
+{% extends "dash_base.html" %}{% block title %}Email sending{% endblock %}
+{% block head %}<style>.es label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted);margin-bottom:14px;max-width:480px}
+.es input{font-size:15px}.es .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}</style>{% endblock %}
+{% block body %}
+<h1>Email sending</h1>
+<p class="sub">How the bookings' BCC copies are sent: through Resend, from Profound's own address.</p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if note %}<div class="saved" role="status">{{ note }}</div>{% endif %}
+<section class="card es">
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Resend API key
+<input type="password" name="resend_key" autocomplete="off" placeholder="{{ 're_… (saved: leave empty to keep it)' if s.key else 're_…' }}"></label>
+<p class="small muted" style="margin:-6px 0 16px">{% if s.key %}A key is saved ({{ s.saved_at }} UTC, by {{ s.saved_by }}). It's kept encrypted and never shown again; paste a new one to replace it.{% else %}No key saved: the BCC copies aren't sent.{% endif %}</p>
+<label>From address<input type="email" name="from_email" required value="{{ s.get('from') or default_from }}"></label>
+<label>Sender name<input type="text" name="from_name" maxlength="80" value="{{ s.get('name') if s.get('name') is not none else default_name }}"></label>
+<div class="row">
+<button name="action" value="save">Save</button>
+{% if s.key %}<button class="ghost" name="action" value="test" formnovalidate>Send a test email to me</button>
+<button class="ghost" name="action" value="remove" formnovalidate style="margin-left:auto">Remove key</button>{% endif %}
+</div>
+</form>
+</section>
+{% endblock %}
