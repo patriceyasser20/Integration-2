@@ -56,13 +56,16 @@ class FakeOryx:
 # patient 1: existing (first visit 2024); patient 2: new in March 2025 (first visit); patient 3: marketing lead in
 # April 2025 (already seen once in 2024: the lead's day counts); patient 4: a cancelled first appointment, then a
 # real one in March 2025.
+# patient 5: a marketing lead in April 2025 not seen yet; patient 6: a marketing lead in March 2025 first seen in May.
 APTS = [apt(1, "2024-05-02"), apt(2, "2025-03-04"), apt(3, "2024-08-10"), apt(4, "2025-02-01", "Cancelled"),
-        apt(4, "2025-03-20")]
+        apt(4, "2025-03-20"), apt(6, "2025-05-03")]
 PROCS = [proc("a", 1, "2025-03-10", 500), proc("b", 2, "2025-03-04", 300, wo=50), proc("c", 2, "2025-04-15", 1000),
          proc("d", 3, "2025-04-20", 2000), proc("e", 3, "2025-05-02", 400), proc("f", 4, "2025-03-20", 100),
          proc("g", 2, "2025-04-16", 999, status="Not Completed"), proc("h", 1, "2024-12-01", 777)]
 with open("contact_map.json", "w") as f:
     json.dump({"CONTACT3": {"status": "new", "pat_num": 3, "since": "2025-04-18"},
+               "CONTACT5": {"status": "new", "pat_num": 5, "since": "2025-04-22"},
+               "CONTACT6": {"status": "new", "pat_num": 6, "since": "2025-03-15"},
                "CONTACT9": {"status": "existing", "pat_num": 1}}, f)
 with open("win_dates.json", "w") as f:
     json.dump({"CONTACT3": {"lead": "2025-04-12"}}, f)
@@ -87,6 +90,11 @@ check("March cohort: 2 patients (a cancelled appointment isn't a first visit), t
       and c["2025-03"]["production"] == {"2025-03": {"marketing": 0.0, "other": 350.0}, "2025-04": {"marketing": 0.0, "other": 1000.0}})
 check("April cohort: the marketing lead", c["2025-04"]["patients"] == {"marketing": 1, "other": 0}
       and c["2025-04"]["production"]["2025-05"]["marketing"] == 400.0)
+check("a marketing lead not seen yet: waiting in the lead's month, not a patient",
+      c["2025-04"]["waiting"] == {"marketing": 1} and c["2025-04"]["patients"]["marketing"] == 1)
+check("a marketing lead counts from its first visit since the lead (March lead, seen in May)",
+      c["2025-05"]["patients"] == {"marketing": 1, "other": 0} and c["2025-03"]["waiting"] == {"marketing": 0}
+      and c["2025-03"]["patients"] == {"marketing": 0, "other": 2})
 text = open("cohorts.json").read()
 check("no patient ids or contact ids in the saved numbers", "CONTACT" not in text and '"patients": {"1"' not in text
       and "patientId" not in text)
