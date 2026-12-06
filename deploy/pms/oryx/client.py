@@ -16,6 +16,7 @@ once against the real practice and, if something is not picked up, set config.OR
 import json
 import re
 import threading
+import uuid
 import time
 from datetime import datetime, timedelta
 
@@ -340,6 +341,7 @@ class OryxClient:
         self._directory_at = [0.0, 0.0]   # last full read, last recent read
         self._chairs = {}     # "YYYY-MM-DD" -> (read at, {appointment id: chair id}): see _real_chair
         self._chairs_off_until = 0.0      # the chair list failed: the schedule guess is used until then
+        self._client_uuid = str(uuid.uuid4())   # (Dec 6) the calendar app's own id, sent with the chair list only
 
     # ── HTTP ────────────────────────────────────────────────────────
     def _send(self, method, path, **kw):
@@ -375,14 +377,14 @@ class OryxClient:
             raise RuntimeError("Oryx login worked but no session token was found in the answer.")
         self._token = str(token)
 
-    def _get(self, path, params=None):
+    def _get(self, path, params=None, headers=None):
         with self._lock:
             for attempt in (1, 2):
                 if not self._token:
                     self._login()
                 resp = self._send("GET", path, params=params,
-                                  headers={"Content-Type": "application/json",
-                                           "Cookie": f"EXSessionId={self._token}"})
+                                  headers=dict({"Content-Type": "application/json",
+                                                "Cookie": f"EXSessionId={self._token}"}, **(headers or {})))
                 if resp.status_code in (401, 403, 440) and attempt == 1:   # the session expired: log in again once
                     # (Dec 5: Mississauga's Oryx said 403, not 401, for hours: the session was never renewed)
                     self._token = None
@@ -487,6 +489,15 @@ class OryxClient:
                 self._apts[a["AptNum"]] = dict(a, Op=have["Op"]) if have else a
         return apts
 
+    def _calendar_headers(self):
+        """(Dec 6) The chair list is the Oryx calendar page's own: Mississauga's Oryx refused it (403) unless it's asked
+        the way that page asks (its client id, the page as referer, a browser), while the same login opened it in a
+        browser. Only for the chair list: every other read is asked as before."""
+        return {"Accept": "application/json, text/plain, */*", "Referer": f"{self.base}/kois/index.html",
+                "X-Client-UUID": self._client_uuid,
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                              "Chrome/158.0.0.0 Safari/537.36"}
+
     def _real_chair(self, day, apt_id):
         """The chair the appointment really is in, as the Oryx calendar shows it. The reporting API has no chair, so
         this reads the list the Oryx calendar page itself uses (REAL_CHAIRS_PATH, one read per day, with the sync's
@@ -505,7 +516,7 @@ class OryxClient:
         if got and now - got[0] < (120 if near else 600) and (apt_id in got[1] or now - got[0] < 20):
             return got[1].get(apt_id)
         try:
-            found = real_chairs_from(self._get(REAL_CHAIRS_PATH.format(day=key)))
+            found = real_chairs_from(self._get(REAL_CHAIRS_PATH.format(day=key), headers=self._calendar_headers()))
         except Exception as e:
             resp = getattr(e, "response", None)
             busy = getattr(resp, "status_code", None) == 429
