@@ -134,6 +134,13 @@ details.tabmenu{position:relative;margin-left:auto}
 .tabmenu-list a{display:block;padding:9px 12px;border:0;border-radius:8px;font-size:14px;color:var(--ink)}
 .tabmenu-list a:hover,.tabmenu-list a[aria-current]{background:var(--accent-soft)}
 .tabs a.tabextra{margin-left:auto;font-size:13px;border-style:dashed}
+details.tabstop{position:relative;margin-left:auto}
+details.tabstop>summary{list-style:none;cursor:pointer;padding:8px 16px;border:1px dashed var(--red);border-radius:999px;color:var(--red);font-size:13px;font-weight:500;white-space:nowrap}
+details.tabstop>summary::-webkit-details-marker{display:none}
+details.tabstop>summary:hover,details.tabstop[open]>summary{border-style:solid}
+.tabstop-box{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:320px;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.tabstop-box p{margin:6px 0 10px}.tabstop-box form{display:flex;gap:8px}.tabstop-box input[name=confirm]{flex:1;min-width:0}
 details.account{position:relative}
 details.newclinic>summary{list-style:none;width:auto;height:auto;display:flex;align-items:center;gap:8px;cursor:pointer;padding:9px 16px;border-radius:999px;background:var(--btn);color:var(--btn-ink);font-size:14px;font-weight:600;border:1px solid var(--btn);white-space:nowrap}
 details.newclinic>summary::-webkit-details-marker{display:none}details.newclinic>summary svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}

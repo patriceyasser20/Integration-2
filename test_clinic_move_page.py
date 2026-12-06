@@ -100,8 +100,9 @@ check("the audit log has it (names only, no values)",
       any(x["action"] == "moved clinic to the dashboard" and "welland" in x["detail"] for x in store.read_audit(50))
       and not any(v in json.dumps(store.read_audit(50)) for v in VALUES))
 menu = a.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
-check("after the move: Setup in the menu, and the move page still there while Render has its lines",
-      "/dashboard/clinics/welland/setup" in menu and 'href="' + URL + '"' in menu)
+check("after the move: Setup in the menu; the 'Moved from Render' button hidden (Dec 6), the page still opens",
+      "/dashboard/clinics/welland/setup" in menu and 'href="' + URL + '"' not in menu and "Moved from Render" not in menu
+      and "Moved from Render" in a.get(URL).get_data(as_text=True) and 'value="undo"' in a.get(URL).get_data(as_text=True))
 r = a.post(URL, data={"csrf": csrf_of(a.get(URL)), "action": "undo"})
 check("undo (Render lines still there): back to a Render clinic", clinic_registry.get("welland") is None)
 a.post(URL, data={"csrf": csrf_of(a.get(URL)), "action": "move", "confirm": "welland"})

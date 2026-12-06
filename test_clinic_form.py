@@ -337,8 +337,16 @@ assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").ge
 # Dec 6: the "Make a new webhook secret" button is hidden (its route stays: the secret above was renewed through it)
 _pg = a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
 assert "Running." in _pg and "Make a new webhook secret" not in _pg and "/new-secret" not in _pg
-assert "Stop this clinic" in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+# Dec 6: "Stop this clinic" moved from the Setup page to the clinic's tab row: there on every tab, while it runs
+STOP_FORM = 'action="/dashboard/clinics/newsmile/stop"'
+_pg = a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+assert "Stop this clinic" in _pg and _pg.count(STOP_FORM) == 1 and '<div class="card"><h3 style="margin:0 0 6px">Stop this clinic' not in _pg
 page = a.get("/dashboard/opendental/newsmile/pipeline").get_data(as_text=True)          # its Setup tab
+assert page.count(STOP_FORM) == 1 and 'name="confirm"' in page and "Stop this clinic" in page   # another tab: there too
+_running = clinic_registry.running
+clinic_registry.running = lambda cid: True                   # a Render clinic runs too, but can't be stopped from here
+assert STOP_FORM.replace("newsmile", "demo") not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True)
+clinic_registry.running = _running
 assert '/dashboard/clinics/newsmile/setup">Setup</a>' in page
 assert "/setup\">Setup</a>" not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True)   # Render clinic
 # a second clinic, added and removed again (a test, or a mistake)
@@ -372,6 +380,7 @@ assert "type its id" in a.post("/dashboard/clinics/newsmile/stop", data={"csrf":
 assert "newsmile" in launcher.CLINICS
 r = a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
 assert "Stopped" in r and "newsmile" not in launcher.CLINICS and proc.poll() is not None and "Remove this clinic" in r
+assert STOP_FORM not in r and STOP_FORM not in a.get("/dashboard/opendental/newsmile/pipeline").get_data(as_text=True)  # stopped: no Stop
 assert "Clinic removed" in a.post("/dashboard/clinics/newsmile/remove", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
 assert ODSUBS_CALLS[-1] == "drop" and not any("/c/newsmile/" in u for _, u in OD_SUBS)   # its own addresses: gone
 assert ("Appointment", f"{B}/c/demo/opendental/appointments/") in OD_SUBS
