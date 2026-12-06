@@ -296,7 +296,8 @@ nav.side nav.tabs a.tabextra{margin:4px 0 0;border:1px dashed var(--line);font-s
     {% if opened %}{{ clinic_nav(c, tab if tab is defined else '', side=True) }}{% endif %}{% endfor %}
   {% endfor %}
   {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a>{% endif %}
-  {% if can('users') %}<a href="{{ url_for('dashboard.email_sending') }}" class="{{ 'on' if request.endpoint=='dashboard.email_sending' }}">{{ icon('mail') }}Email sending</a>{% endif %}
+  {% set show_email_sending = false %}{# hidden Dec 6, kept: the page still opens at /dashboard/email-sending; set to true to show it in the menu #}
+  {% if show_email_sending and can('users') %}<a href="{{ url_for('dashboard.email_sending') }}" class="{{ 'on' if request.endpoint=='dashboard.email_sending' }}">{{ icon('mail') }}Email sending</a>{% endif %}
   {% if can('users') %}<a href="{{ url_for('dashboard.activity_all') }}" class="{{ 'on' if request.endpoint=='dashboard.activity_all' }}">{{ icon('pulse') }}Activity log</a>{% endif %}
   {% if can('team') %}<h4>Your clinic</h4><a href="{{ url_for('dashboard.team') }}" class="{{ 'on' if request.endpoint=='dashboard.team' }}">{{ icon('users') }}Your team</a>{% endif %}
 </nav>

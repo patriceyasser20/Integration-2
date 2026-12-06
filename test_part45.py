@@ -35,8 +35,9 @@ KEY = "re_SECRET_abc123"
 
 print("--- the page")
 pg = a.get(PAGE).get_data(as_text=True)
-check("Profound admins: the page, in the Admin menu", "Email sending" in pg and 'name="resend_key"' in pg
-      and f'href="{PAGE}"' in pg)
+check("Profound admins: the page works (by its address), but hidden from the menu (Dec 6)", "Email sending" in pg
+      and 'name="resend_key"' in pg and f'href="{PAGE}"' not in pg
+      and f'href="{PAGE}"' not in a.get("/dashboard/users").get_data(as_text=True))
 check("... the From address and name filled in by default", 'value="notification@profoundconnector.com"' in pg
       and 'value="Profound Connector"' in pg)
 check("the key box is a password box, empty", re.search(r'<input type="password"[^>]*name="resend_key"[^>]*value=""', pg)

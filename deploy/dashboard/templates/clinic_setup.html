@@ -124,9 +124,10 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if is_running else 'red' }}"></span>{{ '5' if booking_only else '6' }}. Start</h3>
 {% if is_running %}
 <p class="small" style="margin:0 0 8px">Running. Settings saved here are applied right away (only this clinic restarts, for a few seconds).</p>
-<form method="post" action="{{ url_for('dashboard.clinic_new_secret', cid=cid) }}" style="margin-top:8px">
+{% set show_new_secret = false %}{# hidden Dec 6, kept: set to true to bring the button back #}
+{% if show_new_secret %}<form method="post" action="{{ url_for('dashboard.clinic_new_secret', cid=cid) }}" style="margin-top:8px">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Make a new webhook secret</button>
-<span class="small muted">(if the secret was seen by someone it shouldn't have been)</span></form>
+<span class="small muted">(if the secret was seen by someone it shouldn't have been)</span></form>{% endif %}
 {% else %}
 {% if gl_not_yet %}<p class="small muted" style="margin:0 0 8px">Before starting: {{ gl_not_yet }}.</p>{% endif %}
 <form method="post" action="{{ url_for('dashboard.clinic_start', cid=cid) }}" class="inline">

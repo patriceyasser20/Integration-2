@@ -334,6 +334,9 @@ for want in ("added clinic", "connected GHL", "set clinic pipeline", "approved a
     assert want in acts, want
 
 assert "Remove this clinic" not in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # running
+# Dec 6: the "Make a new webhook secret" button is hidden (its route stays: the secret above was renewed through it)
+_pg = a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
+assert "Running." in _pg and "Make a new webhook secret" not in _pg and "/new-secret" not in _pg
 assert "Stop this clinic" in a.get("/dashboard/clinics/newsmile/setup").get_data(as_text=True)
 page = a.get("/dashboard/opendental/newsmile/pipeline").get_data(as_text=True)          # its Setup tab
 assert '/dashboard/clinics/newsmile/setup">Setup</a>' in page
