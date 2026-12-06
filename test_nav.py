@@ -49,7 +49,7 @@ def csrf(page):
 
 b, _ = login("boss@profound.ca")
 page = b.get("/dashboard/overview").get_data(as_text=True)
-assert "Last change" not in page and "New from marketing" in page, "Overview: no Last change column"
+assert "Last change" not in page and "New from marketing" in re.sub(r"<[^>]+>", "", page), "Overview: no Last change column"
 print("ok  Overview: the Last change column is gone")
 
 # ── clinic tabs ──

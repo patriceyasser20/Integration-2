@@ -154,7 +154,8 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 {% set eb = (fb.get(d|string) if fb is mapping else (fb if h else None)) if fb else None %}
 <tr><td style="white-space:nowrap;padding-right:14px"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if (f.get('open_' ~ d) if f else h) }}> {{ days[d] }}</label></td>
 <td><span class="span"><input type="time" name="from_{{ d }}" value="{{ f.get('from_' ~ d) if f else (h[0][0] if h else '09:00') }}" aria-label="{{ days[d] }}: from"> to <input type="time" name="to_{{ d }}" value="{{ f.get('to_' ~ d) if f else (h[0][1] if h else '12:00') }}" aria-label="{{ days[d] }}: to"></span></td>
-<td><span class="exh">Exclude <input type="time" name="ex_from_{{ d }}" value="{{ f.get('ex_from_' ~ d, '') if f else (eb[0][0] if eb else '') }}" step="300" aria-label="{{ days[d] }}: exclude from"> to <input type="time" name="ex_to_{{ d }}" value="{{ f.get('ex_to_' ~ d, '') if f else (eb[0][1] if eb else '') }}" step="300" aria-label="{{ days[d] }}: exclude until"></span></td></tr>
+<td><span class="exh">Exclude <input type="time" name="ex_from_{{ d }}" value="{{ f.get('ex_from_' ~ d, '') if f else (eb[0][0] if eb else '') }}" step="300" aria-label="{{ days[d] }}: exclude from"> to <input type="time" name="ex_to_{{ d }}" value="{{ f.get('ex_to_' ~ d, '') if f else (eb[0][1] if eb else '') }}" step="300" aria-label="{{ days[d] }}: exclude until">
+<button type="button" class="ghost exclear" data-exclear aria-label="Clear {{ days[d] }}'s excluded hours" title="Clear">×</button></span></td></tr>
 {% endfor %}</table>
 <p class="small muted" style="margin:8px 0 0">Off = not offered that day. Exclude: a time inside the day that isn't offered, like a lunch break (optional).</p></div>
 </section>

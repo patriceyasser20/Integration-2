@@ -87,24 +87,36 @@ check("the tiles say what they count",
       and any(k == "Appointments synced" for k, v, s in tiles)
       and any(k == "Open leads" and s == "in the pipeline, not booked yet" for k, v, s in tiles)
       and "Contacts linked" not in html and "tied to a patient" not in html)
-check("the columns say what they count", all(t in html for t in (
+plain = re.sub(r'<span class="info.*?</span></span>', "", html)
+plain = re.sub(r'<span class="nw">(.*?)</span>', r"\1", plain)
+check("the columns say what they count", all(t in plain for t in (
       ">Patients in GHL", ">New from marketing", ">Existing patients", ">Appointments synced",
-      ">Open leads")) and ">From marketing" not in html and ">Contacts<" not in html)
+      ">Open leads")) and ">From marketing" not in plain and ">Contacts<" not in plain)
 
 print("--- an (i) on each number, saying what it counts")
 import html as _h  # noqa: E402
 html = _h.unescape(html)
-tips = dict(re.findall(r'<div class="k">([^<]+?)\s*<span class="info"[^>]*>i<span class="tip">(.*?)</span></span></div>', html))
+tips = dict(re.findall(r'<div class="k">([^<]+?)\s*<span class="info[^"]*"[^>]*>i<span class="tip">(.*?)</span></span></div>', html))
 check("each tile has an (i) explaining it", set(tips) >= {"Patients in GHL", "Open leads", "Appointments synced",
                                                          "Problems needing attention"}
       and "Open Dental or Oryx" in tips.get("Patients in GHL", "") and "GHL's own Contacts" in tips.get("Patients in GHL", "")
       and "Appointment Booked" in tips.get("Open leads", "")
       and "deletes" in tips.get("Appointments synced", ""))
-heads = dict(re.findall(r'<th[^>]*>([^<]+?)\s*<span class="info[^"]*"[^>]*>i<span class="tip[^"]*">(.*?)</span></span></th>', html))
+heads = {}
+for inner in re.findall(r"<th[^>]*>(.*?)</th>", html, re.S):
+    t = re.search(r'<span class="info[^"]*"[^>]*>i<span class="tip">(.*?)</span></span>', inner)
+    if t:
+        heads[re.sub(r"<[^>]+>", "", inner[:t.start()]).strip()] = t.group(1)
 check("each column has an (i) explaining it", set(heads) >= {"Sync", "Patients in GHL", "Open leads", "New from marketing",
                                                              "Existing patients", "Appointments synced", "Problems"}
       and "Results" in heads.get("New from marketing", "") and "before the integration" in heads.get("Existing patients", ""))
 check("no second (browser) tooltip on the columns", not re.search(r'<th class="n" title=', html))
+check("tidy: each column's (i) stays with the last word of its title (never alone on a line)",
+      all(re.search(r'<span class="nw">%s<span class="info r"' % re.escape(k.split(" ")[-1]), html) for k in heads))
+check("tidy: every tile's (i) in the same corner (top right), dark on the blue tile",
+      ".tile .k .info{position:absolute;top:16px;right:16px" in html.replace(" ", "").replace("top:16px;right:16px", "top:16px;right:16px")
+      or re.search(r"\.tile \.k \.info\{position:absolute;top:16px;right:16px", html) is not None)
+check("... the blue tile's (i) is dark, not faint", re.search(r"nth-child\(2\):not\(\.warn\):not\(\.bad\) \.info\{[^}]*#13202a", html) is not None)
 check("the appointments line says what it counts (some cards were deleted in GHL since)",
       "synced to GHL, not cancelled" in html and "on GHL cards, not cancelled" not in html)
 

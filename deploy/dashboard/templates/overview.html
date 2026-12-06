@@ -1,11 +1,16 @@
 {% extends "dash_base.html" %}{% block title %}Overview{% endblock %}
+{% macro head(label, text) -%}{% set w = label.split(" ") %}{{ w[:-1]|join(" ") }}{{ " " if w|length > 1 }}<span class="nw">{{ w[-1] }}{{ tip(text, "r") }}</span>{%- endmacro %}
 {% macro tip(text, side="") -%}<span class="info{{ ' r' if side }}" tabindex="0" aria-label="What is this?">i<span class="tip">{{ text }}</span></span>{%- endmacro %}
 {% block head %}<style>
 .ov-wrap{overflow-x:auto}
 @media (min-width:1000px){.ov-wrap{overflow:visible}}   /* (Dec 6) the (i) explanations open fully */
 .info.r .tip{left:auto;right:-8px;transform:none;text-align:left;font-weight:400;white-space:normal}
-table.ov th .info{margin-left:3px;vertical-align:-3px}
-.tile .k .info{margin-left:4px;vertical-align:-3px}
+.nw{white-space:nowrap}
+table.ov th .info{margin-left:5px;vertical-align:-3px}
+.tiles>.tile{position:relative}
+.tile .k{padding-right:26px}
+.tile .k .info{position:absolute;top:16px;right:16px;margin:0}
+.tiles>.tile:nth-child(2):not(.warn):not(.bad) .info{border-color:#13202a;color:#13202a}
 table.ov{table-layout:fixed;width:100%;min-width:860px}
 table.ov th,table.ov td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 table.ov th{line-height:1.3;white-space:normal;vertical-align:bottom;overflow:visible}
@@ -19,10 +24,10 @@ table.ov td.name a{font-weight:600}
 <span class="info" tabindex="0" aria-label="How is this counted?">i<span class="tip">The numbers come from the sync's own records (refreshed as it works), so opening this page never slows down Open Dental, Oryx or GHL. Hover over a column title for what it counts.</span></span></p>
 
 <div class="tiles">
-  <div class="tile"><div class="k">Patients in GHL {{ tip("Every patient in the clinic's practice system (Open Dental or Oryx) who has a contact in GHL, counted once: patients synced from their appointments, the one-time contacts import and patients found in GHL. GHL's own Contacts count is higher: it also holds leads who never became patients, staff, test contacts and duplicates.") }}</div><div class="v">{{ total.contacts|num }}</div><div class="small muted">patients with a GHL contact</div></div>
-  <div class="tile"><div class="k">Open leads {{ tip("Open cards in the pipeline columns before Appointment Booked (new form, call and ad leads): people who haven't booked yet. Counted whenever the pipeline changes, and every night.") }}</div><div class="v">{{ total.leads|num }}</div><div class="small muted">in the pipeline, not booked yet</div></div>
-  <div class="tile"><div class="k">Appointments synced {{ tip("Appointments the sync has put in GHL since it started, cancelled ones left out. If a clinic deletes or merges a card in GHL, its appointments still count here.") }}</div><div class="v">{{ total.appointments|num }}</div><div class="small muted">synced to GHL, not cancelled</div></div>
-  <div class="tile {{ 'bad' if total.failing else ('warn' if total.problems else '') }}"><div class="k">Problems needing attention {{ tip("Open items on the clinics' Problems tabs: changes that failed, and patients the sync can't put in GHL until the clinic fixes something (for example no phone and no email).") }}</div>
+  <div class="tile"><div class="k">Patients in GHL {{ tip("Every patient in the clinic's practice system (Open Dental or Oryx) who has a contact in GHL, counted once: patients synced from their appointments, the one-time contacts import and patients found in GHL. GHL's own Contacts count is higher: it also holds leads who never became patients, staff, test contacts and duplicates.", "r") }}</div><div class="v">{{ total.contacts|num }}</div><div class="small muted">patients with a GHL contact</div></div>
+  <div class="tile"><div class="k">Open leads {{ tip("Open cards in the pipeline columns before Appointment Booked (new form, call and ad leads): people who haven't booked yet. Counted whenever the pipeline changes, and every night.", "r") }}</div><div class="v">{{ total.leads|num }}</div><div class="small muted">in the pipeline, not booked yet</div></div>
+  <div class="tile"><div class="k">Appointments synced {{ tip("Appointments the sync has put in GHL since it started, cancelled ones left out. If a clinic deletes or merges a card in GHL, its appointments still count here.", "r") }}</div><div class="v">{{ total.appointments|num }}</div><div class="small muted">synced to GHL, not cancelled</div></div>
+  <div class="tile {{ 'bad' if total.failing else ('warn' if total.problems else '') }}"><div class="k">Problems needing attention {{ tip("Open items on the clinics' Problems tabs: changes that failed, and patients the sync can't put in GHL until the clinic fixes something (for example no phone and no email).", "r") }}</div>
     <div class="v">{{ total.problems|num }}</div>
     <div class="small muted">{% if total.failing %}{{ total.failing }} failed change(s) in the last 24 h{% elif total.problems %}open the clinic's Problems tab{% else %}nothing to fix{% endif %}</div></div>
 </div>
@@ -45,13 +50,13 @@ table.ov td.name a{font-weight:600}
 <div class="ov-wrap"><table class="ov">
 <colgroup><col style="width:20%"><col style="width:15%"><col style="width:11%"><col style="width:10%"><col style="width:11%">
 <col style="width:10%"><col style="width:12%"><col style="width:11%"></colgroup>
-<tr><th>Clinic</th><th>Sync {{ tip("Running: the sync reported in the last 10 minutes. Delayed or Stopped: no sign of life for longer. Errors: running, but changes failed in the last 24 hours. GHL sign-in: the GHL connection needs attention.", "r") }}</th>
-<th class="n">Patients in GHL {{ tip("Every patient in the clinic's practice system with a contact in GHL, counted once (synced, booked or imported). GHL's own Contacts count is higher: it also holds leads who never became patients, staff, tests and duplicates.", "r") }}</th>
-<th class="n">Open leads {{ tip("Open cards in the pipeline columns before Appointment Booked: people who haven't booked yet.", "r") }}</th>
-<th class="n">New from marketing {{ tip("Leads (a form, a call, an ad) who became patients since the integration started, including people who were already patients and came back through marketing. The same number as the clinic's Results.", "r") }}</th>
-<th class="n">Existing patients {{ tip("Patients in GHL who were already the clinic's, not brought in by marketing: Patients in GHL minus every marketing win, including wins from before the integration started.", "r") }}</th>
-<th class="n">Appointments synced {{ tip("Appointments the sync has put in GHL, cancelled ones left out.", "r") }}</th>
-<th class="n">Problems {{ tip("Open items on the clinic's Problems tab.", "r") }}</th></tr>
+<tr><th>Clinic</th><th>{{ head("Sync", "Running: the sync reported in the last 10 minutes. Delayed or Stopped: no sign of life for longer. Errors: running, but changes failed in the last 24 hours. GHL sign-in: the GHL connection needs attention.") }}</th>
+<th class="n">{{ head("Patients in GHL", "Every patient in the clinic's practice system with a contact in GHL, counted once (synced, booked or imported). GHL's own Contacts count is higher: it also holds leads who never became patients, staff, tests and duplicates.") }}</th>
+<th class="n">{{ head("Open leads", "Open cards in the pipeline columns before Appointment Booked: people who haven't booked yet.") }}</th>
+<th class="n">{{ head("New from marketing", "Leads (a form, a call, an ad) who became patients since the integration started, including people who were already patients and came back through marketing. The same number as the clinic's Results.") }}</th>
+<th class="n">{{ head("Existing patients", "Patients in GHL who were already the clinic's, not brought in by marketing: Patients in GHL minus every marketing win, including wins from before the integration started.") }}</th>
+<th class="n">{{ head("Appointments synced", "Appointments the sync has put in GHL, cancelled ones left out.") }}</th>
+<th class="n">{{ head("Problems", "Open items on the clinic's Problems tab.") }}</th></tr>
 {% for r in g.rows %}
 <tr>
 <td class="name" title="{{ r.c.name }}">{% if can('results') and g.key != 'ghl_only' %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% elif g.key == 'ghl_only' and can('pipeline') %}<a href="{{ first_tab(r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>

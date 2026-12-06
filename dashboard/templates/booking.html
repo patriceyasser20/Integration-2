@@ -113,6 +113,7 @@
 </td>
 {% endif %}
 <td><span class="exh">Exclude <input type="time" name="ex_from_{{ d }}" value="{{ exf }}" step="300" aria-label="{{ days[d] }}: exclude from"> to <input type="time" name="ex_to_{{ d }}" value="{{ ext }}" step="300" aria-label="{{ days[d] }}: exclude until">
+<button type="button" class="ghost exclear" data-exclear aria-label="Clear {{ days[d] }}'s excluded hours" title="Clear">×</button>
 {% if h.ex_more %}<span class="small muted">and {% for m in h.ex_more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</span></td></tr>
 {% endfor %}
 </table>

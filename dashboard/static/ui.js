@@ -231,3 +231,15 @@ document.addEventListener("click", function (e) {
   }
   if (btn) btn.hidden = box.querySelectorAll(".mailrow").length >= max;
 });
+
+// Opening hours (Dec 6): × next to an Exclude empties both of its times (saved as no exclude that day).
+document.addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target : null;
+  var btn = t && t.closest("[data-exclear]");
+  if (!btn) return;
+  var box = btn.closest(".exh");
+  if (!box) return;
+  var times = box.querySelectorAll("input[type=time]");
+  for (var i = 0; i < times.length; i++) times[i].value = "";
+  if (times[0] && times[0].focus) times[0].focus();
+});
