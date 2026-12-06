@@ -6,8 +6,11 @@ Runs inside each clinic's server, in the background:
   every night     at NIGHT_HOUR (5, clinic time): after production (2), the pipeline count (3) and the win dates (4)
 
 A patient's ACQUISITION month:
-  * a marketing win (contact_map.json status "new"): the day the lead came in (win_dates.json "lead", else the day the
-    sync linked them), the same rule as the dashboard's Results;
+  * a marketing win (contact_map.json status "new"): the month of their first visit since the lead came in (their first
+    appointment in Oryx on/after the lead's day, or a completed procedure from the lead's month on), so a lead counts as
+    a patient once they've been seen. A win not seen since the lead yet is counted apart, in the lead's month, as
+    "waiting" (booked or no appointment yet) and isn't in that month's patients. The lead's day: win_dates.json "lead",
+    else the day the sync linked them, the same rule as the dashboard's Results;
   * anyone else: their first real appointment in Oryx (not cancelled / no show / unscheduled), read once from the
     appointments report since ORYX_PATIENTS_SINCE and kept in first_visits.json; later visits keep it up to date (a
     first completed procedure counts too).
@@ -18,7 +21,7 @@ changed since the last read (3 days' overlap); the whole period is read again on
 date changes.
 Saved, with no patient ids or names: per month, the production of the patients acquired that month, acquired earlier
 (since COHORT_SINCE) and existing, each split marketing / other; per acquisition month, how many patients and their
-production in each later month.
+production in each later month, and how many marketing wins of that month haven't been seen yet ("waiting").
 It only READS the practice system and only writes its own three files. A failure is one log line and never stops the
 sync; the last saved numbers stay.
 """
@@ -34,7 +37,7 @@ import config
 FILE = "cohorts.json"
 PROCS_FILE = "cohort_procs.json"
 VISITS_FILE = "first_visits.json"
-VERSION = 1
+VERSION = 2          # 2: a marketing win counts from its first visit since the lead; unseen wins are "waiting"
 NIGHT_HOUR = 5
 FRESH_HOURS = 24
 STARTUP_DELAY = 600
@@ -193,33 +196,50 @@ def marketing_wins(contacts, win_dates):
     return out
 
 
+def acquisitions(procs, visits, wins):
+    """{patient: (acquisition month, "marketing" | "other", seen)}. Anyone: the month of their first visit. A marketing
+    win: the month of their first visit since the lead (first appointment on/after the lead's day, or a completed
+    procedure from the lead's month on); not seen since the lead yet: the lead's month, seen False."""
+    acq = {pid: (day[:7], "other", True) for pid, day in visits.items()}
+    proc_months = {}
+    for pid, m, _net in procs.values():
+        proc_months.setdefault(pid, []).append(m)
+    for pid, lead in wins.items():
+        seen = [m for m in proc_months.get(pid, []) if m >= lead[:7]]
+        first = visits.get(pid)
+        if first and first[:10] >= lead[:10]:
+            seen.append(first[:7])
+        acq[pid] = (min(seen), "marketing", True) if seen else (lead[:7], "marketing", False)
+    return acq
+
+
 def build(procs, visits, wins, since, today):
     """The saved numbers: months {m: {total, new{marketing,other}, earlier{marketing,other}, existing}} and cohorts
-    {acquisition month: {patients{marketing,other}, production{m: {marketing, other}}}}."""
+    {acquisition month: {patients{marketing,other}, waiting{marketing}, production{m: {marketing, other}}}}."""
     first_m, last_m = since[:7], today[:7]
     months = {m: {"total": 0.0, "new": {"marketing": 0.0, "other": 0.0}, "earlier": {"marketing": 0.0, "other": 0.0},
                   "existing": 0.0} for m in _months(since, today)}
-    acq = {}
-    for pid, day in visits.items():
-        acq[pid] = (day[:7], "other")
-    for pid, day in wins.items():
-        acq[pid] = (day[:7], "marketing")
+    acq = acquisitions(procs, visits, wins)
     cohorts = {}
-    for cm, grp in acq.values():
+    new_cohort = lambda: {"patients": {"marketing": 0, "other": 0}, "waiting": {"marketing": 0}, "production": {}}
+    for cm, grp, seen in acq.values():
         if first_m <= cm <= last_m:
-            c = cohorts.setdefault(cm, {"patients": {"marketing": 0, "other": 0}, "production": {}})
-            c["patients"][grp] += 1
+            c = cohorts.setdefault(cm, new_cohort())
+            if seen:
+                c["patients"][grp] += 1
+            else:
+                c["waiting"][grp] += 1
     for pid, m, net in procs.values():
         if m not in months:
             continue
         row = months[m]
         row["total"] += net
-        cm, grp = acq.get(pid, ("", "other"))
+        cm, grp, _seen = acq.get(pid, ("", "other", True))
         if not cm or cm < first_m or cm > m:     # acquired before the start (or treated before they came as a lead)
             row["existing"] += net
             continue
         row["new" if cm == m else "earlier"][grp] += net
-        p = cohorts.setdefault(cm, {"patients": {"marketing": 0, "other": 0}, "production": {}})["production"]
+        p = cohorts.setdefault(cm, new_cohort())["production"]
         cell = p.setdefault(m, {"marketing": 0.0, "other": 0.0})
         cell[grp] += net
     for row in months.values():
