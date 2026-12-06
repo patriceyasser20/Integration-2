@@ -1,0 +1,18 @@
+# Runs the tests in Linux with the same Python as Render (3.12.7), on your laptop. Only for tests: the live server on
+# Render does NOT use this file. Your code and settings are NOT copied into the image: the project folder is lent to
+# the container while the tests run (see docker-tests.cmd), so config.py and the clinics' secret files never end up
+# in an image.
+FROM python:3.12.7-slim
+
+# git: test_tools.py asks git which files belong to the project; nodejs: test_theme.py and test_tracking.py check the
+# dashboard's JavaScript
+RUN apt-get update && apt-get install -y --no-install-recommends git nodejs && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*'
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# no .pyc files written into your folder; Python's output shown as it happens
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+CMD ["python", "run_tests.py"]

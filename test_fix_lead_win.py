@@ -78,10 +78,10 @@ def run(contact, card, apts, fees, apply, pat="6747"):
     import pms
     real_make = pms.make_client
     pms.make_client = lambda: FakeOD(apts, fees)
-    sys.argv = ["fix_lead_win.py", "aroma", contact] + (["--apply"] if apply else [])
+    sys.argv = ["tools/fix_lead_win.py", "aroma", contact] + (["--apply"] if apply else [])
     code = None
     try:
-        runpy.run_path(os.path.join(HERE, "tools", "fix_lead_win.py"), run_name="__main__")
+        runpy.run_path(os.path.join(HERE, "tools/fix_lead_win.py"), run_name="__main__")
     except SystemExit as e:
         code = e.code
     finally:

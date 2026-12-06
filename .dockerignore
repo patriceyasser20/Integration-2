@@ -1,0 +1,4 @@
+# Only requirements.txt is needed to build the test image: nothing else (config.py, keys, patient files) is sent to
+# Docker when it builds.
+*
+!requirements.txt
