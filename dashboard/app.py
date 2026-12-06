@@ -310,16 +310,17 @@ def home():
 def overview():
     rows = []
     for c in visible(current_user(), clinics.all_clinics()):
-        rows.append({"c": c, "o": clinics.overview(c["id"])})
+        rows.append({"c": c, "o": clinics.overview(c["id"], start=clinics.setting(c, "INTEGRATION_START"))})
     groups = []
     for key, label in list(clinics.SYSTEMS.items()) + [("unknown", "Not recognised")]:
         g = [r for r in rows if r["c"]["system_key"] == key]
         if g:
             groups.append({"key": key, "label": label, "rows": g})
     os_ = [r["o"] for r in rows]
-    total = {"contacts": sum(o["contacts"] for o in os_),
+    synced = [r["o"] for r in rows if r["c"]["system_key"] != "ghl_only"]   # (Dec 6) booking-only rows show "-"
+    total = {"contacts": sum(o["contacts"] for o in synced),
              "leads": sum(o["leads"] or 0 for o in os_) if any(o["leads"] is not None for o in os_) else None,
-             "appointments": sum(o["appointments"] for o in os_),
+             "appointments": sum(o["appointments"] for o in synced),
              "problems": sum(o["problems"] for o in os_), "failing": sum(o["failing"] for o in os_),
              "unhealthy": [r for r in rows if r["o"]["health"] in ("amber", "red")]}
     notes = []

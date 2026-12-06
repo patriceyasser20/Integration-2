@@ -1,0 +1,96 @@
+"""The Overview's numbers say exactly what they count (Dec 6):  python test_overview_counts.py
+Mississauga showed 1,308 "Contacts" while it has ~3,600 patients in GHL: the count left out the one-time Oryx contacts
+import (oryx_contacts_done.json). "From marketing" was every win ever (316) while Results says 130 (since the
+integration started). Now:
+  Patients in GHL      every patient with a GHL contact, once (the sync's links, appointments, the contacts import,
+                       the contacts scan): the same count as the clinic's Contacts screen
+  New from marketing   the same number as Results (since the integration started)
+  Existing patients    patients in GHL who aren't marketing wins
+  Open leads / Appointments synced   as before, with clearer labels
+and the totals leave out booking-only clinics (their rows show "-")."""
+import json
+import os
+import re
+import sys
+import tempfile
+from datetime import date
+
+ROOT = tempfile.mkdtemp()
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+os.environ.update(DATA_ROOT=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"), DASHBOARD_SECRET_KEY="x" * 64,
+                  DASHBOARD_INSECURE_COOKIES="1", DASHBOARD_CLINICS="mississauga")
+from dashboard import clinics  # noqa: E402
+
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    print(("PASS " if ok else "FAIL ") + name)
+    failed += 0 if ok else 1
+
+
+def write(cid, name, data):
+    os.makedirs(os.path.join(ROOT, cid), exist_ok=True)
+    with open(os.path.join(ROOT, cid, name), "w") as f:
+        json.dump(data, f)
+
+
+write("mississauga", "contact_map.json", {
+    "C1": {"status": "new", "pat_num": 1, "since": "2026-09-03"},        # a win before the integration started
+    "C2": {"status": "new", "pat_num": 2, "since": "2026-10-20"},        # a win since
+    "C3": {"status": "existing", "pat_num": 3},
+    "C4": {"status": "lead", "pat_num": None},                           # a lead: not a patient (yet)
+    "C6": {"pat_num": 6},                                                # linked, no status (the import's contact)
+})
+write("mississauga", "apt_map.json", {
+    "10": {"contact_id": "C2", "pat_num": 2, "datetime": "2026-10-25 09:00:00"},
+    "11": {"contact_id": "C7", "pat_num": 7, "datetime": "2026-10-26 09:00:00"},   # a patient only the appointment links
+    "12": {"contact_id": "C2", "pat_num": 2, "datetime": "2026-10-27 09:00:00", "cancelled": True},
+})
+write("mississauga", "oryx_contacts_done.json", {"3": "C3", "8": "C8", "9": "C8", "10": "created", "11": None})
+# 8 and 9 share one contact (a family): 2 patients. "created" counts; None (not made) doesn't.
+
+o = clinics.overview("mississauga", start="2026-10-01")
+check("Patients in GHL: every patient once, from the sync, its appointments and the contacts import "
+      "(1, 2, 3, 6, 7, 8, 9, 10)", o["contacts"] == 8)
+r = clinics.results("mississauga", "fees", today=date(2026, 12, 6), start="2026-10-01")
+check("New from marketing: the same number as Results (since the integration started)",
+      o["new"] == r["total_wins"] == 1)
+check("Existing patients: patients in GHL who aren't marketing wins (8 - 2 wins ever)", o["existing"] == 6)
+check("Appointments synced: not cancelled", o["appointments"] == 2)
+o2 = clinics.overview("mississauga")
+check("no start date set: every win (as Results without the setting)", o2["new"] == 2)
+
+print("--- the page")
+from dashboard import create_app, store  # noqa: E402
+pw = store.add_user("boss@profoundmarketing.com", "profound_admin")
+app = create_app()
+cl = app.test_client()
+
+
+def csrf_of(resp):
+    m = re.search(r'name="csrf" value="([^"]+)"', resp.get_data(as_text=True))
+    return m.group(1) if m else ""
+
+
+cl.post("/dashboard/login", data={"email": "boss@profoundmarketing.com", "password": pw,
+                                  "csrf": csrf_of(cl.get("/dashboard/login"))})
+tok = csrf_of(cl.get("/dashboard/password"))
+cl.post("/dashboard/password", data={"old": pw, "new": "a-long-new-password", "again": "a-long-new-password", "csrf": tok})
+html = cl.get("/dashboard/overview").get_data(as_text=True)
+tiles = re.findall(r'<div class="k">(.*?)</div><div class="v">(.*?)</div><div class="small muted">(.*?)</div>', html)
+check("the tiles say what they count",
+      ("Patients in GHL", "8", "patients with a GHL contact") in tiles
+      and any(k == "Appointments synced" and s == "on GHL cards, not cancelled" for k, v, s in tiles)
+      and any(k == "Open leads" and s == "in the pipeline, not booked yet" for k, v, s in tiles)
+      and "Contacts linked" not in html and "tied to a patient" not in html)
+check("the columns say what they count", all(t in html for t in (
+      ">Patients in GHL</th>", ">New from marketing</th>", ">Existing patients</th>", ">Appointments synced</th>",
+      ">Open leads</th>")) and ">From marketing</th>" not in html and ">Contacts</th>" not in html)
+
+if failed:
+    print(f"{failed} failed")
+    sys.exit(1)
+print("\nALL OVERVIEW COUNT TESTS PASSED")

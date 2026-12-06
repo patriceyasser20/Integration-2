@@ -14,9 +14,9 @@ table.ov td.name a{font-weight:600}
 <span class="info" tabindex="0" aria-label="How is this counted?">i<span class="tip">The numbers come from the sync's own records (refreshed as it works), so opening this page never slows down Open Dental, Oryx or GHL. Hover over a column title for what it counts.</span></span></p>
 
 <div class="tiles">
-  <div class="tile"><div class="k">Contacts linked</div><div class="v">{{ total.contacts|num }}</div><div class="small muted">GHL contacts tied to a patient</div></div>
-  <div class="tile"><div class="k">Open leads</div><div class="v">{{ total.leads|num }}</div><div class="small muted">haven't booked yet</div></div>
-  <div class="tile"><div class="k">Appointments synced</div><div class="v">{{ total.appointments|num }}</div><div class="small muted">linked to a GHL card</div></div>
+  <div class="tile"><div class="k">Patients in GHL</div><div class="v">{{ total.contacts|num }}</div><div class="small muted">patients with a GHL contact</div></div>
+  <div class="tile"><div class="k">Open leads</div><div class="v">{{ total.leads|num }}</div><div class="small muted">in the pipeline, not booked yet</div></div>
+  <div class="tile"><div class="k">Appointments synced</div><div class="v">{{ total.appointments|num }}</div><div class="small muted">on GHL cards, not cancelled</div></div>
   <div class="tile {{ 'bad' if total.failing else ('warn' if total.problems else '') }}"><div class="k">Problems needing attention</div>
     <div class="v">{{ total.problems|num }}</div>
     <div class="small muted">{% if total.failing %}{{ total.failing }} failed change(s) in the last 24 h{% elif total.problems %}open the clinic's Problems tab{% else %}nothing to fix{% endif %}</div></div>
@@ -41,11 +41,11 @@ table.ov td.name a{font-weight:600}
 <colgroup><col style="width:20%"><col style="width:15%"><col style="width:11%"><col style="width:10%"><col style="width:11%">
 <col style="width:10%"><col style="width:12%"><col style="width:11%"></colgroup>
 <tr><th>Clinic</th><th>Sync</th>
-<th class="n" title="GHL contacts the sync has linked to a patient">Contacts</th>
+<th class="n" title="Every patient with a GHL contact, counted once (synced, booked or imported)">Patients in GHL</th>
 <th class="n" title="Open cards in the pipeline columns before Appointment Booked (the sync's latest daily count)">Open leads</th>
-<th class="n" title="New patients from marketing: leads who became patients">From marketing</th>
-<th class="n" title="Patients who were already the clinic's">Existing</th>
-<th class="n" title="Appointments linked to a GHL card">Appointments</th>
+<th class="n" title="Leads who became patients since the integration started: the same number as Results">New from marketing</th>
+<th class="n" title="Patients in GHL who were already the clinic's (not marketing wins)">Existing patients</th>
+<th class="n" title="Appointments on GHL cards, not cancelled">Appointments synced</th>
 <th class="n" title="Open problems on the clinic's Problems tab">Problems</th></tr>
 {% for r in g.rows %}
 <tr>

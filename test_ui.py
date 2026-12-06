@@ -87,7 +87,7 @@ b = login("boss@profound.ca")
 page = b.get("/dashboard/overview").get_data(as_text=True)
 assert "Problems needing attention" in page and 'class="tile bad"' in page and "1 failed change(s)" in page
 assert "Welland: Errors." in page and "Aroma: Delayed." in page and "Last change" not in page   # column gone (Dec 2)
-assert 'class="status amber"' in page and "From marketing" in page
+assert 'class="status amber"' in page and "New from marketing" in page
 
 # the clinic tabs: 5 main tabs, the rest in the ⚙ menu, the breadcrumb, "Sync settings"
 page = b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)

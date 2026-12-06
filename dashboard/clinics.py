@@ -489,14 +489,45 @@ def open_leads(cid):
     return sum(int((snap.get(sid) or {}).get("open", 0) or 0) for sid in order[:order.index(booked)])
 
 
-def overview(cid):
-    """Counts and freshness from the sync's files (no patient details)."""
+def ghl_patients(cid, scan=None):
+    """(Dec 6) Every patient with a GHL contact, once: linked by the sync (contact_map.json, apt_map.json), made by the
+    one-time contacts import (oryx_contacts_done.json: patient -> contact id, or "created") or found in GHL by the
+    contacts scan. The same patients as the Contacts screen counts. A set of patient numbers (as text)."""
+    pats = set()
+    for v in _load(cid, "contact_map.json").values():
+        if isinstance(v, dict) and v.get("pat_num") not in (None, ""):
+            pats.add(str(v["pat_num"]))
+    for e in _load(cid, "apt_map.json").values():
+        if isinstance(e, dict) and e.get("contact_id") and e.get("pat_num") not in (None, ""):
+            pats.add(str(e["pat_num"]))
+    for pat, contact_id in _load(cid, "oryx_contacts_done.json").items():
+        if contact_id:
+            pats.add(str(pat))
+    if scan is None:
+        try:
+            from . import contacts_scan
+            scan = contacts_scan.load(cid)
+        except Exception:
+            scan = {}
+    for pat, contact_id in ((scan or {}).get("ghl") or {}).items():
+        if contact_id:
+            pats.add(str(pat))
+    return pats
+
+
+def overview(cid, start=None):
+    """Counts and freshness from the sync's files (no patient details).
+    (Dec 6) contacts = patients in GHL (ghl_patients); new = the marketing wins as Results counts them (since the
+    integration started: `start`); existing = patients in GHL who aren't marketing wins."""
     contacts = _load(cid, "contact_map.json")
     apts = _load(cid, "apt_map.json")
     st = defaultdict(int)
     for v in contacts.values():
         if isinstance(v, dict):
             st[v.get("status") or "linked"] += 1
+    patients = ghl_patients(cid)
+    wins_ever = {str(v["pat_num"]) for v in contacts.values()
+                 if isinstance(v, dict) and v.get("status") == "new" and v.get("pat_num") not in (None, "")}
     last = 0.0
     for name in ("contact_map.json", "apt_map.json", "sync_state.json", "heartbeat.json"):
         try:
@@ -531,10 +562,10 @@ def overview(cid):
                         f"The GHL app connection isn't working ({why}); the sync uses the older private token "
                         f"meanwhile.") + " Connect GHL again on the clinic's Settings tab.")
     return {
-        "contacts": sum(st.values()),
+        "contacts": len(patients),
         "leads": open_leads(cid),
-        "new": st.get("new", 0),
-        "existing": st.get("existing", 0),
+        "new": len(_marketing(cid, "fees", start)[0]),
+        "existing": len(patients - wins_ever),
         "appointments": sum(1 for e in apts.values() if isinstance(e, dict) and not e.get("cancelled")),
         "last_change": local_time(last) if last else None,
         "health": health,
