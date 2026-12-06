@@ -114,11 +114,15 @@ def main():
     print("\n  Dashboard (sample data only):  " + url)
     print(f"  Sign in:  {DEMO_EMAIL}  /  {DEMO_PASSWORD}")
     print("  Stop:     Ctrl+C\n")
-    try:
-        webbrowser.open(url)
-    except Exception:
-        pass
-    create_app().run(host="127.0.0.1", port=8765, debug=False)
+    in_docker = os.environ.get("DASHBOARD_IN_DOCKER") == "1"   # docker-dashboard.cmd: open it there in your browser
+    if not in_docker:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    # In Docker it listens on the container's own network, which docker-dashboard.cmd connects to YOUR computer only
+    # (127.0.0.1:8765); run directly, it stays on 127.0.0.1 as before.
+    create_app().run(host="0.0.0.0" if in_docker else "127.0.0.1", port=8765, debug=False)
 
 
 if __name__ == "__main__":
