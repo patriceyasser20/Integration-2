@@ -80,15 +80,33 @@ cl.post("/dashboard/login", data={"email": "boss@profoundmarketing.com", "passwo
 tok = csrf_of(cl.get("/dashboard/password"))
 cl.post("/dashboard/password", data={"old": pw, "new": "a-long-new-password", "again": "a-long-new-password", "csrf": tok})
 html = cl.get("/dashboard/overview").get_data(as_text=True)
-tiles = re.findall(r'<div class="k">(.*?)</div><div class="v">(.*?)</div><div class="small muted">(.*?)</div>', html)
+tiles = [(re.sub(r"\s*<span class=\"info.*", "", k), v, sm) for k, v, sm in
+         re.findall(r'<div class="k">(.*?)</div><div class="v">(.*?)</div><div class="small muted">(.*?)</div>', html)]
 check("the tiles say what they count",
       ("Patients in GHL", "8", "patients with a GHL contact") in tiles
-      and any(k == "Appointments synced" and s == "on GHL cards, not cancelled" for k, v, s in tiles)
+      and any(k == "Appointments synced" for k, v, s in tiles)
       and any(k == "Open leads" and s == "in the pipeline, not booked yet" for k, v, s in tiles)
       and "Contacts linked" not in html and "tied to a patient" not in html)
 check("the columns say what they count", all(t in html for t in (
-      ">Patients in GHL</th>", ">New from marketing</th>", ">Existing patients</th>", ">Appointments synced</th>",
-      ">Open leads</th>")) and ">From marketing</th>" not in html and ">Contacts</th>" not in html)
+      ">Patients in GHL", ">New from marketing", ">Existing patients", ">Appointments synced",
+      ">Open leads")) and ">From marketing" not in html and ">Contacts<" not in html)
+
+print("--- an (i) on each number, saying what it counts")
+import html as _h  # noqa: E402
+html = _h.unescape(html)
+tips = dict(re.findall(r'<div class="k">([^<]+?)\s*<span class="info"[^>]*>i<span class="tip">(.*?)</span></span></div>', html))
+check("each tile has an (i) explaining it", set(tips) >= {"Patients in GHL", "Open leads", "Appointments synced",
+                                                         "Problems needing attention"}
+      and "Open Dental or Oryx" in tips.get("Patients in GHL", "") and "GHL's own Contacts" in tips.get("Patients in GHL", "")
+      and "Appointment Booked" in tips.get("Open leads", "")
+      and "deletes" in tips.get("Appointments synced", ""))
+heads = dict(re.findall(r'<th[^>]*>([^<]+?)\s*<span class="info[^"]*"[^>]*>i<span class="tip[^"]*">(.*?)</span></span></th>', html))
+check("each column has an (i) explaining it", set(heads) >= {"Sync", "Patients in GHL", "Open leads", "New from marketing",
+                                                             "Existing patients", "Appointments synced", "Problems"}
+      and "Results" in heads.get("New from marketing", "") and "before the integration" in heads.get("Existing patients", ""))
+check("no second (browser) tooltip on the columns", not re.search(r'<th class="n" title=', html))
+check("the appointments line says what it counts (some cards were deleted in GHL since)",
+      "synced to GHL, not cancelled" in html and "on GHL cards, not cancelled" not in html)
 
 if failed:
     print(f"{failed} failed")
