@@ -43,6 +43,7 @@ it. Never paste their output into chat when it shows patient names.
 - `oryx_statuses.py`, `oryx_visits.py`, `oryx_check_fees.py`: read-only checks of statuses, visits and fees
 - `oryx_production_fields.py`: read-only: which procedure field gives the month a procedure was done (total production)
 - `oryx_payments_check.py`: read-only: does Oryx's API give payments (money collected)? Lists the procedures report's fields and tries likely payments / collections reports
+- `invisalign_check.py`: read-only: where an Invisalign case's value is in Oryx. The procedures report's Invisalign / ortho codes per status (completed, planned) with fees, likely treatment-plan reports, and each Invisalign card in Treatment Started (as case 1, 2 ...) with its patient's procedures since the card was made. No names or ids.
 
 ## On your own computer
 - `run_dashboard_local.py`: the dashboard with made-up sample clinics (no real patients, no keys)
