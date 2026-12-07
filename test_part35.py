@@ -36,8 +36,9 @@ booking_bcc.queue(dict(ENTRY, phone="+14165550199", email="pat@x.com", dob="1990
 notes = booking_bcc.pending(B1)
 check("one note per booking, in the clinic's folder", len(notes) == 1 and notes[0][1]["name"] == "Leo Tester"
       and notes[0][0].startswith(os.path.join(B1, "booking_bcc")))
-check("... with no phone, email or birth date (only who, what, when, which calendar)",
-      set(notes[0][1]) <= {"at", "cal", "cal_name", "name", "type", "when"})
+check("... with the phone and email for the one email (Dec 7, option a: deleted once sent), never the birth date",
+      set(notes[0][1]) <= {"at", "cal", "cal_name", "name", "type", "when", "phone", "email"} and "dob" not in notes[0][1]
+      and notes[0][1]["phone"] == "+14165550199")
 
 for f in [p for p, _n in booking_bcc.pending(B1)]:
     os.remove(f)

@@ -195,6 +195,10 @@ def _hours_and_break(form):
     breaks {"0": [["12:00", "13:00"]], ...} or None."""
     if form.get("hours_mode") != "own":
         return None, None, None
+    from .work_periods import to_old_fields   # Dec 7: Work · Exclude · Work, saved as before
+    form, why = to_old_fields(form)
+    if why:
+        return None, None, why + "."
     hours, breaks = {}, {}
     for d in range(7):
         if not form.get(f"open_{d}"):

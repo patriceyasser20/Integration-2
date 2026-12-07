@@ -1,0 +1,31 @@
+{# Opening hours as Work · Exclude · Work (Dec 7): one row per day. Saved as before (dashboard/work_periods.py): the
+   day's hours from the first period's start to the last one's end, the time between them excluded. #}
+{% macro work_row(d, label, is_open, start, end, ex, f, more=None) %}
+{% if f %}{% set w1 = [f.get('w1f_' ~ d, ''), f.get('w1t_' ~ d, '')] %}{% set exr = [f.get('ex_from_' ~ d, ''), f.get('ex_to_' ~ d, '')] %}{% set w2 = [f.get('w2f_' ~ d, ''), f.get('w2t_' ~ d, '')] %}
+{% elif ex and start and end and start <= ex[0] and ex[1] <= end %}{% set w1 = [start, ex[0]] %}{% set exr = ex %}{% set w2 = [ex[1], end] %}
+{% else %}{% set w1 = [start or '', end or ''] %}{% set exr = ex or ['', ''] %}{% set w2 = ['', ''] %}{% endif %}
+<tr data-row="{{ d }}"><td class="day"><label><input type="checkbox" name="open_{{ d }}" value="1" {{ 'checked' if is_open }}> {{ label }}</label></td>
+<td class="wk"><span class="wlbl">Work</span><span class="wtimes"><input type="time" name="w1f_{{ d }}" value="{{ w1[0] }}" step="300" aria-label="{{ label }}: work from"><span class="dash" aria-hidden="true">–</span><input type="time" name="w1t_{{ d }}" value="{{ w1[1] }}" step="300" aria-label="{{ label }}: work until"></span></td>
+<td class="wk ex"><span class="exh"><span class="wlbl">Exclude</span><span class="wtimes"><input type="time" name="ex_from_{{ d }}" value="{{ exr[0] }}" step="300" aria-label="{{ label }}: exclude from"><span class="dash" aria-hidden="true">–</span><input type="time" name="ex_to_{{ d }}" value="{{ exr[1] }}" step="300" aria-label="{{ label }}: exclude until"></span>
+<button type="button" class="ghost exclear" data-exclear aria-label="Clear {{ label }}'s excluded hours (one work period again)" title="Clear">×</button></span></td>
+<td class="wk"><span class="wlbl">Work</span><span class="wtimes"><input type="time" name="w2f_{{ d }}" value="{{ w2[0] }}" step="300" aria-label="{{ label }}: work again from"><span class="dash" aria-hidden="true">–</span><input type="time" name="w2t_{{ d }}" value="{{ w2[1] }}" step="300" aria-label="{{ label }}: work again until"></span>
+{% if more %}<span class="small muted kept">and {% for m in more %}{{ m[0] }}–{{ m[1] }}{{ ', ' if not loop.last }}{% endfor %} (kept as is)</span>{% endif %}</td></tr>
+{% endmacro %}
+{% macro work_style() %}<style>
+/* Work · Exclude · Work (Dec 7) */
+.hrs td.day{white-space:nowrap;padding-right:10px}
+table.hrs{border-collapse:separate;border-spacing:0 6px}
+.hrs td.wk{padding:4px 6px;white-space:nowrap}
+.hrswrap{overflow-x:auto}
+.hrs .wlbl{display:inline-block;font-size:12px;font-weight:600;color:var(--muted);margin-right:5px}
+.hrs .wtimes{display:inline-flex;align-items:center;gap:4px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.hrs .wtimes input[type=time]{border:0!important;background:transparent!important;padding:3px 2px!important;font-size:14px}
+.hrs .wtimes input[type=time]::-webkit-calendar-picker-indicator{margin:0 0 0 2px;padding:0;opacity:.55}
+.hrs .dash{color:var(--muted)}
+.hrs td.ex .wtimes{background:var(--accent-soft);border-style:dashed}
+.hrs td.ex .wlbl{color:var(--ink)}
+.hrs tr:has(input[name^=open_]:not(:checked)) td.wk{opacity:.45}
+.hrs td.ex .exh{display:inline-flex;align-items:center;gap:6px;margin:0;flex-wrap:nowrap}
+.hrs td.ex .exclear{width:28px;height:28px;font-size:16px}
+@media (max-width:900px){.hrs,.hrs tbody,.hrs tr{display:block}.hrs tr{padding:8px 0;border-bottom:1px solid var(--line)}.hrs td{display:block;padding:3px 0}.hrs .wlbl{text-align:left}}
+</style>{% endmacro %}

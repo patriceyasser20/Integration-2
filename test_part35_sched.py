@@ -1,6 +1,7 @@
 """Part 35 in the booking form (Dec 4):  python test_part35_sched.py
 Every online booking leaves its note for the BCC copies (booking_bcc.queue): who, the service, when, the calendar.
-One patient or several; never the phone, email or birth date; a note that can't be written never breaks a booking."""
+One patient or several; the phone and email since Dec 7 (the one email), never the birth date; a note that can't be
+written never breaks a booking."""
 import os
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_scheduler.py"), encoding="utf-8").read()
@@ -25,10 +26,11 @@ D2 = (d + timedelta(days=7)).isoformat()
 scheduler._hits.clear()
 r = book(time="09:00")
 check("one patient: one note (who, the service, when, the calendar and its name)", r.status_code == 200
-      and notes == [{"cal": ghl.created[-1][0], "cal_name": f"Chair {1 if ghl.created[-1][0] == 'CAL1' else 2}",
-                     "name": "Zed Tester", "type": r.get_json()["type"], "when": r.get_json()["when"]}])
-check("... never the phone, email or birth date", not any(
-    v in str(notes) for v in ("416", "zed@test.com", "1990")))
+      and [{k: v for k, v in x.items() if k not in ("phone", "email")} for x in notes] == [
+          {"cal": ghl.created[-1][0], "cal_name": f"Chair {1 if ghl.created[-1][0] == 'CAL1' else 2}",
+           "name": "Zed Tester", "type": r.get_json()["type"], "when": r.get_json()["when"]}])
+check("... with the phone and email for the one email (Dec 7, option a), never the birth date",
+      notes and notes[0].get("email") == "zed@test.com" and notes[0].get("phone") and "1990" not in str(notes))
 notes.clear()
 scheduler._hits.clear()
 r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=D2, time="10:00", first_name="Mia"),

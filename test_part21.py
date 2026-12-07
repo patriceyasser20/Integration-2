@@ -148,8 +148,9 @@ check("on the Online booking tab: each calendar the forms use, the team member, 
 ca = login("admin@clinic.com")
 check("not for a clinic account", 'id="alerts"' not in ca.get(base).get_data(as_text=True))
 SAVE = "/dashboard/ghl_only/bk100001/booking/alerts"
-check("its Save button", re.search(rf'<button[^>]*formaction="{re.escape(SAVE)}"[^>]*>Save booking alerts</button>',
-                                   card) is not None)
+check("no Save button of its own (Dec 7: the page's one Save, at the end, saves it with everything else)",
+      all('type="button"' in b for b in re.findall(r"<button[^>]*>", card))
+      and pg.rfind(">Save</button>") > pg.find('id="alerts"'))
 applied.clear()
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "Front@Clinic.com\nb@clinic.com"}))
 check("saved: set on GHL, kept, back on the card", r.status_code == 302 and r.headers["Location"].endswith("#alerts")

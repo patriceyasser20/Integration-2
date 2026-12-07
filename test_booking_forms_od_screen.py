@@ -325,7 +325,8 @@ check("its Online booking tab opens: details, hours, rules and Forms (Form 1 = i
 check("nothing is read from Open Dental, no Open Dental schedule option",
       od_reads == [] and "Follows the Open Dental schedule" not in html)
 menu = a.get("/dashboard/oryx/ox100001/pipeline").get_data(as_text=True)
-check("its ⚙ menu offers Online booking", "/dashboard/oryx/ox100001/booking" in menu)
+check("its tabs lead to Online booking: inside Setup for Profound (Dec 7)", "/dashboard/clinics/ox100001/setup" in menu
+      and 'id="hours"' in a.get("/dashboard/clinics/ox100001/setup").get_data(as_text=True))
 ed = a.get(ox + "/forms/new").get_data(as_text=True)
 check("the editor: Dr. Sam and Dr. Lee as preferred calendars (no calendars list), never another GHL calendar",
       'name="op_provider:13"' not in ed and '<option value="provider:14"' in ed and 'name="calendar"' not in ed and od_reads == [])

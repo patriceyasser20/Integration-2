@@ -80,13 +80,14 @@
       "-webkit-font-smoothing:antialiased;position:relative}",
       "button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--main);outline-offset:2px}",
       /* the band and the logo badge (sticky on the form's own page / in the iframe) */
-      ".band{position:relative;z-index:30;height:58px;background:var(--main);border-radius:20px 20px 0 0;transition:box-shadow .3s}",
+      ".band{position:relative;z-index:30;height:34px;background:var(--main);border-radius:20px 20px 0 0;transition:box-shadow .3s}",   /* Dec 7: thinner (was 58px) */
       ".stand .band{position:sticky;top:0}.w.scrolled .band{box-shadow:0 10px 24px rgba(16,24,40,.18);border-radius:0}",
-      ".badge{position:absolute;left:50%;top:20px;transform:translateX(-50%);background:#fff;border-radius:22px;padding:12px 22px;",
-      "box-shadow:0 0 0 5px var(--main),0 10px 28px rgba(16,24,40,.18);display:grid;place-items:center;max-width:calc(100% - 40px)}",
-      ".badge img{height:52px;max-width:240px;width:auto;display:block;object-fit:contain}.badge .nm{color:var(--main);display:grid;place-items:center;padding:4px 18px}",
+      /* Dec 7: the logo in a round badge, all of it visible (object-fit: contain) */
+      ".badge{position:absolute;left:50%;top:8px;transform:translateX(-50%);background:#fff;border-radius:50%;width:104px;height:104px;padding:12px;box-sizing:border-box;overflow:hidden;",
+      "box-shadow:0 0 0 4px var(--main),0 10px 28px rgba(16,24,40,.18);display:grid;place-items:center}",
+      ".badge img{width:100%;height:100%;display:block;object-fit:contain}.badge .nm{color:var(--main);display:grid;place-items:center}",
       /* the clinic */
-      ".clinic{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;padding:72px 28px 24px;border-bottom:1px solid var(--line)}",
+      ".clinic{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;padding:92px 28px 24px;border-bottom:1px solid var(--line)}",
       ".clinic h1{font-size:19px;line-height:1.25;margin:0;font-weight:650;letter-spacing:-.01em}",
       ".addr{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);text-decoration:none;border-bottom:1px solid var(--line);margin-top:-4px}",
       ".addr:hover{color:var(--main);border-color:var(--main)}.addr svg,.ci svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}",
@@ -169,8 +170,8 @@
       ".okb h2{margin:0 0 16px;font-size:21px}@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}",
       "@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
       "@media(max-width:640px){.types{gap:12px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:118px;font-size:14px;padding:14px 8px}",
-      ".w{border-radius:0;box-shadow:none}.band{height:50px;border-radius:0}.badge{top:16px;padding:9px 16px;border-radius:18px}.badge img{height:42px;max-width:200px}",
-      ".clinic{padding:62px 18px 18px}.contact{display:grid;grid-template-columns:1fr 1fr;width:100%}.ci{justify-content:center}.ci small,.ci .full{display:none}.ci .short{display:block}",
+      ".w{border-radius:0;box-shadow:none}.band{height:30px;border-radius:0}.badge{top:6px;width:84px;height:84px;padding:10px}",
+      ".clinic{padding:72px 18px 18px}.contact{display:grid;grid-template-columns:1fr 1fr;width:100%}.ci{justify-content:center}.ci small,.ci .full{display:none}.ci .short{display:block}",
       ".steps{padding:16px 18px 2px}.st .lb2{display:none}.st.on .lb2{display:inline}.ln{margin:0 8px}.body{padding:14px 18px 4px}",
       ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}.wkh b{min-width:0;font-size:13px}",
       ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}"

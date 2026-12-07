@@ -4,11 +4,14 @@ GHL's own booking alert (the calendar's notification) can't BCC, so the server s
 own mailbox (BOOKING_SMTP_*; Dec 5: never the alert Gmail, which is only for server problems). Those settings live
 only in the front door's process (launcher.py drops them from the clinics'), so:
   - the clinic's booking form (scheduler.py) leaves one small note per booking in its folder, booking_bcc/<id>.json:
-    who, the service, when, which calendar (never a phone, email or birth date);
-  - the front door's watchdog (server_alerts.look, every minute) sends each note to that calendar's BCC addresses
-    (CFG_GHL_BOOKING_BCC, set on the dashboard's Booking alerts card), one email per address, then deletes it.
-A calendar without BCC: the note is deleted, nothing sent. The mailbox not set or not taking it: kept and tried
-again, for a day.
+    who, the service, when, which calendar, and (Dec 7) the phone and email (never a birth date);
+  - the front door's watchdog (server_alerts.look, every minute) sends each note, then deletes it. Dec 7 (option a): a
+    calendar whose team member's email is kept (CFG_GHL_BOOKING_TO) gets ONE email from Profound, To the team member,
+    CC the card's CC list (everyone sees who else got it), BCC the hidden copies and the Profound team, with GHL's
+    details; GHL's own email to them is switched off. Other calendars: a hidden copy to each BCC address and the
+    Profound team, without the phone or email (GHL still emails the team member itself).
+A calendar with nobody to send to: the note is deleted, nothing sent. The mailbox not set or not taking it: kept and
+tried again, for a day.
 """
 import json
 import os
@@ -19,7 +22,7 @@ from email.message import EmailMessage
 
 FOLDER = "booking_bcc"
 KEEP_HOURS = 24
-FIELDS = ("cal", "cal_name", "name", "type", "when")
+FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email")   # phone / email: Dec 7, for the one email
 
 
 def log(msg):
@@ -71,6 +74,104 @@ def lists(cid):
     raw = ((clinic_registry.get(cid) or {}).get("settings") or {}).get("CFG_GHL_BOOKING_BCC")
     data = json.loads(raw or "{}")
     return data if isinstance(data, dict) else {}
+
+
+PROFOUND = ("_profound", "booking_bcc")   # Dec 7: the Profound team's emails, a hidden copy of every booking
+
+
+def profound_list():
+    """The Profound team's emails that get a hidden copy of every online booking, at every clinic (set once, on any
+    clinic's Booking alerts card). [] when not set or not readable."""
+    try:
+        import vault
+        if not vault.configured():
+            return []
+        data = vault.get(*PROFOUND)
+        return [str(x) for x in data if x] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_profound_list(emails):
+    import vault
+    vault.put(*PROFOUND, [str(x).strip().lower() for x in emails if str(x).strip()])
+
+
+def _setting(cid, name):
+    import clinic_registry
+    raw = ((clinic_registry.get(cid) or {}).get("settings") or {}).get(name)
+    data = json.loads(raw or "{}")
+    return data if isinstance(data, dict) else {}
+
+
+def to_lists(cid):
+    """Dec 7: {calendar id: its team member's email} of the calendars whose booking email the Profound server sends
+    (CFG_GHL_BOOKING_TO, kept when the Booking alerts card is saved). A calendar not in it: GHL sends its own."""
+    return {k: v for k, v in _setting(cid, "CFG_GHL_BOOKING_TO").items() if isinstance(v, str) and v}
+
+
+def cc_lists(cid):
+    """{calendar id: [CC emails]}: the card's CC boxes (CFG_GHL_BOOKING_ALERTS)."""
+    return {k: [x for x in v if x] for k, v in _setting(cid, "CFG_GHL_BOOKING_ALERTS").items() if isinstance(v, list)}
+
+
+def full_message(note, clinic):
+    """(subject, text) of the one email (Dec 7): GHL's details, the phone and email included."""
+    who = note.get("name") or "a patient"
+    subject = f"New appointment: {who} - {note.get('type') or 'online booking'} ({clinic})"
+    lines = [f"A new appointment was booked online with {clinic}.", "",
+             f"Appointment:    {note.get('type') or '-'}",
+             f"Date and time:  {note.get('when') or '-'}",
+             f"Contact name:   {who}",
+             f"Phone:          {note.get('phone') or '-'}",
+             f"Email:          {note.get('email') or '-'}",
+             f"Calendar:       {note.get('cal_name') or note.get('cal') or '-'}"]
+    return subject, "\n".join(lines)
+
+
+def can_send(environ=None):
+    """The Profound server can send emails (Resend saved on the dashboard, or the booking mailbox on Render)."""
+    try:
+        import email_sender
+        if email_sender.configured():
+            return True
+    except Exception:
+        pass
+    s = mailbox(environ)
+    return bool(s["user"] and s["password"])
+
+
+def send_mail(to, cc, bcc, subject, text, environ=None):
+    """One email To / CC / BCC (Dec 7). True when it was taken; never raises. Resend first, else the booking mailbox."""
+    try:
+        import email_sender
+        if email_sender.configured():
+            ok, why = email_sender.send(to, subject, text, cc=cc, bcc=bcc)
+            if not ok:
+                log(f"Resend didn't take the booking email ({why})")
+            return ok
+    except Exception as e:
+        log(f"Resend: {e.__class__.__name__}")
+        return False
+    s = mailbox(environ)
+    if not (s["user"] and s["password"]):
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"{s['name']} <{s['from']}>" if s["name"] else s["from"]
+    msg["To"] = ", ".join(to)
+    if cc:
+        msg["Cc"] = ", ".join(cc)
+    msg.set_content(text)
+    try:
+        with smtplib.SMTP(s["host"], s["port"], timeout=20) as smtp:
+            smtp.starttls()
+            smtp.login(s["user"], s["password"])
+            smtp.send_message(msg, to_addrs=list(dict.fromkeys(list(to) + list(cc) + list(bcc))))
+        return True
+    except Exception as e:
+        log(f"the booking mailbox didn't take the booking email ({e.__class__.__name__}: {str(e)[:120]})")
+        return False
 
 
 def clinic_name(cid):
@@ -146,10 +247,16 @@ def send_one(to, subject, text, environ=None):
         return False
 
 
-def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, send=None):
-    """The front door: every clinic's notes sent to their calendars' BCC addresses. Returns the emails sent."""
+def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, send=None, everyone=None, to_for=None,
+                 cc_for=None, send_mail=None):
+    """The front door: every clinic's notes sent. A calendar whose email the Profound server sends (Dec 7): one email
+    To its team member, CC the others, BCC the hidden copies and the Profound team. Otherwise (GHL emails the team
+    member itself): a hidden copy to each BCC address and to the Profound team, each address once, without the
+    phone or email. Returns the emails sent."""
     now = time.time() if now is None else now
     lists_for, name_of, send = lists_for or lists, name_of or clinic_name, send or send_one
+    to_for, cc_for, mail = to_for or to_lists, cc_for or cc_lists, send_mail or globals()["send_mail"]
+    team = None
     total = 0
     for cid in clinics:
         notes = pending(os.path.join(data_root, cid))
@@ -157,12 +264,24 @@ def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, sen
             continue
         try:
             bcc = lists_for(cid) or {}
+            tos, ccs = to_for(cid) or {}, cc_for(cid) or {}
         except Exception as e:      # the lists can't be read right now: the notes wait for the next look
             log(f"{cid}: couldn't read its BCC lists ({e.__class__.__name__})")
             continue
+        if team is None:   # read once per look, only when there is something to send
+            team = list((everyone or profound_list)() or [])
         for path, note in notes:
             to = [x for x in (bcc.get((note or {}).get("cal")) or []) if x] if note else []
+            to = list(dict.fromkeys(to + team)) if note else []
             ok = True
+            main = tos.get(note.get("cal")) if note else None
+            if main:   # Dec 7: the one email, with a real CC
+                cc = [x for x in dict.fromkeys(ccs.get(note.get("cal")) or []) if x and x != main]
+                hidden = [x for x in to if x != main and x not in cc]
+                subject, text = full_message(note, name_of(cid))
+                ok = bool(mail([main], cc, hidden, subject, text))
+                total += 1 if ok else 0
+                to = []
             if to:
                 subject, text = message(note, name_of(cid))
                 for addr in to:

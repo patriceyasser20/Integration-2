@@ -29,7 +29,7 @@ for bad in ("abc", "tk_", "tk_12 34", 'tk_123456789"><script>', "<script src=x><
         assert "tracking" in str(ex), ex
 print("ok  dashboard: the tracking ID (or the whole pasted snippet) saved with the clinic details; junk refused")
 
-page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard", "templates", "booking.html"),
+page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard", "templates", "_booking_body.html"),
             encoding="utf-8").read()
 assert 'name="c_tracking"' in page and "External Tracking" in page
 print("ok  dashboard: the Clinic details card has the tracking ID box")

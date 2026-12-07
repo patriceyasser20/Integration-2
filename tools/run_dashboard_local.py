@@ -19,7 +19,14 @@ shutil.rmtree(ROOT, ignore_errors=True)
 os.makedirs(ROOT)
 os.environ.update(DATA_ROOT=ROOT, DASHBOARD_DIR=os.path.join(ROOT, "dashboard"),
                   DASHBOARD_SECRET_KEY=os.urandom(32).hex(), DASHBOARD_INSECURE_COOKIES="1",
-                  DASHBOARD_CLINICS="mississauga,aroma,welland")
+                  DASHBOARD_CLINICS="mississauga,aroma,welland,ox900001,bk900001",
+                  # Dec 7: two sample clinics "added from the dashboard" too, to see their Setup page: a local
+                  # encrypted store with a throwaway key (local_data/, made fresh every run, never a real key)
+                  VAULT_SQLITE=os.path.join(ROOT, "vault.db"), DATABASE_URL="", DATA_DIR=ROOT)
+for _k in ("CLINICS", "GHL_APP_CLIENT_ID", "GHL_APP_CLIENT_SECRET"):
+    os.environ.pop(_k, None)
+import vault  # noqa: E402
+os.environ["VAULT_KEY"] = vault.make_key()
 
 from werkzeug.security import generate_password_hash  # noqa: E402
 
@@ -30,8 +37,19 @@ SAMPLE = {"mississauga": ("Oryx", "oryx", 7, 60), "aroma": ("Oryx", "oryx", 10, 
           "welland": ("Open Dental", "opendental", 5, 35)}
 
 
+ADDED = {"ox900001": ("Sample Oryx clinic (Setup)", "oryx"), "bk900001": ("Sample booking-only clinic (Setup)", "ghl_only")}
+
+
 def probe(cid):
     """Made-up settings, in the same shape the real probe reads from a clinic."""
+    if cid in ADDED:   # a clinic added from the dashboard: its saved settings, as the clinic would read them
+        import clinic_registry
+        st = clinic_registry.settings_of(cid)
+        key = ADDED[cid][1]
+        s = {k[4:]: {"secret": False, "value": json.loads(v) if str(v)[:1] in "[{" else v}
+             for k, v in st.items() if k.startswith("CFG_")}
+        return {"system": {"oryx": "Oryx", "ghl_only": "No practice system"}[key], "system_key": key,
+                "value_mode": "fees", "settings": s}
     label, key, _, _ = SAMPLE[cid]
     s = {"GHL_PRIVATE_TOKEN": {"secret": True, "set": True},
          "GHL_LOCATION_ID": {"secret": False, "value": f"SAMPLE-{cid.upper()}"},
@@ -110,9 +128,17 @@ def main():
     users[DEMO_EMAIL].update(hash=generate_password_hash(DEMO_PASSWORD), must_change=False)
     json.dump(users, open(os.path.join(ROOT, "dashboard", "users.json"), "w"))
     store.add_user("staff@profound.local", "profound_staff")
+    import clinic_registry
+    clinic_registry.add("ox900001", ADDED["ox900001"][0], "oryx", {"ORYX_OFFICE": "sample-office"},
+                        {"ORYX_USERNAME": "sample@profound.local", "ORYX_PASSWORD": "sample-pass-123"}, DEMO_EMAIL)
+    clinic_registry.add("bk900001", ADDED["bk900001"][0], "ghl_only", {}, {}, DEMO_EMAIL)
+    clinic_registry.update_settings("ox900001", {"CFG_SCHEDULER_HOURS": json.dumps({str(d): [["09:00", "17:00"]] for d in range(5)}),
+                                                 "CFG_SCHEDULER_BREAKS": json.dumps({"0": [["12:00", "13:00"]]})})
+    clinic_registry.merge_into(os.environ)
     url = "http://127.0.0.1:8765/dashboard"
     print("\n  Dashboard (sample data only):  " + url)
     print(f"  Sign in:  {DEMO_EMAIL}  /  {DEMO_PASSWORD}")
+    print("  The Setup page (with Online booking): open 'Sample Oryx clinic (Setup)' or 'Sample booking-only clinic (Setup)'")
     print("  Stop:     Ctrl+C\n")
     in_docker = os.environ.get("DASHBOARD_IN_DOCKER") == "1"   # docker-dashboard.cmd: open it there in your browser
     if not in_docker:

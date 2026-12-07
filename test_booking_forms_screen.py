@@ -123,7 +123,7 @@ check("the editor: one title (no separate name, no colour), services with their 
       and html.count("<svg") >= 4 and 'value="CAL-EM"' in html and "Create new calendar in GHL" in html
       and "Front Desk" in html and "The clinic's opening hours" in html and "Its own hours" in html)
 check("its own hours: day names never wrap (Dec 1: 'Wednesday' broke under its box)",
-      '<td style="white-space:nowrap;padding-right:14px"><label><input type="checkbox" name="open_2"' in html
+      '<td class="day"><label><input type="checkbox" name="open_2"' in html and ".hrs td.day{white-space:nowrap" in html
       and 'style="width:110px"' not in html)
 check("the editor offers the clinic's services to tick, each with its minutes and picture to change",
       'name="type_emergency"' in html and 'name="min_emergency" min="5" max="480" step="5" value="30"' in html

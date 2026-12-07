@@ -31,7 +31,7 @@ print("--- an Open Dental clinic")
 card = card_of(a.get(base).get_data(as_text=True))
 check("the Booking alerts card is there (before: booking-only clinics only)", "Booking alerts" in card)
 check("its chairs' calendars bookable online, named as in GHL", re.findall(r'name="alerts_([^"]+)"', card) == [
-    "CAL-3", "CAL-2"] and "<b>New Patient</b>" in card and "<b>Emergency</b>" in card)
+    "CAL-3", "CAL-2"] and ">New Patient</h4>" in card and ">Emergency</h4>" in card)   # (Dec 7: each calendar a heading)
 check("not a chair switched off online, nor the full-schedule ('*') one", all(
     x not in card for x in ("CAL-ALL", "CAL-5", "CAL-STAR")))
 check("each with 'Email the patient', on by default", all(
@@ -52,7 +52,7 @@ check("its chairs' calendars and forms untouched", cmap == CMAP + MORE)
 print("--- an Oryx clinic")
 card = card_of(a.get("/dashboard/oryx/ox100001/booking").get_data(as_text=True))
 check("its calendars too (named as in GHL, else as in its list)", re.findall(r'name="alerts_([^"]+)"', card) == [
-    "CAL-P13", "CAL-P14"] and "<b>Dr. Sam (GHL)</b>" in card and "<b>Dr. Lee</b>" in card)
+    "CAL-P13", "CAL-P14"] and ">Dr. Sam (GHL)</h4>" in card and ">Dr. Lee</h4>" in card)
 
 print("--- a clinic not run from the dashboard (Aroma on Render)")
 check("no card (nothing to set it from)", 'id="alerts"' not in a.get("/dashboard/opendental/aroma/booking").get_data(as_text=True))

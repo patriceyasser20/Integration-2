@@ -17,7 +17,7 @@ from dashboard import booking_forms  # noqa: E402
 page = a.get("/dashboard/clinics/od100001/setup").get_data(as_text=True)
 tabs = page.split('<nav class="tabs"')[1].split("</nav>")[0]
 assert re.search(r'data-tab="setup" class="on"', tabs), tabs                   # the clinic's tabs, Setup on
-assert "data-tab=\"overview\"" in tabs and 'data-tab="booking"' in tabs
+assert "data-tab=\"overview\"" in tabs and 'data-tab="booking"' not in tabs   # Dec 7: Online booking is on Setup
 side = page.split('<nav class="side"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 assert "/dashboard/clinics/new" not in side                                    # "Add a clinic" isn't in the side menu
 assert re.search(r'class="on" href="/dashboard/opendental/od100001"', side)    # the clinic is
@@ -74,7 +74,8 @@ clinic_registry.update_settings("od100001", {"CFG_SCHEDULER_OD_SCHEDULE_DAYS": j
 page = a.get(base).get_data(as_text=True)
 hrs = page.split('<table class="hrs">')[1].split("</table>")[0]
 rows = re.findall(r"<tr[^>]*>(.*?)</tr>", hrs, re.S)
-assert len(rows) == 7 and all(r.count("<td") == 3 for r in rows), [r.count("<td") for r in rows]   # day | hours | exclude
+cols = [r.count("<td") + r.count('colspan="2"') for r in rows]
+assert len(rows) == 7 and cols == [4] * 7, cols   # day | work | exclude | work (Dec 7); an OD day's schedule spans both
 sat = rows[5]
 assert 'class="odday"' in sat and "Open Dental schedule" in sat and 'name="ex_from_5"' in sat.split("<td")[3]
 assert "Untick" not in page

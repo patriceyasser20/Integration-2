@@ -64,9 +64,9 @@ tiles = re.findall(r'<div class="k">([^<]+)</div>', res)
 check("Results: the treatment value is the second tile (the highlighted one, as for other clinics)",
       tiles[:2] == ["New patients: booked", "Treatment value"])
 tabs = pg[pg.index('<nav class="tabs"'):pg.index("</nav>", pg.index('<nav class="tabs"'))]
-check("an Overview menu in the tabs (Results, Numbers, Appointments), then Online booking",
+check("an Overview menu in the tabs (Results, Numbers, Appointments), then Setup (Online booking is in it, Dec 7)",
       "Overview" in tabs and all(f"#{x}" in tabs for x in ("results", "numbers", "appointments"))
-      and tabs.index("Overview") < tabs.index("Online booking"))
+      and tabs.index("Overview") < tabs.index(">Setup<") and ">Online booking<" not in tabs)
 r = a.post(OV + "/overview/ghl", data={"csrf": csrf_of(a.get(OV))})
 check("'Update from GHL': read again", r.status_code == 302 and len(reads) == 2)
 check("contacts still not for a booking-only clinic", a.get(OV + "/contacts").status_code == 404)

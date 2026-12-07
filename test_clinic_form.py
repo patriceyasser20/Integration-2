@@ -233,13 +233,13 @@ assert "preview the first start first" in a.post("/dashboard/clinics/newsmile/st
 # step 5: the first-start preview runs in the background (stand-in scripts here), its output shown
 golive.SCRIPT_DIR = ROOT
 with open(os.path.join(ROOT, "first_run_preview.py"), "w") as f:
-    f.write("import sys, time\nprint('First-run preview for', sys.argv[1]); time.sleep(1.5)\nprint('  12  contacts created')\n")
+    f.write("import sys, time\nprint('First-run preview for', sys.argv[1]); time.sleep(8)\nprint('  12  contacts created')\n")   # (Dec 7: long enough for a slower Setup page)
 with open(os.path.join(ROOT, "import_appointments.py"), "w") as f:
     f.write("import sys\nprint('import', ' '.join(sys.argv[1:]))\nprint('Would act on 40 patient(s).' if '--apply' not in sys.argv else 'done')\n")
 r = a.post("/dashboard/clinics/newsmile/preview", data={"csrf": tok}).get_data(as_text=True)
 assert "Preview running" in r and 'http-equiv="refresh"' in r
 assert "still running" in a.post("/dashboard/clinics/newsmile/preview", data={"csrf": tok}).get_data(as_text=True)
-for _ in range(60):
+for _ in range(200):
     if golive.preview_done("newsmile"):
         break
     time.sleep(0.1)

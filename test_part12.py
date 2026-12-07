@@ -42,8 +42,9 @@ clinic_registry.update_settings("od100001", {
 page = a.get(base).get_data(as_text=True)
 assert "13:00–17:00 (kept as is)" not in page and "13:00-17:00 (kept as is)" not in page
 for d, frm, to, exf, ext in ((0, "09:00", "17:00", "12:00", "13:00"), (1, "09:00", "17:00", "12:00", "13:00"),
-                             (2, "08:00", "16:00", "10:00", "11:00")):
-    assert f'name="from_{d}" value="{frm}"' in page and f'name="to_{d}" value="{to}"' in page, d
+                             (2, "08:00", "16:00", "10:00", "11:00")):   # (Dec 7: shown as Work · Exclude · Work)
+    assert f'name="w1f_{d}" value="{frm}"' in page and f'name="w2t_{d}" value="{to}"' in page, d
+    assert f'name="w1t_{d}" value="{exf}"' in page and f'name="w2f_{d}" value="{ext}"' in page, d
     assert f'name="ex_from_{d}" value="{exf}"' in page and f'name="ex_to_{d}" value="{ext}"' in page, d
 assert "12:00–13:00 (kept as is)" in page                                 # Wednesday's second gap: kept, as before
 r = save(base, c_name="Welland", step="30", notice="4", window="60", closed="",

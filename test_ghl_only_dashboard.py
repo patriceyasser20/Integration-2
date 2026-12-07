@@ -236,22 +236,22 @@ read_chairs = []
 booking.CHAIRS = lambda cid: read_chairs.append(cid) or {"chairs": []}
 bp = a.get(base + "/booking")
 page = bp.get_data(as_text=True)
-check("booking-only: the Online booking tab opens, without chairs or procedure codes, and reads no practice system",
+check("booking-only: the Online booking page opens, without chairs or procedure codes, and reads no practice system",
       bp.status_code == 200 and "Opening hours" in page and "Preferred chair" not in page
       and "Procedure codes" not in page and "Chairs for online booking" not in page and read_chairs == [])
 tabs_html = a.get(base + "/pipeline").get_data(as_text=True)
-check("booking-only: the clinic's tabs offer Online booking", "Online booking" in tabs_html)
+check("booking-only: Profound has no Online booking tab (Dec 7: it's on Setup)", ">Online booking<" not in tabs_html)
 bar = tabs_html[tabs_html.index('<nav class="tabs"'):]
 bar = bar[:bar.index("</nav>")]
-check("booking-only: exactly these tabs, in this order: Overview (Results, Numbers, Appointments), Online booking, "
-      "Setup, Bookings (Pipeline hidden, Dec 2; Overview, Dec 4)",
-      "<details" not in bar and "⚙" not in bar and bar.index(">Overview ") < bar.index(">Online booking<")
-      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Results", "Numbers", "Appointments", "Online booking", "Setup", "Bookings"])
+check("booking-only: exactly these tabs, in this order: Overview (Results, Numbers, Appointments), Setup (with Online "
+      "booking, Dec 7), Bookings (Pipeline hidden, Dec 2; Overview, Dec 4)",
+      "<details" not in bar and "⚙" not in bar and bar.index(">Overview ") < bar.index(">Setup<")
+      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Results", "Numbers", "Appointments", "Setup", "Bookings"])
 sp = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
 sbar = sp[sp.index('<nav class="tabs"'):]
 sbar = sbar[:sbar.index("</nav>")]
 check("booking-only: the Setup page keeps the clinic's tabs, with Setup selected",
-      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Results", "Numbers", "Appointments", "Online booking", "Setup", "Bookings"]
+      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Results", "Numbers", "Appointments", "Setup", "Bookings"]
       and re.search(r'<a data-tab="setup" class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
 check("booking-only Setup: the side menu highlights the clinic, not 'Add a clinic' (Dec 1)",
       re.search(r'<a href="/dashboard/clinics/new" class="on">', sp) is None

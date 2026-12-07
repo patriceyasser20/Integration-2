@@ -22,7 +22,7 @@ MOVED = ["clinic_preflight", "patient_check", "show_appointment", "inspect_appoi
          "import_cards", "oryx_date_fields", "oryx_dir_check", "shared_details_check", "oryx_statuses", "oryx_visits",
          "oryx_check_fees", "run_dashboard_local", "fix_lead_win"]
 ALREADY = ["make_keyguide_svgs"]   # was in tools/ before: draws the customer-key guide's pictures (no program files)
-ADDED = ["oryx_production_fields", "oryx_payments_check"]   # new tools written in tools/ since the move (Nov 28: production field check; Dec 5: payments check)
+ADDED = ["oryx_production_fields", "oryx_payments_check", "invisalign_check"]   # new tools written in tools/ since the move (Nov 28: production field check; Dec 5: payments check)
 DELETED = ["debug_by_patient", "restore_merged_cards", "fix_claim_conflicts", "cleanup_nonpatients",
            "dedupe_import_contacts", "date_added_probe", "debug_ghl_fields", "debug_proc_codes"]
 STAY = ["clinic_notify", "clinic_registry", "vault", "ghl_auth", "ghl_oauth", "win_dates", "win_dates_job",

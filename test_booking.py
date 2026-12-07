@@ -108,8 +108,9 @@ assert client("admin@welland.ca").get(N).status_code in (403, 404)          # an
 b = client("boss@profoundmarketing.com")
 page = b.get(W).get_data(as_text=True)
 assert "Online booking" in page and "Hygiene 1" in page and "Doctor 2" in page and "New patient exam" in page
-assert 'name="from_0" value="09:00"' in page and 'name="to_0" value="17:00"' in page    # Monday's two parts: one range,
-assert 'name="ex_from_0" value="12:00"' in page and 'name="ex_to_0" value="13:00"' in page  # the gap excluded (Dec 2)
+assert 'name="w1f_0" value="09:00"' in page and 'name="w1t_0" value="12:00"' in page    # Monday's two parts: Work 9-12,
+assert 'name="ex_from_0" value="12:00"' in page and 'name="ex_to_0" value="13:00"' in page  # the gap excluded (Dec 2),
+assert 'name="w2f_0" value="13:00"' in page and 'name="w2t_0" value="17:00"' in page      # Work 1-5 (Dec 7)
 assert ">Chair 9<" not in page                                              # not bookable online: not offered
 f = form_of(page)
 assert f["open_0"] == "1" and f.get("open_5") == "1" and "open_6" not in f and f["t_op_0"] == "3"
@@ -157,7 +158,7 @@ assert fix(vals["WELLAND__CFG_SCHEDULER_HOURS"])[0] == [("09:00", "17:00")]     
 assert fix(vals["WELLAND__CFG_SCHEDULER_BREAKS"])[0] == [("12:00", "13:00")]      # 9-5 with 12-1 out = 9-12 and 1-5
 
 # mistakes are explained, and what was typed stays in the boxes
-bad = dict(f, from_1="18:00", to_1="09:00", open_1="1", t_name_1="Cleaning", t_min_1="45")
+bad = dict(f, w1f_1="18:00", w1t_1="09:00", w2f_1="", w2t_1="", ex_from_1="", ex_to_1="", open_1="1", t_name_1="Cleaning", t_min_1="45")
 r = b.post(W, data=bad).get_data(as_text=True)
 assert "Tuesday: opening must be before closing" in r and 'value="Cleaning"' in r
 for change, msg in [({"t_min_0": "47"}, "steps of 5"), ({"t_op_0": "9"}, "isn't one the booking form"),
@@ -276,7 +277,7 @@ assert "Visit types" not in page and 'name="t_name_0"' not in page   # services 
 assert 'name="c_name" maxlength="80" value="New Smile"' in page and "Demo Dental" not in page    # scheduler.py's defaults shown
 f3 = form_of(page)
 assert "Open Dental schedule" in page and "[5]" not in page and 'name="open_5"' not in page
-f3.update(open_4="", from_0="10:00")
+f3.update(open_4="", w1f_0="10:00")   # (Dec 7: the first work period)
 r = n.post(N, data=f3).get_data(as_text=True)
 assert "Saved." in r and "Booking form: days ahead is also set on Render" in r
 st = clinic_registry.get("newsmile")["settings"]
@@ -292,7 +293,7 @@ assert hrs["0"] == [["10:00", "17:00"]] and "4" not in hrs and "5" not in hrs
 assert os.environ["NEWSMILE__CFG_SCHEDULER_TYPES"] == st["CFG_SCHEDULER_TYPES"]   # in place for the next start
 assert os.environ["NEWSMILE__CFG_SCHEDULER_WINDOW_DAYS"] == "30"                 # Render's value still wins
 page = n.get(N).get_data(as_text=True)
-assert form_of(page)["from_0"] == "10:00" and 'value="3" selected' in b.get(N + "/forms/main").get_data(as_text=True)
+assert form_of(page)["w1f_0"] == "10:00" and 'value="3" selected' in b.get(N + "/forms/main").get_data(as_text=True)
 log = open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read()
 assert "saved online booking settings" in log and "sent online booking changes" in log
 shutil.rmtree(ROOT, ignore_errors=True)
