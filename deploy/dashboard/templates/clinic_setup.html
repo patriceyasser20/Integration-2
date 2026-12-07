@@ -23,7 +23,7 @@
 <label class="field" style="margin:0;flex:1;min-width:200px"><span>Clinic name</span><input name="name" value="{{ e.name }}" maxlength="80" required></label>
 <button class="ghost">Rename</button></form>
 {% if booking_only %}<p class="small muted" style="margin:0">No practice system: bookings stay in GHL and the clinic enters them in its own system. Each booking gets the contact's card in the pipeline.</p>
-{% else %}<p class="small muted" style="margin:0">Saved ({{ 'office ' ~ s.ORYX_OFFICE ~ ', user and password' if e.pms == 'oryx' else 'customer key' }}, encrypted).</p>{% endif %}
+{% else %}<p class="small muted" style="margin:0">Its {{ 'office, user name and password' if e.pms == 'oryx' else 'customer key' }}: saved encrypted, shown and changed in <a href="#pmslogin">{{ 'Oryx' if e.pms == 'oryx' else 'Open Dental' }} login</a> below.</p>{% endif %}
 {% if is_od and has_key %}
 <div class="keylink" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
 <b class="small">Link for the clinic</b>
@@ -60,6 +60,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="connect" class="{{ 'ghost' if ghl.connected }}">{{ 'Connect again' if ghl.connected else 'Connect GHL' }}</button></form>
 </div>
 </div>
+{% if login %}{% include "_pms_login.html" %}{% endif %}
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT else 'red' }}"></span>3. Pipeline and columns</h3>
 {% if not ghl.connected %}<p class="small muted" style="margin:0">After step 2: the lists are read from the clinic's GHL.</p>
 {% elif pipelines_error %}<div class="err">Couldn't read the pipelines from GHL: {{ pipelines_error }}</div>

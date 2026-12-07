@@ -56,7 +56,7 @@ print("ok  Overview: the Last change column is gone")
 page = b.get("/dashboard/opendental/welland").get_data(as_text=True)
 tabs = page.split('class="tabs"')[1].split("</nav>")[0]
 top = re.findall(r'data-tab="([a-z]+)"', tabs)
-assert top == ["overview", "booking", "problems"], top          # Welland runs on Render: no Setup tab
+assert top == ["overview", "booking", "login", "problems"], top   # Welland runs on Render: no Setup tab; its login (Dec 7)
 menu = tabs.split('class="tabmenu-list')[1].split("</div>")[0]   # (the Overview's own items)
 assert re.findall(r'>([A-Za-z]+)</a>', menu) == ["Results", "Numbers", "Appointments"], menu
 assert 'class="tabdrop on' in tabs and re.search(r'class="tabhead"[^>]*aria-current="page"', tabs)   # one Overview page

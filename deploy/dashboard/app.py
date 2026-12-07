@@ -1598,11 +1598,13 @@ def clinic_new():
     return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f)
 
 
-def _setup_page(cid, error=None, note=None, key_link_url=None):
+def _setup_page(cid, error=None, note=None, key_link_url=None, login=None):
     reg = _registry()
     e = reg.get(cid)
     if not e:
         abort(404)
+    if login is None and e.get("pms") in LOGIN_SYSTEM:   # Dec 7: the practice system's login, each value editable
+        login = _login_ctx(cid, e["pms"])
     s = dict(e.get("settings") or {})
     for k, v in list(s.items()):   # a clinic moved from Render may keep its Render spelling (no CFG_): show what it
         if not k.startswith("CFG_") and v and not s.get("CFG_" + k):   # really uses, never a guess (Dec 2)
@@ -1643,7 +1645,8 @@ def _setup_page(cid, error=None, note=None, key_link_url=None):
                            location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
-                           year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
+                           year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)),
+                           **(login or {}))
 
 
 _GHL_NAMES = {}   # cid -> (time, {calendar id: its name in GHL})
@@ -1871,6 +1874,75 @@ def clinic_rename(cid):
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "renamed clinic", f"{cid}: {request.form.get('name', '')[:80]}")
     return _setup_page(cid, note="Renamed. The new name shows everywhere in the dashboard.")
+
+
+LOGIN_SYSTEM = {"opendental": "Open Dental", "oryx": "Oryx"}
+
+
+def _login_pms(cid):
+    """The practice system whose login this clinic has ("opendental" / "oryx"), or None."""
+    e = _registry().get(cid)
+    pms = (e or {}).get("pms")
+    if not pms:
+        try:
+            pms = clinics.info(cid).get("system_key")
+        except Exception:
+            pms = None
+    return pms if pms in LOGIN_SYSTEM else None
+
+
+def _login_ctx(cid, pms, shown=None, note=None, error=None):
+    """The practice-system login card's values (Dec 7): each value as the clinic's program uses it, and where from."""
+    reg = _registry()
+    rows = []
+    for name, label, hidden in reg.LOGIN_FIELDS[pms]:
+        try:
+            value = reg.effective(cid, name)
+        except Exception:
+            value = ""
+        rows.append({"name": name, "label": label, "hidden": hidden, "value": value, "source": reg.login_source(cid, name)})
+    return {"login": rows, "login_cid": cid, "login_system": LOGIN_SYSTEM[pms], "login_shown": shown,
+            "login_note": note, "login_error": error}
+
+
+@bp.route("/clinics/<cid>/login", methods=["GET", "POST"])
+@needs("connect")
+def pms_login(cid):
+    """Profound admin: the clinic's practice-system login (Dec 7): Show a hidden value (logged), or change one."""
+    import launcher
+    reg = _registry()
+    if not reg.get(cid) and cid not in launcher.clinic_ids(os.environ):
+        abort(404)
+    pms = _login_pms(cid)
+    if not pms:
+        abort(404)
+    shown = note = error = None
+    if request.method == "POST":
+        field = request.form.get("field", "")
+        labels = {n: lbl for n, lbl, _h in reg.LOGIN_FIELDS[pms]}
+        if field not in labels:
+            abort(400)
+        what = f"the {LOGIN_SYSTEM[pms]} {labels[field].lower()}"
+        if request.form.get("action") == "show":
+            shown = field
+            store.audit(current_user()["email"], f"viewed {what}", cid)
+        elif request.form.get("action") == "save":
+            try:
+                reg.set_login(cid, field, request.form.get("value", ""))
+            except ValueError as e:
+                error = f"Not saved: {e}."
+            else:
+                store.audit(current_user()["email"], f"changed {what}", cid)
+                clinics._cache.pop(cid, None)
+                note = (_saved(cid) if reg.get(cid) else "Saved")   # a dashboard clinic restarts to use it
+        else:
+            abort(400)
+    elif reg.get(cid):
+        return redirect(url_for("dashboard.clinic_setup", cid=cid) + "#pmslogin")
+    ctx = _login_ctx(cid, pms, shown, note, error)
+    if reg.get(cid):
+        return _setup_page(cid, login=ctx)
+    return render_template("pms_login.html", c=clinics.info(cid), tab="login", **ctx)
 
 
 @bp.route("/clinics/<cid>/stop", methods=["POST"])

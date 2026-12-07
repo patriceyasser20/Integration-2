@@ -194,6 +194,49 @@ def effective(cid, name):
     return own.get(name) or own.get("CFG_" + name) or ""
 
 
+# ── the practice system's login (Dec 7: Mississauga's Oryx password changed) ─────────────────────────────────────
+LOGIN_FIELDS = {"opendental": [("OPENDENTAL_CUSTOMER_KEY", "Customer key", True)],
+                "oryx": [("ORYX_OFFICE", "Office", False), ("ORYX_USERNAME", "User name", False),
+                         ("ORYX_PASSWORD", "Password", True)]}   # (name, label, hidden until Show)
+
+
+def login_source(cid, name, environ=None):
+    """Where the clinic's program gets this login value: "Render variable", "Secret File" (both win: changed only on
+    Render) or "dashboard" (the encrypted store, changed here)."""
+    environ = os.environ if environ is None else environ
+    if any(k in environ and k not in _FROM_REGISTRY for k in (_prefix(cid) + name, _prefix(cid) + "CFG_" + name)):
+        return "Render variable"
+    if name in _file_names(cid, environ):
+        return "Secret File"
+    return "dashboard"
+
+
+def set_login(cid, name, value):
+    """Changes one value of the clinic's practice-system login, kept encrypted, the others untouched. A clinic added
+    here: its own settings; a clinic set up on Render: the encrypted store (used where Render doesn't set it).
+    ValueError when it's set on Render (that one wins, so it's changed there) or empty."""
+    value = str(value or "").strip()
+    if not value:
+        raise ValueError("it can't be empty")
+    src = login_source(cid, name)
+    if src != "dashboard":
+        raise ValueError(f"it's set on Render ({src}), which wins: change it there")
+    e = get(cid)
+    if e:
+        plain_names = {n for names in PMS_PLAIN.values() for n in names}
+        if name in plain_names:
+            update_settings(cid, {name: value})
+        else:
+            stored = dict(vault.get(cid, SECRET) or {})
+            stored["CFG_" + name if "CFG_" + name in stored and name not in stored else name] = value
+            vault.put(cid, SECRET, stored)
+    else:
+        stored = dict(vault.get(cid, KEYS) or {})
+        stored["CFG_" + name if "CFG_" + name in stored and name not in stored else name] = value
+        vault.put(cid, KEYS, stored)
+    merge_into(os.environ)
+
+
 def new_webhook_secret(cid):
     """A fresh WEBHOOK_SECRET in the vault (used once no Render variable / Secret File sets one). Takes effect at
     the clinic's next start."""

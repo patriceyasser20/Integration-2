@@ -92,7 +92,7 @@ assert 'class="status amber"' in page and "New from marketing" in re.sub(r"<[^>]
 # the clinic tabs: 5 main tabs, the rest in the ⚙ menu, the breadcrumb, "Sync settings"
 page = b.get("/dashboard/opendental/welland/pipeline").get_data(as_text=True)
 tabs = page.split('class="tabs"')[1].split("</nav>")[0]          # Dec 2: Overview menu, Online booking, Problems
-assert re.findall(r'data-tab="([a-z]+)"', tabs) == ["overview", "booking", "problems"], tabs
+assert re.findall(r'data-tab="([a-z]+)"', tabs) == ["overview", "booking", "login", "problems"], tabs   # Practice login (Dec 7)
 assert "Activity log</a>" not in tabs and "Sync settings</a>" not in tabs
 assert "Open Dental configuration" not in page and 'class="crumbs"' in page and "Open Dental clinics</a> › Welland" in page
 assert b.get("/dashboard/opendental/welland/config").status_code == 200   # hidden, still opens

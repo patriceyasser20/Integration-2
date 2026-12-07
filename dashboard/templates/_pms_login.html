@@ -1,0 +1,26 @@
+{# The practice system's login (Dec 7): what the clinic signs in with, each value with its own Edit. Hidden ones
+   (password, customer key) only show after Show, which is recorded in the activity log. #}
+<div class="card" id="pmslogin"><h3 style="margin:0 0 4px">{{ login_system }} login</h3>
+<p class="small muted" style="margin:0 0 12px">What the sync signs in to {{ login_system }} with. Change one value with its Edit: the others stay as they are. Saved encrypted; the clinic restarts to use it.</p>
+{% if login_error %}<div class="err">{{ login_error }}</div>{% endif %}
+{% if login_note %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{ login_note }}</div>{% endif %}
+<style>
+.lgrow{display:grid;grid-template-columns:140px 1fr auto auto;gap:8px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.lgrow .lv{font-family:ui-monospace,monospace;font-size:14px;word-break:break-all}.lgrow .lv.none{font-family:inherit;color:var(--muted)}
+.lgrow details[open]{grid-column:1/-1}.lgrow summary{list-style:none;display:inline-flex;cursor:pointer;padding:7px 16px;border-radius:999px;border:1px solid var(--pill-line,var(--line));font-weight:500;font-size:14px}
+.lgrow summary::-webkit-details-marker{display:none}.lgrow summary:hover{border-color:var(--accent);background:var(--accent-soft)}
+.lgrow details[open] summary{margin-bottom:8px}
+.lgedit{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.lgedit input{flex:1;min-width:220px;font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink)}
+@media(max-width:640px){.lgrow{grid-template-columns:1fr auto}}
+</style>
+{% for row in login %}
+<div class="lgrow"><b class="small">{{ row.label }}</b>
+<span class="lv{{ ' none' if not row.value }}">{% if not row.value %}not set{% elif row.hidden and row.name != login_shown %}••••••••{% else %}{{ row.value }}{% endif %}</span>
+<span>{% if row.hidden and row.value and row.name != login_shown %}<form method="post" action="{{ url_for('dashboard.pms_login', cid=login_cid) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="show"><input type="hidden" name="field" value="{{ row.name }}"><button class="ghost">Show</button></form>{% endif %}</span>
+{% if row.source == 'dashboard' %}<details><summary>Edit</summary>
+<form method="post" action="{{ url_for('dashboard.pms_login', cid=login_cid) }}" class="lgedit"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="save"><input type="hidden" name="field" value="{{ row.name }}">
+<input name="value" {% if row.hidden %}type="password" autocomplete="new-password" placeholder="New {{ row.label|lower }}"{% else %}value="{{ row.value }}" autocomplete="off"{% endif %} aria-label="New {{ row.label|lower }}" required>
+<button>Save {{ row.label|lower }}</button></form></details>{% else %}<span class="small muted">set on Render ({{ row.source }}): change it there</span>{% endif %}
+</div>
+{% endfor %}
+</div><!--pmslogin-->

@@ -1,0 +1,6 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · {{ login_system }} login{% endblock %}
+{% block body %}
+{% set tab = 'login' %}{% include "clinic_tabs.html" %}
+{% include "_pms_login.html" %}
+<p class="small muted">This clinic is set up on Render. A value saved here is used where Render doesn't set it, from the clinic's next restart (Manual Deploy on Render).</p>
+{% endblock %}
