@@ -254,6 +254,10 @@ def parse(form, cur, bookable, with_types=True, logo=None):
     """The posted form -> {NAME: value} for the settings above. Raises ValueError with a message for the person.
     with_types=False: a booking-only clinic, whose services are edited on its booking forms: SCHEDULER_TYPES is left
     out (kept as it is)."""
+    from .work_periods import to_old_fields   # Dec 7: Work · Exclude · Work, saved as before
+    form, why = to_old_fields(form)
+    if why:
+        raise ValueError(why)
     hours = {}
     for d in range(7):
         if d in cur.get("od_days", []):

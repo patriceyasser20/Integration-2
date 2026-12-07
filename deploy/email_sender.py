@@ -45,15 +45,21 @@ def remove():
     vault.delete(VAULT_OWNER, VAULT_NAME)
 
 
-def send(to, subject, text):
-    """One email to one address through Resend. (True, "") or (False, Resend's reason). Never raises."""
+def send(to, subject, text, cc=None, bcc=None):
+    """One email through Resend: to one address (or a list), with CC / BCC when given (Dec 7). (True, "") or
+    (False, Resend's reason). Never raises."""
     s = settings()
     if not s.get("key"):
         return False, "no Resend key saved"
     import requests
     sender = f"{s['name']} <{s['from']}>" if s.get("name") else s.get("from") or DEFAULT_FROM
     try:
-        r = requests.post(API, json={"from": sender, "to": [to], "subject": subject, "text": text},
+        body = {"from": sender, "to": list(to) if isinstance(to, (list, tuple)) else [to], "subject": subject, "text": text}
+        if cc:
+            body["cc"] = list(cc)
+        if bcc:
+            body["bcc"] = list(bcc)
+        r = requests.post(API, json=body,
                           headers={"Authorization": f"Bearer {s['key']}", "Content-Type": "application/json"},
                           timeout=20)
     except Exception as e:

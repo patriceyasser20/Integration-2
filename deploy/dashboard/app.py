@@ -16,6 +16,7 @@ import re
 import os
 import secrets
 import sys
+import threading
 import time
 from datetime import datetime
 from functools import wraps
@@ -780,8 +781,19 @@ def booking_page(system, cid):
             alert_cals = _alert_calendars(c, cid, registered) if registered and me["role"] == "profound_admin" else []
             wanted, patient, why = _alert_inputs(alert_cals, request.form)
             bcc, why = (_bcc_inputs(alert_cals, request.form) if not why else ({}, why))
+            team, why = (_profound_input(request.form) if not why and me["role"] == "profound_admin" else (None, why))
             if why:
                 raise ValueError(why)
+            setup_plain, setup_name = None, None   # Dec 7: Setup's one Save also saves the name and the pipeline
+            if _from_setup(cid, me):
+                if request.form.get("setup_pipeline"):
+                    setup_plain, _pname, why = _pipeline_values(cid, request.form)
+                    if why:
+                        raise ValueError(why)
+                if "setup_name" in request.form:
+                    setup_name = " ".join(request.form.get("setup_name", "").split())[:80]
+                    if not setup_name:
+                        raise ValueError("Type the clinic's name (Practice system)")
             forms_here = registered and c.get("system_key") in ("opendental", "oryx")   # services edited on its forms
             logo = _save_logo(cid, request.files.get("c_logo_file"))
             data = request.form
@@ -795,6 +807,12 @@ def booking_page(system, cid):
         else:
             if registered:
                 over = booking.overridden(cid)
+                if setup_plain:
+                    reg.update_settings(cid, setup_plain)
+                    store.audit(me["email"], "set clinic pipeline", f"{cid}: {request.form.get('pipeline', '')}")
+                if setup_name and setup_name != (reg.get(cid) or {}).get("name"):
+                    reg.rename(cid, setup_name)
+                    store.audit(me["email"], "renamed clinic", f"{cid}: {setup_name}")
                 reg.update_settings(cid, booking.as_settings(values))
                 clinics._cache.pop(cid, None)
                 store.audit(me["email"], "saved online booking settings", cid)
@@ -803,16 +821,27 @@ def booking_page(system, cid):
                         cid, booking.minus_day_breaks(values["SCHEDULER_HOURS"], values.get("SCHEDULER_BREAKS")), me["email"])
                 note = _saved(cid, f"Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and "
                                    f"that one wins until it's removed there." if over else "")
+                import booking_bcc
+                if team is not None and team != booking_bcc.profound_list():   # Dec 7: set once for every clinic
+                    booking_bcc.save_profound_list(team)
+                    store.audit(me["email"], "set the Profound team's booking BCC", f"{len(team)} email(s)")
                 had_b = _bcc_emails(cid)
                 if any(bcc[k] != (had_b.get(k) or []) for k in bcc):
                     _save_bcc(cid, {k: v for k, v in bcc.items() if v != (had_b.get(k) or [])}, me["email"])
                 had_e, had_p = _alert_emails(cid), _patient_emails(cid)   # as the card showed them (patient: on)
                 changed = [k for k in wanted if wanted[k] != (had_e.get(k) or []) or patient[k] != had_p.get(k, True)]
+                if request.form.get("to") == "alerts" or request.endpoint == "dashboard.booking_alerts":
+                    changed = list(wanted)   # "Save booking alerts": every calendar's alerts set in GHL again, as before
                 bad = _apply_alerts(cid, alert_cals, {k: wanted[k] for k in changed}, patient, me["email"]) if changed else []
                 if bad:
                     error = ((error + " ") if error else "") + "GHL didn't set the booking alerts of: " + "; ".join(bad)
                 c = clinics.info(cid, fresh=True)
                 cur = booking.current(c)
+                to_alerts = request.form.get("to") == "alerts" or request.endpoint == "dashboard.booking_alerts"
+                if not error and note == "Saved" and (to_alerts or _from_setup(cid, me)):   # back where it was saved from
+                    if to_alerts:   # "Save booking alerts" (it saves the whole page since Dec 7): back on the alerts
+                        return redirect(_booking_back(system, cid, "#alerts", alerts=1, **({"saved": 1} if _on_setup(cid, me) else {})))
+                    return redirect(url_for("dashboard.clinic_setup", cid=cid, saved=1) + "#details")
             elif me["role"] == "profound_admin":
                 paste = booking.paste_lines(cid, values)
                 store.audit(me["email"], "made online booking settings to paste", cid)
@@ -878,7 +907,7 @@ def form_comment(system, cid, fid):
             error = str(ex)
         else:
             store.audit(me["email"], "sent a form comment", f"{cid}: {fm.get('name') or fid}")
-            return redirect(url_for("dashboard.booking_page", system=system, cid=cid, sent=fid) + f"#form-{fid}")
+            return redirect(_booking_back(system, cid, f"#form-{fid}", sent=fid))
     return _booking_render(c, cid, me, cur, ch, chairs, registered, error=error)
 
 
@@ -890,7 +919,7 @@ def form_comment_done(system, cid, cmid):
     hit = next((x for x in comments.for_clinic(cid) if x["id"] == cmid), None) or abort(404)
     comments.done(cmid, current_user()["email"])
     store.audit(current_user()["email"], "marked a form comment done", f"{cid}: {hit.get('form_name')}")
-    return redirect(url_for("dashboard.booking_page", system=system, cid=cid) + f"#form-{hit['form']}")
+    return redirect(_booking_back(system, cid, f"#form-{hit['form']}"))
 
 
 LOGO_TYPES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg", b"GIF87a": "gif", b"GIF89a": "gif"}
@@ -995,8 +1024,34 @@ def _calendar_card(cid, c, ch, registered):
     return card
 
 
+def _on_setup(cid, u=None):
+    """Dec 7: Online booking is part of the Setup page for whoever has one (Profound, a clinic added here)."""
+    return can("connect", u if u is not None else current_user()) and _added_here(cid)
+
+
+def _from_setup(cid, u=None):
+    """This save came from the Online booking part of the Setup page (its form carries from=setup)."""
+    return request.method == "POST" and request.form.get("from") == "setup" and _on_setup(cid, u)
+
+
+def _booking_back(system, cid, anchor="", **args):
+    """Where to go back to after a booking change: the Setup page for Profound (Dec 7), else Online booking."""
+    if _on_setup(cid):
+        return url_for("dashboard.clinic_setup", cid=cid, **args) + anchor
+    return url_for("dashboard.booking_page", system=system, cid=cid, **args) + anchor
+
+
 def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=None, paste=None, cal_note=None,
                     cal_error=None):
+    ctx = _booking_ctx(c, cid, me, cur, ch, chairs, registered, error, note, paste, cal_note, cal_error)
+    if _from_setup(cid, me):   # sent from the Setup page: shown there, the mistake and what was typed kept
+        return _setup_page(cid, booking=ctx)
+    return render_template("booking.html", **ctx)
+
+
+def _booking_ctx(c, cid, me, cur, ch, chairs, registered, error=None, note=None, paste=None, cal_note=None,
+                 cal_error=None):
+    import booking_bcc
     req = booking.load_request(cid) if me["role"] == "profound_admin" and not registered else None
     if req and request.args.get("use") == "request":
         paste = booking.paste_lines(cid, req["values"])
@@ -1008,12 +1063,15 @@ def _booking_render(c, cid, me, cur, ch, chairs, registered, error=None, note=No
         notes = comments.for_clinic(cid)
         forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main" and chairs_mode),
                       notes=[x for x in notes if x["form"] == f["id"]]) for f in saved]
-    return render_template("booking.html", c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
+    return dict(c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
                            forms=forms, made=request.args.get("made", ""), sent=request.args.get("sent", ""),
                            alert_cals=(_alert_calendars(c, cid, registered) if me["role"] == "profound_admin" else []),
                            alert_emails=(_alert_emails(cid) if me["role"] == "profound_admin" and registered else {}),
                            patient_emails=(_patient_emails(cid) if me["role"] == "profound_admin" and registered else {}),
                            bcc_emails=(_bcc_emails(cid) if me["role"] == "profound_admin" and registered else {}),
+                           alert_defaults=(_alert_defaults(_alert_calendars(c, cid, registered), cid)
+                                           if me["role"] == "profound_admin" and registered else {}),
+                           profound_bcc=(booking_bcc.profound_list() if me["role"] == "profound_admin" and registered else []),
                            alerts_saved=bool(request.args.get("alerts")),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
@@ -1128,7 +1186,7 @@ def booking_form_edit(system, cid, fid=None):
         _ghl_calendar_hours(cid, hours, me["email"],
                             cals=[dict(x, breaks=rec.get("breaks")) for x in booking_forms.calendars_of(rec)])
     _apply(cid)
-    return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"]) + f"#form-{rec['id']}")
+    return redirect(_booking_back(system, cid, f"#form-{rec['id']}", made=rec["id"]))
 
 
 def _new_calendar(c, cid, old, s, loc, me):
@@ -1242,6 +1300,20 @@ def _bcc_inputs(cals, form):
     return out, None
 
 
+def _profound_input(form):
+    """(the Profound team's BCC list, None) from the card's boxes, (None, None) when not on the page, or (None, why)."""
+    if "bcc_profound" not in form:
+        return None, None
+    emails, why = calendars.parse_emails(", ".join(form.getlist("bcc_profound")))
+    return (None, f"Booking alerts, Profound team: {why}") if why else (emails, None)
+
+
+def _alert_defaults(cals, cid):
+    """{calendar id: its default alert email (its team member's in GHL, "" when it can't be read)} (Dec 7)."""
+    return {cal["ghl_calendar_id"]: calendars.team_member_email(cid, cal["ghl_calendar_id"], cal.get("ghl_user_id"))
+            for cal in cals}
+
+
 def _bcc_emails(cid):
     """{calendar id: [emails]} that get a hidden copy of each booking (CFG_GHL_BOOKING_BCC, Dec 4; booking_bcc.py)."""
     raw = ((_registry().get(cid) or {}).get("settings") or {}).get("CFG_GHL_BOOKING_BCC")
@@ -1260,15 +1332,26 @@ def _save_bcc(cid, changes, who):
 def _apply_alerts(cid, cals, wanted, patient, who):
     """Sets these booking alerts in the clinic's GHL and keeps those GHL took. [] or "calendar (GHL's reason)" of each
     one GHL refused."""
+    import booking_bcc
     names = {x["ghl_calendar_id"]: x["name"] for x in cals}
-    done, bad = {}, []
+    users = {x["ghl_calendar_id"]: x.get("ghl_user_id") for x in cals}
+    sends = booking_bcc.can_send()   # Dec 7: the Profound server sends the one email To / CC / BCC when it can...
+    done, bad, tos = {}, [], {}
     for k in wanted:
+        to = calendars.team_member_email(cid, k, users.get(k)) if sends else ""   # ...and knows who it's To
         try:
-            calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k])
-            done[k] = wanted[k]
+            if to:   # GHL's own email to the team member and the CC list switched off: nobody gets it twice
+                calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k], profound_sends=True)
+            else:    # GHL keeps sending them, as before
+                calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k])
+            done[k], tos[k] = wanted[k], to
         except Exception as ex:
             bad.append(f"{names.get(k, k)} ({str(ex)[:160]})")
     if done:
+        had = booking_bcc.to_lists(cid)
+        now = {k: v for k, v in dict(had, **tos).items() if v}   # a calendar GHL sends for again: off this list
+        if now != had:
+            _registry().update_settings(cid, {"CFG_GHL_BOOKING_TO": json.dumps(now)})
         _save_alert_emails(cid, done)
         _save_patient_emails(cid, {k: patient[k] for k in done})
         clinics._cache.pop(cid, None)
@@ -1281,6 +1364,8 @@ def _apply_alerts(cid, cals, wanted, patient, who):
 def booking_alerts(system, cid):
     """Profound admin: the booking alerts of every calendar the clinic's forms use (the calendar's own email to its
     team member, and to extra emails), set in the clinic's GHL."""
+    if "step" in request.form:   # the whole page was sent (Dec 7): saved as a whole, nothing typed is lost
+        return booking_page(system, cid)
     c = _clinic_or_404(system, cid)
     me = current_user()
     cur, ch, chairs, _reg, registered = _booking_state(c, cid)
@@ -1295,7 +1380,7 @@ def booking_alerts(system, cid):
     if bad:
         return _booking_render(c, cid, me, cur, ch, chairs, registered,
                                error="GHL didn't set the booking alerts of: " + "; ".join(bad))
-    return redirect(url_for("dashboard.booking_page", system=system, cid=cid, alerts=1) + "#alerts")
+    return redirect(_booking_back(system, cid, "#alerts", alerts=1))
 
 
 def _od_form_edit(system, cid, fid, c, reg, s):
@@ -1334,8 +1419,7 @@ def _od_form_edit(system, cid, fid, c, reg, s):
             store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})"
                         + (" and its visit types" if changed else ""))
             _apply(cid)
-            return redirect(url_for("dashboard.booking_page", system=system, cid=cid, made=rec["id"])
-                            + f"#form-{rec['id']}")
+            return redirect(_booking_back(system, cid, f"#form-{rec['id']}", made=rec["id"]))
     else:
         err = None
     listed = _map_chairs(c) if c.get("system_key") == "oryx" else (booking.chairs_cached(cid).get("chairs") or [])
@@ -1359,13 +1443,13 @@ def booking_form_delete(system, cid, fid):
     forms = booking_forms.load(s)
     gone = next((x for x in forms if x["id"] == fid), None) or abort(404)
     if od and fid == "main":   # Form 1: the website's current code opens it, so it stays
-        return redirect(url_for("dashboard.booking_page", system=system, cid=cid))
+        return redirect(_booking_back(system, cid))
     forms = [x for x in forms if x is not gone]
     reg.update_settings(cid, booking_forms.settings_for(forms, [] if od else _catalog(s), chairs=od))
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "deleted booking form", f"{cid}: {gone['name']} ({fid})")
     _apply(cid)
-    return redirect(url_for("dashboard.booking_page", system=system, cid=cid))
+    return redirect(_booking_back(system, cid, "#forms"))
 
 
 @bp.route("/<system>/<cid>/booking/chairs", methods=["POST"])
@@ -1569,6 +1653,13 @@ def _ghl_get(cid, path, params=None, version=None):
     return r.json() or {}
 
 
+# One click = one clinic (Dec 7: "Save and continue" clicked twice while the page was slow added a second, unfinished
+# Trio Dentistry). Each opening of the form carries a one-time code; the code a clinic was added with leads back to
+# that clinic, so the same form sent again opens it instead of adding another. A refused try doesn't use the code up.
+_ADD_ONCE = {}                      # one-time code -> the clinic it added (newest last; the oldest are dropped)
+_ADD_ONCE_LOCK = threading.Lock()   # two clicks at the same moment: the second waits for the first, then finds it
+
+
 @bp.route("/clinics/new", methods=["GET", "POST"])
 @needs("connect")
 def clinic_new():
@@ -1581,30 +1672,42 @@ def clinic_new():
         reg = _registry()
         secret = {k: f.get(k, "") for k in reg.PMS_SECRETS.get(pms, [])}
         plain = {k: f.get(k, "") for k in reg.PMS_PLAIN.get(pms, [])}
-        try:
-            if not f.get("name", "").strip():
-                raise ValueError("type the clinic's name")
-            cid = reg.add(reg.make_id(f.get("name", ""), pms), f.get("name", ""), pms, plain, secret,
-                          current_user()["email"])
-        except ValueError as e:
-            error = str(e)[:300]
-        else:
-            store.audit(current_user()["email"], "added clinic", f"{cid} ({pms})")
-            clinics._cache.pop(cid, None)
-            return redirect(url_for("dashboard.clinic_setup", cid=cid))
+        once = str(f.get("once", ""))[:64]
+        with _ADD_ONCE_LOCK:
+            done = _ADD_ONCE.get(once) if once else None
+            if done and reg.get(done):                      # already added by this form: open it, add nothing
+                return redirect(url_for("dashboard.clinic_setup", cid=done))
+            try:
+                if not f.get("name", "").strip():
+                    raise ValueError("type the clinic's name")
+                cid = reg.add(reg.make_id(f.get("name", ""), pms), f.get("name", ""), pms, plain, secret,
+                              current_user()["email"])
+            except ValueError as e:
+                error = str(e)[:300]
+            else:
+                if once:
+                    _ADD_ONCE[once] = cid
+                    while len(_ADD_ONCE) > 200:
+                        _ADD_ONCE.pop(next(iter(_ADD_ONCE)))
+                store.audit(current_user()["email"], "added clinic", f"{cid} ({pms})")
+                clinics._cache.pop(cid, None)
+                return redirect(url_for("dashboard.clinic_setup", cid=cid))
     if not f:   # the top bar's "Add a clinic" menu picks the kind (?pms=)
         pms = request.args.get("pms", "")
         f = {"pms": pms if pms in ("opendental", "oryx", "ghl_only") else "opendental"}
-    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f)
+    once = (f.get("once") if error else None) or secrets.token_urlsafe(16)   # a refused try keeps its code
+    return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f, once=once)
 
 
-def _setup_page(cid, error=None, note=None, key_link_url=None, login=None):
+def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booking=None):
     reg = _registry()
     e = reg.get(cid)
     if not e:
         abort(404)
     if login is None and e.get("pms") in LOGIN_SYSTEM:   # Dec 7: the practice system's login, each value editable
         login = _login_ctx(cid, e["pms"])
+    if booking is None:
+        booking = _setup_booking(cid)
     s = dict(e.get("settings") or {})
     for k, v in list(s.items()):   # a clinic moved from Render may keep its Render spelling (no CFG_): show what it
         if not k.startswith("CFG_") and v and not s.get("CFG_" + k):   # really uses, never a guess (Dec 2)
@@ -1646,7 +1749,36 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None):
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)),
-                           **(login or {}))
+                           **(login or {}), **_as_setup_part(booking))
+
+
+def _setup_booking(cid):
+    """The Online booking part of the Setup page (Dec 7), or None (no booking for this clinic, or it can't be read:
+    the Setup steps still show)."""
+    me = current_user()
+    if not can("booking", me):
+        return None
+    try:
+        c = clinics.info(cid)
+        if c.get("system_key") not in ("ghl_only", "opendental", "oryx"):
+            return None
+        cur, ch, chairs, _reg, registered = _booking_state(c, cid)
+        return _booking_ctx(c, cid, me, cur, ch, chairs, registered,
+                            note="Saved" if request.args.get("saved") and not request.args.get("alerts") else None)
+    except Exception as ex:
+        log_problem = str(ex)[:200]
+        return {"booking_broken": log_problem}
+
+
+def _as_setup_part(ctx):
+    """The booking page's values for the Setup page: its own error / note / tab kept apart from Setup's."""
+    if not ctx:
+        return {"has_booking": False}
+    if ctx.get("booking_broken"):
+        return {"has_booking": False, "booking_broken": ctx["booking_broken"]}
+    out = {k: v for k, v in ctx.items() if k not in ("error", "note", "tab", "c")}
+    out.update(has_booking=True, booking_error=ctx.get("error"), booking_note=ctx.get("note"))
+    return out
 
 
 _GHL_NAMES = {}   # cid -> (time, {calendar id: its name in GHL})
@@ -1696,30 +1828,39 @@ def clinic_setup(cid):
     return _setup_page(cid)
 
 
+def _pipeline_values(cid, form):
+    """(the settings, the pipeline's name, None) from the Pipeline and columns fields, or (None, None, the reason)."""
+    pipe = form.get("pipeline", "")
+    try:
+        data = _ghl_get(cid, "/opportunities/pipelines", {"locationId": _ghl_status(cid).get("location_id")})
+    except Exception as ex:
+        return None, None, f"Couldn't read the pipelines from GHL: {str(ex)[:200]}"
+    p = next((p for p in data.get("pipelines") or [] if p.get("id") == pipe), None)
+    if not p:
+        return None, None, "That pipeline isn't in this clinic's GHL."
+    in_pipe = {st.get("id") for st in p.get("stages") or []}
+    plain = {"CFG_GHL_PIPELINE_ID": pipe}
+    for key, label, req in STAGE_FIELDS:
+        v = form.get(key, "")
+        if v and v not in in_pipe:
+            return None, None, f"\"{label}\" must be a column of the pipeline \"{p.get('name')}\"."
+        if req and not v:
+            return None, None, f"\"{label}\" is needed."
+        plain["CFG_" + key] = v
+    if form.get("INTEGRATION_START"):
+        plain["CFG_INTEGRATION_START"] = form["INTEGRATION_START"][:10]
+    return plain, p.get("name"), None
+
+
 @bp.route("/clinics/<cid>/pipeline", methods=["POST"])
 @needs("connect")
 def clinic_pipeline(cid):
     reg = _registry()
     reg.get(cid) or abort(404)
-    pipe = request.form.get("pipeline", "")
-    try:
-        data = _ghl_get(cid, "/opportunities/pipelines", {"locationId": _ghl_status(cid).get("location_id")})
-    except Exception as ex:
-        return _setup_page(cid, error=f"Couldn't read the pipelines from GHL: {str(ex)[:200]}")
-    p = next((p for p in data.get("pipelines") or [] if p.get("id") == pipe), None)
-    if not p:
-        return _setup_page(cid, error="That pipeline isn't in this clinic's GHL.")
-    in_pipe = {st.get("id") for st in p.get("stages") or []}
-    plain = {"CFG_GHL_PIPELINE_ID": pipe}
-    for key, label, req in STAGE_FIELDS:
-        v = request.form.get(key, "")
-        if v and v not in in_pipe:
-            return _setup_page(cid, error=f"\"{label}\" must be a column of the pipeline \"{p.get('name')}\".")
-        if req and not v:
-            return _setup_page(cid, error=f"\"{label}\" is needed.")
-        plain["CFG_" + key] = v
-    if request.form.get("INTEGRATION_START"):
-        plain["CFG_INTEGRATION_START"] = request.form["INTEGRATION_START"][:10]
+    plain, pname, why = _pipeline_values(cid, request.form)
+    if why:
+        return _setup_page(cid, error=why)
+    p = {"name": pname}
     reg.update_settings(cid, plain)
     clinics._cache.pop(cid, None)
     store.audit(current_user()["email"], "set clinic pipeline", f"{cid}: {p.get('name')}")

@@ -968,7 +968,7 @@ def scheduler_book():
     except Exception as e:
         log(f"Scheduler: couldn't send the clinic alert: {e}")
     if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
-        _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start))
+        _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start), phone=f["phone"], email=f["email"])
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
         _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                 "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
@@ -1051,7 +1051,7 @@ def scheduler_book_many():
                     log(f"Scheduler: couldn't remember the gender: {e}")
                 event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f)
                 row["ok"] = True
-                _bcc_note(cal, row["name"], t["name"], row["when"])
+                _bcc_note(cal, row["name"], t["name"], row["when"], phone=f["phone"], email=f["email"])
                 family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"]})
@@ -1126,12 +1126,13 @@ def _create_appointment(ghl, cal, contact_id, start, end, title, f):
         return ghl.create_calendar_appointment(*args, **kw)
 
 
-def _bcc_note(cal, name, type_name, when):
-    """A note for the BCC copies of this booking (booking_bcc.py: the front door sends them). Never raises."""
+def _bcc_note(cal, name, type_name, when, phone="", email=""):
+    """A note for this booking's email (booking_bcc.py: the front door sends it, then deletes the note). Dec 7: with
+    the phone and email, for the one email To / CC / BCC that has GHL's details. Never raises."""
     try:
         import booking_bcc
         booking_bcc.queue({"cal": cal.get("ghl_calendar_id"), "cal_name": cal.get("name") or "", "name": name,
-                           "type": type_name, "when": when})
+                           "type": type_name, "when": when, "phone": phone, "email": email})
     except Exception as e:
         log(f"Scheduler: couldn't leave the BCC note ({e.__class__.__name__})")
 

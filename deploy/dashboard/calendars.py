@@ -194,7 +194,7 @@ def _why(r):
     return f"HTTP {r.status_code}{': ' + str(why)[:150] if why else ''}"
 
 
-def set_booking_alerts(cid, calendar_id, emails, patient=None):
+def set_booking_alerts(cid, calendar_id, emails, patient=None, profound_sends=False):
     """The calendar's alert when a booking is made (GHL's "Appointment booked", unconfirmed and confirmed), by email: to its team member (GHL's "assigned user") and, when
     given, to these extra emails. Updates GHL's own notification settings for that calendar (one per kind, so an
     existing one is changed, never doubled). patient (Dec 4): True / False switches on / off GHL's "Appointment
@@ -212,10 +212,11 @@ def set_booking_alerts(cid, calendar_id, emails, patient=None):
     # GHL has two "Appointment booked" notifications: unconfirmed ("booked") and confirmed ("confirmation"). The
     # booking form books confirmed appointments, so both are set (Dec 3: "booked" alone stayed silent)
     want = []
-    for kind in ("booked", "confirmation"):
-        want += [{"receiverType": "assignedUser", "channel": "email", "notificationType": kind, "isActive": True},
-                 {"receiverType": "emails", "channel": "email", "notificationType": kind, "isActive": bool(emails),
-                  "additionalEmailIds": list(emails)}]
+    for kind in ("booked", "confirmation"):   # profound_sends (Dec 7): the Profound server sends the one email To /
+        # CC / BCC, so GHL's own to the team member and to the CC list are switched off (nobody gets it twice)
+        want += [{"receiverType": "assignedUser", "channel": "email", "notificationType": kind, "isActive": not profound_sends},
+                 {"receiverType": "emails", "channel": "email", "notificationType": kind,
+                  "isActive": bool(emails) and not profound_sends, "additionalEmailIds": list(emails)}]
     if patient is not None:
         want.append({"receiverType": "contact", "channel": "email", "notificationType": "confirmation",
                      "isActive": bool(patient)})
@@ -233,3 +234,36 @@ def set_booking_alerts(cid, calendar_id, emails, patient=None):
         r = requests.post(url, json=new, headers=head, timeout=30)
         if r.status_code >= 400:
             raise RuntimeError(_why(r))
+
+
+_DEFAULT_EMAILS = {}   # (cid, calendar id, user id) -> (time read, email)
+
+
+def team_member_email(cid, calendar_id, user_id=None):
+    """Dec 7: the calendar's default booking alert address: its team member's email in GHL (lower-case), "" when GHL
+    can't say. A form's calendar knows its team member (user_id); a chair's calendar is asked for its primary one.
+    Read at most every 10 minutes; never raises (the card just says it couldn't be read)."""
+    import time as _t
+    key = (cid, calendar_id, user_id or "")
+    hit = _DEFAULT_EMAILS.get(key)
+    if hit and _t.time() - hit[0] < 600:
+        return hit[1]
+    email = ""
+    try:
+        api, tok = _token(cid)
+        uid = user_id
+        if not uid:
+            r = requests.get(f"{api}/calendars/{calendar_id}", timeout=20,
+                             headers={"Authorization": f"Bearer {tok}", "Version": GHL_VERSION, "Accept": "application/json"})
+            cal = ((r.json() or {}).get("calendar") or {}) if r.status_code < 400 else {}
+            team = [m for m in cal.get("teamMembers") or [] if isinstance(m, dict) and m.get("userId")]
+            uid = next((m["userId"] for m in team if m.get("isPrimary")), team[0]["userId"] if team else "")
+        if uid:
+            r = requests.get(f"{api}/users/{uid}", timeout=20,
+                             headers={"Authorization": f"Bearer {tok}", "Version": "2021-07-28", "Accept": "application/json"})
+            if r.status_code < 400:
+                email = str((r.json() or {}).get("email") or "").strip().lower()
+    except Exception:
+        email = ""
+    _DEFAULT_EMAILS[key] = (_t.time(), email)
+    return email

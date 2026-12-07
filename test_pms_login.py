@@ -114,6 +114,24 @@ r = a.post("/dashboard/clinics/ox200001/login", data={"csrf": csrf_of(a.get(SET)
                                                       "field": "OPENDENTAL_CUSTOMER_KEY", "value": "X"})
 check("a field this clinic doesn't have: refused", r.status_code == 400 and "OPENDENTAL_CUSTOMER_KEY" not in clinic_registry.settings_of("ox200001"))
 
+print("--- a login kept under both spellings (Dec 7: Mississauga still signed in with the OLD password)")
+# A clinic moved from Render keeps its Oryx login as CFG_ORYX_PASSWORD too: the program reads CFG_<NAME> first, so
+# changing only ORYX_PASSWORD left the old one in use (Oryx: "requiresUserLogin").
+clinic_registry.add("ox200002", "Moved Oryx", "oryx", {"ORYX_OFFICE": "moved"},
+                    {"ORYX_USERNAME": "u@x.test", "ORYX_PASSWORD": "OLD-A", "CFG_ORYX_PASSWORD": "OLD-A"}, "t")
+clinic_registry.set_login("ox200002", "ORYX_PASSWORD", "NEW-B")
+st = vault.get("ox200002", clinic_registry.SECRET)
+check("every spelling kept is changed", st.get("ORYX_PASSWORD") == "NEW-B" and st.get("CFG_ORYX_PASSWORD") == "NEW-B")
+import launcher  # noqa: E402
+env = launcher.child_environment("ox200002", launcher.clinic_ids(os.environ) + ["ox200002"], os.environ, 0, ROOT)
+check("the clinic's program gets the new one under the name it reads first (CFG_)",
+      env.get("CFG_ORYX_PASSWORD", env.get("ORYX_PASSWORD")) == "NEW-B" and env.get("ORYX_PASSWORD", "NEW-B") == "NEW-B")
+clinic_registry.add("ox200003", "Stale Oryx", "oryx", {"ORYX_OFFICE": "stale"},
+                    {"ORYX_USERNAME": "u@x.test", "ORYX_PASSWORD": "NEWER", "CFG_ORYX_PASSWORD": "OLDER"}, "t")
+clinic_registry.merge_into(os.environ)
+check("the page shows what the program really uses (CFG_ first), not a value it ignores",
+      clinic_registry.effective("ox200003", "ORYX_PASSWORD") == "OLDER")
+
 print("--- an Open Dental clinic run from the dashboard")
 SET = "/dashboard/clinics/od200001/setup"
 c = card(a.get(SET).get_data(as_text=True))

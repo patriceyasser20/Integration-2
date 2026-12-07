@@ -191,7 +191,7 @@ def effective(cid, name):
     """The value this clinic really uses (Render variable > Secret File > dashboard), e.g. its WEBHOOK_SECRET."""
     import launcher
     _shared, own = launcher.split_environment(cid, launcher.clinic_ids(os.environ), os.environ)
-    return own.get(name) or own.get("CFG_" + name) or ""
+    return own.get("CFG_" + name) or own.get(name) or ""   # (Dec 7) CFG_<NAME> first: the program reads it first
 
 
 # ── the practice system's login (Dec 7: Mississauga's Oryx password changed) ─────────────────────────────────────
@@ -221,19 +221,23 @@ def set_login(cid, name, value):
     src = login_source(cid, name)
     if src != "dashboard":
         raise ValueError(f"it's set on Render ({src}), which wins: change it there")
+    def both(stored):
+        """Every spelling already kept gets the new value (Dec 7: a clinic moved from Render kept the Oryx password
+        as CFG_ORYX_PASSWORD too, which the program reads first: changing only ORYX_PASSWORD left the old one used)."""
+        names = [n for n in (name, "CFG_" + name) if n in stored] or [name]
+        stored.update({n: value for n in names})
+        return stored
     e = get(cid)
     if e:
         plain_names = {n for names in PMS_PLAIN.values() for n in names}
-        if name in plain_names:
-            update_settings(cid, {name: value})
-        else:
-            stored = dict(vault.get(cid, SECRET) or {})
-            stored["CFG_" + name if "CFG_" + name in stored and name not in stored else name] = value
-            vault.put(cid, SECRET, stored)
+        st = e.get("settings") or {}
+        if name in plain_names or "CFG_" + name in st or name in st:
+            update_settings(cid, both({k: v for k, v in st.items() if k in (name, "CFG_" + name)}))
+        stored = dict(vault.get(cid, SECRET) or {})
+        if name not in plain_names or name in stored or "CFG_" + name in stored:
+            vault.put(cid, SECRET, both(stored))
     else:
-        stored = dict(vault.get(cid, KEYS) or {})
-        stored["CFG_" + name if "CFG_" + name in stored and name not in stored else name] = value
-        vault.put(cid, KEYS, stored)
+        vault.put(cid, KEYS, both(dict(vault.get(cid, KEYS) or {})))
     merge_into(os.environ)
 
 

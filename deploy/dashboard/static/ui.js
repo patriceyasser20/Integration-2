@@ -244,6 +244,62 @@ document.addEventListener("click", function (e) {
   if (times[0] && times[0].focus) times[0].focus();
 });
 
+// One click (Dec 7): a form marked data-once is sent once; more clicks while the page loads are ignored and its
+// button is greyed. Coming back with the browser's Back button makes it usable again.
+document.addEventListener("submit", function (e) {
+  var form = e.target;
+  if (!form || !form.hasAttribute || !form.hasAttribute("data-once")) return;
+  if (form.hasAttribute("data-sent")) { e.preventDefault(); return; }
+  form.setAttribute("data-sent", "");
+  var btns = form.querySelectorAll("button[type=submit], input[type=submit]");
+  for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+});
+if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("pageshow", function (e) {
+  if (!e.persisted) return;
+  var forms = document.querySelectorAll("form[data-once]");
+  for (var i = 0; i < forms.length; i++) {
+    forms[i].removeAttribute("data-sent");
+    var btns = forms[i].querySelectorAll("button[type=submit], input[type=submit]");
+    for (var j = 0; j < btns.length; j++) btns[j].disabled = false;
+  }
+});
+
+// Work · Exclude · Work (Dec 7): an opening-hours row keeps its three ranges in line. Typing an Exclude splits the day
+// into two work periods around it; moving the end of the first period (or the start of the second) moves the
+// Exclude with it; × next to the Exclude joins the two periods back into one.
+document.addEventListener("change", function (e) {
+  var t = e.target, m = t && t.name && /^(ex_from|ex_to|w1t|w2f)_(\d)$/.exec(t.name);
+  var row = m && t.closest && t.closest("tr[data-row]");
+  if (!row) return;
+  var d = m[2], q = function (n) { return row.querySelector("input[name=" + n + "_" + d + "]"); };
+  var w1t = q("w1t"), w2f = q("w2f"), w2t = q("w2t"), exf = q("ex_from"), ext = q("ex_to");
+  if (!w1t || !w2f || !w2t || !exf || !ext) return;
+  if (m[1] === "ex_from" && t.value) {
+    if (!w2t.value) w2t.value = w1t.value;       // the day's end moves to the second period
+    w1t.value = t.value;
+    if (!w2f.value && ext.value) w2f.value = ext.value;
+  } else if (m[1] === "ex_to" && t.value) {
+    if (!w2t.value) w2t.value = w1t.value;
+    w2f.value = t.value;
+  } else if (m[1] === "w1t" && (w2f.value || exf.value)) {
+    exf.value = t.value;
+  } else if (m[1] === "w2f" && (w1t.value || ext.value)) {
+    ext.value = t.value;
+  }
+});
+document.addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target : null;
+  var btn = t && t.closest("[data-exclear]");
+  var row = btn && btn.closest && btn.closest("tr[data-row]");
+  if (!row) return;
+  var d = row.getAttribute("data-row"), q = function (n) { return row.querySelector("input[name=" + n + "_" + d + "]"); };
+  var w1t = q("w1t"), w2f = q("w2f"), w2t = q("w2t"), exf = q("ex_from"), ext = q("ex_to");
+  if (!w1t || !w2f || !w2t) return;
+  if (w2t.value) w1t.value = w2t.value;          // one work period again, to the day's end
+  w2f.value = ""; w2t.value = "";
+  if (exf) exf.value = ""; if (ext) ext.value = "";
+});
+
 // Practice login (Dec 7): the eye shows a hidden value (password, customer key) in place, without reloading the page;
 // it then becomes a crossed eye that hides it again. The value is asked from the server only when shown (logged).
 var EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';

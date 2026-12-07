@@ -2,7 +2,13 @@
 {% block head %}{% if gl_job and gl_job.state == 'running' %}<meta http-equiv="refresh" content="15;url={{ url_for('dashboard.clinic_setup', cid=cid) }}">{% endif %}{% endblock %}
 {% block body %}
 <style>.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}.split>.card{margin:0}
-.split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}</style>
+.split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}
+/* Dec 7: Setup and Online booking on one page, a menu to jump to each part */
+nav.jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;flex-wrap:wrap;padding:10px 0;margin:0 0 14px;background:var(--bg);border-bottom:1px solid var(--line)}
+nav.jump a{padding:6px 14px;border-radius:999px;border:1px solid var(--pill-line);color:var(--ink);text-decoration:none;font-size:14px;font-weight:500}
+nav.jump a:hover,nav.jump a:focus-visible{border-color:var(--accent);background:var(--accent-soft)}
+.part{margin:28px 0 12px;padding-top:6px}.part h2{margin:0 0 4px;font-size:22px}
+#setup-steps,#booking,#booking .card,#booking section{scroll-margin-top:64px}</style>
 {% if c %}{% set tab = 'setup' %}{% include "clinic_tabs.html" %}
 <p class="small muted" style="margin:0 0 12px">Clinic id {{ cid|upper }} · added by {{ e.created_by }}. Each step can be done again later.</p>
 {% else %}
@@ -13,15 +19,22 @@
 {% set pipe_ok = s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT %}
 {% set stage = 5 if is_running else (2 if not ghl.connected else (3 if not (pipe_ok and (gl.check or {}).ok) else 4)) %}
 {% include "_setup_progress.html" %}
+{% if has_booking %}<nav class="jump" aria-label="Parts of this page">
+<a href="#setup-steps">Setup steps</a>{% if login %}<a href="#pmslogin">{{ login_system }} login</a>{% endif %}<a href="#details">Clinic details</a><a href="#hours">Opening hours</a><a href="#rules">Booking rules</a>
+{% if forms or c.system_key == 'ghl_only' %}<a href="#forms">Forms</a>{% elif c.system_key != 'ghl_only' %}<a href="#types">Visit types</a>{% endif %}
+{% if alert_cals %}<a href="#alerts">Booking alerts</a>{% endif %}</nav>{% endif %}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
 
+<div id="setup-steps">
 <div class="split">
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot green"></span>1. Practice system</h3>
-<form method="post" action="{{ url_for('dashboard.clinic_rename', cid=cid) }}" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:0 0 10px">
+{% if has_booking %}{# Dec 7: saved with the page's one Save, at the end #}
+<label class="field" style="margin:0 0 10px"><span>Clinic name</span><input name="setup_name" form="bkform" value="{{ e.name }}" maxlength="80" required></label>
+{% else %}<form method="post" action="{{ url_for('dashboard.clinic_rename', cid=cid) }}" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:0 0 10px">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="field" style="margin:0;flex:1;min-width:200px"><span>Clinic name</span><input name="name" value="{{ e.name }}" maxlength="80" required></label>
-<button class="ghost">Rename</button></form>
+<button class="ghost">Rename</button></form>{% endif %}
 {% if booking_only %}<p class="small muted" style="margin:0">No practice system: bookings stay in GHL and the clinic enters them in its own system. Each booking gets the contact's card in the pipeline.</p>
 {% else %}<p class="small muted" style="margin:0">Its {{ 'office, user name and password' if e.pms == 'oryx' else 'customer key' }}: saved encrypted, shown and changed in <a href="#pmslogin">{{ 'Oryx' if e.pms == 'oryx' else 'Open Dental' }} login</a> below.</p>{% endif %}
 {% if is_od and has_key %}
@@ -65,7 +78,21 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 {% if not ghl.connected %}<p class="small muted" style="margin:0">After step 2: the lists are read from the clinic's GHL.</p>
 {% elif pipelines_error %}<div class="err">Couldn't read the pipelines from GHL: {{ pipelines_error }}</div>
 {% else %}
-<form method="post" action="{{ url_for('dashboard.clinic_pipeline', cid=cid) }}">
+{% if has_booking %}<input type="hidden" name="setup_pipeline" value="1" form="bkform">
+<p><label>Pipeline<br><select name="pipeline" form="bkform" required>
+{% for p in pipelines %}<option value="{{ p.id }}" {{ 'selected' if p.id == s.CFG_GHL_PIPELINE_ID or (not s.CFG_GHL_PIPELINE_ID and loop.first) }}>{{ p.name }}</option>{% endfor %}
+</select></label></p>
+{% for key, label, req in stage_fields if req or not booking_only %}
+<p><label>{{ label }}{% if not req %} <span class="small muted">(optional)</span>{% endif %}<br><select name="{{ key }}" form="bkform" {{ 'required' if req }}>
+{% if not req %}<option value="">— none —</option>{% endif %}
+{% for p in pipelines %}<optgroup label="{{ p.name }}">{% for st in p.stages %}
+<option value="{{ st.id }}" {{ 'selected' if st.id == s['CFG_' ~ key] or (not s['CFG_' ~ key] and st.id == guess[key]) }}>{{ st.name }}</option>{% endfor %}</optgroup>{% endfor %}
+</select></label></p>
+{% endfor %}
+<p><label>Integration start ({{ "the Overview counts GHL contacts added from this day as leads" if booking_only else "Results count leads from this day" }})<br><input type="date" name="INTEGRATION_START" form="bkform" value="{{ s.CFG_INTEGRATION_START }}"></label></p>
+<p class="small muted">The columns must be in the pipeline chosen above.</p>
+<p class="small muted" style="margin:0">Saved with the page's Save, at the end.</p>
+{% else %}<form method="post" action="{{ url_for('dashboard.clinic_pipeline', cid=cid) }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <p><label>Pipeline<br><select name="pipeline" required>
 {% for p in pipelines %}<option value="{{ p.id }}" {{ 'selected' if p.id == s.CFG_GHL_PIPELINE_ID or (not s.CFG_GHL_PIPELINE_ID and loop.first) }}>{{ p.name }}</option>{% endfor %}
@@ -80,7 +107,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <p><label>Integration start ({{ "the Overview counts GHL contacts added from this day as leads" if booking_only else "Results count leads from this day" }})<br><input type="date" name="INTEGRATION_START" value="{{ s.CFG_INTEGRATION_START }}"></label></p>
 <p class="small muted">The columns must be in the pipeline chosen above.</p>
 <button type="submit">Save</button>
-</form>
+</form>{% endif %}
 
 {% endif %}
 </div>
@@ -140,6 +167,13 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 
 
 
+
+</div>{# setup-steps #}
+
+{% if has_booking %}<section id="booking">
+<div class="part"><h2>Online booking</h2></div>
+{% with error=booking_error, note=booking_note %}{% include "_booking_body.html" %}{% endwith %}
+</section>{% elif booking_broken %}<div class="card"><h3 style="margin:0 0 6px">Online booking</h3><p class="small" style="color:var(--red);margin:0">Couldn't show the booking settings: {{ booking_broken }}</p></div>{% endif %}
 
 {% if is_running %}{# Dec 6: "Stop this clinic" is in the clinic's tab row now (_clinic_nav.html), on every tab #}
 {% else %}
