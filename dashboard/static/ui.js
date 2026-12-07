@@ -243,3 +243,37 @@ document.addEventListener("click", function (e) {
   for (var i = 0; i < times.length; i++) times[i].value = "";
   if (times[0] && times[0].focus) times[0].focus();
 });
+
+// Practice login (Dec 7): the eye shows a hidden value (password, customer key) in place, without reloading the page;
+// it then becomes a crossed eye that hides it again. The value is asked from the server only when shown (logged).
+var EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+var EYE_OFF = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7c2 0 3.7.7 5.1 1.6M22 12s-3.5 7-10 7c-2 0-3.7-.7-5.1-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>';
+document.addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target : null;
+  var btn = t && t.closest("[data-reveal]");
+  if (!btn) return;
+  e.preventDefault();
+  var name = btn.getAttribute("data-reveal"), span = document.querySelector('[data-secret="' + name + '"]');
+  if (!span) return;
+  var what = (btn.getAttribute("aria-label") || "").replace(/^(Show|Hide) /, "");
+  if (btn.hasAttribute("data-shown")) {            // the crossed eye: hide it again (nothing asked from the server)
+    span.textContent = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
+    btn.removeAttribute("data-shown");
+    btn.innerHTML = EYE;
+    btn.setAttribute("aria-label", "Show " + what); btn.setAttribute("title", "Show " + what);
+    return;
+  }
+  var tok = document.getElementById("pmscsrf");
+  fetch(btn.getAttribute("data-url"), {method: "POST", credentials: "same-origin",
+    headers: {"Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "fetch"},
+    body: new URLSearchParams({csrf: tok ? tok.value : "", action: "show", field: name}).toString()})
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) {
+      if (!j) return;
+      span.textContent = j.value || "";
+      btn.setAttribute("data-shown", "");
+      btn.innerHTML = EYE_OFF;
+      btn.setAttribute("aria-label", "Hide " + what); btn.setAttribute("title", "Hide " + what);
+    })
+    .catch(function () {});
+});

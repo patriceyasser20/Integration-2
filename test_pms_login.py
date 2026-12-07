@@ -41,9 +41,52 @@ SET = "/dashboard/clinics/ox200001/setup"
 c = card(a.get(SET).get_data(as_text=True))
 check("its login on Setup: office and user name shown, the password hidden", "mississaugasmiles" in c
       and "fadi@profound.test" in c and "OLD-PASS-1" not in c and "••••" in c)
-check("each with its own Edit, and Show for the password", c.count(">Edit<") == 3 and ">Show<" in c)
+check("each with its own Edit, and an eye button (not the word Show) for the password",
+      c.count(">Edit<") == 3 and ">Show<" not in c and len(re.findall(r'<button type="button"[^>]*data-reveal="ORYX_PASSWORD"', c)) == 1
+      and 'aria-label="Show the password"' in c and "<svg" in c)
+check("the eye doesn't send the page (no reload): a plain button, outside any form",
+      not re.search(r"<form[^>]*>(?:(?!</form>).)*data-reveal", c, re.S))
+r = a.post("/dashboard/clinics/ox200001/login", data={"csrf": csrf_of(a.get(SET)), "action": "show", "field": "ORYX_PASSWORD"},
+           headers={"X-Requested-With": "fetch"})
+check("the eye asks for the value in the background: just the value back, logged",
+      r.status_code == 200 and r.get_json() == {"value": "OLD-PASS-1"}
+      and open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read().count("viewed the Oryx password") == 1)
+r = a.post("/dashboard/clinics/ox200001/login", data={"action": "show", "field": "ORYX_PASSWORD"}, headers={"X-Requested-With": "fetch"})
+check("...never without the page's security code", r.status_code in (400, 403) and b"OLD-PASS-1" not in r.get_data())
+js = open(os.path.join(HERE, "dashboard", "static", "ui.js"), encoding="utf-8").read()
+import shutil, subprocess  # noqa: E402
+if shutil.which("node"):
+    handler = js[js.index("// Practice login (Dec 7)"):]
+    run = r"""
+var handlers = [], posted = [];
+var document = {addEventListener: function(t, f){ if (t === "click") handlers.push(f); },
+                getElementById: function(id){ return id === "pmscsrf" ? {value: "TOK"} : null; },
+                querySelector: function(s){ return s.indexOf("ORYX_PASSWORD") >= 0 ? span : null; }};
+var span = {textContent: "••••••••"};
+var btn = {attrs: {"data-reveal": "ORYX_PASSWORD", "data-url": "/login", "aria-label": "Show the password"}, innerHTML: "EYE",
+           getAttribute: function(n){ return this.attrs[n]; }, setAttribute: function(n, v){ this.attrs[n] = v; },
+           hasAttribute: function(n){ return n in this.attrs; }, removeAttribute: function(n){ delete this.attrs[n]; }};
+function fetch(url, o){ posted.push([url, o.body, o.headers["X-Requested-With"]]); return Promise.resolve({ok: true, json: function(){ return Promise.resolve({value: "PW-1"}); }}); }
+function URLSearchParams(o){ this.s = Object.keys(o).map(function(k){ return k + "=" + o[k]; }).join("&"); } URLSearchParams.prototype.toString = function(){ return this.s; };
+""" + handler + r"""
+function click(){ handlers.forEach(function(f){ f({target: {closest: function(s){ return s === "[data-reveal]" ? btn : null; }}, preventDefault: function(){}}); }); }
+click();
+setTimeout(function(){
+  var r = [span.textContent, btn.attrs["aria-label"], btn.innerHTML !== "EYE", posted.length, posted[0] && posted[0][2]];
+  click();
+  r.push(span.textContent, btn.attrs["aria-label"], posted.length);
+  console.log(JSON.stringify(r));
+}, 20);
+"""
+    got = subprocess.run(["node", "-e", run], capture_output=True, text=True)
+    want = '["PW-1","Hide the password",true,1,"fetch"]'
+    out = got.stdout.strip()
+    check("ui.js: the eye shows the value in place and becomes a crossed eye (Hide); the crossed eye hides it again "
+          "without asking the server", out.startswith(want[:-1]) and out.endswith(',"••••••••","Show the password",1]'))
+    if not (out.startswith(want[:-1]) and out.endswith(',"••••••••","Show the password",1]')):
+        print(got.stdout, got.stderr)
 r = a.post("/dashboard/clinics/ox200001/login", data={"csrf": csrf_of(a.get(SET)), "action": "show", "field": "ORYX_PASSWORD"})
-check("Show: the password appears, and it's in the activity log (never the value)",
+check("Show without the page's script: the password appears, and it's in the activity log (never the value)",
       "OLD-PASS-1" in card(r.get_data(as_text=True))
       and "viewed the Oryx password" in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read()
       and "OLD-PASS-1" not in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
@@ -74,7 +117,8 @@ check("a field this clinic doesn't have: refused", r.status_code == 400 and "OPE
 print("--- an Open Dental clinic run from the dashboard")
 SET = "/dashboard/clinics/od200001/setup"
 c = card(a.get(SET).get_data(as_text=True))
-check("its customer key hidden, with Show and Edit", "OLD-KEY-9" not in c and ">Show<" in c and c.count(">Edit<") == 1)
+check("its customer key hidden, with the eye and Edit", "OLD-KEY-9" not in c and 'data-reveal="OPENDENTAL_CUSTOMER_KEY"' in c
+      and c.count(">Edit<") == 1)
 a.post("/dashboard/clinics/od200001/login", data={"csrf": csrf_of(a.get(SET)), "action": "save",
                                                   "field": "OPENDENTAL_CUSTOMER_KEY", "value": "NEW-KEY-3"})
 check("Edit: the new key saved", clinic_registry.settings_of("od200001")["OPENDENTAL_CUSTOMER_KEY"] == "NEW-KEY-3")

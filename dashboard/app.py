@@ -1926,6 +1926,11 @@ def pms_login(cid):
         if request.form.get("action") == "show":
             shown = field
             store.audit(current_user()["email"], f"viewed {what}", cid)
+            if request.headers.get("X-Requested-With") == "fetch":   # the eye button: just the value, no reload
+                try:
+                    return jsonify(value=reg.effective(cid, field))
+                except Exception:
+                    return jsonify(value=""), 500
         elif request.form.get("action") == "save":
             try:
                 reg.set_login(cid, field, request.form.get("value", ""))
