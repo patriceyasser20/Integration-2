@@ -47,6 +47,8 @@ check("the Setup tab is a menu, like Overview, that jumps to each part",
       and [m for m in re.findall(r'>([^<]+)</a>', menu)] == ["Setup steps", "Clinic details", "Opening hours",
                                                               "Booking rules", "Forms", "Booking alerts"])
 check("no second row of links on the page (the menu replaces it)", 'class="jump"' not in page)
+check("a click in the Setup menu glides down to its part (smooth scrolling, like Overview; not with reduced motion)",
+      re.search(r"@media \(prefers-reduced-motion: no-preference\)\{html\{scroll-behavior:smooth\}\}", page) is not None)
 tpl = open(os.path.join(HERE, "dashboard", "templates", "clinic_setup.html"), encoding="utf-8").read()
 check("clinic_setup.html has no <script> tag (the Content-Security-Policy blocks inline scripts)",
       re.search(r"<script", tpl, re.I) is None)

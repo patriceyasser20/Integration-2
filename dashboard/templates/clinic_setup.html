@@ -5,7 +5,8 @@
 .split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}
 /* Dec 7: Setup and Online booking on one page; Dec 8: the Setup tab's menu jumps to each part */
 .part{margin:28px 0 12px;padding-top:6px}.part h2{margin:0 0 4px;font-size:22px}
-#setup-steps,#booking,#booking .card,#booking section{scroll-margin-top:64px}</style>
+#setup-steps,#booking,#booking .card,#booking section,#pmslogin{scroll-margin-top:64px}
+@media (prefers-reduced-motion: no-preference){html{scroll-behavior:smooth}}</style>
 {% if c %}{% set tab = 'setup' %}{% include "clinic_tabs.html" %}
 <p class="small muted" style="margin:0 0 12px">Clinic id {{ cid|upper }} · added by {{ e.created_by }}. Each step can be done again later.</p>
 {% else %}
