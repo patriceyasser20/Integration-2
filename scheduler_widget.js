@@ -79,30 +79,27 @@
       "background:#fff;border-radius:20px;box-shadow:0 1px 2px rgba(16,24,40,.06),0 12px 32px rgba(16,24,40,.08);font-size:15px;line-height:1.45;",
       "-webkit-font-smoothing:antialiased;position:relative}",
       "button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--main);outline-offset:2px}",
-      /* the band and the logo badge (sticky on the form's own page / in the iframe) */
-      ".band{position:relative;z-index:30;height:34px;background:var(--main);border-radius:20px 20px 0 0;transition:box-shadow .3s}",   /* Dec 7: thinner (was 58px) */
-      ".stand .band{position:sticky;top:0}.w.scrolled .band{box-shadow:0 10px 24px rgba(16,24,40,.18);border-radius:0}",
-      /* Dec 7: the logo in a round badge, all of it visible (object-fit: contain) */
-      ".badge{position:absolute;left:50%;top:8px;transform:translateX(-50%);background:#fff;border-radius:50%;width:104px;height:104px;padding:12px;box-sizing:border-box;overflow:hidden;",
-      "box-shadow:0 0 0 4px var(--main),0 10px 28px rgba(16,24,40,.18);display:grid;place-items:center}",
-      ".badge img{width:100%;height:100%;display:block;object-fit:contain}.badge .nm{color:var(--main);display:grid;place-items:center}",
-      /* the clinic */
-      ".clinic{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;padding:92px 28px 24px;border-bottom:1px solid var(--line)}",
-      ".clinic h1{font-size:19px;line-height:1.25;margin:0;font-weight:650;letter-spacing:-.01em}",
-      ".addr{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);text-decoration:none;border-bottom:1px solid var(--line);margin-top:-4px}",
-      ".addr:hover{color:var(--main);border-color:var(--main)}.addr svg,.ci svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}",
-      ".contact{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}",
-      ".ci{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);padding:8px 12px 8px 8px;border-radius:12px;border:1px solid var(--line);background:#fff;transition:border-color .15s,background .15s}",
-      ".ci:hover{border-color:var(--main);background:var(--tint)}.ci i{width:30px;height:30px;border-radius:9px;background:var(--tint);color:var(--main);display:grid;place-items:center;flex:none}",
-      ".ci .short{display:none}.ci span{display:block;text-align:left}.ci small{display:block;font-size:11.5px;color:var(--mut);line-height:1.2}.ci b{display:block;font-size:13.5px;font-weight:600;white-space:nowrap}",
-      ".ftitle{font-size:14px;font-weight:650;color:var(--main);background:var(--tint);padding:5px 14px;border-radius:999px}",
+      /* Dec 8, the combined design: the clinic's name large and centred, its round logo, its address and phone on one line */
+      ".head{text-align:center;padding:106px 28px 16px;border-bottom:1px solid var(--line)}",
+      /* Dec 8: the round logo glides along when the page scrolls: it stays at the top, in the centre, the same size */
+      ".lgw{display:flex;justify-content:center;height:0;position:relative;z-index:40}.stand .lgw{position:sticky;top:-16px}",
+      ".logo{margin-top:24px;width:72px;height:72px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main);transition:box-shadow .3s}",
+      ".w.scrolled .logo{box-shadow:0 8px 22px rgba(16,24,40,.18)}.logo img{width:100%;height:100%;display:block;object-fit:contain}",
+      ".head h1{margin:0;font-size:28px;line-height:1.2;font-weight:700;color:var(--main);letter-spacing:-.01em}",
+      ".meta{margin:6px 0 0;font-size:13.5px;color:var(--mut)}.meta a{color:inherit;text-decoration:none}.meta a:hover{color:var(--main);text-decoration:underline}.meta a.ph{color:var(--main);font-weight:600}",
+      ".meta .dot{margin:0 6px;color:#c5ccd6}",
+      ".fname{margin:10px 0 0;font-size:19px;color:var(--main)}",
       /* steps */
-      ".steps{display:flex;align-items:center;padding:20px 28px 4px}",
-      ".st{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mut);font-weight:500;white-space:nowrap}",
-      ".st em{font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:650;border:1.5px solid var(--line);background:#fff;transition:all .3s}",
-      ".st.on{color:var(--ink);font-weight:650}.st.on em{background:var(--main);border-color:var(--main);color:#fff}.st.past em{background:var(--tint2);border-color:transparent;color:var(--main)}",
-      ".ln{flex:1;height:2px;background:var(--line);margin:0 14px;border-radius:2px;overflow:hidden}.ln b{display:block;height:100%;width:0;background:var(--main);transition:width .5s cubic-bezier(.2,.8,.2,1)}.ln.full b{width:100%}",
+      ".steps{display:grid;grid-template-columns:repeat(3,1fr);position:relative;max-width:600px;margin:0 auto;padding:22px 0 6px}",
+      ".trk{position:absolute;left:16.66%;right:16.66%;top:29px;height:4px;border-radius:4px;background:var(--wash);overflow:hidden}",
+      ".trk b{display:block;height:100%;background:var(--main);border-radius:4px;transition:width .5s cubic-bezier(.2,.8,.2,1)}",
+      ".st{position:relative;z-index:1;text-align:center;font-size:14.5px;color:var(--mut);font-weight:500}",
+      ".st em{display:block;width:18px;height:18px;margin:0 auto 12px;border-radius:50%;background:#fff;border:2px solid #d5dae3;transition:all .3s}",
+      ".st.on{color:var(--main);font-weight:700}.st.on em,.st.past em{background:var(--main);border-color:var(--main)}",
       ".body{padding:18px 28px 8px}",
+      ".box{border:1px solid var(--line);border-radius:18px;padding:22px 22px 26px}",
+      ".svh{text-align:center;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}.svh svg{color:var(--main)}",
+      ".svh small{font-size:13px;font-weight:600;color:var(--mut)}.avl{text-align:center;font-weight:700;font-size:17px;margin:14px 0 18px;color:#2f3647}",
       ".q{font-weight:650;font-size:17px;margin:4px 0 16px}",
       /* the services (several: pick one) */
       ".types{display:flex;flex-wrap:wrap;justify-content:center;gap:18px}",
@@ -116,8 +113,8 @@
       ".lnk{background:none;border:0;color:var(--main);font-weight:600;padding:6px 2px;font-size:14px}.lnk:hover{text-decoration:underline}",
       /* days */
       ".sec{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:26px 0 12px;flex-wrap:wrap}.sec h2{font-size:15px;margin:0;font-weight:650}",
-      ".wkh{display:flex;align-items:center;gap:6px}.wkh b{font-size:14px;font-weight:500;min-width:150px;text-align:center}",
-      ".arr{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--ink);display:grid;place-items:center;flex:none;font-size:18px;line-height:1}",
+      ".wkh{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:14px}.wkh b{font-size:18px;font-weight:500;text-align:center}",
+      ".arr{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--ink);display:grid;place-items:center;flex:none;font-size:18px;line-height:1}",
       ".arr:hover:not(:disabled){border-color:var(--main)}.arr:disabled{opacity:.35;cursor:default}",
       ".strip{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;position:relative}",
       ".pill{position:absolute;top:0;left:0;height:100%;border-radius:14px;background:var(--main);box-shadow:0 6px 16px color-mix(in srgb,var(--main) 35%,transparent);z-index:0;pointer-events:none}",
@@ -125,16 +122,17 @@
       ".day{position:relative;z-index:1;border:1px solid var(--line);background:#fff;border-radius:14px;padding:10px 0 11px;text-align:center;color:var(--ink);min-width:0;transition:color .25s,border-color .2s}",
       ".day small{display:block;font-size:12px;color:var(--mut);font-weight:500;transition:color .25s}.day b{display:block;font-size:19px;font-weight:650;margin-top:2px}",
       ".day i{display:block;width:5px;height:5px;border-radius:50%;background:var(--ok);margin:5px auto 0}.day.ok:hover{border-color:var(--main)}",
+      ".strip .day.ok{background:var(--tint);border-color:var(--tint2);color:var(--main)}.strip .day.ok small{color:var(--main)}",
       ".day.no{background:transparent;border-color:transparent;color:#b4bcc8;cursor:default}.day.no small{color:#c5ccd6}.day.no i{background:transparent}",
       ".strip .day.on{color:#fff;border-color:transparent;background:transparent}.strip .day.on small{color:rgba(255,255,255,.75)}.strip .day.on i{background:#9fe3c6}",
-      ".tools{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px}",
+      ".tools{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-top:12px;padding-bottom:16px;border-bottom:1px solid var(--line)}.tools .lnk{font-weight:700;font-size:15px}",
       ".mon .wkh{justify-content:space-between;margin-bottom:8px}.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}.grid .h{color:var(--mut);font-size:13px;padding:4px 0}",
       ".grid .day{padding:9px 0;border-radius:10px}.grid .day span{font-size:15px}.grid .day.ok{background:var(--tint);border-color:transparent;font-weight:650;color:var(--main)}.grid .day.on{background:var(--main);color:#fff}",
       /* times */
-      ".dl{font-size:18px;font-weight:650;margin:26px 0 2px;letter-spacing:-.01em}.cnt{font-size:13px;color:var(--mut);margin:0 0 4px}",
-      ".grp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);font-weight:600;margin:18px 0 10px}",
-      ".times{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}",
-      ".tm{font-size:14.5px;font-weight:550;padding:11px 0;border-radius:11px;border:1px solid var(--line);background:#fff;color:var(--ink);transition:border-color .15s,background .15s,transform .1s}",
+      ".dl{font-size:22px;font-weight:500;margin:20px 0 2px;letter-spacing:-.01em}.cnt{font-size:13px;color:var(--mut);margin:0 0 4px}",
+      ".grp{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut);font-weight:500;margin:14px 0 8px}",
+      ".times{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}",
+      ".tm{font-size:14.5px;font-weight:500;padding:10px 0;border-radius:999px;border:1.5px solid var(--main);background:#fff;color:var(--ink);transition:border-color .15s,background .15s,transform .1s}",
       ".tm:hover{border-color:var(--main);background:var(--tint)}.tm:active{transform:scale(.97)}.tm.on{background:var(--main);border-color:var(--main);color:#fff;box-shadow:0 4px 12px color-mix(in srgb,var(--main) 30%,transparent)}",
       ".times.in .tm{animation:rise .42s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i) * 22ms)}",
       "@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}",
@@ -143,7 +141,7 @@
       ".bar{z-index:20;display:flex;align-items:center;gap:12px;padding:16px 28px;margin-top:22px;border-top:1px solid var(--line);background:rgba(255,255,255,.95);border-radius:0 0 20px 20px}",
       ".stand .bar{position:sticky;bottom:0;backdrop-filter:blur(8px)}",
       ".sum{flex:1;font-size:13.5px;color:var(--mut);min-width:0}.sum b{display:block;color:var(--ink);font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-      ".btn{font-size:15px;font-weight:650;padding:12px 24px;border-radius:12px;border:1px solid var(--main);background:var(--main);color:#fff;display:inline-flex;align-items:center;gap:8px;transition:opacity .2s,transform .1s}",
+      ".btn{font-size:15px;font-weight:650;padding:12px 28px;border-radius:999px;border:1px solid var(--main);background:var(--main);color:#fff;display:inline-flex;align-items:center;gap:8px;transition:opacity .2s,transform .1s}",
       ".btn:disabled{opacity:.35;cursor:not-allowed}.btn:not(:disabled):active{transform:scale(.98)}.btn.alt{background:#fff;color:var(--ink);border-color:var(--line);font-weight:600}.btn.alt:hover{border-color:var(--main)}",
       ".btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2}.bar .sp{flex:1}",
       /* your details */
@@ -170,10 +168,9 @@
       ".okb h2{margin:0 0 16px;font-size:21px}@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}",
       "@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
       "@media(max-width:640px){.types{gap:12px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:118px;font-size:14px;padding:14px 8px}",
-      ".w{border-radius:0;box-shadow:none}.band{height:30px;border-radius:0}.badge{top:6px;width:84px;height:84px;padding:10px}",
-      ".clinic{padding:72px 18px 18px}.contact{display:grid;grid-template-columns:1fr 1fr;width:100%}.ci{justify-content:center}.ci small,.ci .full{display:none}.ci .short{display:block}",
-      ".steps{padding:16px 18px 2px}.st .lb2{display:none}.st.on .lb2{display:inline}.ln{margin:0 8px}.body{padding:14px 18px 4px}",
-      ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}.wkh b{min-width:0;font-size:13px}",
+      ".w{border-radius:0;box-shadow:none}.head{padding:94px 16px 14px}.logo{width:62px;height:62px;margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
+      ".steps{padding:18px 0 4px}.st{font-size:13px}.trk{top:25px}.body{padding:14px 14px 4px}.box{padding:16px 12px 20px}.wkh b{font-size:16px}",
+      ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}",
       ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}"
     ].join("");
   }
@@ -196,38 +193,39 @@
       var one = S.type;
       setTimeout(function () { if (PRE[one.id] && !S.list.length) PRE[one.id].then(function (j) { if (S.type === one) shown(j); }, function () { load(); }); else load(); }, 0);
     }
-    var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + (STAND && window.scrollY > 40 ? " scrolled" : "") + '">';
-    h += '<div class="band"><div class="badge">' + (cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : '<span class="nm">' + icon("tooth", 40) + '</span>') + '</div></div>';   // no logo: a tooth (the name is just below)
-    h += '<header class="clinic">' + (cl.name ? '<h1>' + esc(cl.name) + '</h1>' : '') +
-      (cl.address ? '<a class="addr" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' +
-        encodeURIComponent(cl.address) + '">' + SVG.pin + esc(cl.address) + '</a>' : '') +   // the clinic's location, with a map link
-      ((cl.phone || cl.email) ? '<nav class="contact" aria-label="Contact the clinic">' +
-        (cl.phone ? '<a class="ci" href="' + 'tel:' + esc(cl.phone.replace(/[^\d+]/g, "")) + '"><i>' + SVG.phone + '</i><span><small>Call us</small><b class="full">' + esc(cl.phone) + '</b><b class="short">Call</b></span></a>' : '') +
-        (cl.email ? '<a class="ci" href="' + 'mailto:' + esc(cl.email) + '"><i>' + SVG.mail + '</i><span><small>Email</small><b class="full">' + esc(cl.email) + '</b><b class="short">Email</b></span></a>' : '') +
-        '</nav>' : '') +
-      (c.title ? '<div class="ftitle">' + esc(c.title) + '</div>' : '') + '</header>';
+    var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + '">';
+    var logo = cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : icon("tooth", 30);   // no logo: a tooth
+    h += '<div class="lgw"><div class="logo">' + logo + '</div></div>';   // glides along at the top when the page scrolls
+    var meta = [];
+    if (cl.address) meta.push('<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(cl.address) + '">' + esc(cl.address) + '</a>');   // a map link
+    if (cl.phone) meta.push('<a class="ph" href="' + 'tel:' + esc(cl.phone.replace(/[^\d+]/g, "")) + '">' + esc(cl.phone) + '</a>');
+    if (cl.email) meta.push('<a href="' + 'mailto:' + esc(cl.email) + '">' + esc(cl.email) + '</a>');
+    h += '<header class="head">' + (cl.name ? '<h1>' + esc(cl.name) + '</h1>' : '') +
+      (meta.length ? '<p class="meta">' + meta.join('<span class="dot" aria-hidden="true">·</span>') + '</p>' : '') +
+      (c.title ? '<p class="fname">' + esc(c.title) + '</p>' : '') + '</header>';
     if (S.step < 3) {
-      var names = ["Appointment", "Your details", "Confirm"];
-      h += '<div class="steps" aria-label="Steps">' + names.map(function (n, i) {
-        return (i ? '<div class="ln' + (i <= S.step ? " full" : "") + '"><b></b></div>' : '') +
-          '<div class="st ' + (i === S.step ? "on" : i < S.step ? "past" : "") + '"' + (i === S.step ? ' aria-current="step"' : '') + '><em>' + (i < S.step ? "✓" : i + 1) + '</em><span class="lb2">' + n + '</span></div>';
+      var names = ["Appointment", "Patient info", "Review"];   // Dec 8: dots on a line, the names under them
+      h += '<div class="steps" aria-label="Steps"><div class="trk" aria-hidden="true"><b style="width:' + (S.step * 50) + '%"></b></div>' + names.map(function (n, i) {
+        return '<div class="st ' + (i === S.step ? "on" : i < S.step ? "past" : "") + '"' + (i === S.step ? ' aria-current="step"' : '') + '><em></em>' + n + '</div>';
       }).join("") + '</div>';
     }
     h += S.step === 0 ? stepType() : S.step === 1 ? stepInfo() : S.step === 2 ? stepReview() : stepDone();
     h += '</div>';
     root.innerHTML = h;
+    if (STAND) glide();   // keep the top as it was while the page is scrolled (a re-draw)
     wire();
   }
 
   function stepType() {
     var one = onlyType(), h = '<div class="body">';
-    if (S.type) {   // the chosen service, as one row (Change: pick another)
-      h += '<div class="svc"><div class="ic">' + icon(S.type.icon, 24) + '</div><div class="t"><b>' + esc(S.type.name) + '</b><small>' + S.type.minutes + ' minutes</small></div>' +
-        (one ? '' : '<button class="lnk" data-act="chg">Change</button>') + '</div>';
+    if (S.type) {   // Dec 8: one box: the service and its length (Change: pick another), then its times
+      h += '<div class="box"><div class="svh">' + icon(S.type.icon, 22) + esc(S.type.name) + ' <small>(' + S.type.minutes + ' mins)</small>' +
+        (one ? '' : '<button class="lnk" data-act="chg">Change</button>') + '</div><div class="avl">Available appointments</div>';
       if (S.loading) h += '<p class="hint" style="text-align:center">Loading available times…</p>';
       else if (S.error) h += '<div class="err" role="alert">' + esc(S.error) + '</div>';
       else if (S.notice) h += '<div class="err" role="status">' + esc(S.notice) + '</div>' + calendar();
       else h += calendar();
+      h += '</div>';
     } else {
       h += '<div class="q">What would you like to book?</div><div class="types">' +
         S.cfg.types.map(function (t) {
@@ -235,8 +233,8 @@
         }).join("") + '</div>';
     }
     h += '</div><div class="bar">' + (S.list.length ? '<button class="btn alt" data-act="backrev">Back to review</button>' : '') +
-      '<div class="sum">' + (S.time ? 'Your appointment<b>' + esc(shortDate(S.date).replace(/, \d{4}$/, "")) + ' · ' + t12(S.time) + '</b>'
-        : S.type ? 'Pick a time<b>' + esc(S.type.name) + ' · ' + S.type.minutes + ' minutes</b>' : 'Step 1 of 3<b>Pick a service</b>') + '</div>' +
+      '<div class="sum">' + (S.time ? esc(longDate(S.date).replace(/, \d{4}$/, "")) + ' · ' + t12(S.time) + '<b>' + esc(S.type.name) + ' · ' + S.type.minutes + ' mins</b>'
+        : S.type ? 'Pick a time<b>' + esc(S.type.name) + ' · ' + S.type.minutes + ' mins</b>' : 'Step 1 of 3<b>Pick a service</b>') + '</div>' +
       '<button class="btn" data-act="next0"' + (S.time ? "" : " disabled") + '>Continue ' + SVG.next + '</button></div>';
     return h;
   }
@@ -268,20 +266,19 @@
     var keys = Object.keys(S.days || {}).sort();
     if (!keys.some(has)) return '<p class="none" style="text-align:center">There are no online times for this appointment right now. Please contact us and we\'ll find one for you.</p>';
     var today = keys[0], ws = S.weekStart, h = "";
-    if (S.monthOpen) h += '<div class="sec"><h2>Pick a day</h2></div>' + monthGrid(today);   // the month REPLACES the week strip
+    if (S.monthOpen) h += monthGrid(today);   // the month REPLACES the week strip
     else {
-      h += '<div class="sec"><h2>Pick a day</h2><div class="wkh"><button class="arr" data-act="prevw" aria-label="Previous week"' + (iso(ws) <= iso(sundayOf(parse(today))) ? " disabled" : "") + '>&#8249;</button>' +
-        '<b>' + rangeLabel(ws, addDays(ws, 6)) + '</b><button class="arr" data-act="nextw" aria-label="Next week"' + (iso(addDays(ws, 7)) > lastDay() ? " disabled" : "") + '>&#8250;</button></div></div>' +
+      h += '<div class="wkh"><button class="arr" data-act="prevw" aria-label="Previous week"' + (iso(ws) <= iso(sundayOf(parse(today))) ? " disabled" : "") + '>&#8249;</button>' +
+        '<b>' + rangeLabel(ws, addDays(ws, 6)) + '</b><button class="arr" data-act="nextw" aria-label="Next week"' + (iso(addDays(ws, 7)) > lastDay() ? " disabled" : "") + '>&#8250;</button></div>' +
         '<div class="strip"><span class="pill" aria-hidden="true"></span>';
       for (var i = 0; i < 7; i++) { var s = iso(addDays(ws, i)); h += S.days[s] ? dayBtn(s, today) : '<button class="day no" disabled><small>' + DAYS[i] + '</small><b>' + addDays(ws, i).getDate() + '</b><i></i></button>'; }
       h += '</div>';
     }
     var nx = nextAvail(S.date || iso(addDays(ws, -1)));
     h += '<div class="tools"><button class="lnk" data-act="month" aria-expanded="' + S.monthOpen + '">' + (S.monthOpen ? "Week view" : "Month view") + '</button>' +
-      (nx ? '<button class="lnk" data-act="nexta">Next available day</button>' : '') + '</div>';
+      (nx ? '<button class="lnk" data-act="nexta">Next available &rarr;</button>' : '') + '</div>';
     if (S.date) {
-      var n = (S.days[S.date] || []).length;
-      h += '<div class="dl">' + longDate(S.date).replace(/, \d{4}$/, "") + '</div><p class="cnt">' + n + (n === 1 ? " time" : " times") + ' available</p>' + timesHtml(S.days[S.date]);
+      h += '<div class="dl">' + longDate(S.date) + '</div>' + timesHtml(S.days[S.date]);
     } else h += '<p class="hint" style="text-align:center">Choose a day to see the times.</p>';
     return h;
   }
@@ -568,9 +565,11 @@
       .catch(function () { S.busy = false; S.error = "We couldn't reach the booking service. Please try again, or call us."; render(); });
   }
 
-  if (STAND) window.addEventListener("scroll", function () {   // a soft shadow under the band once the form scrolls under it
-    var w = root.querySelector(".w"); if (w) w.classList.toggle("scrolled", window.scrollY > 40);
-  }, { passive: true });
+  function glide() {   // Dec 8: once the page scrolls, a soft shadow under the logo that glides along at the top
+    var w = root.querySelector(".w");
+    if (w) w.classList.toggle("scrolled", window.scrollY > 16);
+  }
+  if (STAND) window.addEventListener("scroll", glide, { passive: true });
   root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">Loading…</div>';
   fetch(API + "/config" + (FORM ? "?form=" + encodeURIComponent(FORM) : "")).then(function (r) { return r.json(); }).then(function (c) {
     if (c.error) { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">' + esc(c.error) + '</div>'; return; }

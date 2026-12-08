@@ -120,6 +120,36 @@ def sample_data():
                 json.dump({"at": time.time() - (0 if cid == "mississauga" else 30 * 60), "queued": 0}, f)
 
 
+def sample_form(app):
+    """Dec 8: the booking form as patients see it, on this computer: the real scheduler_widget.js, with made-up times
+    for the next days. Booking only pretends (nothing is saved, nothing is sent)."""
+    from datetime import date, timedelta
+    from flask import Response, jsonify
+    logo = ("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 60'><rect width='100' height='60' "
+            "fill='%231a2533'/><path d='M20 48 L50 12 L80 48 Z' fill='%2378c4ef'/></svg>")
+    cfg = {"clinic": {"name": "Sample Dental", "phone": "(905) 555-0123", "address": "320 Niagara St, Welland, ON", "logo": logo},
+           "title": "Emergency", "colors": {"main": "#1f3a68"}, "step": 30,
+           "types": [{"id": "emergency", "name": "Dental Emergency", "minutes": 60, "icon": "tooth"},
+                     {"id": "cleaning", "name": "Cleaning", "minutes": 30, "icon": "tooth"}]}
+    page = ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Book an appointment</title></head><body style='margin:0;background:#eef1f5'>"
+            "<div id='od-scheduler' data-standalone></div><script src='/sample-form/scheduler/widget.js'></script></body></html>")
+
+    def days():
+        t = date.today()
+        return {(t + timedelta(days=d)).isoformat(): ([] if (t + timedelta(days=d)).weekday() >= 5 else
+                ["09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "14:00", "14:30", "15:00", "15:30"])
+                for d in range(1, 61)}
+
+    app.add_url_rule("/sample-form/", "sample_form", lambda: Response(page, mimetype="text/html"))
+    app.add_url_rule("/sample-form/scheduler/widget.js", "sample_widget", lambda: Response(
+        open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read(), mimetype="application/javascript"))
+    app.add_url_rule("/sample-form/scheduler/config", "sample_config", lambda: jsonify(cfg))
+    app.add_url_rule("/sample-form/scheduler/availability", "sample_times", lambda: jsonify(version=1, days=days()))
+    app.add_url_rule("/sample-form/scheduler/version", "sample_version", lambda: jsonify(version=1))
+    app.add_url_rule("/sample-form/scheduler/book_many", "sample_book", lambda: jsonify(ok=True), methods=["POST"])
+
+
 def main():
     clinics.PROBE = probe
     sample_data()
@@ -148,7 +178,10 @@ def main():
             pass
     # In Docker it listens on the container's own network, which docker-dashboard.cmd connects to YOUR computer only
     # (127.0.0.1:8765); run directly, it stays on 127.0.0.1 as before.
-    create_app().run(host="0.0.0.0" if in_docker else "127.0.0.1", port=8765, debug=False)
+    app = create_app()
+    sample_form(app)
+    print("  The booking form (sample times, nothing is booked):  http://127.0.0.1:8765/sample-form/\n")
+    app.run(host="0.0.0.0" if in_docker else "127.0.0.1", port=8765, debug=False)
 
 
 if __name__ == "__main__":

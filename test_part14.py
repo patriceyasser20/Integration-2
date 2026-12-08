@@ -12,36 +12,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 w = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()
 
-# ── the top ──
+# ── the top (Dec 8: the combined design replaced the band and badge; test_form_design.py checks it in detail) ──
 assert "fonts.googleapis" not in w and "@import" not in w                 # no outside font: opens faster
-assert '<div class="band"><div class="badge">' in w                        # the band and the logo badge
-assert "cl.logo ? '<img src=\"' + esc(cl.logo)" in w                       # the logo (or the name) in the badge
-top = w.split('<header class="clinic">')[1].split("</header>")[0]
-assert "esc(cl.name" in top and "esc(cl.address)" in top and "encodeURIComponent(cl.address)" in top
-assert "'tel:' + esc(cl.phone.replace(" in top and "'mailto:' + esc(cl.email)" in top
+assert '<div class="lgw"><div class="logo">' in w and 'class="band"' not in w
+assert "cl.logo ? '<img src=\"' + esc(cl.logo)" in w                      # the logo (or a tooth) in the circle
+top = w.split('<header class="head">')[0].split("var meta = [];")[1]
+assert "encodeURIComponent(cl.address)" in top and "'tel:' + esc(cl.phone.replace(" in top and "'mailto:' + esc(cl.email)" in top
 assert '<div class="help">' not in w and "please contact us." not in w     # the box at the bottom is gone
 css = w[w.index("function css(main)"):w.index("function onlyType()")]
-assert re.search(r"\.band\{[^}]*background:var\(--main\)", css)
-assert re.search(r"\.stand \.band\{[^}]*position:sticky;top:0", css)       # fixed only on its own page / iframe
 assert re.search(r"\.stand \.bar\{[^}]*position:sticky;bottom:0", css)
 assert 'host.hasAttribute("data-standalone")' in w
-assert re.search(r"\.clinic\{[^}]*text-align:center", css)
-print("ok  top: the band in the clinic's colour, the logo badge on its edge, the clinic's details centred under it")
+assert re.search(r"\.head\{[^}]*text-align:center", css)
+print("ok  top: the clinic's name, logo and details centred")
 
 # ── steps, service, days, times, bottom bar ──
-assert '["Appointment", "Your details", "Confirm"]' in w
-assert 'class="svc"' in w and 'data-act="chg"' in w                         # the chosen service, with Change
+assert '["Appointment", "Patient info", "Review"]' in w
+assert 'class="svh"' in w and 'data-act="chg"' in w                         # the chosen service, with Change
 assert "<small>' + DAYS[d.getDay()] + '</small><b>' + d.getDate() + '</b><i></i>" in w   # day tile with its dot
 assert '<span class="pill" aria-hidden="true"></span>' in w and "S.pillFrom" in w      # the sliding highlight
 assert 'S.pillFrom = pillBox(); S.date = b.getAttribute("data-day")' in w      # it slides FROM the day picked before
 assert "@keyframes rise" in css and "animation-delay:calc(var(--i) * 22ms)" in css   # times cascade in
 assert "S.anim = true" in w and "S.anim = false" in w                     # only when the day changes
 assert re.search(r"prefers-reduced-motion:reduce\)\{[^}]*animation:none", css)
-assert '<div class="bar">' in w and "Your appointment" in w and ">Continue" in w
+assert '<div class="bar">' in w and "Pick a time" in w and ">Continue" in w
 for act in ('data-act="next0"', 'data-act="back1"', 'data-act="back2"', 'data-act="book"', 'data-act="backrev"', 'data-act="addp"'):
     assert act in w, act                                                     # every button kept
-print("ok  steps 1-2-3, the service row with Change, day tiles with dots, the sliding highlight, times cascading in, "
-      "the bottom bar")
+print("ok  steps, the service with Change, day tiles with dots, the sliding highlight, times cascading in, the bottom bar")
 
 # ── the form's own page: grey around the form, marked standalone; the iframe fills the screen ──
 sch = open(os.path.join(HERE, "scheduler.py"), encoding="utf-8").read()
@@ -51,5 +47,5 @@ from dashboard import booking_forms  # noqa: E402
 code = booking_forms.embed("https://x.ca", "c1", "kids")["code"]
 assert code == ('<iframe src="https://x.ca/c/c1/scheduler?form=kids" title="Book an appointment" '
                 'style="width:100%;height:100vh;border:0" loading="lazy"></iframe>'), code
-print("ok  the form's own page: standalone (band and bar stay put), grey around; the iframe is the screen's height")
+print("ok  the form's own page: standalone (the bar stays put, the logo glides), grey around; the iframe is the screen's height")
 print("\nALL PART 14 TESTS PASSED")
