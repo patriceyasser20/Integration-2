@@ -29,8 +29,8 @@ def rule(sel):
 
 print("--- the top")
 check("no coloured band or badge any more", 'class="band"' not in w and 'class="badge"' not in w and ".band{" not in css)
-check("the logo in a circle, the whole logo visible", "border-radius:50%" in rule(".logo")
-      and "object-fit:contain" in rule(".logo img"))
+check("the logo fills the circle (Dec 8: no white ring inside, the picture covers it)", "border-radius:50%" in rule(".logo")
+      and "object-fit:cover" in rule(".logo img") and "padding:0" in rule(".logo"))
 check("the clinic's name large, in its colour, centred", "color:var(--main)" in rule(".head h1")
       and "text-align:center" in rule(".head"))
 check("address (map link) and phone (call link) on one line, no 'Call us' boxes", 'class="meta"' in w
