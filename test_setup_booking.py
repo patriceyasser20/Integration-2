@@ -5,6 +5,8 @@ booking alerts", that saved ONLY the alerts, so hours typed before it were throw
 page saves all of it. For Profound (who see the Setup page), the Online booking sections are on Setup, in order,
 with a menu to jump to each; the Online booking tab leads there. A clinic's own account keeps its Online booking tab.
     python test_setup_booking.py"""
+# pyright: reportUndefinedVariable=false
+# (a, base, form, csrf_of, clinic_registry, store, ROOT, app... come from the exec() of test_ghl_only_dashboard.py below)
 import html as _html
 import json
 import os
@@ -34,12 +36,31 @@ check("Setup shows its steps and the booking sections: Clinic details, Opening h
       all(x in page for x in ("1. Practice system", "Clinic details", "Opening hours", "Booking rules", 'id="forms"')))
 order = [page.find(f'id="{x}"') for x in ("setup-steps", "details", "hours", "rules", "forms")]
 check("in this order: steps, Clinic details, Opening hours, Booking rules, Forms", -1 not in order and order == sorted(order))
-nav = page[page.index('class="jump"'):]
-nav = nav[:nav.index("</nav>")]
-check("a menu at the top jumps to each part", all(f'href="#{x}"' in nav for x in ("setup-steps", "details", "hours", "rules", "forms")))
 bar = page[page.index('<nav class="tabs"'):]
 bar = bar[:bar.index("</nav>")]
-check("no separate Online booking tab for Profound (it's on Setup)", ">Online booking<" not in bar and ">Setup<" in bar)
+drop = bar[bar.index('data-tab="setup"'):]
+menu = drop[drop.index('class="tabmenu-list'):drop.index("</div>")]
+parts = [x for x in ("setup-steps", "details", "hours", "rules", "forms", "alerts") if f'#{x}"' in menu]
+check("the Setup tab is a menu, like Overview, that jumps to each part",
+      'class="tabdrop on' in bar[:bar.index('data-tab="setup"') + 20] and 'aria-haspopup="true"' in drop
+      and parts == ["setup-steps", "details", "hours", "rules", "forms", "alerts"]
+      and [m for m in re.findall(r'>([^<]+)</a>', menu)] == ["Setup steps", "Clinic details", "Opening hours",
+                                                              "Booking rules", "Forms", "Booking alerts"])
+check("no second row of links on the page (the menu replaces it)", 'class="jump"' not in page)
+tpl = open(os.path.join(HERE, "dashboard", "templates", "clinic_setup.html"), encoding="utf-8").read()
+check("clinic_setup.html has no <script> tag (the Content-Security-Policy blocks inline scripts)",
+      re.search(r"<script", tpl, re.I) is None)
+ui = open(os.path.join(HERE, "dashboard", "static", "ui.js"), encoding="utf-8").read()
+check("ui.js sends a part the Setup page doesn't have to its nearest one, only on the Setup page",
+      'getElementById("setup-steps")' in ui and 'forms: ["types"]' in ui and 'types: ["forms"]' in ui)
+other = a.get(base + "/bookings").get_data(as_text=True)
+obar = other[other.index('<nav class="tabs"'):]
+obar = obar[:obar.index("</nav>")]
+odrop = obar[obar.index('data-tab="setup"'):]
+omenu = odrop[odrop.index('class="tabmenu-list'):odrop.index("</div>")]
+check("from the clinic's other tabs, the Setup menu leads to each part of the Setup page",
+      all(f'href="{SETUP}#{x}"' in omenu for x in ("setup-steps", "details", "hours", "rules", "forms")))
+check("no separate Online booking tab for Profound (it's on Setup)", ">Online booking<" not in bar and ">Setup " in bar)
 form = dict(form, csrf=csrf_of(a.get(SETUP)))
 m = re.search(r'<form method="post" class="bk"[^>]*action="([^"]+)"', page)
 check("the booking form saves to the booking address, marked as sent from Setup",

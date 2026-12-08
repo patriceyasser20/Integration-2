@@ -16,7 +16,7 @@ from dashboard import booking_forms  # noqa: E402
 # ── 1. Setup: a normal tab ──
 page = a.get("/dashboard/clinics/od100001/setup").get_data(as_text=True)
 tabs = page.split('<nav class="tabs"')[1].split("</nav>")[0]
-assert re.search(r'data-tab="setup" class="on"', tabs), tabs                   # the clinic's tabs, Setup on
+assert re.search(r'class="tabdrop on" data-tab="setup"', tabs), tabs           # the clinic's tabs, Setup on (a menu, Dec 8)
 assert "data-tab=\"overview\"" in tabs and 'data-tab="booking"' not in tabs   # Dec 7: Online booking is on Setup
 side = page.split('<nav class="side"')[1].split("<main>")[0]   # (the open clinic's sub-menu is a nav too, Dec 4)
 assert "/dashboard/clinics/new" not in side                                    # "Add a clinic" isn't in the side menu

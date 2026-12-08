@@ -139,6 +139,19 @@ document.addEventListener("click", function (e) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 });
 
+// The Setup tab's menu (Dec 8), opened from another tab at a part this Setup page doesn't have: its nearest part
+// (Forms <-> Visit types; Booking alerts -> Forms, else Visit types; the practice login -> the setup steps)
+(function () {
+  if (!document.getElementById("setup-steps")) return;
+  var h = location.hash.slice(1);
+  if (!h || document.getElementById(h)) return;
+  var alt = {forms: ["types"], types: ["forms"], alerts: ["forms", "types"], pmslogin: ["setup-steps"]}[h] || [];
+  for (var i = 0; i < alt.length; i++) {
+    var el = document.getElementById(alt[i]);
+    if (el) { el.scrollIntoView(); return; }
+  }
+})();
+
 // The clinic's logo (Online booking, Dec 2): the picked file shown before saving, with its name; too big says so
 (function () {
   var input = document.querySelector("input[data-logo-file]");

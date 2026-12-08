@@ -347,8 +347,8 @@ _running = clinic_registry.running
 clinic_registry.running = lambda cid: True                   # a Render clinic runs too, but can't be stopped from here
 assert STOP_FORM.replace("newsmile", "demo") not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True)
 clinic_registry.running = _running
-assert '/dashboard/clinics/newsmile/setup">Setup</a>' in page
-assert "/setup\">Setup</a>" not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True)   # Render clinic
+assert 'data-tab="setup"' in page and 'href="/dashboard/clinics/newsmile/setup"' in page   # (a menu, Dec 8)
+assert 'data-tab="setup"' not in a.get("/dashboard/opendental/demo/pipeline").get_data(as_text=True)   # Render clinic
 # a second clinic, added and removed again (a test, or a mistake)
 tok = csrf_of(a.get("/dashboard/clinics/new"))
 a.post("/dashboard/clinics/new", data={"csrf": tok, "cid": "trial", "name": "Trial", "pms": "opendental",

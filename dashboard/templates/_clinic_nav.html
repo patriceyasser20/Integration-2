@@ -14,7 +14,22 @@
   </div>{% endif %}
   {# Dec 7: Profound sees Online booking on the Setup page (no tab of its own there) #}{% if can('booking') and not (can('connect') and added_here(c.id)) and ((ghl_only and added_here(c.id)) or c.system_key == 'opendental' or (c.system_key == 'oryx' and added_here(c.id))) %}<a data-tab="booking" class="{{ 'on' if tab=='booking' }}" href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">Online booking</a>{% endif %}
   {% if can('connect') and not added_here(c.id) and c.system_key in ('opendental', 'oryx') %}<a data-tab="login" class="{{ 'on' if tab=='login' }}" href="{{ url_for('dashboard.pms_login', cid=c.id) }}">Practice login</a>{% endif %}{# Dec 7: on Setup for a clinic added here #}
-  {% if can('connect') and added_here(c.id) %}<a data-tab="setup" class="{{ 'on' if tab=='setup' }}" href="{{ url_for('dashboard.clinic_setup', cid=c.id) }}">Setup</a>{% endif %}
+  {% if can('connect') and added_here(c.id) %}{# Dec 8: a menu like Overview's, to each part of the Setup page.
+     On the Setup page itself it lists exactly its parts; on the other tabs the usual ones (a part the page
+     doesn't have, e.g. Forms when it shows Visit types, lands on its nearest part: clinic_setup.html) #}
+  {% set surl = url_for('dashboard.clinic_setup', cid=c.id) %}{% set here = tab == 'setup' and has_booking is defined %}
+  {% set sp = [('setup-steps', 'Setup steps')] %}
+  {% if here %}{% if login %}{% set _ = sp.append(('pmslogin', login_system ~ ' login')) %}{% endif %}
+  {% elif c.system_key in ('opendental', 'oryx') %}{% set _ = sp.append(('pmslogin', ('Oryx' if c.system_key == 'oryx' else 'Open Dental') ~ ' login')) %}{% endif %}
+  {% if (has_booking if here else can('booking')) %}
+    {% set _ = sp.extend([('details', 'Clinic details'), ('hours', 'Opening hours'), ('rules', 'Booking rules')]) %}
+    {% if here and not forms and c.system_key != 'ghl_only' %}{% set _ = sp.append(('types', 'Visit types')) %}{% else %}{% set _ = sp.append(('forms', 'Forms')) %}{% endif %}
+    {% if (alert_cals if here else (user and user.role == 'profound_admin')) %}{% set _ = sp.append(('alerts', 'Booking alerts')) %}{% endif %}
+  {% endif %}
+  <div class="tabdrop {{ 'on' if tab == 'setup' }}" data-tab="setup">
+    <a class="tabhead" href="{{ surl }}"{% if not side %} aria-haspopup="true"{% endif %}{% if tab == 'setup' %} aria-current="page"{% endif %}>Setup{% if not side %} <span aria-hidden="true">▾</span>{% endif %}</a>
+    {% if not side %}<div class="tabmenu-list" role="menu">{% for key, label in sp %}<a role="menuitem" href="{{ '' if here else surl }}#{{ key }}">{{ label }}</a>{% endfor %}</div>{% endif %}
+  </div>{% endif %}
   {% if ghl_only %}{% if can('bookings') %}<a data-tab="bookings" class="{{ 'on' if tab=='bookings' }}" href="{{ url_for('dashboard.bookings_page', system=c.system_key, cid=c.id) }}">Bookings</a>{% endif %}
   {% else %}{% if can('problems') %}<a data-tab="problems" class="{{ 'on' if tab=='problems' }}" href="{{ url_for('dashboard.problems', system=c.system_key, cid=c.id) }}">Problems</a>{% endif %}
   {% set show_moved_from_render = false %}{# hidden Dec 6, kept: the page still opens at /dashboard/clinics/<id>/move; set to true to show the button again #}{% if can('connect') and move_pending(c.id) and (show_moved_from_render or not added_here(c.id)) %}<a class="tabextra {{ 'on' if tab=='move' }}" href="{{ url_for('dashboard.clinic_move_page', cid=c.id) }}">{{ 'Moved from Render' if added_here(c.id) else 'Move to the dashboard' }}</a>{% endif %}{% endif %}

@@ -245,14 +245,15 @@ bar = tabs_html[tabs_html.index('<nav class="tabs"'):]
 bar = bar[:bar.index("</nav>")]
 check("booking-only: exactly these tabs, in this order: Overview (Results, Numbers, Appointments), Setup (with Online "
       "booking, Dec 7), Bookings (Pipeline hidden, Dec 2; Overview, Dec 4)",
-      "<details" not in bar and "⚙" not in bar and bar.index(">Overview ") < bar.index(">Setup<")
-      and re.findall(r'>([A-Za-z ]+)</a>', bar) == ["Results", "Numbers", "Appointments", "Setup", "Bookings"])
+      "<details" not in bar and "⚙" not in bar and bar.index(">Overview ") < bar.index(">Setup ")
+      and re.findall(r'data-tab="([a-z]+)"', bar) == ["overview", "setup", "bookings"])   # (Setup is a menu too, Dec 8)
 sp = a.get("/dashboard/clinics/bk100001/setup").get_data(as_text=True)
 sbar = sp[sp.index('<nav class="tabs"'):]
 sbar = sbar[:sbar.index("</nav>")]
 check("booking-only: the Setup page keeps the clinic's tabs, with Setup selected",
-      re.findall(r'>([A-Za-z ]+)</a>', sbar) == ["Results", "Numbers", "Appointments", "Setup", "Bookings"]
-      and re.search(r'<a data-tab="setup" class="on" href="/dashboard/clinics/bk100001/setup">Setup</a>', sbar) is not None)
+      re.findall(r'data-tab="([a-z]+)"', sbar) == ["overview", "setup", "bookings"]
+      and re.search(r'class="tabdrop on" data-tab="setup">\s*<a class="tabhead" href="/dashboard/clinics/bk100001/setup"'
+                    r'[^>]*aria-current="page"', sbar) is not None)
 check("booking-only Setup: the side menu highlights the clinic, not 'Add a clinic' (Dec 1)",
       re.search(r'<a href="/dashboard/clinics/new" class="on">', sp) is None
       and re.search(r'<a class="on" href="/dashboard/ghl_only/bk100001">', sp) is not None)   # (its Overview, Dec 4)

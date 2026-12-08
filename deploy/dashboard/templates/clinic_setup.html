@@ -3,10 +3,7 @@
 {% block body %}
 <style>.split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch}.split>.card{margin:0}
 .split+.card,.split{margin-bottom:16px}@media(max-width:900px){.split{grid-template-columns:1fr}}
-/* Dec 7: Setup and Online booking on one page, a menu to jump to each part */
-nav.jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;flex-wrap:wrap;padding:10px 0;margin:0 0 14px;background:var(--bg);border-bottom:1px solid var(--line)}
-nav.jump a{padding:6px 14px;border-radius:999px;border:1px solid var(--pill-line);color:var(--ink);text-decoration:none;font-size:14px;font-weight:500}
-nav.jump a:hover,nav.jump a:focus-visible{border-color:var(--accent);background:var(--accent-soft)}
+/* Dec 7: Setup and Online booking on one page; Dec 8: the Setup tab's menu jumps to each part */
 .part{margin:28px 0 12px;padding-top:6px}.part h2{margin:0 0 4px;font-size:22px}
 #setup-steps,#booking,#booking .card,#booking section{scroll-margin-top:64px}</style>
 {% if c %}{% set tab = 'setup' %}{% include "clinic_tabs.html" %}
@@ -19,10 +16,9 @@ nav.jump a:hover,nav.jump a:focus-visible{border-color:var(--accent);background:
 {% set pipe_ok = s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT %}
 {% set stage = 5 if is_running else (2 if not ghl.connected else (3 if not (pipe_ok and (gl.check or {}).ok) else 4)) %}
 {% include "_setup_progress.html" %}
-{% if has_booking %}<nav class="jump" aria-label="Parts of this page">
-<a href="#setup-steps">Setup steps</a>{% if login %}<a href="#pmslogin">{{ login_system }} login</a>{% endif %}<a href="#details">Clinic details</a><a href="#hours">Opening hours</a><a href="#rules">Booking rules</a>
-{% if forms or c.system_key == 'ghl_only' %}<a href="#forms">Forms</a>{% elif c.system_key != 'ghl_only' %}<a href="#types">Visit types</a>{% endif %}
-{% if alert_cals %}<a href="#alerts">Booking alerts</a>{% endif %}</nav>{% endif %}
+{# Dec 8: the parts of this page are in the Setup tab's menu (_clinic_nav.html). Opened from another tab at a part
+   this page doesn't have: its nearest part (Forms <-> Visit types; Booking alerts -> the end of Online booking),
+   done in static/ui.js (no inline scripts: the Content-Security-Policy blocks them) #}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
 

@@ -78,7 +78,7 @@ setTimeout(function(){
   console.log(JSON.stringify(r));
 }, 20);
 """
-    got = subprocess.run(["node", "-e", run], capture_output=True, text=True)
+    got = subprocess.run(["node", "-e", run], capture_output=True, text=True, encoding="utf-8")   # (Windows: not cp1252)
     want = '["PW-1","Hide the password",true,1,"fetch"]'
     out = got.stdout.strip()
     check("ui.js: the eye shows the value in place and becomes a crossed eye (Hide); the crossed eye hides it again "
