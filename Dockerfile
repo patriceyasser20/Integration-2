@@ -14,14 +14,17 @@ FROM python:3.12.7-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 DATA_DIR=/data
 
 COPY deploy/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt && mkdir -p /data
+# the same user as Render's Python runtime (Render Shell: id -> uid=1000(render) gid=1000(render)), so the files on
+# the disk (/var/data) stay render's and a switch back to Python 3 can still write them
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+ && groupadd --gid 1000 render && useradd --uid 1000 --gid 1000 --create-home render \
+ && mkdir -p /data && chown 1000:1000 /data
 
 WORKDIR /app
-COPY deploy/ /app/
+COPY --chown=1000:1000 deploy/ /app/
 
-# Runs as root on purpose (no USER line): on Render the Secret Files in /etc/secrets can be readable by root only,
-# and the disk keeps the files the Python runtime wrote before; a different user might not be able to read either,
-# and the clinics would not start.
+# Not root: render, like on Render today. (The service has no Secret Files; a new one must be readable by render.)
+USER 1000:1000
 # the clinics' saved files (DATA_DIR/<id>/): keep them on a volume so a new container doesn't start from nothing
 VOLUME /data
 EXPOSE 10000

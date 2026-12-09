@@ -52,9 +52,14 @@ check("installs the server's own requirements (deploy/requirements.txt)", "COPY 
 copies = [l for l in lines if l.startswith("COPY")]
 check("copies only the deploy/ folder (never config.py, saved data or secret files from the project folder)",
       copies and all(re.match(r"COPY (--chown=\S+ )?deploy/", l) for l in copies))
-check("runs as root on purpose: on Render the Secret Files (/etc/secrets) can be root-only and "
-      "the disk (/var/data) keeps files the Python runtime wrote; another user might not read the clinics' settings or files",
-      re.search(r"^USER\b", df, re.M) is None and "useradd" not in df)
+check("runs as Render's own user (uid 1000, gid 1000, named render), not root: Render's Python runtime runs as "
+      "render (id: uid=1000(render) gid=1000(render)), so the files on the disk stay render's and switching back "
+      "to Python 3 still works",
+      re.search(r"^USER 1000:1000\s*$", df, re.M) is not None
+      and "groupadd --gid 1000 render" in df and "useradd --uid 1000 --gid 1000" in df and " render" in df)
+check("... and /data (the default when DATA_DIR isn't set) belongs to that user", "chown 1000:1000 /data" in df)
+check("... and so does the program folder, like on Render (render owns ~/project/src/deploy): a file written next to "
+      "the program still works", "COPY --chown=1000:1000 deploy/ /app/" in df)
 check("no ARG lines: Render hands every environment variable (keys too) to the build, only a declared ARG would use it",
       re.search(r"^ARG\b", df, re.M) is None)
 check("saved files go to /data (a volume), like Render's disk", "DATA_DIR=/data" in df and "VOLUME" in df and "/data" in df)
