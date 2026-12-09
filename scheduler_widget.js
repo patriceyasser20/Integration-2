@@ -83,8 +83,8 @@
       ".head{text-align:center;padding:106px 28px 16px;border-bottom:1px solid var(--line)}",
       /* Dec 8: the round logo glides along when the page scrolls: it stays at the top, in the centre, the same size */
       ".lgw{display:flex;justify-content:center;height:0;position:relative;z-index:40}.stand .lgw{position:sticky;top:-16px}",
-      ".logo{margin-top:24px;width:72px;height:72px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:0;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main);transition:box-shadow .3s}",
-      ".w.scrolled .logo{box-shadow:0 8px 22px rgba(16,24,40,.18)}.logo img{width:100%;height:100%;display:block;object-fit:cover}",
+      ".logo{margin-top:24px;width:72px;height:72px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main);transition:box-shadow .3s}",
+      ".w.scrolled .logo{box-shadow:0 8px 22px rgba(16,24,40,.18)}.logo img{width:100%;height:100%;display:block;object-fit:contain}",
       ".head h1{margin:0;font-size:28px;line-height:1.2;font-weight:700;color:var(--main);letter-spacing:-.01em}",
       ".meta{margin:6px 0 0;font-size:13.5px;color:var(--mut)}.meta a{color:inherit;text-decoration:none}.meta a:hover{color:var(--main);text-decoration:underline}.meta a.ph{color:var(--main);font-weight:600}",
       ".meta .dot{margin:0 6px;color:#c5ccd6}",
