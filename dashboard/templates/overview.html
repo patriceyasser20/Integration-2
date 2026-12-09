@@ -1,19 +1,19 @@
 {% extends "dash_base.html" %}{% block title %}Overview{% endblock %}
-{% macro head(label, text) -%}{% set w = label.split(" ") %}{{ w[:-1]|join(" ") }}{{ " " if w|length > 1 }}<span class="nw">{{ w[-1] }}{{ tip(text, "r") }}</span>{%- endmacro %}
+{# a column title: "First line|second line" sets it on two lines (Dec 9: no (i) on the columns) #}
+{% macro head(label) -%}{% if "|" in label %}{% set a, b = label.split("|", 1) %}<span class="l1">{{ a }}</span> {{ b }}{% else %}{{ label }}{% endif %}{%- endmacro %}
 {% macro tip(text, side="") -%}<span class="info{{ ' r' if side }}" tabindex="0" aria-label="What is this?">i<span class="tip">{{ text }}</span></span>{%- endmacro %}
 {% block head %}<style>
 .ov-wrap{overflow-x:auto}
 @media (min-width:1000px){.ov-wrap{overflow:visible}}   /* (Dec 6) the (i) explanations open fully */
 .info.r .tip{left:auto;right:-8px;transform:none;text-align:left;font-weight:400;white-space:normal}
-.nw{white-space:nowrap}
-table.ov th .info{margin-left:5px;vertical-align:-3px}
 .tiles>.tile{position:relative}
 .tile .k{padding-right:26px}
 .tile .k .info{position:absolute;top:16px;right:16px;margin:0}
 .tiles>.tile:nth-child(2):not(.warn):not(.bad) .info{border-color:#13202a;color:#13202a}
 table.ov{table-layout:fixed;width:100%;min-width:860px}
 table.ov th,table.ov td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
-table.ov th{line-height:1.3;white-space:normal;vertical-align:bottom;overflow:visible}
+table.ov th{line-height:1.35;white-space:normal;vertical-align:bottom;overflow:visible;font-weight:600;padding-bottom:10px}
+table.ov th .l1{display:block}
 table.ov td.n,table.ov th.n{text-align:right;font-variant-numeric:tabular-nums}
 table.ov td.name a{font-weight:600}
 .tile a.go{font-size:12.5px}
@@ -50,13 +50,13 @@ table.ov td.name a{font-weight:600}
 <div class="ov-wrap"><table class="ov">
 <colgroup><col style="width:20%"><col style="width:15%"><col style="width:11%"><col style="width:10%"><col style="width:11%">
 <col style="width:10%"><col style="width:12%"><col style="width:11%"></colgroup>
-<tr><th>Clinic</th><th>{{ head("Sync", "Running: the sync reported in the last 10 minutes. Delayed or Stopped: no sign of life for longer. Errors: running, but changes failed in the last 24 hours. GHL sign-in: the GHL connection needs attention.") }}</th>
-<th class="n">{{ head("Patients in GHL", "Every patient in the clinic's practice system with a contact in GHL, counted once (synced, booked or imported). GHL's own Contacts count is higher: it also holds leads who never became patients, staff, tests and duplicates.") }}</th>
-<th class="n">{{ head("Open leads", "Open cards in the pipeline columns before Appointment Booked: people who haven't booked yet.") }}</th>
-<th class="n">{{ head("New from marketing", "Leads (a form, a call, an ad) who became patients since the integration started, including people who were already patients and came back through marketing. The same number as the clinic's Results.") }}</th>
-<th class="n">{{ head("Existing patients", "Patients in GHL who were already the clinic's, not brought in by marketing: Patients in GHL minus every marketing win, including wins from before the integration started.") }}</th>
-<th class="n">{{ head("Appointments synced", "Appointments the sync has put in GHL, cancelled ones left out.") }}</th>
-<th class="n">{{ head("Problems", "Open items on the clinic's Problems tab.") }}</th></tr>
+<tr><th>Clinic</th><th>{{ head("Sync") }}</th>
+<th class="n">{{ head("Patients|in GHL") }}</th>
+<th class="n">{{ head("Open|leads") }}</th>
+<th class="n">{{ head("New from|marketing") }}</th>
+<th class="n">{{ head("Existing|patients") }}</th>
+<th class="n">{{ head("Appointments|synced") }}</th>
+<th class="n">{{ head("Problems") }}</th></tr>
 {% for r in g.rows %}
 <tr>
 <td class="name" title="{{ r.c.name }}">{% if can('results') and g.key != 'ghl_only' %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% elif g.key == 'ghl_only' and can('pipeline') %}<a href="{{ first_tab(r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>

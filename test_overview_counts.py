@@ -88,7 +88,7 @@ check("the tiles say what they count",
       and any(k == "Open leads" and s == "in the pipeline, not booked yet" for k, v, s in tiles)
       and "Contacts linked" not in html and "tied to a patient" not in html)
 plain = re.sub(r'<span class="info.*?</span></span>', "", html)
-plain = re.sub(r'<span class="nw">(.*?)</span>', r"\1", plain)
+plain = re.sub(r'<span class="l1">(.*?)</span> ', r"\1 ", plain)
 check("the columns say what they count", all(t in plain for t in (
       ">Patients in GHL", ">New from marketing", ">Existing patients", ">Appointments synced",
       ">Open leads")) and ">From marketing" not in plain and ">Contacts<" not in plain)
@@ -102,17 +102,22 @@ check("each tile has an (i) explaining it", set(tips) >= {"Patients in GHL", "Op
       and "Open Dental or Oryx" in tips.get("Patients in GHL", "") and "GHL's own Contacts" in tips.get("Patients in GHL", "")
       and "Appointment Booked" in tips.get("Open leads", "")
       and "deletes" in tips.get("Appointments synced", ""))
-heads = {}
-for inner in re.findall(r"<th[^>]*>(.*?)</th>", html, re.S):
-    t = re.search(r'<span class="info[^"]*"[^>]*>i<span class="tip">(.*?)</span></span>', inner)
-    if t:
-        heads[re.sub(r"<[^>]+>", "", inner[:t.start()]).strip()] = t.group(1)
-check("each column has an (i) explaining it", set(heads) >= {"Sync", "Patients in GHL", "Open leads", "New from marketing",
-                                                             "Existing patients", "Appointments synced", "Problems"}
-      and "Results" in heads.get("New from marketing", "") and "before the integration" in heads.get("Existing patients", ""))
-check("no second (browser) tooltip on the columns", not re.search(r'<th class="n" title=', html))
-check("tidy: each column's (i) stays with the last word of its title (never alone on a line)",
-      all(re.search(r'<span class="nw">%s<span class="info r"' % re.escape(k.split(" ")[-1]), html) for k in heads))
+check("Dec 9: no (i) on the columns (the tiles keep theirs)",
+      not any('class="info' in inner for inner in re.findall(r"<th[^>]*>(.*?)</th>", html, re.S))
+      and 'class="ib' not in html and ".ib{" not in html and "table.ov th .info" not in html)
+check("no second (browser) tooltip on the columns", not re.search(r'<th[^>]* title=', html))
+TWO = {"Patients in GHL": ("Patients", "in GHL"), "Open leads": ("Open", "leads"),
+       "New from marketing": ("New from", "marketing"), "Existing patients": ("Existing", "patients"),
+       "Appointments synced": ("Appointments", "synced")}
+check("tidy (Dec 9): each number's title on two lines, split where it reads naturally",
+      all('<th class="n"><span class="l1">%s</span> %s</th>' % (a, b) in html for a, b in TWO.values()))
+check("... and the words still read as one title (a space between the lines, for screen readers and copy)",
+      all(t in re.sub(r"<[^>]+>", "", html) for t in TWO))
+check("tidy: short titles on one line", all(t in html for t in ("<th>Clinic</th>", "<th>Sync</th>", '<th class="n">Problems</th>')))
+check("tidy: the first line is its own line, titles at the bottom, a little bolder",
+      re.search(r"table\.ov th \.l1\{display:block\}", html) is not None
+      and re.search(r"table\.ov th\{[^}]*vertical-align:bottom", html) is not None
+      and re.search(r"table\.ov th\{[^}]*font-weight:600", html) is not None)
 check("tidy: every tile's (i) in the same corner (top right), dark on the blue tile",
       ".tile .k .info{position:absolute;top:16px;right:16px" in html.replace(" ", "").replace("top:16px;right:16px", "top:16px;right:16px")
       or re.search(r"\.tile \.k \.info\{position:absolute;top:16px;right:16px", html) is not None)
