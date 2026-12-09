@@ -100,8 +100,20 @@ check("the Overview has a 'Booking-only clinics' group with it, and the Open Den
       "Booking-only clinics" in ov and "Bright Smile" in ov and "Open Dental clinics" in ov)
 block = ov[ov.index("<h3 style=\"margin:0 0 10px\">Booking-only clinics"):]
 row = block[block.index("Bright Smile"):block.index("</tr>", block.index("Bright Smile"))]
-check("its synced-patient columns show '–' (nothing is synced), not 0",
-      row.count('<td class="n">–</td>') >= 4 and '<td class="n">0</td>' not in row)
+table = block[:block.index("</table>")]
+heads = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip() for h in re.findall(r"<th[^>]*>(.*?)</th>", table, re.S)]
+check("Dec 9: its table shows only what belongs to a clinic without a practice system: Clinic, Status, Open leads, "
+      "Problems (no synced-patient or appointment columns, no 'Sync')", heads == ["Clinic", "Status", "Open leads", "Problems"])
+check("... so its row has just its 4 cells (no '–' placeholders for synced numbers)",
+      row.count("<td") == 3 and row.count('<td class="n">–</td>') <= 1)
+check("... and its status note doesn't talk about a sync (it has none): 'its booking service'",
+      "sync" not in row.lower() and "its booking service hasn&#39;t reported in" in row)
+od = ov[ov.index("Open Dental clinics"):]
+od_heads = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip()
+            for h in re.findall(r"<th[^>]*>(.*?)</th>", od[:od.index("</table>")], re.S)]
+check("... the Open Dental group keeps all its columns",
+      od_heads == ["Clinic", "Sync", "Patients in GHL", "Open leads", "New from marketing", "Existing patients",
+                   "Appointments synced", "Problems"])
 check("the menu lists it under 'Booking-only clinics'",
       re.search(r"<h4>Booking-only clinics</h4>.*?Bright Smile", ov, re.S) is not None)
 

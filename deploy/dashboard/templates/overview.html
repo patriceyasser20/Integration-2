@@ -48,7 +48,10 @@ table.ov td.name a{font-weight:600}
 <div class="card">
 <h3 style="margin:0 0 10px">{{ g.label }} clinics</h3>
 <div class="ov-wrap"><table class="ov">
-<colgroup><col style="width:20%"><col style="width:15%"><col style="width:11%"><col style="width:10%"><col style="width:11%">
+{% if g.key == 'ghl_only' %}{# (Dec 9) no practice system: nothing is synced, so only what belongs to it #}
+<colgroup><col style="width:35%"><col style="width:25%"><col style="width:20%"><col style="width:20%"></colgroup>
+<tr><th>Clinic</th><th>{{ head("Status") }}</th><th class="n">{{ head("Open leads") }}</th><th class="n">{{ head("Problems") }}</th></tr>
+{% else %}<colgroup><col style="width:20%"><col style="width:15%"><col style="width:11%"><col style="width:10%"><col style="width:11%">
 <col style="width:10%"><col style="width:12%"><col style="width:11%"></colgroup>
 <tr><th>Clinic</th><th>{{ head("Sync") }}</th>
 <th class="n">{{ head("Patients|in GHL") }}</th>
@@ -57,15 +60,14 @@ table.ov td.name a{font-weight:600}
 <th class="n">{{ head("Existing|patients") }}</th>
 <th class="n">{{ head("Appointments|synced") }}</th>
 <th class="n">{{ head("Problems") }}</th></tr>
+{% endif %}
 {% for r in g.rows %}
 <tr>
 <td class="name" title="{{ r.c.name }}">{% if can('results') and g.key != 'ghl_only' %}<a href="{{ url_for('dashboard.clinic', system=g.key, cid=r.c.id) }}">{{ r.c.name }}</a>{% elif g.key == 'ghl_only' and can('pipeline') %}<a href="{{ first_tab(r.c.id) }}">{{ r.c.name }}</a>{% else %}{{ r.c.name }}{% endif %}{% if r.c.error %}<br><span class="small" style="color:var(--red)">{{ r.c.error }}</span>{% endif %}</td>
-<td><span class="status {{ r.o.health }}" title="{{ r.o.health_note }}"><span class="dot {{ r.o.health }}"></span>{{ r.o.health_label }}</span></td>
-{% if g.key == 'ghl_only' %}{# no practice system: nothing is synced, so these columns have no number #}
-<td class="n">–</td>
+{% set note = r.o.health_note|replace("The sync", "Its booking service")|replace("the sync", "its booking service") if g.key == 'ghl_only' else r.o.health_note %}
+<td><span class="status {{ r.o.health }}" title="{{ note }}"><span class="dot {{ r.o.health }}"></span>{{ r.o.health_label }}</span></td>
+{% if g.key == 'ghl_only' %}
 <td class="n">{{ r.o.leads|num }}</td>
-<td class="n">–</td><td class="n">–</td>
-<td class="n">–</td>
 {% else %}
 <td class="n">{{ r.o.contacts|num }}</td>
 <td class="n">{{ r.o.leads|num }}</td>
