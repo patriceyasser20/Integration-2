@@ -1,4 +1,15 @@
-# Only requirements.txt is needed to build the test image: nothing else (config.py, keys, patient files) is sent to
-# Docker when it builds.
+# What Docker may read from the project folder when it builds an image. Everything is left out first, then only
+# what the images need is let in: deploy/ (the server image) and requirements.txt (the tests image).
+# Your config.py, saved data, problems.json, the clinics' secret files and .git never reach Docker.
 *
+!deploy/
 !requirements.txt
+
+# never, even inside deploy/
+deploy/**/*.json
+deploy/**/.env*
+deploy/**/__pycache__
+deploy/**/*.pyc
+deploy/**/*.log
+deploy/**/clinic_data
+deploy/**/local_data
