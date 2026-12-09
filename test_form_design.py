@@ -31,6 +31,17 @@ print("--- the top")
 check("no coloured band or badge any more", 'class="band"' not in w and 'class="badge"' not in w and ".band{" not in css)
 check("the whole logo shows inside the circle (object-fit:contain, a small gap from the border)", "border-radius:50%" in rule(".logo")
       and "object-fit:contain" in rule(".logo img") and "object-fit:cover" not in rule(".logo img") and "padding:8px" in rule(".logo"))
+def px(rule_text, prop):
+    m = re.search(r"(?:^|;)" + prop + r":(\d+)px", rule_text)
+    return int(m.group(1)) if m else 0
+
+
+check("the circle is big (Dec 9: 72px looked too small): 120px on a computer, 96px on a phone",
+      px(rule(".logo"), "width") == 120 and px(rule(".logo"), "height") == 120
+      and "width:96px;height:96px" in css)
+check("the space above the clinic's name fits the bigger circle (no overlap)",
+      int(re.search(r"padding:(\d+)px", rule(".head")).group(1)) >= px(rule(".logo"), "margin-top") + 120 + 8
+      and ".head{padding:126px" in css)
 check("the clinic's name large, in its colour, centred", "color:var(--main)" in rule(".head h1")
       and "text-align:center" in rule(".head"))
 check("address (map link) and phone (call link) on one line, no 'Call us' boxes", 'class="meta"' in w

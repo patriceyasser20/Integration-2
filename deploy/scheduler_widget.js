@@ -80,10 +80,10 @@
       "-webkit-font-smoothing:antialiased;position:relative}",
       "button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--main);outline-offset:2px}",
       /* Dec 8, the combined design: the clinic's name large and centred, its round logo, its address and phone on one line */
-      ".head{text-align:center;padding:106px 28px 16px;border-bottom:1px solid var(--line)}",
+      ".head{text-align:center;padding:154px 28px 16px;border-bottom:1px solid var(--line)}",
       /* Dec 8: the round logo glides along when the page scrolls: it stays at the top, in the centre, the same size */
       ".lgw{display:flex;justify-content:center;height:0;position:relative;z-index:40}.stand .lgw{position:sticky;top:-16px}",
-      ".logo{margin-top:24px;width:72px;height:72px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main);transition:box-shadow .3s}",
+      ".logo{margin-top:24px;width:120px;height:120px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main);transition:box-shadow .3s}",
       ".w.scrolled .logo{box-shadow:0 8px 22px rgba(16,24,40,.18)}.logo img{width:100%;height:100%;display:block;object-fit:contain}",
       ".head h1{margin:0;font-size:28px;line-height:1.2;font-weight:700;color:var(--main);letter-spacing:-.01em}",
       ".meta{margin:6px 0 0;font-size:13.5px;color:var(--mut)}.meta a{color:inherit;text-decoration:none}.meta a:hover{color:var(--main);text-decoration:underline}.meta a.ph{color:var(--main);font-weight:600}",
@@ -168,7 +168,7 @@
       ".okb h2{margin:0 0 16px;font-size:21px}@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}",
       "@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
       "@media(max-width:640px){.types{gap:12px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:118px;font-size:14px;padding:14px 8px}",
-      ".w{border-radius:0;box-shadow:none}.head{padding:94px 16px 14px}.logo{width:62px;height:62px;margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
+      ".w{border-radius:0;box-shadow:none}.head{padding:126px 16px 14px}.logo{width:96px;height:96px;margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
       ".steps{padding:18px 0 4px}.st{font-size:13px}.trk{top:25px}.body{padding:14px 14px 4px}.box{padding:16px 12px 20px}.wkh b{font-size:16px}",
       ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}",
       ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}"
