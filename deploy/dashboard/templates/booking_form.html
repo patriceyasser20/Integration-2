@@ -84,6 +84,11 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <input type="text" name="title" class="wide" maxlength="80" aria-label="Form title" {{ '' if is_main else 'required' }} value="{{ f.get('title') if f else ((form.title if chairs_mode else (form.title or form.name)) if form else '') }}" placeholder="{{ '' if is_main else 'Emergencies' }}">
 </section>
 
+<section class="card fsec"><div class="shead"><div><h3>Thank-you page <em class="small muted" style="font-style:normal;font-weight:400">Optional</em></h3>
+<p class="small muted">After booking, patients see their confirmation with "You'll be redirected in 5 seconds", then go to this page (for example the clinic's thank-you page, to count bookings in Google Ads or Meta). Leave it empty to keep them on the confirmation.</p></div></div>
+<input type="url" name="thank_you_url" class="wide" maxlength="500" aria-label="Thank-you page" inputmode="url" autocomplete="off" spellcheck="false" value="{{ f.get('thank_you_url', '') if f else ((form.thank_you_url or '') if form else '') }}" placeholder="https://www.yourclinic.com/thank-you">
+</section>
+
 <section class="card fsec"><div class="shead"><div><h3>Services</h3>
 <p class="small muted">{% if chairs_mode %}Switch on what patients can book on this form. Each service tries its preferred {{ 'calendar' if oryx else 'chair' }} first.{% else %}Switch on what patients can book on this form, and pick the GHL calendar each one books into.{% endif %}</p></div>
 {% if not chairs_mode %}<details class="newcal"{{ ' open' if cal_error }}><summary><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Create new calendar in GHL</summary>

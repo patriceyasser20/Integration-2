@@ -41,7 +41,8 @@ All settings are optional and live in config.py (defaults are used when missing)
                                        never makes the form look full. Without it, the first free chair is used.
     SCHEDULER_CLINIC           {"name","phone","email","logo"}
     SCHEDULER_COLORS           {"main": "#1f3a68"}
-    SCHEDULER_THANK_YOU_URL    ""      send the patient here after booking (e.g. your /thank-you page)
+    SCHEDULER_THANK_YOU_URL    ""      send the patient here after booking (e.g. your /thank-you page); a form's
+                                       own thank-you page (set on the form in the dashboard) comes first
     SCHEDULER_PROVIDER_NAME    ""      shown on the review card as "with <name>" (leave empty to hide)
     SCHEDULER_NOTIFY           True    let GHL send its confirmation message to the patient
     SCHEDULER_ALERT_EMAILS / SCHEDULER_ALERT_WEBHOOK_URL / SMTP_*   tell the clinic about each booking (see clinic_notify.py)
@@ -753,6 +754,16 @@ def _cors(resp):
 
 # ── Pages ───────────────────────────────────────────────────────────
 
+def _thank_you_url(f):
+    """(Dec 10) Where the patient goes 5 seconds after booking: the form's own thank-you page, else the clinic's
+    (SCHEDULER_THANK_YOU_URL), else "" (they stay on the confirmation). Only ever a web address."""
+    for url in ((f or {}).get("thank_you_url"), _cfg("SCHEDULER_THANK_YOU_URL", "")):
+        url = str(url or "").strip()
+        if url and re.match(r"^https?://[^\s/]+\.[^\s/]+(/\S*)?$", url, re.I) and len(url) <= 500:
+            return url
+    return ""
+
+
 @bp.get("/scheduler/config")
 def scheduler_config():
     if _not_set_up():
@@ -771,7 +782,7 @@ def scheduler_config():
         title=f.get("title", ""),
         colors=colors,
         window_days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)),
-        thank_you_url=_cfg("SCHEDULER_THANK_YOU_URL", ""),
+        thank_you_url=_thank_you_url(f),
         timezone=_cfg("GHL_TIMEZONE", ""),
         provider=_cfg("SCHEDULER_PROVIDER_NAME", ""),
     )

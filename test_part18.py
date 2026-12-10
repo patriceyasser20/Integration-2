@@ -35,7 +35,7 @@ rec, cat, err = parse()
 check("a good form: its service's calendar (for the calendar's main team member); no 'assign'",
       err is None and rec == {"id": "emergencies", "name": "Emergencies", "title": "Emergencies", "color": "",
                               "types": ["emergency"], "calendar": EM, "svc_calendars": {"emergency": EM},
-                              "hours": None, "breaks": None} and cat == CATALOG)
+                              "hours": None, "breaks": None, "thank_you_url": ""} and cat == CATALOG)
 rec, _c, err = parse(type_cleaning="1", svc_cal_cleaning="CAL-OP2")
 check("two services, two calendars: each its own (the form's 'calendar' = its first service's, for older code)",
       err is None and rec["svc_calendars"] == {"emergency": EM, "cleaning": OP2} and rec["calendar"] == EM)

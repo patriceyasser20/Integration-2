@@ -2,7 +2,8 @@
 settings; the Forms screen (app.py) saves them and scheduler.py uses them:
 
     CFG_SCHEDULER_FORMS   [{"id", "name", "title", "color", "types": [ids], "calendar": {"ghl_calendar_id", "name",
-                            "ghl_user_id"}, "hours": null (the clinic's hours) | {"0": [["08:00", "11:00"]], ...}}]
+                            "ghl_user_id"}, "hours": null (the clinic's hours) | {"0": [["08:00", "11:00"]], ...},
+                            "thank_you_url": "" | "https://..." (Dec 10: where patients go 5 s after booking)}]
     CFG_SCHEDULER_TYPES   the clinic's services (a service on two forms is one service)
     CFG_CALENDAR_MAP      the forms' calendars, each once, as {"op": "*", ...} (what the busy-time reads use)
 
@@ -173,10 +174,33 @@ def parse(form, catalog, calendars, old, taken, users=None, mode="calendar", boo
     hours, breaks, err = _hours_and_break(form)
     if err:
         return None, None, err
+    thanks, err = thank_you(form)
+    if err:
+        return None, None, err
     fid = old["id"] if old else make_id(name, set(taken))
     return ({"id": fid, "name": name, "title": title, "color": "", "types": types,
              "calendar": dict(svc_cals[types[0]]),   # its first service's: what older code reads as "the form's"
-             "svc_calendars": svc_cals, "hours": hours, "breaks": breaks}, catalog, None)
+             "svc_calendars": svc_cals, "hours": hours, "breaks": breaks, "thank_you_url": thanks}, catalog, None)
+
+
+def thank_you(form):
+    """(Dec 10) The form's thank-you page: where patients go 5 seconds after booking. Optional: "" = they stay on the
+    confirmation. Only a full web address (https:// or http://) -> (url, None), else ("", the reason)."""
+    from urllib.parse import urlsplit
+    raw = (form.get("thank_you_url") or "").strip()
+    if not raw:
+        return "", None
+    why = ("The thank-you page must be a full web address starting with https://, "
+           "e.g. https://www.yourclinic.com/thank-you (or leave it empty).")
+    if len(raw) > 500 or re.search(r"\s", raw):
+        return "", why
+    try:
+        u = urlsplit(raw)
+    except ValueError:
+        return "", why
+    if u.scheme.lower() not in ("https", "http") or not u.hostname or "." not in u.hostname:
+        return "", why
+    return raw, None
 
 
 def calendars_of(f):
@@ -347,9 +371,12 @@ def _parse_chairs(form, catalog, old, taken, bookable):
         name = old.get("name") or "Form 1"
     else:
         name = title
+    thanks, err = thank_you(form)
+    if err:
+        return None, None, err
     fid = old["id"] if old else make_id(title, set(taken) | {"main"})
     return ({"id": fid, "name": name, "title": title, "color": "", "types": types, "ops": ops,
-             "hours": hours, "breaks": breaks}, catalog, None)
+             "hours": hours, "breaks": breaks, "thank_you_url": thanks}, catalog, None)
 
 
 def _minutes(raw, name):

@@ -48,7 +48,7 @@ check("a good form: one title (also its name in the dashboard), the clinic's col
       "(Dec 3: no calendar of the form's own, no 'assign')", err is None and rec == {
     "id": "emergencies", "name": "Emergencies", "title": "Emergencies", "color": "",
     "types": ["emergency"], "calendar": EMCAL, "svc_calendars": {"emergency": EMCAL},
-    "hours": None, "breaks": None} and cat == CATALOG)
+    "hours": None, "breaks": None, "thank_you_url": ""} and cat == CATALOG)
 for what, kw, word in (("no title", {"title": ""}, "title"),
                        ("no service", {"type_emergency": None}, "service"),
                        ("no calendar", {"svc_cal_emergency": ""}, "calendar"),

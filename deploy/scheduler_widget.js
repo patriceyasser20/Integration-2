@@ -51,6 +51,7 @@
   };
 
   var MAX_PATIENTS = 6;
+  var REDIRECT_SECONDS = 5;   // (Dec 10) after booking: "You'll be redirected in 5 seconds", then the thank-you page
   function blankF() { return { first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }; }
   function snap() { return { type: S.type, date: S.date, time: S.time, f: Object.assign({}, S.f) }; }
   function restore(p) { S.type = p.type; S.date = p.date; S.time = p.time; S.f = Object.assign({}, p.f); }
@@ -166,6 +167,7 @@
       /* booked */
       ".okb{text-align:center;padding:26px 6px 34px}.okb .ck{width:64px;height:64px;border-radius:50%;background:var(--tint);color:var(--main);display:grid;place-items:center;margin:0 auto 14px;animation:pop .5s cubic-bezier(.2,1.4,.4,1) both}",
       ".okb h2{margin:0 0 16px;font-size:21px}@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}",
+      ".rdr{margin:12px 0 0;color:var(--mut)}.rdr b{color:var(--ink,#101828);font-variant-numeric:tabular-nums}",
       "@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
       "@media(max-width:640px){.types{gap:12px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:118px;font-size:14px;padding:14px 8px}",
       ".w{border-radius:0;box-shadow:none}.head{padding:126px 16px 14px}.logo{width:96px;height:96px;margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
@@ -387,7 +389,27 @@
     return '<div class="body okb" role="status"><div class="ck"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></div>' +
       '<h2>' + (all ? (okN > 1 ? "Your appointments are booked!" : "You\'re booked!") : "Some appointments need attention") + '</h2>' +
       '<div class="aps">' + rows.map(function (r) { return apCard(null, 0, false, r); }).join("") + '</div>' +
-      '<p class="hint">' + (all ? "We\'ve saved " + (okN > 1 ? "your appointments" : "your appointment") + ". You\'ll get a confirmation by email or text." : "The ones marked in red were not booked. Please call us and we\'ll sort it out.") + '</p></div>';
+      '<p class="hint">' + (all ? "We\'ve saved " + (okN > 1 ? "your appointments" : "your appointment") + ". You\'ll get a confirmation by email or text." : "The ones marked in red were not booked. Please call us and we\'ll sort it out.") + '</p>' +
+      (all && S.redirect ? '<p class="rdr" aria-live="polite">You\'ll be redirected in <b class="rdl">' + S.redirect.left + '</b> seconds.</p>' : '') + '</div>';
+  }
+
+  /* (Dec 10) the form's thank-you page: only a web address, only when every appointment was booked */
+  function okUrl(u) { u = String(u || "").trim(); return /^https?:\/\//i.test(u) ? u : ""; }
+  function goTo(url) {   // the whole page, also when the form is in an iframe; else the frame itself
+    try { if (window.top && window.top !== window) { window.top.location.href = url; return; } } catch (e) {}
+    window.location.href = url;
+  }
+  function startRedirect() {
+    var url = okUrl(S.cfg && S.cfg.thank_you_url), rows = (S.done && S.done.items) || [];
+    if (!url || !rows.length || rows.some(function (r) { return !r.ok; })) return;
+    S.redirect = { url: url, left: REDIRECT_SECONDS }; render();
+    var t = setInterval(function () {
+      S.redirect.left -= 1;
+      var el = root.querySelector(".rdl"); if (el) el.textContent = String(Math.max(0, S.redirect.left));
+      if (S.redirect.left <= 0) {
+        clearInterval(t); goTo(url);
+      }
+    }, 1000);
   }
 
   /* ── events ── */
@@ -552,9 +574,8 @@
       .then(function (x) {
         S.busy = false;
         if (x.ok && x.j.appointments) {
-          S.done = { items: x.j.appointments }; S.step = 3; S.list = []; render();
-          var url = S.cfg.thank_you_url; if (url) setTimeout(function () { window.location.href = url; }, 9000);
-        } else if (x.ok) { S.done = { items: all.map(function (p) { return { ok: true, name: (p.f.first_name + " " + p.f.last_name).trim(), type: p.type.name, when: longDate(p.date) + " at " + t12(p.time) }; }) }; S.step = 3; S.list = []; render(); }
+          S.done = { items: x.j.appointments }; S.step = 3; S.list = []; render(); startRedirect();
+        } else if (x.ok) { S.done = { items: all.map(function (p) { return { ok: true, name: (p.f.first_name + " " + p.f.last_name).trim(), type: p.type.name, when: longDate(p.date) + " at " + t12(p.time) }; }) }; S.step = 3; S.list = []; render(); startRedirect(); }
         else if (x.j && x.j.taken && x.j.index != null) {   // someone else got that slot: that patient picks another time
           var p = all.splice(x.j.index, 1)[0]; p.time = null; S.list = all; restore(p);
           S.step = 0; S.loading = true; S.error = ""; render(); load().then(function () { S.error = x.j.error; render(); });
