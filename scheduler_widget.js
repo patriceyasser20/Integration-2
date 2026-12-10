@@ -315,6 +315,10 @@
 
   function ghlMirror(f) {   // GHL's tracker can't see inside this shadow DOM: hand it an off-screen copy of the contact
     if (!(window._lcTracking && window._lcTracking.tracker) && !document.querySelector('script[data-tracking-id]')) return false;
+    var key = ["first_name", "last_name", "phone", "email"].map(function (k) { return String(f[k] || "").trim().toLowerCase(); }).join("|");
+    ghlMirror.sent = ghlMirror.sent || {};
+    if (ghlMirror.sent[key]) return true;   // (Dec 10) the same details once (e.g. Reserve pressed again after an error)
+    ghlMirror.sent[key] = 1;
     ghlMirror.n = (ghlMirror.n || 0) + 1;   // only name, phone and email: never birth date, gender or notes
     var fm = document.createElement("form");
     fm.id = formName();
@@ -456,7 +460,7 @@
         if (e.target.name in S.f) S.f[e.target.name] = e.target.value;
       });
       form.addEventListener("change", function (e) { if (e.target.name === "gender") S.f[e.target.name] = e.target.value; });
-      form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; ghlMirror(S.f); render(); };
+      form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; render(); };
     }
   }
 
@@ -566,6 +570,7 @@
     if (S.busy) return;
     S.busy = true; S.error = ""; render();
     var all = people();
+    all.forEach(function (p) { ghlMirror(p.f); });   // (Dec 10) GHL gets each patient's details only now, at Reserve appointment
     var body = { website: S.hp || "", form: FORM, appointments: all.map(function (p) {
       return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone) });
     }) };

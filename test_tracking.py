@@ -70,9 +70,11 @@ j = app.test_client().get("/scheduler/config").get_json()
 assert j["clinic"]["tracking_id"] == TK, j.get("clinic")
 print("ok  booking form: loads GHL's tracking script with the clinic's ID, once; not when the website already has "
       "it; never with no ID or a bad one")
-# GHL's tracker can't see inside the booking form's shadow DOM: at Next Step the form hands it an off-screen copy of
-# the contact fields only (no birth date, gender or notes), which GHL's own watcher catches; the copy is then removed
-assert "S.step = 2; ghlMirror(S.f); render();" in src
+# GHL's tracker can't see inside the booking form's shadow DOM: at Reserve appointment (Dec 10: not at Continue any
+# more) the form hands it an off-screen copy of each patient's contact fields only (no birth date, gender or notes),
+# which GHL's own watcher catches; the copy is then removed
+assert "S.step = 2; render();" in src and "ghlMirror(S.f)" not in src
+assert "all.forEach(function (p) { ghlMirror(p.f); });" in src.split("function book()", 1)[1].split("fetch(", 1)[0]
 js = src.split("function ghlMirror(", 1)[1]
 js = "function ghlMirror(" + js.split("\n  }\n", 1)[0] + "\n  }\n"
 fake = r"""
