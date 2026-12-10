@@ -16,7 +16,7 @@ exec(src)                                   # the sample dashboard of test_nav (
 page = b.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
 head = page.split("</head>")[0]
 css = head.split("<style>")[1].split("</style>")[0]
-assert re.search(r'<script src="/dashboard/static/theme\.js"></script>', head), "the theme is applied before the page draws"
+assert re.search(r'<script src="/dashboard/static/theme\.js(\?v=[0-9a-f]{10})?"></script>', head), "the theme is applied before the page draws"
 assert head.index("theme.js") < head.index("<style>")
 for w in (400, 500, 600):
     assert f"/dashboard/static/fonts/outfit-latin-{w}-normal.woff2" in css, w

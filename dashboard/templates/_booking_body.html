@@ -128,7 +128,7 @@
 
 {% if c.system_key != 'ghl_only' and not forms %}<div class="card" id="types"><h3 style="margin:0 0 6px">Visit types</h3>
 <p class="small muted" style="margin:0 0 8px">What patients choose from on the booking form. Empty a name to remove a visit; fill an empty row to add one.{% if v.types_default %} These are the built-in visit types; saving makes them this clinic's own.{% endif %}</p>
-{% if c.system_key != 'ghl_only' %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
+{% if c.system_key != 'ghl_only' %}{% if chairs_note %}<p class="small" style="color:var(--amber)">{{ chairs_note }} <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
 {% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}{% endif %}
 <div class="scroll"><table>
 <tr><th>Name</th><th>Minutes</th>{% if c.system_key == 'oryx' %}<th>Preferred calendar</th>{% elif c.system_key != 'ghl_only' %}<th>Preferred chair</th><th>Procedure codes</th>{% endif %}<th>Icon</th></tr>

@@ -135,12 +135,48 @@ def _session_rules():
         abort(400, description="expired")
 
 
+# (Dec 10) the dashboard's own files carry a fingerprint of their content (?v=...): the browser keeps them for a
+# year instead of downloading the fonts and scripts again on every page; a changed file gets a new address
+_FINGERPRINTS = {}
+
+
+def _fingerprint_of(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+def _static_fingerprint(filename):
+    path = os.path.join(bp.static_folder, filename)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    hit = _FINGERPRINTS.get(filename)
+    if hit and hit[0] == (st.st_mtime, st.st_size):
+        return hit[1]
+    with open(path, "rb") as f:
+        fp = _fingerprint_of(f.read())
+    _FINGERPRINTS[filename] = ((st.st_mtime, st.st_size), fp)
+    return fp
+
+
+@bp.url_defaults
+def _static_version(endpoint, values):
+    if endpoint == "dashboard.static" and "v" not in values and values.get("filename"):
+        fp = _static_fingerprint(values["filename"])
+        if fp:
+            values["v"] = fp
+
+
 @bp.after_request
 def _headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers.setdefault("Referrer-Policy", "same-origin")      # the key guide page sets no-referrer itself
-    if request.endpoint != "dashboard.logo":   # a clinic's logo may be cached (it's public; a new upload = a new name)
+    if (request.endpoint == "dashboard.static" and request.args.get("v") and resp.status_code == 200
+            and request.args["v"] == _static_fingerprint(request.view_args.get("filename", ""))):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"   # (Dec 10) fingerprinted: never stale
+    elif request.endpoint != "dashboard.logo":   # a clinic's logo may be cached (it's public; a new upload = a new name)
         resp.headers["Cache-Control"] = "no-store"
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                                "img-src 'self' data:; frame-ancestors 'none'")
@@ -1063,7 +1099,7 @@ def _booking_ctx(c, cid, me, cur, ch, chairs, registered, error=None, note=None,
         notes = comments.for_clinic(cid)
         forms = [dict(f, embed=booking_forms.embed(base, cid, f["id"], legacy=f["id"] == "main" and chairs_mode),
                       notes=[x for x in notes if x["form"] == f["id"]]) for f in saved]
-    return dict(c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"),
+    return dict(c=c, tab="booking", v=cur, chairs=chairs, chairs_error=ch.get("error"), chairs_note=ch.get("note"),
                            forms=forms, made=request.args.get("made", ""), sent=request.args.get("sent", ""),
                            alert_cals=(_alert_calendars(c, cid, registered) if me["role"] == "profound_admin" else []),
                            alert_emails=(_alert_emails(cid) if me["role"] == "profound_admin" and registered else {}),

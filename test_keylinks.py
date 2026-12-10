@@ -166,9 +166,9 @@ for words in ("Setup", "Advanced Setup", "API", "Add Key", "Enabled", "eConnecto
               "Test my key", 'name="robots" content="noindex"', "New Smile"):
     assert words in gp, words
 assert g.headers.get("X-Robots-Tag") == "noindex, nofollow" and g.headers.get("Referrer-Policy") == "no-referrer"
-for pic in re.findall(r'src="(/dashboard/static/keyguide/[^"]+\.svg)"', gp) or ["none"]:
+for pic in re.findall(r'src="(/dashboard/static/keyguide/[^"]+\.svg(?:\?v=[0-9a-f]{10})?)"', gp) or ["none"]:
     assert anon.get(pic).status_code == 200, pic
-assert len(set(re.findall(r'src="(/dashboard/static/keyguide/[^"]+\.svg)"', gp))) == 10
+assert len(set(re.findall(r'src="(/dashboard/static/keyguide/[^"]+\.svg(?:\?v=[0-9a-f]{10})?)"', gp))) == 10
 assert "key link opened" in [e["action"] for e in store.read_audit()] and keylinks.state(NS)["opened"]
 assert "Opened" in b.get(S).get_data(as_text=True)
 

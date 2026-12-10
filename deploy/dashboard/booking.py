@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -53,15 +54,82 @@ def chairs(cid):
 
 CHAIRS = chairs          # tests replace this
 _chair_cache = {}
+# (Dec 10) a page never waits long for Open Dental: Aroma's Setup took 32 s while Open Dental was down
+WAIT = 4                 # seconds a page waits for the chairs before showing the last list read
+ERROR_KEEP = 120         # after a failed read, Open Dental isn't asked again for this long (except "Try again")
+_reading = {}            # cid -> the read running in the background
+_reading_lock = threading.Lock()
+
+
+def _saved_path(cid):
+    from . import store
+    return os.path.join(store.dash_dir(), "chairs", re.sub(r"[^a-z0-9_-]", "", str(cid).lower()) + ".json")
+
+
+def _save_last(cid, out):
+    """The last good list (chair and provider numbers and names only: no patient data), for when Open Dental is
+    slow or down."""
+    try:
+        path = _saved_path(cid)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"at": time.time(), "chairs": out.get("chairs") or [], "providers": out.get("providers") or []}, f)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _last(cid):
+    try:
+        with open(_saved_path(cid), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _read(cid):
+    try:
+        out = CHAIRS(cid)
+    except Exception as e:
+        out = {"error": str(e)[:150]}
+    _chair_cache[cid] = (time.time(), out)
+    if "error" not in out:
+        _save_last(cid, out)
+
+
+def _instead(cid, error):
+    """When Open Dental is down (error) or slow (None): the last list read, with a note; else the error."""
+    last = _last(cid)
+    if last and last.get("chairs"):
+        when = time.strftime("%b %d", time.gmtime(last.get("at") or 0)).replace(" 0", " ")
+        why = "Couldn't read the chairs from Open Dental just now" if error else "Open Dental is slow to answer"
+        return {"chairs": last["chairs"], "providers": last.get("providers") or [],
+                "note": f"{why}, so this shows the list read on {when}."}
+    return {"error": error or "Open Dental is slow to answer; try again in a moment", "chairs": []}
 
 
 def chairs_cached(cid, fresh=False):
+    """The clinic's chairs for the booking page: kept 5 minutes after a good read. Waits at most WAIT seconds for
+    Open Dental (the read carries on in the background); slow or down -> the last list read, with a note."""
     hit = _chair_cache.get(cid)
-    if hit and not fresh and time.time() - hit[0] < 300 and "error" not in hit[1]:
-        return hit[1]
-    out = CHAIRS(cid)
-    _chair_cache[cid] = (time.time(), out)
-    return out
+    if hit and not fresh:
+        age = time.time() - hit[0]
+        if "error" not in hit[1] and age < 300:
+            return hit[1]
+        if "error" in hit[1] and age < ERROR_KEEP:
+            return _instead(cid, hit[1]["error"])
+    with _reading_lock:
+        t = _reading.get(cid)
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_read, args=(cid,), daemon=True)
+            _reading[cid] = t
+            t.start()
+    t.join(WAIT)
+    if t.is_alive():
+        return _instead(cid, None)
+    out = _chair_cache.get(cid, (0, {"error": "no answer"}))[1]
+    return out if "error" not in out else _instead(cid, out["error"])
 
 
 def overridden(cid, names=NAMES):
