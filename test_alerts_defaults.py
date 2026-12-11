@@ -82,14 +82,14 @@ card = pg[pg.index('id="alerts"'):]
 card = card[:card.index("</section>")]
 check("each calendar: 'To' its default email, read-only", re.search(r"To:.*?dr\.amal@clinic\.com", card, re.S) is not None
       and 'name="default_CAL-EM"' not in card)
-check("the Profound team's list: shown like the 'To' (Dec 11), not boxes to edit", '<span class="to">BCC: ' in card
+check("the Profound team's list: shown like the 'To' (Dec 11), not boxes to edit", '<span class="to" data-prof>BCC: ' in card
       and 'name="bcc_profound"' not in card and "Profound team" in card)
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"to": "alerts",
            "bcc_profound": ["Lina@Profound.test", "", "fadi@profound.test"], "alerts_CAL-EM": "", "patient_CAL-EM": "1"}))
 check("saved once for all clinics (empty boxes ignored, lower-case)",
       booking_bcc.profound_list() == ["lina@profound.test", "fadi@profound.test"] and r.status_code == 302)
 pg = a.get(base).get_data(as_text=True)
-check("shown back, one per pill", re.findall(r'<span class="to">BCC: ([^<]*)</span>', pg) == ["lina@profound.test", "fadi@profound.test"])
+check("shown back, one per pill", re.findall(r'<span class="to" data-prof[^>]*>BCC: ([^<]*)<', pg) == ["lina@profound.test", "fadi@profound.test"])
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), bcc_profound=["not-an-email"], **{"alerts_CAL-EM": "", "patient_CAL-EM": "1"}))
 check("a wrong email: refused on the page, the list kept", r.status_code == 200 and "not-an-email" in r.get_data(as_text=True)
       and booking_bcc.profound_list() == ["lina@profound.test", "fadi@profound.test"])

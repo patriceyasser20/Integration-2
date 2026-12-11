@@ -174,7 +174,9 @@
 {% endfor %}
 <h4 class="alcal">Profound team</h4>
 <div class="al"><div class="lbl">BCC<small>every clinic</small></div>
-<div style="display:flex;flex-wrap:wrap;gap:8px">{% for x in profound_bcc %}<span class="to">BCC: {{ x }}</span>{% endfor %}</div></div>
+<div><input type="hidden" name="profound_shown" value="1"><div style="display:flex;flex-wrap:wrap;gap:8px">{% for x in profound_bcc %}{% set off = x in (profound_skip or []) %}<span class="to" data-prof{{ ' hidden data-profrm' if off }}>BCC: {{ x }}<input type="hidden" name="profound_keep" value="{{ x }}"{{ ' disabled' if off }}><button type="button" class="ghost profx" data-rmprof aria-label="Remove {{ x }} for this clinic" title="Remove for this clinic">×</button></span>{% endfor %}</div>
+<button type="button" class="ghost" data-putback style="margin-top:8px"{{ ' hidden' if not profound_skip }}>Put back the Profound team</button>
+<style>[data-prof][hidden]{display:none!important}.profx{border:0;background:transparent;padding:0 0 0 4px;font-size:16px;line-height:1;cursor:pointer;color:inherit;opacity:.7}.profx:hover{opacity:1}</style></div></div>
 </section>{% endif %}
 
 

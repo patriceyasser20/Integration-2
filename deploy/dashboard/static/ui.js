@@ -217,6 +217,24 @@ document.addEventListener("click", function (e) {
   });
 })();
 
+// The Profound team's BCC pills (Dec 11): × removes one for this clinic (its hidden input off, so Save leaves it out);
+// "Put back the Profound team" shows them all again.
+document.addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target : null;
+  if (!t) return;
+  var rm = t.closest("[data-rmprof]"), back = t.closest("[data-putback]");
+  if (rm) {
+    var pill = rm.closest("[data-prof]");
+    pill.hidden = true; pill.setAttribute("data-profrm", ""); pill.querySelector("input").disabled = true;
+    var pb = document.querySelector("[data-putback]"); if (pb) pb.hidden = false;
+  } else if (back) {
+    document.querySelectorAll("[data-prof][hidden]").forEach(function (p) {
+      p.hidden = false; p.removeAttribute("data-profrm"); p.querySelector("input").disabled = false;
+    });
+    back.hidden = true;
+  }
+});
+
 // Booking alert emails, one per box (Dec 4): "+ Add email" adds a box (up to data-max), × removes one (the last one
 // left is only emptied). The boxes share one name, so the server gets them all.
 document.addEventListener("click", function (e) {

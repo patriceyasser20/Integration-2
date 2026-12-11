@@ -177,7 +177,7 @@ card = pg[pg.index('id="alerts"'):].split("</section>")[0]
 check("the card: no switch, no merge fields, no workflow talk",
       'name="ghl_workflow' not in card and "custom_values" not in card and "In GHL" not in card and "workflow" not in card)
 check("the Profound team's 4 emails shown like the 'To' (not boxes to edit)",
-      all(f'<span class="to">BCC: {x}</span>' in card for x in DEFAULT) and 'name="bcc_profound"' not in card)
+      all(f'<span class="to" data-prof>BCC: {x}<' in card for x in DEFAULT) and 'name="bcc_profound"' not in card)
 
 print("--- a clinic switched off (CFG_GHL_WORKFLOW_EMAIL 0): as before Dec 11")
 clinic_registry.update_settings("bk100001", {booking_bcc.WORKFLOW: "0"})

@@ -97,6 +97,26 @@ def profound_list():
         return list(DEFAULT_PROFOUND)
 
 
+SKIP = "CFG_GHL_PROFOUND_SKIP"   # Dec 11: [emails] of the Profound team removed for ONE clinic (e.g. Demo Dental)
+
+
+def profound_skip(cid):
+    """The Profound team's emails removed for this clinic on its Booking alerts card ([] when none)."""
+    try:
+        import clinic_registry
+        raw = ((clinic_registry.get(cid) or {}).get("settings") or {}).get(SKIP)
+        data = json.loads(raw or "[]")
+        return [str(x) for x in data] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def profound_for(cid, team=None):
+    """The Profound team's emails that get this clinic's bookings: the list, minus the ones removed for it."""
+    skip = set(profound_skip(cid))
+    return [x for x in (profound_list() if team is None else team) if x not in skip]
+
+
 WORKFLOW = "CFG_GHL_WORKFLOW_EMAIL"   # Dec 11: a GHL workflow sends the clinic's booking email; "0" = no (default: yes)
 
 
@@ -296,9 +316,10 @@ def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, sen
             continue
         if team is None:   # read once per look, only when there is something to send
             team = list((everyone or profound_list)() or [])
+        mine = profound_for(cid, team)   # Dec 11: minus the ones removed for this clinic
         for path, note in notes:
             to = [x for x in (bcc.get((note or {}).get("cal")) or []) if x] if note else []
-            to = list(dict.fromkeys(to + team)) if note else []
+            to = list(dict.fromkeys(to + mine)) if note else []
             ok = True
             main = tos.get(note.get("cal")) if note else None
             if main:   # Dec 7: the one email, with a real CC

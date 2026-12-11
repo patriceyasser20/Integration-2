@@ -859,6 +859,7 @@ def booking_page(system, cid):
                 note = _saved(cid, f"Note: {', '.join(_ui.setting_label(o) for o in over)} is also set on Render, and "
                                    f"that one wins until it's removed there." if over else "")
                 import booking_bcc
+                _save_profound_skip(cid, request.form, me["email"])   # Dec 11: removed for this clinic only
                 if team is not None and team != booking_bcc.profound_list():   # Dec 7: set once for every clinic
                     booking_bcc.save_profound_list(team)
                     store.audit(me["email"], "set the Profound team's booking BCC", f"{len(team)} email(s)")
@@ -1117,6 +1118,7 @@ def _booking_ctx(c, cid, me, cur, ch, chairs, registered, error=None, note=None,
                                            if me["role"] == "profound_admin" and registered else {}),
                            profound_bcc=(booking_bcc.profound_list() if me["role"] == "profound_admin" and registered else []),
                            ghl_workflow=(booking_bcc.workflow_sends(cid) if registered else False),
+                           profound_skip=(booking_bcc.profound_skip(cid) if me["role"] == "profound_admin" and registered else []),
                            booking_values=(_booking_values(cid) if me["role"] == "profound_admin" and registered else {}),
                            alerts_saved=bool(request.args.get("alerts")),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
@@ -1375,6 +1377,19 @@ def _save_bcc(cid, changes, who):
     store.audit(who, "set booking BCC", f"{cid}: " + ", ".join(f"{k} ({len(v)})" for k, v in changes.items())[:300])
 
 
+def _save_profound_skip(cid, form, who):
+    """Dec 11: the Profound team's pills on the card (profound_keep, one per pill still shown): the others are kept as
+    removed for this clinic (CFG_GHL_PROFOUND_SKIP). Not on the page (no profound_shown): left as it is."""
+    import booking_bcc
+    if "profound_shown" not in form:
+        return
+    keep = set(form.getlist("profound_keep"))
+    skip = [x for x in booking_bcc.profound_list() if x not in keep]
+    if skip != booking_bcc.profound_skip(cid):
+        _registry().update_settings(cid, {booking_bcc.SKIP: json.dumps(skip)})
+        store.audit(who, "Profound team BCC removed for this clinic", f"{cid}: {len(skip)} email(s)")
+
+
 def _workflow_input(form):
     """Dec 11: the card's switch "A GHL workflow sends the booking email": True / False, or None when the card (its
     hidden marker) wasn't on the page (nothing changed then)."""
@@ -1431,7 +1446,7 @@ def _sync_booking_values(cid, cals, who):
     from . import custom_values
     try:
         keys = custom_values.save_booking_values(cid, cals, _alert_emails(cid), _bcc_emails(cid),
-                                                 booking_bcc.profound_list())
+                                                 booking_bcc.profound_for(cid))
     except Exception as ex:
         store.audit(who, "booking email custom values", f"{cid}: refused: {str(ex)[:200]}")
         return f"GHL didn't save the booking email's custom values ({str(ex)[:240]})"
@@ -1491,6 +1506,7 @@ def booking_alerts(system, cid):
         return _booking_render(c, cid, me, cur, ch, chairs, registered, error=why)
     if bcc:   # the hidden copies are sent by the server (booking_bcc.py): nothing in GHL
         _save_bcc(cid, bcc, me["email"])
+    _save_profound_skip(cid, request.form, me["email"])   # Dec 11
     _save_workflow(cid, _workflow_input(request.form), me["email"])   # Dec 11
     bad = _apply_alerts(cid, cals, wanted, patient, me["email"])
     if bad:
