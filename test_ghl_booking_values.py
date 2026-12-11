@@ -135,7 +135,9 @@ print("--- Save on the dashboard (Dec 11: the workflow sends by default; the swi
 calendars._token = lambda cid: ("https://ghl.test", "TOK")
 calendars.team_member_email = lambda cid, cal, user=None: {"CAL-EM": "dr.amal@clinic.com"}.get(cal, "")
 got = []
-calendars.set_booking_alerts = lambda cid, cal, emails, patient=None, profound_sends=False: got.append((cal, emails, profound_sends))
+pats = []
+calendars.set_booking_alerts = lambda cid, cal, emails, patient=None, profound_sends=False: (
+    got.append((cal, emails, profound_sends)), pats.append(patient))
 email_sender.configured = lambda: True
 g.have.clear()
 _reg_vault = __import__("vault")
@@ -159,6 +161,7 @@ check("Save writes the custom values to GHL", vals.get("Booking CC - Emergencies
       and all(x in vals.get("Booking BCC - Emergencies", "") for x in DEFAULT))
 check("and keeps their merge fields (not shown)", json.loads(st.get("CFG_GHL_BOOKING_VALUES") or "{}").get("CAL-EM", {})
       .get("cc") == "{{custom_values.booking_cc__emergencies}}")
+check("the patient's GHL calendar email switched off too: the workflow emails the patient (Dec 11)", pats == [False])
 check("GHL's calendar email switched off, the Profound server's own email not sent (no 'To' kept)",
       got == [("CAL-EM", ["front@clinic.com"], True)] and json.loads(st.get("CFG_GHL_BOOKING_TO") or "{}") == {})
 got.clear()

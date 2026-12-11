@@ -68,8 +68,8 @@ r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-
                                                                     "patient_CAL-EM": "1"}))
 check("nothing changed in Booking alerts: nothing set in GHL", r.status_code == 200 and applied == [])
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "me@clinic.com"}))
-check("only the patient's switch changed: set in GHL", applied == [("CAL-EM", ["me@clinic.com"], False)]
-      and alerts()[1].get("CAL-EM") is False)
+check("no switch sent (Dec 11: the patient is always emailed): nothing changed, nothing set in GHL", applied == []
+      and alerts()[1].get("CAL-EM") is True)
 applied.clear()
 before = dict(st())
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), c_name="Renamed", **{"alerts_CAL-EM": "me@clinic"}))

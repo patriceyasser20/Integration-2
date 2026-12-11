@@ -47,12 +47,12 @@
   var S = {
     cfg: null, step: 0, type: null, days: null, loading: false, error: "", date: null, time: null,
     weekStart: null, monthOpen: false, month: null, busy: false, done: null, list: [],
-    f: { first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }
+    f: { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }
   };
 
   var MAX_PATIENTS = 6;
   var REDIRECT_SECONDS = 5;   // (Dec 10) after booking: "You'll be redirected in 5 seconds", then the thank-you page
-  function blankF() { return { first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }; }
+  function blankF() { return { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }; }
   function snap() { return { type: S.type, date: S.date, time: S.time, f: Object.assign({}, S.f) }; }
   function restore(p) { S.type = p.type; S.date = p.date; S.time = p.time; S.f = Object.assign({}, p.f); }
   function people() { return S.list.concat([snap()]); }
@@ -152,6 +152,16 @@
       ".rad{display:flex;gap:10px}.rad label{display:flex;align-items:center;gap:8px;margin:0;border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-weight:500;cursor:pointer}",
       ".rad label:has(input:checked){border-color:var(--main);background:var(--tint)}.rad input{width:18px;height:18px;accent-color:var(--main);margin:0}",
       ".fld .rr{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0}",
+      /* (Dec 11) "Are you an existing patient?": two options, the highlight slides to the answer */
+      ".seg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--wash);isolation:isolate;margin-top:6px}",
+      ".seg .thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:10px;background:var(--main);box-shadow:0 4px 12px color-mix(in srgb,var(--main) 28%,transparent);opacity:0;transform:translateX(0) scale(.92);transition:transform .38s cubic-bezier(.34,1.45,.5,1),opacity .2s ease}",
+      ".seg.on-yes .thumb{opacity:1;transform:translateX(0) scale(1)}.seg.on-no .thumb{opacity:1;transform:translateX(100%) scale(1)}",
+      ".seg label{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;margin:0;padding:11px 10px;border-radius:10px;font-weight:600;color:var(--ink);cursor:pointer;text-align:center;transition:color .25s ease}",
+      ".seg label:hover{color:var(--main)}.seg input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}",
+      ".seg.on-yes label.y,.seg.on-no label.n{color:#fff}.seg label:has(input:focus-visible){outline:2px solid var(--main);outline-offset:2px}",
+      ".seg .ck{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .35s ease .12s}",
+      ".seg.on-yes label.y .ck,.seg.on-no label.n .ck{stroke-dashoffset:0}",
+      "@media(prefers-reduced-motion:reduce){.seg .thumb,.seg label,.seg .ck{transition:none}}",
       /* confirm */
       ".note{background:var(--wash);border:1px solid var(--line);border-radius:12px;padding:14px 16px;line-height:1.55;font-size:14px;color:var(--mut);margin-bottom:22px}",
       ".rule{display:flex;align-items:center;gap:14px;color:var(--mut);margin:6px 0 18px}.rule span{flex:1;border-top:1px solid var(--line)}.rule b{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}",
@@ -350,7 +360,14 @@
 
   function stepInfo() {
     var f = S.f;
+    var opt = function (v, c, t) {
+      return '<label class="' + c + '"><input type="radio" name="existing" value="' + v + '"' + (f.existing === v ? " checked" : "") + '>' +
+        '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>' + t + '</span></label>';
+    };
     return '<form class="card" novalidate data-form name="' + esc(formName()) + '"><div class="body"><div class="q">Your details</div><div class="g2">' +
+      '<div class="fld full"><div class="lb" id="exl">Are you an existing patient? <span class="rq">*</span></div>' +
+      '<div class="seg' + (f.existing ? " on-" + f.existing : "") + '" role="radiogroup" aria-labelledby="exl"><span class="thumb" aria-hidden="true"></span>' +
+      opt("yes", "y", "Yes") + opt("no", "n", "No, I&#39;m new") + '</div></div>' +
       field("first_name", "First name", "text", { attrs: ' autocomplete="given-name"' }) +
       field("last_name", "Last name", "text", { attrs: ' autocomplete="family-name"' }) +
       field("birth_date", "Birth Date", "date", { attrs: ' autocomplete="bday" min="' + iso(new Date(new Date().getFullYear() - 120, new Date().getMonth(), new Date().getDate())) + '" max="' + iso(addDays(new Date(), -1)) + '"' }) +
@@ -459,7 +476,14 @@
         }
         if (e.target.name in S.f) S.f[e.target.name] = e.target.value;
       });
-      form.addEventListener("change", function (e) { if (e.target.name === "gender") S.f[e.target.name] = e.target.value; });
+      form.addEventListener("change", function (e) {
+        if (e.target.name === "gender") S.f[e.target.name] = e.target.value;
+        if (e.target.name === "existing") {   // (Dec 11) only the switch's class changes, so its highlight slides
+          S.f.existing = e.target.value;
+          var sg = form.querySelector(".seg"); if (sg) sg.className = "seg on-" + e.target.value;
+          if (/existing patient/.test(S.error || "")) { S.error = ""; var er = form.querySelector(".err"); if (er) er.remove(); }
+        }
+      });
       form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; render(); };
     }
   }
@@ -471,6 +495,7 @@
 
   function check() {
     var f = S.f;
+    if (f.existing !== "yes" && f.existing !== "no") return "Please tell us whether you're an existing patient.";
     if (!f.first_name.trim() || !f.last_name.trim()) return "Please enter your first and last name.";
     if (!f.birth_date) return "Please enter your birth date.";
     var bd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f.birth_date), now = new Date();
@@ -566,11 +591,16 @@
   setInterval(tick, 3000);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
 
+  /* (Dec 11) GHL's tracker gets each patient's details once their appointment is booked (Reserve appointment, then
+     the booking worked): the clinic's GHL workflow email then finds the booking's details on the contact. */
+  function mirrorBooked(all, rows) {
+    all.forEach(function (p, i) { if (!rows || (rows[i] && rows[i].ok)) ghlMirror(p.f); });
+  }
+
   function book() {
     if (S.busy) return;
     S.busy = true; S.error = ""; render();
     var all = people();
-    all.forEach(function (p) { ghlMirror(p.f); });   // (Dec 10) GHL gets each patient's details only now, at Reserve appointment
     var body = { website: S.hp || "", form: FORM, appointments: all.map(function (p) {
       return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone) });
     }) };
@@ -579,8 +609,9 @@
       .then(function (x) {
         S.busy = false;
         if (x.ok && x.j.appointments) {
+          mirrorBooked(all, x.j.appointments);
           S.done = { items: x.j.appointments }; S.step = 3; S.list = []; render(); startRedirect();
-        } else if (x.ok) { S.done = { items: all.map(function (p) { return { ok: true, name: (p.f.first_name + " " + p.f.last_name).trim(), type: p.type.name, when: longDate(p.date) + " at " + t12(p.time) }; }) }; S.step = 3; S.list = []; render(); startRedirect(); }
+        } else if (x.ok) { mirrorBooked(all, null); S.done = { items: all.map(function (p) { return { ok: true, name: (p.f.first_name + " " + p.f.last_name).trim(), type: p.type.name, when: longDate(p.date) + " at " + t12(p.time) }; }) }; S.step = 3; S.list = []; render(); startRedirect(); }
         else if (x.j && x.j.taken && x.j.index != null) {   // someone else got that slot: that patient picks another time
           var p = all.splice(x.j.index, 1)[0]; p.time = null; S.list = all; restore(p);
           S.step = 0; S.loading = true; S.error = ""; render(); load().then(function () { S.error = x.j.error; render(); });

@@ -873,6 +873,27 @@ def _norm_phone(raw):
     return "+" + d if len(d) == 11 else None
 
 
+def _booking_fields(f, type_name, start):
+    """(Dec 11) The contact's booking fields, for the clinic's GHL workflow email."""
+    return {"Booking New Patient": {"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""),
+            "Booking Treatment": type_name,
+            "Booking Date and Time": _when(start),
+            "Booking Message": f.get("notes") or "-"}
+
+
+def _write_booking_fields(ghl, contact_id, f, type_name, start):
+    """Writes them on the contact; never stops a booking."""
+    try:
+        ghl.set_contact_fields(contact_id, _booking_fields(f, type_name, start))
+    except Exception as e:
+        log(f"Scheduler: couldn't write the booking fields on the contact ({e.__class__.__name__}: {str(e)[:120]})")
+
+
+def _existing_line(answer):
+    """(Dec 11) The note's line for "Are you an existing patient?" ("" when not answered)."""
+    return {"yes": "\nExisting patient: Yes.", "no": "\nExisting patient: No, a new patient."}.get(answer or "", "")
+
+
 def _validate(data):
     """-> (fields, error). Never trusts what the browser sent."""
     f = {
@@ -882,6 +903,9 @@ def _validate(data):
         "phone": _norm_phone(_clean(data.get("phone"), 25)),
         "gender": {"male": "Male", "female": "Female"}.get(str(data.get("gender", "")).strip().lower()),
         "notes": _clean(data.get("notes"), 800),
+        # (Dec 11) "Are you an existing patient?": "yes" / "no"; "" from a form opened before it was asked
+        "existing": str(data.get("existing", "")).strip().lower() if str(data.get("existing", "")).strip().lower()
+        in ("yes", "no") else "",
     }
     if not f["first"] or not f["last"]:
         return None, "Please enter your first and last name."
@@ -952,6 +976,7 @@ def scheduler_book():
     try:
         note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
                 f"Gender: {f['gender']}.")
+        note += _existing_line(f["existing"])
         if info.get("dup_name"):
             note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact {info['dup_name']}, so "
                      f"this patient has a contact of their own: {f['phone']} {f['email']}")
@@ -960,6 +985,7 @@ def scheduler_book():
         ghl.add_contact_note(contact_id, note)
     except Exception as e:
         log(f"Scheduler: couldn't save the patient's note: {e}")
+    _write_booking_fields(ghl, contact_id, f, t["name"], start)   # (Dec 11) for the clinic's GHL workflow email
     if info.get("dup_name"):
         log(f"Scheduler: {f['first']} {f['last']} gave contact details that belong to {info['dup_name']} -> booked as "
             f"their own contact and flagged for the front desk.")
@@ -1078,6 +1104,7 @@ def scheduler_book_many():
                 try:
                     note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
                             f"Gender: {f['gender']}.")
+                    note += _existing_line(f["existing"])
                     if shares:
                         note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
                                  f"details: {f['phone']} {f['email']}")
@@ -1089,6 +1116,7 @@ def scheduler_book_many():
                     ghl.add_contact_note(contact_id, note)
                 except Exception as e:
                     log(f"Scheduler: couldn't save the patient's note: {e}")
+                _write_booking_fields(ghl, contact_id, f, t["name"], start)   # (Dec 11) for the GHL workflow email
                 if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
                 if event_id:

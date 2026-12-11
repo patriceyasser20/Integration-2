@@ -35,18 +35,16 @@ check("its chairs' calendars bookable online, named as in GHL", re.findall(r'nam
     "CAL-3", "CAL-2"] and ">New Patient</h4>" in card and ">Emergency</h4>" in card)   # (Dec 7: each calendar a heading)
 check("not a chair switched off online, nor the full-schedule ('*') one", all(
     x not in card for x in ("CAL-ALL", "CAL-5", "CAL-STAR")))
-check("each with 'Email the patient', on by default", all(
-    re.search(rf'<input type="checkbox" name="patient_{c}" value="1" checked>', card) for c in ("CAL-3", "CAL-2")))
+check("no 'Email the patient' switch (Dec 11: always emailed)", 'name="patient_' not in card)
 SAVE = "/dashboard/opendental/od100001/booking/alerts"
 r = a.post(SAVE, data={"csrf": csrf_of(a.get(base)), "alerts_CAL-3": "front@welland.ca", "patient_CAL-3": "1",
                        "alerts_CAL-2": ""})
-check("saved: set on each calendar in its GHL (extra emails, the patient's email on / off)", r.status_code == 302
-      and applied == [("od100001", "CAL-3", ["front@welland.ca"], True), ("od100001", "CAL-2", [], False)])
+check("saved: set on each calendar in its GHL (extra emails, the patient's email always on)", r.status_code == 302
+      and applied == [("od100001", "CAL-3", ["front@welland.ca"], True), ("od100001", "CAL-2", [], True)])
 check("kept", json.loads(st()["CFG_GHL_BOOKING_ALERTS"]) == {"CAL-3": ["front@welland.ca"], "CAL-2": []}
-      and json.loads(st()["CFG_GHL_PATIENT_EMAIL"]) == {"CAL-3": True, "CAL-2": False})
+      and json.loads(st()["CFG_GHL_PATIENT_EMAIL"]) == {"CAL-3": True, "CAL-2": True})
 card = card_of(a.get(base).get_data(as_text=True))
-check("the card shows them", 'value="front@welland.ca"' in card
-      and re.search(r'name="patient_CAL-2" value="1">', card) is not None)
+check("the card shows them", 'value="front@welland.ca"' in card)
 cmap = json.loads(st()["CFG_CALENDAR_MAP"])
 check("its chairs' calendars and forms untouched", cmap == CMAP + MORE)
 

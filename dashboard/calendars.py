@@ -194,6 +194,19 @@ def _why(r):
     return f"HTTP {r.status_code}{': ' + str(why)[:150] if why else ''}"
 
 
+# (Dec 11) The patient's "Appointment confirmed" email (GHL fills the {{...}} for each booking)
+PATIENT_SUBJECT = "Your appointment at {{location.name}} is confirmed"
+PATIENT_BODY = (
+    "<p>Hi {{contact.first_name}},</p>"
+    "<p>Thank you for booking with {{location.name}}. Here are the details of your appointment:</p>"
+    "<p><b>Appointment:</b> {{appointment.title}}<br>"
+    "<b>Date and time:</b> {{appointment.start_time}}<br>"
+    "<b>Address:</b> {{location.full_address}}<br>"
+    "<b>Phone:</b> {{location.phone}}</p>"
+    "<p>If you need to change or cancel it, please call us.</p>"
+    "<p>See you soon,<br>{{location.name}}</p>")
+
+
 def set_booking_alerts(cid, calendar_id, emails, patient=None, profound_sends=False):
     """The calendar's alert when a booking is made (GHL's "Appointment booked", unconfirmed and confirmed), by email: to its team member (GHL's "assigned user") and, when
     given, to these extra emails. Updates GHL's own notification settings for that calendar (one per kind, so an
@@ -218,8 +231,11 @@ def set_booking_alerts(cid, calendar_id, emails, patient=None, profound_sends=Fa
                  {"receiverType": "emails", "channel": "email", "notificationType": kind,
                   "isActive": bool(emails) and not profound_sends, "additionalEmailIds": list(emails)}]
     if patient is not None:
-        want.append({"receiverType": "contact", "channel": "email", "notificationType": "confirmation",
-                     "isActive": bool(patient)})
+        mine = {"receiverType": "contact", "channel": "email", "notificationType": "confirmation",
+                "isActive": bool(patient)}
+        if patient:   # (Dec 11, Patrice) the patient's email has their appointment's details
+            mine.update(subject=PATIENT_SUBJECT, body=PATIENT_BODY)
+        want.append(mine)
     new = []
     for w in want:
         old = next((x for x in have if isinstance(x, dict) and not x.get("deleted") and x.get("_id")

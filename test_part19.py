@@ -50,7 +50,8 @@ def forms_card(page):
 # Dec 11: a GHL workflow sends the booking email by default; the tests built on this one (booking alerts, CC / BCC,
 # the Profound server's own email) cover a clinic switched back to the Profound server's email ("0")
 import clinic_registry as _cr  # noqa: E402
-_cr.update_settings("bk100001", {"CFG_GHL_WORKFLOW_EMAIL": "0"})
+_cr.update_settings("bk100001", {"CFG_GHL_WORKFLOW_EMAIL": "0", "CFG_GHL_PATIENT_SET": "3"})   # (and the patient's
+# email already set: these tests are about what changed on a Save)
 
 
 print("--- Profound sees everything")

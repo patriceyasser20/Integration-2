@@ -454,6 +454,39 @@ class GHLClient:
                 mapping[key] = f["id"]
         return mapping
 
+    def set_contact_fields(self, contact_id, values):
+        """(Dec 11) Writes contact custom fields BY NAME ({"Booking Treatment": "Cleaning", ...}), making a text field
+        on the contact for any name the clinic's GHL doesn't have yet. The ids are looked up once per run."""
+        ids = self.__dict__.setdefault("_contact_field_ids", {})
+        if any(n not in ids for n in values):
+            resp = requests.get(f"{self.base_url}/locations/{config.GHL_LOCATION_ID}/customFields",
+                                headers=self.headers, params={"model": "contact"}, timeout=30)
+            resp.raise_for_status()
+            for fd in resp.json().get("customFields", []):
+                if fd.get("name") and fd.get("id"):
+                    ids.setdefault(fd["name"], fd["id"])
+            for name in values:
+                if name in ids:
+                    continue
+                resp = requests.post(f"{self.base_url}/locations/{config.GHL_LOCATION_ID}/customFields",
+                                     headers=self.headers, json={"name": name, "dataType": "TEXT", "model": "contact"},
+                                     timeout=30)
+                if resp.status_code >= 400:
+                    print(f"  DEBUG - GHL response body: {resp.text}")
+                resp.raise_for_status()
+                body = resp.json() or {}
+                fd = body.get("customField") or body
+                if fd.get("id"):
+                    ids[name] = fd["id"]
+        fields = [{"id": ids[n], "field_value": v} for n, v in values.items() if n in ids]
+        if not fields:
+            return
+        resp = requests.put(f"{self.base_url}/contacts/{contact_id}", headers=self.headers,
+                            json={"customFields": fields}, timeout=30)
+        if resp.status_code >= 400:
+            print(f"  DEBUG - GHL response body: {resp.text}")
+        resp.raise_for_status()
+
     def get_custom_field_defs(self, model="opportunity"):
         """
         Full custom field definitions for a model, as {key: definition}.

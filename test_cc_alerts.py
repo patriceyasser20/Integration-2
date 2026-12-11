@@ -79,8 +79,8 @@ puts = {c[1].rsplit("/", 1)[1]: c[2] for c in calls if c[0] == "put"}
 check("the team member's and the CC list's GHL emails switched off (both kinds)",
       all(puts.get(f"{r}-{k}", {}).get("isActive") is False for r in ("assignedUser", "emails") for k in ("booked", "confirmation")))
 check("the patient's 'Appointment confirmed' email as chosen (on)",
-      any({"receiverType": "contact", "channel": "email", "notificationType": "confirmation", "isActive": True} in (c[2] or [])
-          for c in calls if c[0] == "post"))
+      any(any({"receiverType": "contact", "channel": "email", "notificationType": "confirmation", "isActive": True}.items()
+              <= x.items() for x in (c[2] or [])) for c in calls if c[0] == "post"))
 
 print("--- saving the card")
 calendars._token = lambda cid: ("https://ghl.test", "TOK")

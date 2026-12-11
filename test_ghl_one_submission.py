@@ -61,6 +61,7 @@ def run(b, steps, fail_first=False):
     pg.fill("#first_name", "Ann"); pg.fill("#last_name", "Lee"); pg.fill("#birth_date", "1990-01-01")
     pg.fill("#phone", "14165550123"); pg.fill("#email", "ann@example.com")
     pg.locator("input[name=gender][value=Female]").check()
+    pg.locator(".seg label").first.click()   # (Dec 11) "Are you an existing patient?": Yes
     pg.locator("button[type=submit].btn").click()
     pg.wait_for_timeout(300)
     at_review = pg.evaluate("SUBS.slice()")

@@ -42,10 +42,11 @@ try:
     calendars.set_booking_alerts("bk100001", "CAL-1", [], patient=True)
     posted = [x for c in calls if c[0] == "post" for x in c[2]]
     check("none there yet: made, on: GHL's 'Appointment confirmed' email to the patient (what the form books), "
-          "GHL's own text (no subject / body sent)",
-          dict(PATIENT, isActive=True) in posted and not any(x["receiverType"] == "contact" and x is not None
-                                                             and x["notificationType"] != "confirmation" for x in posted)
-          and all("body" not in x and "subject" not in x for x in posted))
+          "with the appointment's details (Dec 11: subject and body sent)",
+          dict(PATIENT, isActive=True, subject=calendars.PATIENT_SUBJECT, body=calendars.PATIENT_BODY) in posted
+          and not any(x["receiverType"] == "contact" and x is not None and x["notificationType"] != "confirmation"
+                      for x in posted)
+          and all("body" not in x and "subject" not in x for x in posted if x["receiverType"] != "contact"))
     calls.clear()
     existing[:] = [dict(PATIENT, _id="P1", isActive=False),
                    {"_id": "P2", "receiverType": "contact", "channel": "email", "notificationType": "booked",
@@ -98,18 +99,15 @@ check("a calendar made from the editor: the patient's email on straight away (an
 print("--- the Booking alerts card")
 card_of = (lambda pg: pg[pg.index('id="alerts"'):].split("</section>")[0])
 card = card_of(a.get(base).get_data(as_text=True))
-box = re.search(r'<input type="checkbox" name="patient_CAL-EM"[^>]*>', card)
-check("each calendar: a switch 'Email the patient', on by default", box is not None and "checked" in box.group(0)
-      and "Email the patient" in card)
-check("the card says what the patient gets (GHL's confirmation email, its text changed in GHL)",
-      "Appointment confirmed" in card and "GHL" in card)
+check("no switch 'Email the patient' (Dec 11, Patrice: the patient is always emailed)",
+      'name="patient_CAL-EM"' not in card and "Email the patient when" not in card)
+check("the card says the patient gets an email with their appointment's details",
+      "The patient also gets an email with their appointment" in card)
 SAVE = "/dashboard/ghl_only/bk100001/booking/alerts"
 applied.clear()
-r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": ""}))   # switch left off
-check("switched off and saved: set off in GHL, kept", r.status_code == 302 and applied == [("CAL-EM", [], False)]
-      and patient_saved().get("CAL-EM") is False)
-box = re.search(r'<input type="checkbox" name="patient_CAL-EM"[^>]*>', card_of(a.get(base).get_data(as_text=True)))
-check("... the card shows it off", box is not None and "checked" not in box.group(0))
+r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": ""}))   # no switch sent
+check("saved without the switch: the patient's email set on in GHL, kept", r.status_code == 302
+      and applied == [("CAL-EM", [], True)] and patient_saved().get("CAL-EM") is True)
 applied.clear()
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "f@clinic.com",
                                                                     "patient_CAL-EM": "1"}))
@@ -119,10 +117,8 @@ applied.clear()
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "x@", "patient_CAL-EM": "1"}))
 check("a wrong email: nothing set, the switch not saved either", r.status_code == 200 and not applied
       and patient_saved().get("CAL-EM") is True)
-r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "x@"}))   # switched off, refused
-box = re.search(r'<input type="checkbox" name="patient_CAL-EM"[^>]*>', card_of(r.get_data(as_text=True)))
-check("... the page keeps what was typed (here: switched off)", box is not None and "checked" not in box.group(0)
-      and not applied)
+r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "x@"}))   # refused
+check("... the page keeps what was typed", 'value="x@"' in card_of(r.get_data(as_text=True)) and not applied)
 ca = login("admin@clinic.com")
 check("not for a clinic account", 'name="patient_CAL-EM"' not in ca.get(base).get_data(as_text=True))
 

@@ -1328,7 +1328,7 @@ def _alert_inputs(cals, form):
         emails, why = calendars.parse_emails(", ".join(form.getlist(f"alerts_{k}")))   # one per box (Dec 4)
         if why:
             return {}, {}, f"Booking alerts, {cal['name']}: {why}"
-        wanted[k], patient[k] = emails, bool(form.get(f"patient_{k}"))   # (Dec 4)
+        wanted[k], patient[k] = emails, True   # (Dec 11, Patrice: the patient is always emailed; no switch)
     return wanted, patient, None
 
 
@@ -1392,10 +1392,17 @@ def _save_workflow(cid, on, who):
     return True
 
 
+PATIENT_EMAIL_VERSION = "3"   # Dec 11: the patient's email from the clinic's GHL workflow (its calendar email off)
+
+
 def _workflow_unset(cid):
-    """Dec 11: the calendars' GHL emails haven't been set yet for who sends now (the workflow, or as before)."""
+    """Dec 11: the calendars' GHL emails haven't been set yet for who sends now (the workflow, or as before), or for
+    the current patient's email (PATIENT_EMAIL_VERSION)."""
     import booking_bcc
-    done = str(((_registry().get(cid) or {}).get("settings") or {}).get("CFG_GHL_WORKFLOW_SET") or "")
+    st = (_registry().get(cid) or {}).get("settings") or {}
+    done = str(st.get("CFG_GHL_WORKFLOW_SET") or "")
+    if str(st.get("CFG_GHL_PATIENT_SET") or "") != PATIENT_EMAIL_VERSION:
+        return True
     return done != "1" if booking_bcc.workflow_sends(cid) else done == "1"   # off: only after it was on
 
 
@@ -1403,7 +1410,8 @@ def _workflow_done(cid, left_out):
     """Remembers that every calendar was set for who sends now (none left out)."""
     import booking_bcc
     if not left_out and _workflow_unset(cid):
-        _registry().update_settings(cid, {"CFG_GHL_WORKFLOW_SET": "1" if booking_bcc.workflow_sends(cid) else "0"})
+        _registry().update_settings(cid, {"CFG_GHL_WORKFLOW_SET": "1" if booking_bcc.workflow_sends(cid) else "0",
+                                          "CFG_GHL_PATIENT_SET": PATIENT_EMAIL_VERSION})
 
 
 def _booking_values(cid):
@@ -1447,7 +1455,8 @@ def _apply_alerts(cid, cals, wanted, patient, who):
         to = calendars.team_member_email(cid, k, users.get(k)) if sends and not wf else ""   # ...and knows who it's To
         try:
             if to or wf:   # GHL's own email to the team member and the CC list switched off: nobody gets it twice
-                calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k], profound_sends=True)
+                # (Dec 11) a clinic's GHL workflow also emails the patient: GHL's calendar email to them off too
+                calendars.set_booking_alerts(cid, k, wanted[k], patient=False if wf else patient[k], profound_sends=True)
             else:    # GHL keeps sending them, as before
                 calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k])
             done[k], tos[k] = wanted[k], to
