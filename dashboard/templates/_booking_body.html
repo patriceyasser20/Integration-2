@@ -159,7 +159,7 @@
 .alcal{margin:18px 0 0;font-size:15px}.alcal:first-of-type{margin-top:6px}
 @media (max-width:700px){.al{grid-template-columns:1fr}.al .lbl{padding-top:0}}
 </style>
-<p class="small muted" style="margin:0 0 6px">When someone books online, the Profound server sends one email within a minute, from Profound Marketing, with the patient, service, time, phone and email. <b>To</b>: the calendar's team member in GHL. <b>CC</b>: others to tell (the front desk, a doctor): everyone on it sees who else got it. <b>BCC</b>: a hidden copy (nobody sees who's on it). If the team member's email can't be read from GHL, GHL sends its own emails instead, as before. With <b>Email the patient</b> on, the patient gets GHL's "Appointment confirmed" email (its text can be changed in GHL: Calendars › the calendar › Notifications).</p>
+<p class="small muted" style="margin:0 0 6px">When someone books online, one email goes out with the patient's details. <b>To</b>: the calendar's team member in GHL. <b>CC</b>: others to tell (the front desk, a doctor): everyone on it sees who else got it. <b>BCC</b>: a hidden copy (nobody sees who's on it). With <b>Email the patient</b> on, the patient gets GHL's "Appointment confirmed" email (its text can be changed in GHL: Calendars › the calendar › Notifications).</p>
 {% if alerts_saved %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Booking alerts saved</div>{% endif %}
 {% for cal in alert_cals %}{% set fid = 'alerts_' ~ cal.ghl_calendar_id %}{% set to = (alert_defaults or {}).get(cal.ghl_calendar_id) %}
 <h4 class="alcal">{{ cal.name }}</h4>
@@ -174,8 +174,7 @@
 {% endfor %}
 <h4 class="alcal">Profound team</h4>
 <div class="al"><div class="lbl">BCC<small>every clinic</small></div>
-<div>{{ email_boxes('bcc_profound', f.getlist('bcc_profound') if f and 'bcc_profound' in f else profound_bcc, "The Profound team: an email for a hidden copy of every clinic's bookings (BCC)") }}
-<p class="small muted" style="margin:6px 0 0">A hidden copy of every online booking at every clinic. Set once here: the same list for every clinic, new ones included.</p></div></div>
+<div style="display:flex;flex-wrap:wrap;gap:8px">{% for x in profound_bcc %}<span class="to">BCC: {{ x }}</span>{% endfor %}</div></div>
 </section>{% endif %}
 
 

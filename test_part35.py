@@ -54,12 +54,12 @@ check("a clinic process: the note in its own folder (DATA_DIR)", len(booking_bcc
 os.environ.pop("CLINIC_CHILD")
 os.environ.pop("DATA_DIR")
 os.chdir(here)
-print("--- the front door sends them")
+print("--- the front door sends them")   # (Dec 11: the Profound team list, its own test, set empty here; these clinics don't use a GHL workflow)
 sent = []
 LISTS = {"bk1": {"CAL-A": ["lina@profound.test", "fadi@profound.test"]}, "od1": {}}
 NAMES = {"bk1": "Demo Dental", "od1": "Welland"}
 fake_send = lambda to, subject, text: sent.append((to, subject, text)) or True
-n = booking_bcc.send_pending(["bk1", "od1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send)
+n = booking_bcc.send_pending(["bk1", "od1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send, everyone=lambda: [], workflow_for=lambda cid: False)
 check("one email per BCC address (each sees only itself: hidden from the others)", n == 2
       and [x[0] for x in sent] == ["lina@profound.test", "fadi@profound.test"])
 subject, text = sent[0][1], sent[0][2]
@@ -71,25 +71,25 @@ check("no line about the dashboard at the end (Dec 4: removed)", "hidden copy" n
 check("the note is gone once sent", booking_bcc.pending(B1) == [])
 sent.clear()
 booking_bcc.queue(dict(ENTRY, cal="CAL-B"), folder=B1)
-booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send)
+booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send, everyone=lambda: [], workflow_for=lambda cid: False)
 check("a calendar without BCC: nothing sent, the note deleted", sent == [] and booking_bcc.pending(B1) == [])
 booking_bcc.queue(ENTRY, folder=B1)
-booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=lambda *a: False)
+booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=lambda *a: False, everyone=lambda: [], workflow_for=lambda cid: False)
 check("Gmail doesn't take it: the note is kept, to try again", len(booking_bcc.pending(B1)) == 1)
-booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send)
+booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send, everyone=lambda: [], workflow_for=lambda cid: False)
 check("... and sent at the next look", len(sent) == 2 and booking_bcc.pending(B1) == [])
 sent.clear()
 booking_bcc.queue(ENTRY, folder=B1)
 path = booking_bcc.pending(B1)[0][0]
 old = time.time() - 25 * 3600
 os.utime(path, (old, old))
-booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=lambda *a: False)
+booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=lambda *a: False, everyone=lambda: [], workflow_for=lambda cid: False)
 check("a note over a day old that still can't be sent: dropped (never piles up)", booking_bcc.pending(B1) == [])
 booking_bcc.queue(ENTRY, folder=B1)
 booking_bcc.send_pending(["bk1"], root, lists_for=lambda cid: (_ for _ in ()).throw(RuntimeError("db down")),
-                         name_of=NAMES.get, send=fake_send)
+                         name_of=NAMES.get, send=fake_send, workflow_for=lambda cid: False)
 check("the BCC lists can't be read: kept for the next look, nothing sent", sent == [] and len(booking_bcc.pending(B1)) == 1)
-booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send)
+booking_bcc.send_pending(["bk1"], root, lists_for=LISTS.get, name_of=NAMES.get, send=fake_send, everyone=lambda: [], workflow_for=lambda cid: False)
 sent.clear()
 
 print("--- the watchdog's look")

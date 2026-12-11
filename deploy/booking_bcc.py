@@ -79,17 +79,35 @@ def lists(cid):
 PROFOUND = ("_profound", "booking_bcc")   # Dec 7: the Profound team's emails, a hidden copy of every booking
 
 
+# Dec 11 (Patrice): the Profound team's list until it's changed on a Booking alerts card
+DEFAULT_PROFOUND = ("fadi@profoundom.com", "lina@profoundom.com", "john.tayab@gmail.com",
+                    "amir.kamal.business@gmail.com")
+
+
 def profound_list():
     """The Profound team's emails that get a hidden copy of every online booking, at every clinic (set once, on any
-    clinic's Booking alerts card). [] when not set or not readable."""
+    clinic's Booking alerts card). Never saved, or not readable: DEFAULT_PROFOUND (Dec 11). Saved empty: nobody."""
     try:
         import vault
         if not vault.configured():
-            return []
+            return list(DEFAULT_PROFOUND)
         data = vault.get(*PROFOUND)
-        return [str(x) for x in data if x] if isinstance(data, list) else []
+        return [str(x) for x in data if x] if isinstance(data, list) else list(DEFAULT_PROFOUND)
     except Exception:
-        return []
+        return list(DEFAULT_PROFOUND)
+
+
+WORKFLOW = "CFG_GHL_WORKFLOW_EMAIL"   # Dec 11: a GHL workflow sends the clinic's booking email; "0" = no (default: yes)
+
+
+def workflow_sends(cid):
+    """Dec 11: the clinic's booking email is sent by its GHL workflow (on by default, Patrice; "0" switches a clinic
+    back): the Profound server sends nothing of its own for it, and GHL's calendar email stays off."""
+    try:
+        import clinic_registry
+        return str(((clinic_registry.get(cid) or {}).get("settings") or {}).get(WORKFLOW) or "").strip() != "0"
+    except Exception:
+        return True
 
 
 def save_profound_list(emails):
@@ -248,11 +266,12 @@ def send_one(to, subject, text, environ=None):
 
 
 def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, send=None, everyone=None, to_for=None,
-                 cc_for=None, send_mail=None):
+                 cc_for=None, send_mail=None, workflow_for=None):
     """The front door: every clinic's notes sent. A calendar whose email the Profound server sends (Dec 7): one email
     To its team member, CC the others, BCC the hidden copies and the Profound team. Otherwise (GHL emails the team
     member itself): a hidden copy to each BCC address and to the Profound team, each address once, without the
-    phone or email. Returns the emails sent."""
+    phone or email. A clinic whose GHL workflow sends its booking email (Dec 11): nothing sent, its notes (with the
+    phone and email) deleted. Returns the emails sent."""
     now = time.time() if now is None else now
     lists_for, name_of, send = lists_for or lists, name_of or clinic_name, send or send_one
     to_for, cc_for, mail = to_for or to_lists, cc_for or cc_lists, send_mail or globals()["send_mail"]
@@ -261,6 +280,13 @@ def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, sen
     for cid in clinics:
         notes = pending(os.path.join(data_root, cid))
         if not notes:
+            continue
+        if (workflow_for or workflow_sends)(cid):   # Dec 11: its GHL workflow emails everyone
+            for path, _note in notes:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
             continue
         try:
             bcc = lists_for(cid) or {}

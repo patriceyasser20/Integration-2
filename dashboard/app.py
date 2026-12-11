@@ -820,6 +820,7 @@ def booking_page(system, cid):
             team, why = (_profound_input(request.form) if not why and me["role"] == "profound_admin" else (None, why))
             if why:
                 raise ValueError(why)
+            wf_new = _workflow_input(request.form) if alert_cals else None   # Dec 11: the card's switch
             setup_plain, setup_name = None, None   # Dec 7: Setup's one Save also saves the name and the pipeline
             if _from_setup(cid, me):
                 if request.form.get("setup_pipeline"):
@@ -868,9 +869,16 @@ def booking_page(system, cid):
                 changed = [k for k in wanted if wanted[k] != (had_e.get(k) or []) or patient[k] != had_p.get(k, True)]
                 if request.form.get("to") == "alerts" or request.endpoint == "dashboard.booking_alerts":
                     changed = list(wanted)   # "Save booking alerts": every calendar's alerts set in GHL again, as before
+                if _save_workflow(cid, wf_new, me["email"]) or _workflow_unset(cid):
+                    changed = list(wanted)   # Dec 11: every calendar's GHL email set for who sends (once)
                 bad = _apply_alerts(cid, alert_cals, {k: wanted[k] for k in changed}, patient, me["email"]) if changed else []
+                if changed and not bad:
+                    _workflow_done(cid, [k for k in wanted if k not in changed])
                 if bad:
                     error = ((error + " ") if error else "") + "GHL didn't set the booking alerts of: " + "; ".join(bad)
+                verr = _sync_booking_values(cid, alert_cals, me["email"]) if alert_cals else ""
+                if verr:
+                    error = ((error + " ") if error else "") + verr
                 c = clinics.info(cid, fresh=True)
                 cur = booking.current(c)
                 to_alerts = request.form.get("to") == "alerts" or request.endpoint == "dashboard.booking_alerts"
@@ -1108,6 +1116,8 @@ def _booking_ctx(c, cid, me, cur, ch, chairs, registered, error=None, note=None,
                            alert_defaults=(_alert_defaults(_alert_calendars(c, cid, registered), cid)
                                            if me["role"] == "profound_admin" and registered else {}),
                            profound_bcc=(booking_bcc.profound_list() if me["role"] == "profound_admin" and registered else []),
+                           ghl_workflow=(booking_bcc.workflow_sends(cid) if registered else False),
+                           booking_values=(_booking_values(cid) if me["role"] == "profound_admin" and registered else {}),
                            alerts_saved=bool(request.args.get("alerts")),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
@@ -1365,6 +1375,65 @@ def _save_bcc(cid, changes, who):
     store.audit(who, "set booking BCC", f"{cid}: " + ", ".join(f"{k} ({len(v)})" for k, v in changes.items())[:300])
 
 
+def _workflow_input(form):
+    """Dec 11: the card's switch "A GHL workflow sends the booking email": True / False, or None when the card (its
+    hidden marker) wasn't on the page (nothing changed then)."""
+    return (form.get("ghl_workflow") == "1") if "ghl_workflow_shown" in form else None
+
+
+def _save_workflow(cid, on, who):
+    """Saves the switch; True when it changed."""
+    import booking_bcc
+    if on is None or on == booking_bcc.workflow_sends(cid):
+        return False
+    _registry().update_settings(cid, {booking_bcc.WORKFLOW: "1" if on else "0"})   # "" would be dropped
+    clinics._cache.pop(cid, None)
+    store.audit(who, "booking email sent by", f"{cid}: {'its GHL workflow' if on else 'Profound / GHL calendar'}")
+    return True
+
+
+def _workflow_unset(cid):
+    """Dec 11: the calendars' GHL emails haven't been set yet for who sends now (the workflow, or as before)."""
+    import booking_bcc
+    done = str(((_registry().get(cid) or {}).get("settings") or {}).get("CFG_GHL_WORKFLOW_SET") or "")
+    return done != "1" if booking_bcc.workflow_sends(cid) else done == "1"   # off: only after it was on
+
+
+def _workflow_done(cid, left_out):
+    """Remembers that every calendar was set for who sends now (none left out)."""
+    import booking_bcc
+    if not left_out and _workflow_unset(cid):
+        _registry().update_settings(cid, {"CFG_GHL_WORKFLOW_SET": "1" if booking_bcc.workflow_sends(cid) else "0"})
+
+
+def _booking_values(cid):
+    """{calendar id: {"cc", "bcc"}}: the merge fields of each calendar's custom values (CFG_GHL_BOOKING_VALUES)."""
+    raw = ((_registry().get(cid) or {}).get("settings") or {}).get("CFG_GHL_BOOKING_VALUES")
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _sync_booking_values(cid, cals, who):
+    """Dec 11: each calendar's CC / BCC lists written to the clinic's GHL custom values (dashboard/custom_values.py),
+    for its GHL workflow. "" when done (or the clinic isn't connected to GHL), else the problem, for the page."""
+    import booking_bcc
+    from . import custom_values
+    try:
+        keys = custom_values.save_booking_values(cid, cals, _alert_emails(cid), _bcc_emails(cid),
+                                                 booking_bcc.profound_list())
+    except Exception as ex:
+        store.audit(who, "booking email custom values", f"{cid}: refused: {str(ex)[:200]}")
+        return f"GHL didn't save the booking email's custom values ({str(ex)[:240]})"
+    if keys:
+        had = _booking_values(cid)
+        if dict(had, **keys) != had:
+            _registry().update_settings(cid, {"CFG_GHL_BOOKING_VALUES": json.dumps(dict(had, **keys))})
+    return ""
+
+
 def _apply_alerts(cid, cals, wanted, patient, who):
     """Sets these booking alerts in the clinic's GHL and keeps those GHL took. [] or "calendar (GHL's reason)" of each
     one GHL refused."""
@@ -1372,11 +1441,12 @@ def _apply_alerts(cid, cals, wanted, patient, who):
     names = {x["ghl_calendar_id"]: x["name"] for x in cals}
     users = {x["ghl_calendar_id"]: x.get("ghl_user_id") for x in cals}
     sends = booking_bcc.can_send()   # Dec 7: the Profound server sends the one email To / CC / BCC when it can...
+    wf = booking_bcc.workflow_sends(cid)   # Dec 11: ...unless the clinic's GHL workflow sends it
     done, bad, tos = {}, [], {}
     for k in wanted:
-        to = calendars.team_member_email(cid, k, users.get(k)) if sends else ""   # ...and knows who it's To
+        to = calendars.team_member_email(cid, k, users.get(k)) if sends and not wf else ""   # ...and knows who it's To
         try:
-            if to:   # GHL's own email to the team member and the CC list switched off: nobody gets it twice
+            if to or wf:   # GHL's own email to the team member and the CC list switched off: nobody gets it twice
                 calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k], profound_sends=True)
             else:    # GHL keeps sending them, as before
                 calendars.set_booking_alerts(cid, k, wanted[k], patient=patient[k])
@@ -1412,10 +1482,16 @@ def booking_alerts(system, cid):
         return _booking_render(c, cid, me, cur, ch, chairs, registered, error=why)
     if bcc:   # the hidden copies are sent by the server (booking_bcc.py): nothing in GHL
         _save_bcc(cid, bcc, me["email"])
+    _save_workflow(cid, _workflow_input(request.form), me["email"])   # Dec 11
     bad = _apply_alerts(cid, cals, wanted, patient, me["email"])
     if bad:
         return _booking_render(c, cid, me, cur, ch, chairs, registered,
                                error="GHL didn't set the booking alerts of: " + "; ".join(bad))
+    if wanted and set(wanted) == {x["ghl_calendar_id"] for x in cals}:
+        _workflow_done(cid, [])
+    verr = _sync_booking_values(cid, cals, me["email"]) if cals else ""
+    if verr:
+        return _booking_render(c, cid, me, cur, ch, chairs, registered, error=verr)
     return redirect(_booking_back(system, cid, "#alerts", alerts=1))
 
 

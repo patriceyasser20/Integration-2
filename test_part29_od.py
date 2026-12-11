@@ -14,7 +14,8 @@ exec(src.split("before = {k: st()[k]")[0])          # od100001 (CAL-3, CAL-2, CA
 
 MORE = [{"op": 5, "name": "Hygiene", "ghl_calendar_id": "CAL-5", "ghl_user_id": "U", "online": False},
         {"op": "*", "name": "Everything", "ghl_calendar_id": "CAL-STAR", "ghl_user_id": "U"}]
-clinic_registry.update_settings("od100001", {"CFG_CALENDAR_MAP": json.dumps(CMAP + MORE)})
+clinic_registry.update_settings("od100001", {"CFG_CALENDAR_MAP": json.dumps(CMAP + MORE),
+                                             "CFG_GHL_WORKFLOW_EMAIL": "0"})   # Dec 11: GHL's calendar alerts, as before
 real_probe = clinics.PROBE
 clinics.PROBE = lambda cid: (dict(real_probe(cid), settings={"CALENDAR_MAP": {"value": CMAP}}) if cid == "aroma"
                              else real_probe(cid))   # a clinic on Render with chairs: still not run from here

@@ -47,6 +47,12 @@ def forms_card(page):
     return page[page.index('id="forms"'):]
 
 
+# Dec 11: a GHL workflow sends the booking email by default; the tests built on this one (booking alerts, CC / BCC,
+# the Profound server's own email) cover a clinic switched back to the Profound server's email ("0")
+import clinic_registry as _cr  # noqa: E402
+_cr.update_settings("bk100001", {"CFG_GHL_WORKFLOW_EMAIL": "0"})
+
+
 print("--- Profound sees everything")
 pg = a.get(base).get_data(as_text=True)
 check("the tracking ID field", 'name="c_tracking"' in pg and "GHL tracking ID" in pg)
