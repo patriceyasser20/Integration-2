@@ -31,7 +31,7 @@ TEAM = list(booking_bcc.DEFAULT_PROFOUND)
 calendars.team_member_email = lambda cid, cal, user=None: ""
 calendars.set_booking_alerts = lambda *a, **k: None
 written = []
-custom_values.save_booking_values = lambda cid, cals, cc, bcc, team: written.append(list(team)) or {}
+custom_values.save_booking_values = lambda cid, cals, cc, bcc, team, to=None: written.append(list(team)) or {}
 
 pg = a.get(base).get_data(as_text=True)
 card = pg[pg.index('id="alerts"'):].split("</section>")[0]

@@ -42,6 +42,7 @@ class GHL:
 
 od, ghl, queued = OD(), GHL(), []
 scheduler._clients_cache.update(od=od, ghl=ghl)
+scheduler._workflow_clinic = lambda: False   # a clinic without the GHL workflow email (test_family_workflow.py: with it)
 app = Flask(__name__); scheduler.init(app, lambda k, v: queued.append((k, v))); c = app.test_client()
 
 d = date.today() + timedelta(days=10)
@@ -211,7 +212,7 @@ clinic_notify.smtplib.SMTP = SMTP
 clinic_notify.requests.post = lambda url, json=None, timeout=0: (posted.append((url, json)), type("R", (), {"raise_for_status": lambda s: None})())[1]
 config.SCHEDULER_ALERT_EMAILS = ["desk@clinic.com"]; config.SMTP_HOST = "smtp.t"; config.SMTP_USER = "bot@clinic.com"; config.SMTP_PASSWORD = "x"
 config.SCHEDULER_ALERT_WEBHOOK_URL = "https://hook.t/abc"
-clinic_notify.send_in_background = lambda b: clinic_notify.send(b)     # run inline so the test can look
+clinic_notify.send_in_background = lambda b, email=True: clinic_notify.send(b, email)     # run inline so the test can look
 scheduler._hits.clear(); r = book(date=(d + timedelta(days=21)).isoformat(), time="15:00", first_name="Nora", last_name="Alert", email="nora@t.com", phone="1 (416) 555-0166").get_json()
 assert r.get("ok"), r
 mail = [m for m in sent_mail if m[0] == "mail"]

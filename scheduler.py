@@ -881,6 +881,43 @@ def _booking_fields(f, type_name, start):
             "Booking Message": f.get("notes") or "-"}
 
 
+def _workflow_clinic():
+    """(Dec 11) This clinic's booking emails come from its GHL workflow (booking_bcc.workflow_sends)."""
+    try:
+        import booking_bcc
+        import ghl_auth
+        return booking_bcc.workflow_sends(ghl_auth.clinic())
+    except Exception:
+        return False
+
+
+def _ghl_ids(f, info):
+    """(Dec 11) The phone / email the booking form hands GHL's tracker for this patient: only those THEIR OWN contact
+    has, so GHL can't file the booking on another person's contact (a kid's on their mother's: her workflow ran again,
+    emails twice with her details). Neither: no form at all, and the server emails for that booking."""
+    return {"email": f["email"] if info.get("email_kept", True) else "",
+            "phone": f["phone"] if info.get("phone_kept", True) else ""}
+
+
+def _family_fields(items):
+    """(Dec 11) The booking fields of a family's one email: [(f, type name, start)], each field naming each patient
+    ("Sara Lewis: Exam; Adam Lewis: Cleaning"). One patient: their own fields."""
+    if len(items) == 1:
+        return _booking_fields(*items[0])
+    each = [(f"{f['first']} {f['last']}".strip(), _booking_fields(f, ty, st)) for f, ty, st in items]
+    out = {k: "; ".join(f"{n}: {v[k]}" for n, v in each if v[k]) for k in each[0][1]}
+    out["Booking Message"] = "; ".join(f"{n}: {v['Booking Message']}" for n, v in each
+                                       if v["Booking Message"] != "-") or "-"
+    return out
+
+
+def _write_fields(ghl, contact_id, fields):
+    try:
+        ghl.set_contact_fields(contact_id, fields)
+    except Exception as e:
+        log(f"Scheduler: couldn't write the booking fields on the contact ({e.__class__.__name__}: {str(e)[:120]})")
+
+
 def _write_booking_fields(ghl, contact_id, f, type_name, start):
     """Writes them on the contact; never stops a booking."""
     try:
@@ -993,24 +1030,26 @@ def scheduler_book():
         _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
     if event_id:
         _card_for_booking(ghl, contact_id, f, start, t["name"], event_id)
+    ids, wf = _ghl_ids(f, info), _workflow_clinic()
     try:
         import clinic_notify
         clinic_notify.send_in_background([{"name": f"{f['first']} {f['last']}".strip(), "type": t["name"],
                                            "minutes": minutes, "when": _when(start), "phone": f["phone"],
                                            "email": f["email"], "dob": f["dob"], "gender": f["gender"],
                                            "notes": f["notes"], "shares": "",
-                                           "shared_with": info.get("dup_name", "")}])
+                                           "shared_with": info.get("dup_name", "")}], email=not wf)
     except ImportError:
         pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
     except Exception as e:
         log(f"Scheduler: couldn't send the clinic alert: {e}")
     if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
-        _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start), phone=f["phone"], email=f["email"])
+        _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start), phone=f["phone"], email=f["email"],
+                  server=wf and not any(ids.values()))
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
         _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                 "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
                                 "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"]}])
-    return jsonify(ok=True, when=_when(start), type=t["name"])
+    return jsonify(ok=True, when=_when(start), type=t["name"], ghl=ids)
 
 
 @bp.post("/scheduler/book_many")
@@ -1056,6 +1095,8 @@ def scheduler_book_many():
 
     od, ghl = _clients()
     results, booked, family, owners = [], [], [], {}   # family / owners: the confirmation for a shared email (Dec 4)
+    wf = _workflow_clinic()   # (Dec 11) the clinic's GHL workflow sends its booking emails
+    lead, groups, done = {}, {}, {}   # (Dec 11) who is in whose family email; each booked patient's contact
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
                                               fresh=True).items()}
@@ -1087,11 +1128,28 @@ def scheduler_book_many():
                 except Exception as e:
                     log(f"Scheduler: couldn't remember the gender: {e}")
                 event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f)
-                row["ok"] = True
-                _bcc_note(cal, row["name"], t["name"], row["when"], phone=f["phone"], email=f["email"])
+                row["ok"], row["ghl"] = True, _ghl_ids(f, info)
+                # (Dec 11, Patrice) one email for the family: a patient without a phone / email of their own (a kid
+                # sharing their mother's) goes in the email of the patient of this visit whose details they share
+                j = None
+                if wf and not any(row["ghl"].values()) and shares is not None:
+                    j = next((k for k in range(i) if parsed[k][1] is shares), None)
+                    while j in lead:
+                        j = lead[j]
+                    if j not in done or not any(done[j]["ids"].values()):
+                        j = None
+                if j is not None:
+                    lead[i] = j
+                    groups[j].append((f, t["name"], start))
+                else:
+                    groups[i] = [(f, t["name"], start)]
+                done[i] = {"contact": contact_id, "ids": row["ghl"], "kept": info.get("email_kept", True)}
+                _bcc_note(cal, row["name"], t["name"], row["when"], phone=f["phone"], email=f["email"],
+                          server=wf and not any(row["ghl"].values()) and j is None)
                 family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
-                               "when": row["when"], "cal": cal["ghl_calendar_id"]})
+                               "when": row["when"], "cal": cal["ghl_calendar_id"],
+                               "covered": j is not None and done[j]["kept"]})
                 booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
                                "phone": f["phone"], "email": f["email"], "dob": f["dob"], "gender": f["gender"],
                                "notes": f["notes"],
@@ -1126,13 +1184,16 @@ def scheduler_book_many():
                 row["error"] = "We couldn't book this one. Please call us."
             results.append(row)
         invalidate()
+    for k, items in groups.items():   # the family's email: every appointment of it, on the one contact
+        if len(items) > 1 and k in done:
+            _write_fields(ghl, done[k]["contact"], _family_fields(items))
     for r in family:   # booked with an email another patient of the visit (or another contact) has: theirs gets it
         r["owner"] = r["owner"] or owners.get(r["email"])
     _family_in_background(family)
     if booked:   # the clinic hears about it at once (email / webhook); never holds up or breaks the booking
         try:
             import clinic_notify
-            clinic_notify.send_in_background(booked)
+            clinic_notify.send_in_background(booked, email=not wf)
         except ImportError:
             pass   # clinic_notify.py isn't installed: no alert, the booking is unaffected
         except Exception as e:
@@ -1165,13 +1226,15 @@ def _create_appointment(ghl, cal, contact_id, start, end, title, f):
         return ghl.create_calendar_appointment(*args, **kw)
 
 
-def _bcc_note(cal, name, type_name, when, phone="", email=""):
+def _bcc_note(cal, name, type_name, when, phone="", email="", server=False):
     """A note for this booking's email (booking_bcc.py: the front door sends it, then deletes the note). Dec 7: with
-    the phone and email, for the one email To / CC / BCC that has GHL's details. Never raises."""
+    the phone and email, for the one email To / CC / BCC that has GHL's details. Dec 11, server: a workflow clinic's
+    booking its workflow won't email about (no form went to GHL): the front door sends this one. Never raises."""
     try:
         import booking_bcc
         booking_bcc.queue({"cal": cal.get("ghl_calendar_id"), "cal_name": cal.get("name") or "", "name": name,
-                           "type": type_name, "when": when, "phone": phone, "email": email})
+                           "type": type_name, "when": when, "phone": phone, "email": email,
+                           "server": "1" if server else ""})
     except Exception as e:
         log(f"Scheduler: couldn't leave the BCC note ({e.__class__.__name__})")
 
@@ -1189,10 +1252,12 @@ def _send_family_emails(rows):
     for calendars whose own "Email the patient" is on in GHL. Best effort: any failure is logged, nothing else."""
     try:
         _od, ghl = _clients()
-        on, by_owner = {}, {}
+        on, by_owner, wf = {}, {}, _workflow_clinic()
         for r in rows:
             if r.get("kept") or not r.get("email"):
                 continue   # their own contact has the email: GHL's own email reaches them
+            if r.get("covered"):
+                continue   # (Dec 11) in the family's one workflow email, to the address it was booked with
             try:   # (Dec 4) the contact the booking landed on, as GHL has it: saving can reuse the same person's
                 # existing contact (found by phone), which may have an email: then GHL's own email reaches it
                 if ((ghl.get_contact(r["contact"]) or {}).get("contact") or {}).get("email"):
@@ -1201,6 +1266,8 @@ def _send_family_emails(rows):
                 log(f"Scheduler: couldn't read the patient's contact ({str(e)[:150]}): no confirmation sent for it, "
                     f"so it can't be a second one")
                 continue
+            if r["cal"] not in on and wf:   # (Dec 11) the workflow's email can't reach a contact without one
+                on[r["cal"]] = True
             if r["cal"] not in on:
                 try:
                     on[r["cal"]] = bool(ghl.patient_email_on(r["cal"]))
@@ -1332,11 +1399,11 @@ def _contact(ghl, f, shares=None, info=None):
             tags = tags + ["Shared contact details"]
     try:
         res = _upsert(ghl, f, phone, email, tags)
-        info["email_kept"] = bool(email)
+        info["email_kept"], info["phone_kept"] = bool(email), bool(phone)
     except _Duplicate as d:
         name = str(d.meta.get("contactName", "")).strip().lower()
         if name == f"{f['first']} {f['last']}".strip().lower() and d.meta.get("contactId"):
-            info["email_kept"] = True
+            info["email_kept"] = info["phone_kept"] = True
             return d.meta["contactId"]   # the same person is already a contact: use it
         info["dup_name"] = d.meta.get("contactName") or "another contact"
         field = str(d.meta.get("matchingField", "")).lower()   # drop what clashed first, then both
@@ -1346,7 +1413,7 @@ def _contact(ghl, f, shares=None, info=None):
         for ph, em in (("" if field == "phone" else phone, "" if field in ("email",) else email), ("", "")):
             try:
                 res = _upsert(ghl, f, ph, em, tags + ["Shared contact details"])
-                info["email_kept"] = bool(em)
+                info["email_kept"], info["phone_kept"] = bool(em), bool(ph)
                 break
             except _Duplicate:
                 continue

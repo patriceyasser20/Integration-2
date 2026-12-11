@@ -594,7 +594,14 @@
   /* (Dec 11) GHL's tracker gets each patient's details once their appointment is booked (Reserve appointment, then
      the booking worked): the clinic's GHL workflow email then finds the booking's details on the contact. */
   function mirrorBooked(all, rows) {
-    all.forEach(function (p, i) { if (!rows || (rows[i] && rows[i].ok)) ghlMirror(p.f); });
+    all.forEach(function (p, i) {
+      var r = rows && rows[i];
+      if (rows && !(r && r.ok)) return;
+      var g = r && r.ghl;   // (Dec 11) only the phone / email the patient's OWN contact has (the server says which):
+      if (!g) return ghlMirror(p.f);   // GHL then can't file a kid's booking on their mother's contact
+      if (!g.email && !g.phone) return;   // none of their own: they're in the family's one email (or the server's)
+      ghlMirror(Object.assign({}, p.f, { email: g.email || "", phone: g.phone || "" }));
+    });
   }
 
   function book() {

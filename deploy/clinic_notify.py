@@ -79,17 +79,19 @@ def _webhook(subject, text, bookings):
     log("Clinic alert sent to the webhook.")
 
 
-def send(bookings):
-    """bookings: [{name,type,minutes,when,phone,email,dob,gender,notes,shares}] that were just booked."""
+def send(bookings, email=True):
+    """bookings: [{name,type,minutes,when,phone,email,dob,gender,notes,shares}] that were just booked. email=False
+    (Dec 11): the clinic's GHL workflow emails it about the booking, so this email would be a second one."""
     if not bookings:
         return
     subject, text = _message(bookings)
-    for name, fn in (("email", lambda: _email(subject, text)), ("webhook", lambda: _webhook(subject, text, bookings))):
+    for name, fn in (("email", lambda: _email(subject, text) if email else None),
+                     ("webhook", lambda: _webhook(subject, text, bookings))):
         try:
             fn()
         except Exception as e:
             log(f"Clinic alert ({name}) failed: {e}")
 
 
-def send_in_background(bookings):
-    threading.Thread(target=send, args=(bookings,), name="clinic-alert", daemon=True).start()
+def send_in_background(bookings, email=True):
+    threading.Thread(target=send, args=(bookings, email), name="clinic-alert", daemon=True).start()

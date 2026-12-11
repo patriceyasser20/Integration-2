@@ -76,7 +76,8 @@ print("ok  booking form: loads GHL's tracking script with the clinic's ID, once;
 assert "S.step = 2; render();" in src and "ghlMirror(S.f)" not in src
 _bk = src.split("function book()", 1)[1]
 assert "ghlMirror" not in _bk.split("fetch(", 1)[0] and "mirrorBooked(all, x.j.appointments);" in _bk
-assert "if (!rows || (rows[i] && rows[i].ok)) ghlMirror(p.f);" in src
+assert "if (rows && !(r && r.ok)) return;" in src and "if (!g) return ghlMirror(p.f);" in src   # booked only
+# (Dec 11) only the phone / email the patient's own contact has (test_family_workflow.py runs it in a browser)
 js = src.split("function ghlMirror(", 1)[1]
 js = "function ghlMirror(" + js.split("\n  }\n", 1)[0] + "\n  }\n"
 fake = r"""

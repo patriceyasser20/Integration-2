@@ -1,0 +1,252 @@
+"""(Dec 11) A family booked with one phone and email, in a clinic whose GHL workflow sends the booking emails.
+Patrice: "let the trigger send email for Sara and the server send for the kids", and no email twice to the clinic or
+the patient.
+  * Each booked patient's form goes to GHL's tracker with only the phone / email THEIR OWN contact has, so GHL can
+    never file a kid's booking on Sara's contact (that ran Sara's workflow again: emails twice, with Sara's details).
+  * A patient whose own contact has neither (a kid sharing both): no form to GHL (the workflow doesn't run for them);
+    the server sends the clinic's email for that booking (To the calendar's team member, CC, BCC + Profound team), and
+    the one confirmation listing the kids goes to the shared address (even with GHL's calendar email switched off).
+  * Everyone else: the workflow only; the server's notes are dropped, the old alert email (SCHEDULER_ALERT_EMAILS)
+    isn't sent.
+  * The workflow's To: a custom value "Booking To - <calendar>" with the calendar's team member's email (Patrice:
+    the team member set in the dashboard), used with To User Type "Custom Email".
+
+    python test_family_workflow.py
+"""
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+src = open(os.path.join(HERE, "test_scheduler.py"), encoding="utf-8").read()
+exec(src.split('print("--- 1. config')[0])   # fake Open Dental / GHL, the scheduler app (c), book(), BODY, DAY
+import scheduler  # noqa: E402
+import booking_bcc  # noqa: E402
+
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    print(("PASS " if ok else "FAIL ") + name)
+    failed += 0 if ok else 1
+
+
+ghl.sent, ghl.switch = [], {"CAL1": False, "CAL2": False}   # the workflow clinic: GHL's calendar emails are off
+ghl.patient_email_on = lambda cal: ghl.switch.get(cal, False)
+ghl.send_email = lambda contact_id, subject, html: ghl.sent.append((contact_id, subject, html))
+
+
+def get_contact(cid):
+    for i, x in enumerate(ghl.contacts, 1):
+        if f"C{i}" == cid:
+            return {"contact": {"id": cid, "email": x[3]}}
+    for e, o in ghl.owners.items():
+        if o[0] == cid:
+            return {"contact": {"id": cid, "email": e}}
+    return {"contact": {"id": cid, "email": ""}}
+
+
+ghl.get_contact = get_contact
+fields = []
+ghl.set_contact_fields = lambda cid, v: fields.append((cid, dict(v)))
+scheduler._family_in_background = scheduler._send_family_emails   # inline here (a thread on the server)
+WF = {"on": True}
+scheduler._workflow_clinic = lambda: WF["on"]
+notes = []
+real_queue = booking_bcc.queue
+booking_bcc.queue = lambda entry, folder=None: notes.append(dict(entry))
+alerts = []
+import clinic_notify  # noqa: E402
+real_email = clinic_notify._email
+clinic_notify._email = lambda subject, text: alerts.append(subject)
+config.SCHEDULER_ALERT_EMAILS = ["front@clinic.test"]
+real_bg = clinic_notify.send_in_background
+clinic_notify.send_in_background = clinic_notify.send   # inline
+D2 = (d + timedelta(days=9)).isoformat()
+
+
+def many(*people):
+    scheduler._hits.clear()
+    return c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=D2, **p) for p in people]})
+
+
+print("--- Sara and her two kids: one phone, one email")
+ghl.owners = {}
+nc = len(ghl.contacts)
+r = many({"time": "10:00", "first_name": "Sara", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
+          "existing": "yes", "notes": ""},
+         {"time": "10:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
+          "birth_date": "2015-02-03", "existing": "no", "notes": "Loose tooth"},
+         {"time": "11:00", "first_name": "Lina", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
+          "birth_date": "2016-03-04", "existing": "no", "notes": ""})
+rows = (r.get_json() or {}).get("appointments") or []
+check("all three booked", r.status_code == 200 and len(rows) == 3 and all(x["ok"] for x in rows))
+g = [x.get("ghl") for x in rows]
+check("Sara's form to GHL: her phone and email (her own contact has them): the workflow runs once, for her",
+      g[0] == {"email": "sara@t.com", "phone": "+14165550400"})
+check("Adam's and Lina's: no form (their contacts have neither): the workflow doesn't run for them",
+      g[1] == {"email": "", "phone": ""} and g[2] == {"email": "", "phone": ""})
+sara_id = f"C{nc + 1}"
+mine = [x[1] for x in fields if x[0] == sara_id]
+fam = mine[-1] if mine else {}
+check("Sara's contact, last written: the whole family's appointments (the one email)",
+      "Sara Lewis" in fam.get("Booking Treatment", "") and "Adam Lewis" in fam.get("Booking Treatment", "")
+      and "Lina Lewis" in fam.get("Booking Treatment", "") and "11:00 AM" in fam.get("Booking Date and Time", ""))
+check("... New Patient for each, and only the messages written", fam.get("Booking New Patient") ==
+      "Sara Lewis: No; Adam Lewis: Yes; Lina Lewis: Yes" and fam.get("Booking Message") == "Adam Lewis: Loose tooth")
+check("no confirmation from the server (the family's workflow email reaches sara@t.com)", ghl.sent == [])
+check("no clinic email from the server (the workflow's one email has all three)",
+      not [n for n in notes if n.get("server") == "1"] and len(notes) == 3)
+check("the old alert email (SCHEDULER_ALERT_EMAILS): not sent (the workflow emails the clinic)", alerts == [])
+fields.clear(); notes.clear()
+
+print("--- the dad, with his own email, in the same visit: his own email")
+nc = len(ghl.contacts)
+r = many({"time": "15:00", "first_name": "Sara", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400"},
+         {"time": "15:00", "first_name": "Omar", "last_name": "Lewis", "email": "omar@t.com", "phone": "14165550400"},
+         {"time": "16:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
+          "birth_date": "2015-02-03"})
+g = [x.get("ghl") for x in (r.get_json() or {}).get("appointments") or []]
+check("Omar's form: his own email (not the shared phone); Adam: none", g[1:] ==
+      [{"email": "omar@t.com", "phone": ""}, {"email": "", "phone": ""}])
+fam = [x[1] for x in fields if x[0] == f"C{nc + 1}"][-1:] or [{}]
+check("Adam is in Sara's email (whose details he shares), Omar isn't", "Adam Lewis" in fam[0].get("Booking Treatment", "")
+      and "Omar" not in fam[0].get("Booking Treatment", ""))
+check("nothing from the server", ghl.sent == [] and not [n for n in notes if n.get("server") == "1"])
+fields.clear(); notes.clear()
+
+print("--- nobody to share with: the server emails")
+real_contact = scheduler._contact
+scheduler._contact = lambda ghl_, f, shares=None, info=None: (info.update(email_kept=False, phone_kept=False,
+                                                                         email_owner="OLDX"), "CX")[1]
+r = many({"time": "09:00", "first_name": "Kim", "last_name": "Nobody", "email": "x@t.com", "phone": "14165550700"})
+scheduler._contact = real_contact
+check("no form; the server's clinic email; the confirmation to the address's contact",
+      (r.get_json() or {}).get("appointments", [{}])[0].get("ghl") == {"email": "", "phone": ""}
+      and [n["name"] for n in notes if n.get("server") == "1"] == ["Kim Nobody"]
+      and [x[0] for x in ghl.sent] == ["OLDX"])
+ghl.sent.clear(); notes.clear(); fields.clear()
+
+print("--- the email belongs to someone else, the phone is the patient's own")
+ghl.owners = {"jade@t.com": ("OLDJ", "Jade", "Franklin")}
+r = many({"time": "12:00", "first_name": "Ay", "last_name": "Test", "email": "jade@t.com", "phone": "14165550500"})
+rows = (r.get_json() or {}).get("appointments") or []
+check("the form to GHL: the phone only (GHL finds this patient's contact by it, never Jade's)",
+      rows and rows[0].get("ghl") == {"email": "", "phone": "+14165550500"})
+check("the workflow emails the clinic: no server email for it", not [n for n in notes if n.get("server") == "1"])
+check("the patient's confirmation: from the server to that address (the workflow can't: no email on the contact)",
+      len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDJ")
+ghl.sent.clear(); notes.clear(); ghl.owners = {}
+
+print("--- one booking (/scheduler/book)")
+scheduler._hits.clear()
+r = c.post("/scheduler/book", json=dict(BODY, date=D2, time="14:00", email="solo@t.com", phone="14165550600"))
+check("the answer says what goes to GHL", r.status_code == 200
+      and (r.get_json() or {}).get("ghl") == {"email": "solo@t.com", "phone": "+14165550600"})
+check("no server email, no confirmation from us (the workflow sends both)",
+      not ghl.sent and not [n for n in notes if n.get("server") == "1"])
+notes.clear()
+
+print("--- a clinic without the workflow (CFG_GHL_WORKFLOW_EMAIL \"0\"): as before")
+WF["on"] = False
+nc = len(ghl.contacts)
+r = many({"time": "13:00", "first_name": "Sara", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400"},
+         {"time": "13:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
+          "birth_date": "2015-02-03"})
+check("GHL's calendar email off: no confirmation from us (as before)", r.status_code == 200 and not ghl.sent)
+check("no note marked for the server", not [n for n in notes if n.get("server") == "1"])
+check("the old alert email still goes", len(alerts) == 1)
+WF["on"] = True
+booking_bcc.queue, clinic_notify._email, clinic_notify.send_in_background = real_queue, real_email, real_bg
+config.SCHEDULER_ALERT_EMAILS = []
+
+print("--- the front door: a workflow clinic's notes")
+root = tempfile.mkdtemp()
+for name, server in (("Sara Lewis", ""), ("Adam Lewis", "1")):
+    booking_bcc.queue({"cal": "CAL-EM", "cal_name": "Emergencies", "name": name, "type": "Exam", "when": "Mon",
+                       "phone": "+1416", "email": "sara@t.com", "server": server}, folder=os.path.join(root, "bk1"))
+mails = []
+n = booking_bcc.send_pending(["bk1"], root, workflow_for=lambda cid: True, lists_for=lambda cid: {"CAL-EM": ["b@x.t"]},
+                             name_of=lambda cid: "Demo Dental", everyone=lambda: ["fadi@p.t"],
+                             cc_for=lambda cid: {"CAL-EM": ["cc@x.t"]}, to_for=lambda cid: {},
+                             wf_to_for=lambda cid: {"CAL-EM": "front@x.t"},
+                             send_mail=lambda to, cc, bcc, s, t: mails.append((to, cc, bcc, s, t)) or True)
+check("one email: Adam's, To the team member, CC, BCC + the Profound team", n == 1 and len(mails) == 1
+      and mails[0][0] == ["front@x.t"] and mails[0][1] == ["cc@x.t"] and mails[0][2] == ["b@x.t", "fadi@p.t"]
+      and "Adam Lewis" in mails[0][3])
+check("both notes gone (Sara's dropped: the workflow sent hers)", booking_bcc.pending(os.path.join(root, "bk1")) == [])
+booking_bcc.queue({"cal": "CAL-EM", "cal_name": "Emergencies", "name": "Lina Lewis", "type": "Exam", "when": "Mon",
+                   "server": "1"}, folder=os.path.join(root, "bk1"))
+mails.clear()
+booking_bcc.send_pending(["bk1"], root, workflow_for=lambda cid: True, lists_for=lambda cid: {},
+                         name_of=lambda cid: "Demo Dental", everyone=lambda: [], cc_for=lambda cid: {},
+                         to_for=lambda cid: {}, wf_to_for=lambda cid: {"CAL-EM": "front@x.t"},
+                         send_mail=lambda to, cc, bcc, s, t: mails.append((to, cc, bcc, s, t)) or True)
+check("nobody but the team member: still sent to them", len(mails) == 1 and mails[0][0] == ["front@x.t"])
+check("the note's field is kept", "server" in booking_bcc.FIELDS)
+
+print("--- the workflow's To: \"Booking To - <calendar>\"")
+from dashboard import custom_values  # noqa: E402
+check("three names per calendar", custom_values.names("Emergencies") ==
+      ("Booking CC - Emergencies", "Booking BCC - Emergencies", "Booking To - Emergencies"))
+
+
+class R:
+    def __init__(self, code, data):
+        self.status_code, self._d = code, data
+
+    def json(self):
+        return self._d
+
+
+sent = []
+real_get, real_post, real_put = requests.get, requests.post, requests.put
+requests.get = lambda url, **kw: R(200, {"customValues": []})
+requests.post = lambda url, json=None, **kw: (sent.append(json), R(201, {"customValue": {
+    "id": "V%d" % len(sent), "fieldKey": "{{ custom_values.x%d }}" % len(sent)}}))[1]
+requests.put = lambda url, json=None, **kw: (sent.append(json), R(200, {}))[1]
+real_loc, real_tok = custom_values.location_id, custom_values._token
+custom_values.location_id = lambda cid: "LOC"
+custom_values._token = lambda cid: ("https://api.test", "tok")
+try:
+    keys = custom_values.save_booking_values("bk1", [{"ghl_calendar_id": "CAL-EM", "name": "Emergencies"}],
+                                             {"CAL-EM": ["cc@x.t"]}, {}, [], to={"CAL-EM": "front@x.t"})
+    check("the team member's email written as \"Booking To - Emergencies\"",
+          {"name": "Booking To - Emergencies", "value": "front@x.t"} in sent and "to" in (keys or {}).get("CAL-EM", {}))
+    sent.clear()
+    custom_values.save_booking_values("bk1", [{"ghl_calendar_id": "CAL-EM", "name": "Emergencies"}], {}, {}, [], to={})
+    check("no team member known: no To value written (an empty one would send nowhere)",
+          not [x for x in sent if x["name"].startswith("Booking To")])
+finally:
+    requests.get, requests.post, requests.put = real_get, real_post, real_put
+    custom_values.location_id, custom_values._token = real_loc, real_tok
+
+print("--- the booking form (a browser): GHL gets only the patient's own phone / email")
+ns = {"__file__": os.path.join(HERE, "test_ghl_one_submission.py"), "__name__": "ghl_one"}
+exec(open(ns["__file__"], encoding="utf-8").read().split("if sync_playwright:")[0], ns)
+if ns["sync_playwright"]:
+    with ns["sync_playwright"]() as pw:
+        try:
+            br = pw.chromium.launch()
+        except Exception as e:
+            print("(no browser here, skipped: " + str(e).splitlines()[0][:100] + ")")
+            br = None
+        if br:
+            row = {"ok": True, "name": "Ann Lee", "type": "Dental Emergency", "when": "Mon, Dec 14 at 9:30 AM"}
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "ann@example.com", "phone": "+14165550123"})]}
+            check("her own phone and email: 1 form, with her email", ns["run"](br, lambda pg: None)[1] == ["Ann|ann@example.com"])
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "", "phone": "+14165550123"})]}
+            check("the email isn't hers: the form without it", ns["run"](br, lambda pg: None)[1] == ["Ann|"])
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "", "phone": ""})]}
+            check("neither is hers (a kid): no form at all", ns["run"](br, lambda pg: None)[1] == [])
+            ns["BOOKED"] = {"appointments": [row]}
+            check("an older server that doesn't say: as before (what was typed)",
+                  ns["run"](br, lambda pg: None)[1] == ["Ann|ann@example.com"])
+            br.close()
+else:
+    print("(Playwright isn't installed here: skipped)")
+
+print(f"\n{'ALL PASSED' if not failed else str(failed) + ' FAILED'}")
+sys.exit(1 if failed else 0)

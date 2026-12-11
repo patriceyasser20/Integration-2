@@ -6,6 +6,7 @@ hold two custom values per calendar, which the server writes on every Save of th
 
     "Booking CC - <calendar>"    the calendar's CC list, comma-separated
     "Booking BCC - <calendar>"   its BCC list, then the Profound team, each address once
+    "Booking To - <calendar>"    (Dec 11) its team member's email: the Internal Notification's To (Custom Email)
 
 Made when missing, changed in place otherwise (found by name), never written when already right. GHL makes each
 one's merge field from the name ({{custom_values.booking_cc__emergencies}}); the card shows it, to paste into the
@@ -36,9 +37,9 @@ def location_id(cid):
 
 
 def names(cal_name):
-    """(CC name, BCC name) of a calendar's two custom values."""
+    """(CC name, BCC name, To name) of a calendar's custom values."""
     n = " ".join(str(cal_name or "").split())[:80] or "calendar"
-    return f"Booking CC - {n}", f"Booking BCC - {n}"
+    return f"Booking CC - {n}", f"Booking BCC - {n}", f"Booking To - {n}"
 
 
 def _field(cv):
@@ -60,9 +61,10 @@ def _why(r):
     return f"HTTP {r.status_code}{': ' + str(msg)[:150] if msg else ''}.{hint}"
 
 
-def save_booking_values(cid, cals, cc, bcc, team):
+def save_booking_values(cid, cals, cc, bcc, team, to=None):
     """Writes each calendar's two custom values. cals: [{"ghl_calendar_id", "name"}]; cc / bcc: {calendar id:
-    [emails]}; team: the Profound team's emails (added to every BCC). Returns {calendar id: {"cc": merge field,
+    [emails]}; team: the Profound team's emails (added to every BCC); to (Dec 11): {calendar id: its team member's
+    email}, the workflow's To ("Booking To - <calendar>", To User Type "Custom Email"; not written when unknown). Returns {calendar id: {"cc": merge field,
     "bcc": merge field}}, or None when the clinic isn't connected to GHL (nothing written). RuntimeError with GHL's
     reason when GHL refuses."""
     loc = location_id(cid)
@@ -82,8 +84,11 @@ def save_booking_values(cid, cals, cc, bcc, team):
         cc_list = [x for x in dict.fromkeys(cc.get(k) or []) if x]
         bcc_list = [x for x in dict.fromkeys(list(bcc.get(k) or []) + list(team or [])) if x]
         keys = {}
-        for which, name, value in (("cc", names(cal["name"])[0], ", ".join(cc_list)),
-                                   ("bcc", names(cal["name"])[1], ", ".join(bcc_list))):
+        main = str((to or {}).get(k) or "").strip()
+        todo = [("cc", names(cal["name"])[0], ", ".join(cc_list)), ("bcc", names(cal["name"])[1], ", ".join(bcc_list))]
+        if main:
+            todo.append(("to", names(cal["name"])[2], main))
+        for which, name, value in todo:
             old = have.get(name)
             if old and str(old.get("value") or "") == value:
                 keys[which] = _field(old)

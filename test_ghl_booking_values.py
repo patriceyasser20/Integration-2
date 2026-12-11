@@ -159,6 +159,9 @@ vals = {cv["name"]: cv["value"] for cv in g.have}
 check("Save writes the custom values to GHL", vals.get("Booking CC - Emergencies") == "front@clinic.com"
       and vals.get("Booking BCC - Emergencies", "").startswith("hidden@clinic.com, ")
       and all(x in vals.get("Booking BCC - Emergencies", "") for x in DEFAULT))
+check("(Dec 11) the workflow's To: the calendar's team member, as \"Booking To - Emergencies\"",
+      vals.get("Booking To - Emergencies") == "dr.amal@clinic.com"
+      and json.loads(st.get("CFG_GHL_BOOKING_WF_TO") or "{}") == {"CAL-EM": "dr.amal@clinic.com"})
 check("and keeps their merge fields (not shown)", json.loads(st.get("CFG_GHL_BOOKING_VALUES") or "{}").get("CAL-EM", {})
       .get("cc") == "{{custom_values.booking_cc__emergencies}}")
 check("the patient's GHL calendar email switched off too: the workflow emails the patient (Dec 11)", pats == [False])
@@ -172,6 +175,13 @@ got.clear()
 r = a.post(base, data=dict(FORM, csrf=csrf_of(a.get(base))))
 check("after the deploy, the first Save sets every calendar for the workflow even with nothing changed",
       got == [("CAL-EM", ["front@clinic.com"], True)])
+clinic_registry.update_settings("bk100001", {"CFG_GHL_PATIENT_SET": "3", "CFG_GHL_BOOKING_WF_TO": "{}"})
+got.clear()   # a clinic saved before the workflow's To was kept
+r = a.post(base, data=dict(FORM, csrf=csrf_of(a.get(base))))
+check("its first Save after this deploy: every calendar set again, the team member kept for the workflow's To",
+      got == [("CAL-EM", ["front@clinic.com"], True)] and json.loads(clinic_registry.get("bk100001")["settings"]
+                                                                       .get("CFG_GHL_BOOKING_WF_TO") or "{}")
+      == {"CAL-EM": "dr.amal@clinic.com"})
 pg = a.get(base).get_data(as_text=True)
 card = pg[pg.index('id="alerts"'):].split("</section>")[0]
 check("the card: no switch, no merge fields, no workflow talk",

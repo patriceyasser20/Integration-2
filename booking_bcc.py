@@ -22,7 +22,7 @@ from email.message import EmailMessage
 
 FOLDER = "booking_bcc"
 KEEP_HOURS = 24
-FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email")   # phone / email: Dec 7, for the one email
+FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email", "server")   # phone / email: Dec 7, for the one email
 
 
 def log(msg):
@@ -146,6 +146,13 @@ def to_lists(cid):
     """Dec 7: {calendar id: its team member's email} of the calendars whose booking email the Profound server sends
     (CFG_GHL_BOOKING_TO, kept when the Booking alerts card is saved). A calendar not in it: GHL sends its own."""
     return {k: v for k, v in _setting(cid, "CFG_GHL_BOOKING_TO").items() if isinstance(v, str) and v}
+
+
+def wf_to_lists(cid):
+    """(Dec 11) {calendar id: its team member's email} of a workflow clinic (CFG_GHL_BOOKING_WF_TO, kept on Save): the
+    To of its GHL workflow's "Booking To - <calendar>", and of the server's email for a booking the workflow can't
+    see (a patient with no phone / email of their own and nobody of the visit to share an email with)."""
+    return {k: v for k, v in _setting(cid, "CFG_GHL_BOOKING_WF_TO").items() if isinstance(v, str) and v}
 
 
 def cc_lists(cid):
@@ -286,7 +293,7 @@ def send_one(to, subject, text, environ=None):
 
 
 def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, send=None, everyone=None, to_for=None,
-                 cc_for=None, send_mail=None, workflow_for=None):
+                 cc_for=None, send_mail=None, workflow_for=None, wf_to_for=None):
     """The front door: every clinic's notes sent. A calendar whose email the Profound server sends (Dec 7): one email
     To its team member, CC the others, BCC the hidden copies and the Profound team. Otherwise (GHL emails the team
     member itself): a hidden copy to each BCC address and to the Profound team, each address once, without the
@@ -301,16 +308,21 @@ def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, sen
         notes = pending(os.path.join(data_root, cid))
         if not notes:
             continue
-        if (workflow_for or workflow_sends)(cid):   # Dec 11: its GHL workflow emails everyone
-            for path, _note in notes:
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-            continue
+        wf = (workflow_for or workflow_sends)(cid)
+        if wf:   # Dec 11: its GHL workflow emails everyone, except about a note marked "server" (no form went to GHL)
+            for path, note in notes:
+                if not (note and note.get("server") == "1"):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+            notes = [(p, n) for p, n in notes if n and n.get("server") == "1"]
+            if not notes:
+                continue
         try:
             bcc = lists_for(cid) or {}
-            tos, ccs = to_for(cid) or {}, cc_for(cid) or {}
+            tos, ccs = (wf_to_for or wf_to_lists)(cid) if wf else to_for(cid), cc_for(cid) or {}
+            tos = tos or {}
         except Exception as e:      # the lists can't be read right now: the notes wait for the next look
             log(f"{cid}: couldn't read its BCC lists ({e.__class__.__name__})")
             continue
@@ -322,6 +334,8 @@ def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, sen
             to = list(dict.fromkeys(to + mine)) if note else []
             ok = True
             main = tos.get(note.get("cal")) if note else None
+            if wf and not main:   # no team member known: the first CC address is the To
+                main = next((x for x in ccs.get(note.get("cal")) or [] if x), None)
             if main:   # Dec 7: the one email, with a real CC
                 cc = [x for x in dict.fromkeys(ccs.get(note.get("cal")) or []) if x and x != main]
                 hidden = [x for x in to if x != main and x not in cc]

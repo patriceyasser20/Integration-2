@@ -1407,7 +1407,8 @@ def _save_workflow(cid, on, who):
     return True
 
 
-PATIENT_EMAIL_VERSION = "3"   # Dec 11: the patient's email from the clinic's GHL workflow (its calendar email off)
+PATIENT_EMAIL_VERSION = "4"   # Dec 11: the patient's email from the clinic's GHL workflow (its calendar email off);
+# "4": also each calendar's team member kept for the workflow's To (CFG_GHL_BOOKING_WF_TO, "Booking To - <calendar>")
 
 
 def _workflow_unset(cid):
@@ -1446,7 +1447,7 @@ def _sync_booking_values(cid, cals, who):
     from . import custom_values
     try:
         keys = custom_values.save_booking_values(cid, cals, _alert_emails(cid), _bcc_emails(cid),
-                                                 booking_bcc.profound_for(cid))
+                                                 booking_bcc.profound_for(cid), to=booking_bcc.wf_to_lists(cid))
     except Exception as ex:
         store.audit(who, "booking email custom values", f"{cid}: refused: {str(ex)[:200]}")
         return f"GHL didn't save the booking email's custom values ({str(ex)[:240]})"
@@ -1465,9 +1466,11 @@ def _apply_alerts(cid, cals, wanted, patient, who):
     users = {x["ghl_calendar_id"]: x.get("ghl_user_id") for x in cals}
     sends = booking_bcc.can_send()   # Dec 7: the Profound server sends the one email To / CC / BCC when it can...
     wf = booking_bcc.workflow_sends(cid)   # Dec 11: ...unless the clinic's GHL workflow sends it
-    done, bad, tos = {}, [], {}
+    done, bad, tos, wf_tos = {}, [], {}, {}
     for k in wanted:
         to = calendars.team_member_email(cid, k, users.get(k)) if sends and not wf else ""   # ...and knows who it's To
+        if wf:   # (Dec 11) the workflow's To: "Booking To - <calendar>", the calendar's team member
+            wf_tos[k] = calendars.team_member_email(cid, k, users.get(k))
         try:
             if to or wf:   # GHL's own email to the team member and the CC list switched off: nobody gets it twice
                 # (Dec 11) a clinic's GHL workflow also emails the patient: GHL's calendar email to them off too
@@ -1482,6 +1485,10 @@ def _apply_alerts(cid, cals, wanted, patient, who):
         now = {k: v for k, v in dict(had, **tos).items() if v}   # a calendar GHL sends for again: off this list
         if now != had:
             _registry().update_settings(cid, {"CFG_GHL_BOOKING_TO": json.dumps(now)})
+        had_wf = booking_bcc.wf_to_lists(cid)
+        now_wf = {k: v for k, v in dict(had_wf, **{k: wf_tos.get(k, "") for k in done if wf}).items() if v}
+        if wf and now_wf != had_wf:
+            _registry().update_settings(cid, {"CFG_GHL_BOOKING_WF_TO": json.dumps(now_wf)})
         _save_alert_emails(cid, done)
         _save_patient_emails(cid, {k: patient[k] for k in done})
         clinics._cache.pop(cid, None)

@@ -37,7 +37,7 @@ notes = booking_bcc.pending(B1)
 check("one note per booking, in the clinic's folder", len(notes) == 1 and notes[0][1]["name"] == "Leo Tester"
       and notes[0][0].startswith(os.path.join(B1, "booking_bcc")))
 check("... with the phone and email for the one email (Dec 7, option a: deleted once sent), never the birth date",
-      set(notes[0][1]) <= {"at", "cal", "cal_name", "name", "type", "when", "phone", "email"} and "dob" not in notes[0][1]
+      set(notes[0][1]) <= {"at", "cal", "cal_name", "name", "type", "when", "phone", "email", "server"} and "dob" not in notes[0][1]
       and notes[0][1]["phone"] == "+14165550199")
 
 for f in [p for p, _n in booking_bcc.pending(B1)]:
