@@ -29,7 +29,11 @@ SCOPES = ("contacts.readonly contacts.write opportunities.readonly opportunities
           # the calls and numbers: where a contact with no source came from (the number it called)
           "conversations.readonly conversations/message.readonly phonenumbers.read numberpools.read "
           # (Dec 4) the confirmation for a patient booked with an email another contact has (scheduler.py)
-          "conversations/message.write").split()
+          "conversations/message.write "
+          # (Dec 11) the booking email: its CC / BCC lists go to the clinic's custom values booking_cc / booking_bcc,
+          # and the workflow itself (only once GHL turns its Workflows API on for the clinic)
+          "locations/customValues.readonly locations/customValues.write "
+          "workflows.readonly workflows.write workflows.publish").split()
 
 
 _CACHE = {}                   # clinic -> (access token, expires_at), in this process only

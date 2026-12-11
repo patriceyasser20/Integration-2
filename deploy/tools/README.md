@@ -45,6 +45,9 @@ it. Never paste their output into chat when it shows patient names.
 - `oryx_payments_check.py`: read-only: does Oryx's API give payments (money collected)? Lists the procedures report's fields and tries likely payments / collections reports
 - `invisalign_check.py`: read-only: where an Invisalign case's value is in Oryx. The procedures report's Invisalign / ortho codes per status (completed, planned) with fees, likely treatment-plan reports, and each Invisalign card in Treatment Started (as case 1, 2 ...) with its patient's procedures since the card was made. No names or ids.
 
+## GHL
+- `workflow_api_check.py`: read-only: can each clinic's GHL keys use GHL's Workflows API (a private beta)? `python tools/workflow_api_check.py` (every clinic), `... aroma` (one), `... --key` (a key typed hidden, e.g. a test account's). Prints no key.
+
 ## On your own computer
 - `run_dashboard_local.py`: the dashboard with made-up sample clinics (no real patients, no keys)
 - `make_keyguide_svgs.py`: draws the pictures for the customer-key guide
