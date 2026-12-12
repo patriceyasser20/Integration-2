@@ -951,10 +951,29 @@ def _write_fields(ghl, contact_id, fields):
         log(f"Scheduler: couldn't write the booking fields on the contact ({e.__class__.__name__}: {str(e)[:120]})")
 
 
-def _write_booking_fields(ghl, contact_id, f, type_name, start):
+def _show_phone(phone):
+    """+14165550500 -> (416) 555-0500 (other numbers as they are)."""
+    d = "".join(ch for ch in str(phone or "") if ch.isdigit())
+    if len(d) == 11 and d[0] == "1":
+        d = d[1:]
+    return f"({d[:3]}) {d[3:6]}-{d[6:]}" if len(d) == 10 else str(phone or "")
+
+
+def _typed_fields(f, info=None):
+    """(Dec 12, Patrice) The email and phone the patient TYPED, for the workflow's clinic email: their contact may not
+    have them (they belong to someone else), so {{contact.email}} would be empty. "(belongs to X)" when they do."""
+    names = (info or {}).get("foreign_names") or {}
+    out = {}
+    for field, kind, val in (("Booking Email", "email", f.get("email") or ""),
+                             ("Booking Phone", "phone", _show_phone(f.get("phone")))):
+        out[field] = (f"{val} (belongs to {names[kind]})" if val and names.get(kind) else val) or "-"
+    return out
+
+
+def _write_booking_fields(ghl, contact_id, f, type_name, start, info=None):
     """Writes them on the contact; never stops a booking."""
     try:
-        ghl.set_contact_fields(contact_id, _booking_fields(f, type_name, start))
+        ghl.set_contact_fields(contact_id, dict(_booking_fields(f, type_name, start), **_typed_fields(f, info)))
     except Exception as e:
         log(f"Scheduler: couldn't write the booking fields on the contact ({e.__class__.__name__}: {str(e)[:120]})")
 
@@ -1055,7 +1074,7 @@ def scheduler_book():
         ghl.add_contact_note(contact_id, note)
     except Exception as e:
         log(f"Scheduler: couldn't save the patient's note: {e}")
-    _write_booking_fields(ghl, contact_id, f, t["name"], start)   # (Dec 11) for the clinic's GHL workflow email
+    _write_booking_fields(ghl, contact_id, f, t["name"], start, info)   # (Dec 11) for the clinic's GHL workflow email
     if info.get("dup_name"):
         log(f"Scheduler: {f['first']} {f['last']} gave contact details that belong to {info['dup_name']} -> booked as "
             f"their own contact and flagged for the front desk.")
@@ -1216,7 +1235,7 @@ def scheduler_book_many():
                     ghl.add_contact_note(contact_id, note)
                 except Exception as e:
                     log(f"Scheduler: couldn't save the patient's note: {e}")
-                _write_booking_fields(ghl, contact_id, f, t["name"], start)   # (Dec 11) for the GHL workflow email
+                _write_booking_fields(ghl, contact_id, f, t["name"], start, info)   # (Dec 11) for the GHL workflow email
                 if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
                 if event_id:

@@ -86,6 +86,9 @@ check("all three booked", r.status_code == 200 and len(rows) == 3 and all(x["ok"
 g = [x.get("ghl") for x in rows]
 check("Sara's form to GHL: her phone and email (her own contact has them): the workflow runs once, for her",
       g[0] == {"email": "sara@t.com", "phone": "+14165550400"})
+sara = [v for c_, v in fields if c_ == f"C{nc + 1}" and v.get("Booking Email")]
+check("(Dec 12) Sara's own email and phone as typed (hers: no \"belongs to\")", sara
+      and sara[-1]["Booking Email"] == "sara@t.com" and sara[-1]["Booking Phone"] == "(416) 555-0400")
 check("Adam's and Lina's: no form (their contacts have neither): the workflow doesn't run for them",
       g[1] == {"email": "", "phone": ""} and g[2] == {"email": "", "phone": ""})
 check("(Dec 12) Sara's form also names the rest of the family (\"Also booked\" in her GHL submission)",
@@ -150,7 +153,14 @@ check("the patient's confirmation: from the server to that address (the workflow
       len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDJ")
 check("(Dec 12) her form says whose the email is", rows and rows[0].get("belongs") == "Email belongs to: Jade Franklin"
       and not rows[0].get("name_only"))
-ghl.sent.clear(); notes.clear(); ghl.owners = {}
+mine = {}
+for cid_, v in fields:
+    if v.get("Booking Email"):
+        mine = v
+check("(Dec 12) the workflow's clinic email can show the email she typed: Booking Email / Booking Phone on her contact",
+      mine.get("Booking Email") == "jade@t.com (belongs to Jade Franklin)"
+      and mine.get("Booking Phone") == "(416) 555-0500")
+ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
 
 print("--- (Dec 12) the email AND the phone belong to someone else (Nicolas Shawn's test)")
 ghl.owners = {"janat@t.com": ("OLDN", "Jana", "Tadros"), "+14165550800": ("OLDN", "Jana", "Tadros")}
