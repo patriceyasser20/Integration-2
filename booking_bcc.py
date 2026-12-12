@@ -22,7 +22,7 @@ from email.message import EmailMessage
 
 FOLDER = "booking_bcc"
 KEEP_HOURS = 24
-FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email", "server")   # phone / email: Dec 7, for the one email
+FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email", "server", "new", "message")   # phone / email: Dec 7, for the one email
 
 
 def log(msg):
@@ -172,6 +172,21 @@ def full_message(note, clinic):
              f"Email:          {note.get('email') or '-'}",
              f"Calendar:       {note.get('cal_name') or note.get('cal') or '-'}"]
     return subject, "\n".join(lines)
+
+
+def clinic_message(note, clinic):
+    """(Dec 12) (subject, text) of the server's email to a workflow clinic about a booking its workflow can't see,
+    worded like that workflow's email (Patrice's Rose City format)."""
+    who = note.get("name") or "-"
+    lines = [f"Hi {clinic} Team,", "There is a new Appointment Form", "",
+             f"New Patient? {note.get('new') or '-'}",
+             f"Patient Name: {who}",
+             f"Patient Email: {note.get('email') or '-'}",
+             f"Patient Phone: {note.get('phone') or '-'}",
+             f"Patient Treatment: {note.get('type') or '-'}",
+             f"Date and Time: {note.get('when') or '-'}",
+             f"Message: {note.get('message') or '-'}"]
+    return "New Website Appointment Form Opportunity in CRM - Immediate Attention Required", "\n".join(lines)
 
 
 def can_send(environ=None):
@@ -339,7 +354,7 @@ def send_pending(clinics, data_root, now=None, lists_for=None, name_of=None, sen
             if main:   # Dec 7: the one email, with a real CC
                 cc = [x for x in dict.fromkeys(ccs.get(note.get("cal")) or []) if x and x != main]
                 hidden = [x for x in to if x != main and x not in cc]
-                subject, text = full_message(note, name_of(cid))
+                subject, text = (clinic_message if wf else full_message)(note, name_of(cid))
                 ok = bool(mail([main], cc, hidden, subject, text))
                 total += 1 if ok else 0
                 to = []

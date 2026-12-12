@@ -96,6 +96,11 @@ check("Sara's contact, last written: the whole family's appointments (the one em
       and "Lina Lewis" in fam.get("Booking Treatment", "") and "11:00 AM" in fam.get("Booking Date and Time", ""))
 check("... New Patient for each, and only the messages written", fam.get("Booking New Patient") ==
       "Sara Lewis: No; Adam Lewis: Yes; Lina Lewis: Yes" and fam.get("Booking Message") == "Adam Lewis: Loose tooth")
+bl = fam.get("Booking Appointments", "").split("<br><br>")
+check("(Dec 12) Booking Appointments: each patient one under the other", len(bl) == 3
+      and bl[0].startswith("<b>Sara Lewis</b> (existing patient)<br>") and bl[0].endswith(" at 10:00 AM")
+      and bl[1].startswith("<b>Adam Lewis</b> (new patient)<br>") and bl[1].endswith("<br>Message: Loose tooth")
+      and bl[2].startswith("<b>Lina Lewis</b> (new patient)<br>") and bl[2].endswith(" at 11:00 AM"))
 check("no confirmation from the server (the family's workflow email reaches sara@t.com)", ghl.sent == [])
 check("no clinic email from the server (the workflow's one email has all three)",
       not [n for n in notes if n.get("server") == "1"] and len(notes) == 3)
@@ -140,6 +145,33 @@ check("the patient's confirmation: from the server to that address (the workflow
       len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDJ")
 ghl.sent.clear(); notes.clear(); ghl.owners = {}
 
+print("--- (Dec 12) the email AND the phone belong to someone else (Nicolas Shawn's test)")
+ghl.owners = {"janat@t.com": ("OLDN", "Jana", "Tadros"), "+14165550800": ("OLDN", "Jana", "Tadros")}
+scheduler._hits.clear()
+r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=(d + timedelta(days=16)).isoformat(), **{"time": "12:30", "first_name": "nicolas", "last_name": "shawn", "email": "janat@t.com",
+          "phone": "14165550800", "existing": "no", "notes": "Broken crown"})]})
+rows = (r.get_json() or {}).get("appointments") or []
+check("no form to GHL at all (the phone went before: GHL ran the workflow on Jana's contact, without the details)",
+      rows and rows[0].get("ok") and rows[0].get("ghl") == {"email": "", "phone": ""})
+check("Nicolas's own contact: neither Jana's email nor her phone", ghl.contacts[-1][2:4] == ("", ""))
+mine = [n for n in notes if n.get("server") == "1"]
+check("the server's clinic email for it, with every detail", len(mine) == 1 and mine[0]["new"] == "Yes"
+      and mine[0]["message"] == "Broken crown" and mine[0]["email"] == "janat@t.com"
+      and mine[0]["phone"] == "+14165550800" and " at 12:30 PM" in mine[0]["when"] and mine[0]["name"] == "Nicolas Shawn")
+subj, text = booking_bcc.clinic_message(mine[0] if mine else {}, "Demo Dental")
+check("... worded like the workflow's clinic email", subj ==
+      "New Website Appointment Form Opportunity in CRM - Immediate Attention Required"
+      and text.startswith("Hi Demo Dental Team,\nThere is a new Appointment Form\n\nNew Patient? Yes\n")
+      and "Patient Name: Nicolas Shawn" in text and f"Patient Treatment: {mine[0]['type'] if mine else '?'}" in text
+      and "Message: Broken crown" in text)
+sent = ghl.sent[0][2] if ghl.sent else ""
+check("the patient's confirmation: worded like the workflow's, no address or phone", len(ghl.sent) == 1
+      and ghl.sent[0][0] == "OLDN" and sent.startswith("<p>Hi Nicolas,</p>")
+      and "Here are the details of your appointment:" in sent and "<b>Nicolas Shawn</b> (new patient)" in sent
+      and "Message: Broken crown" in sent and "If you need to change or cancel it, please call us." in sent
+      and "Questions or changes" not in sent and ghl.sent[0][1].startswith("Your appointment"))
+ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
+
 print("--- one booking (/scheduler/book)")
 scheduler._hits.clear()
 r = c.post("/scheduler/book", json=dict(BODY, date=D2, time="14:00", email="solo@t.com", phone="14165550600"))
@@ -175,7 +207,7 @@ n = booking_bcc.send_pending(["bk1"], root, workflow_for=lambda cid: True, lists
                              send_mail=lambda to, cc, bcc, s, t: mails.append((to, cc, bcc, s, t)) or True)
 check("one email: Adam's, To the team member, CC, BCC + the Profound team", n == 1 and len(mails) == 1
       and mails[0][0] == ["front@x.t"] and mails[0][1] == ["cc@x.t"] and mails[0][2] == ["b@x.t", "fadi@p.t"]
-      and "Adam Lewis" in mails[0][3])
+      and "Patient Name: Adam Lewis" in mails[0][4])
 check("both notes gone (Sara's dropped: the workflow sent hers)", booking_bcc.pending(os.path.join(root, "bk1")) == [])
 booking_bcc.queue({"cal": "CAL-EM", "cal_name": "Emergencies", "name": "Lina Lewis", "type": "Exam", "when": "Mon",
                    "server": "1"}, folder=os.path.join(root, "bk1"))

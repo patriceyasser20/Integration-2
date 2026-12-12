@@ -874,11 +874,32 @@ def _norm_phone(raw):
 
 
 def _booking_fields(f, type_name, start):
-    """(Dec 11) The contact's booking fields, for the clinic's GHL workflow email."""
+    """(Dec 11) The contact's booking fields, for the clinic's GHL workflow email. Dec 12: Booking Appointments,
+    every appointment of the email laid out one under the other (_appt_block)."""
     return {"Booking New Patient": {"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""),
             "Booking Treatment": type_name,
             "Booking Date and Time": _when(start),
-            "Booking Message": f.get("notes") or "-"}
+            "Booking Message": f.get("notes") or "-",
+            "Booking Appointments": _appt_block(f, type_name, start)}
+
+
+def _display_name(f):
+    """The patient's name as typed, each word starting with a capital ("test test4" -> "Test Test4")."""
+    return " ".join(w[:1].upper() + w[1:] for w in f"{f.get('first', '')} {f.get('last', '')}".split())
+
+
+def _appt_block(f, type_name, start):
+    """(Dec 12) One appointment for the emails (HTML lines):
+        <b>Sara Lewis</b> (new patient)
+        Dental Emergency
+        Wednesday, December 16, 2026 at 1:00 PM
+        Message: ... (only when there is one)"""
+    import html as _h
+    who = {"no": " (new patient)", "yes": " (existing patient)"}.get(f.get("existing") or "", "")
+    lines = [f"<b>{_h.escape(_display_name(f))}</b>{who}", _h.escape(type_name), _h.escape(_when(start))]
+    if (f.get("notes") or "").strip():
+        lines.append("Message: " + _h.escape(f["notes"].strip()))
+    return "<br>".join(lines)
 
 
 def _workflow_clinic():
@@ -895,8 +916,9 @@ def _ghl_ids(f, info):
     """(Dec 11) The phone / email the booking form hands GHL's tracker for this patient: only those THEIR OWN contact
     has, so GHL can't file the booking on another person's contact (a kid's on their mother's: her workflow ran again,
     emails twice with her details). Neither: no form at all, and the server emails for that booking."""
-    return {"email": f["email"] if info.get("email_kept", True) else "",
-            "phone": f["phone"] if info.get("phone_kept", True) else ""}
+    foreign = info.get("foreign") or ()
+    return {"email": f["email"] if info.get("email_kept", True) and "email" not in foreign else "",
+            "phone": f["phone"] if info.get("phone_kept", True) and "phone" not in foreign else ""}
 
 
 def _family_fields(items):
@@ -906,6 +928,7 @@ def _family_fields(items):
         return _booking_fields(*items[0])
     each = [(f"{f['first']} {f['last']}".strip(), _booking_fields(f, ty, st)) for f, ty, st in items]
     out = {k: "; ".join(f"{n}: {v[k]}" for n, v in each if v[k]) for k in each[0][1]}
+    out["Booking Appointments"] = "<br><br>".join(v["Booking Appointments"] for _n, v in each)   # (Dec 12)
     out["Booking Message"] = "; ".join(f"{n}: {v['Booking Message']}" for n, v in each
                                        if v["Booking Message"] != "-") or "-"
     return out
@@ -1043,12 +1066,14 @@ def scheduler_book():
     except Exception as e:
         log(f"Scheduler: couldn't send the clinic alert: {e}")
     if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
-        _bcc_note(cal, f"{f['first']} {f['last']}".strip(), t["name"], _when(start), phone=f["phone"], email=f["email"],
-                  server=wf and not any(ids.values()))
+        _bcc_note(cal, _display_name(f), t["name"], _when(start), phone=f["phone"], email=f["email"],
+                  server=wf and not any(ids.values()),
+                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "")
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
         _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                 "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
-                                "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"]}])
+                                "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"],
+                                "first": _display_name(dict(f, last="")), "block": _appt_block(f, t["name"], start)}])
     return jsonify(ok=True, when=_when(start), type=t["name"], ghl=ids)
 
 
@@ -1144,12 +1169,14 @@ def scheduler_book_many():
                 else:
                     groups[i] = [(f, t["name"], start)]
                 done[i] = {"contact": contact_id, "ids": row["ghl"], "kept": info.get("email_kept", True)}
-                _bcc_note(cal, row["name"], t["name"], row["when"], phone=f["phone"], email=f["email"],
-                          server=wf and not any(row["ghl"].values()) and j is None)
+                _bcc_note(cal, _display_name(f), t["name"], row["when"], phone=f["phone"], email=f["email"],
+                          server=wf and not any(row["ghl"].values()) and j is None,
+                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "")
                 family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"],
-                               "covered": j is not None and done[j]["kept"]})
+                               "covered": j is not None and done[j]["kept"],
+                               "first": _display_name(dict(f, last="")), "block": _appt_block(f, t["name"], start)})
                 booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
                                "phone": f["phone"], "email": f["email"], "dob": f["dob"], "gender": f["gender"],
                                "notes": f["notes"],
@@ -1226,7 +1253,7 @@ def _create_appointment(ghl, cal, contact_id, start, end, title, f):
         return ghl.create_calendar_appointment(*args, **kw)
 
 
-def _bcc_note(cal, name, type_name, when, phone="", email="", server=False):
+def _bcc_note(cal, name, type_name, when, phone="", email="", server=False, new="", message=""):
     """A note for this booking's email (booking_bcc.py: the front door sends it, then deletes the note). Dec 7: with
     the phone and email, for the one email To / CC / BCC that has GHL's details. Dec 11, server: a workflow clinic's
     booking its workflow won't email about (no form went to GHL): the front door sends this one. Never raises."""
@@ -1234,7 +1261,7 @@ def _bcc_note(cal, name, type_name, when, phone="", email="", server=False):
         import booking_bcc
         booking_bcc.queue({"cal": cal.get("ghl_calendar_id"), "cal_name": cal.get("name") or "", "name": name,
                            "type": type_name, "when": when, "phone": phone, "email": email,
-                           "server": "1" if server else ""})
+                           "server": "1" if server else "", "new": new, "message": message})
     except Exception as e:
         log(f"Scheduler: couldn't leave the BCC note ({e.__class__.__name__})")
 
@@ -1294,23 +1321,36 @@ def _send_family_emails(rows):
 
 
 def _family_message(items):
-    """(subject, html) of that email: who was booked, the service, when; the clinic's name, phone and address."""
+    """(subject, html) of that email, worded like the clinic's GHL workflow email to the patient (Dec 12, Patrice):
+    "Hi <first name>", every appointment one under the other (_appt_block), no address or phone."""
     import html as _h
     clinic = _cfg("SCHEDULER_CLINIC", {}) or {}
-    name = str(clinic.get("name") or "").strip()
+    name = str(clinic.get("name") or "").strip() or _clinic_display_name()
     one = len(items) == 1
-    subject = ("Appointment confirmed" if one else "Appointments confirmed") + (f" - {name}" if name else "")
-    lis = "".join(f"<li><b>{_h.escape(i['name'])}</b>: {_h.escape(i['type'])}, {_h.escape(i['when'])}</li>"
-                  for i in items)
-    out = [f"<p>Hello,</p><p>{'This appointment was' if one else 'These appointments were'} booked online"
-           f"{' at <b>' + _h.escape(name) + '</b>' if name else ''} with this email address, and "
-           f"{'is' if one else 'are'} confirmed:</p><ul>{lis}</ul>"]
-    if clinic.get("phone"):
-        out.append(f"<p>Questions or changes? Call us at {_h.escape(str(clinic['phone']))}.</p>")
-    sig = "<br>".join(_h.escape(str(x)) for x in (name, clinic.get("address") or "") if x)
-    if sig:
-        out.append(f"<p>{sig}</p>")
+    at = f" at {name}" if name else ""
+    subject = f"Your appointment{at} is confirmed" if one else f"Your appointments{at} are confirmed"
+    first = (items[0].get("first") or "").strip()
+    blocks = "<br><br>".join(i.get("block") or (f"<b>{_h.escape(i['name'])}</b><br>{_h.escape(i['type'])}<br>"
+                                                f"{_h.escape(i['when'])}") for i in items)
+    out = [f"<p>Hi {_h.escape(first)},</p>" if first else "<p>Hi,</p>",
+           f"<p>Thank you for booking with {_h.escape(name) or 'us'}. Here are the details of your "
+           f"{'appointment' if one else 'appointments'}:</p>",
+           f"<p>{blocks}</p>",
+           f"<p>If you need to change or cancel {'it' if one else 'them'}, please call us.</p>",
+           f"<p>See you soon,{'<br>' + _h.escape(name) if name else ''}</p>"]
     return subject, "".join(out)
+
+
+def _clinic_display_name():
+    """The clinic's name on the dashboard (booking-only clinics have no SCHEDULER_CLINIC name)."""
+    try:
+        import booking_bcc
+        import ghl_auth
+        cid = ghl_auth.clinic()
+        n = booking_bcc.clinic_name(cid)
+        return "" if n == cid else n
+    except Exception:
+        return ""
 
 
 def _when(dt):
@@ -1379,7 +1419,7 @@ def _contact(ghl, f, shares=None, info=None):
     # Someone ELSE (a family member) must never be renamed or reused: that is how one patient's booking
     # ended up on another's chart.
     want = (f["first"].strip().lower(), f["last"].strip().lower())
-    same_id, other = None, None
+    same_id, others = None, {}
     for kind, val in (("email", email), ("phone", phone)):
         hit = _lookup_contact(ghl, **{kind: val}) if val else None
         if not hit:
@@ -1388,13 +1428,16 @@ def _contact(ghl, f, shares=None, info=None):
         if nm == want:
             same_id = same_id or hit.get("id")
         else:
-            other = other or (hit, kind)
-    if other and not same_id:
-        hit, kind = other
+            others[kind] = hit
+    info["foreign"] = set(others)   # (Dec 12) never handed to GHL's tracker as this patient's (_ghl_ids)
+    if others and not same_id:
+        hit = others.get("email") or others["phone"]
         info["dup_name"] = f"{hit.get('firstName', '')} {hit.get('lastName', '')}".strip() or "another contact"
-        if kind == "email":
-            info["email_owner"] = hit.get("id")   # who gets this patient's confirmation instead (Dec 4)
-        phone, email = ("" if kind == "phone" else phone), ("" if kind == "email" else email)
+        if "email" in others:
+            info["email_owner"] = others["email"].get("id")   # who gets this patient's confirmation instead (Dec 4)
+        # (Dec 12) BOTH when both are someone else's: the phone was kept when the email clashed too, and GHL's
+        # tracker then filed the booking on that other contact (its workflow emailed without the details)
+        phone, email = ("" if "phone" in others else phone), ("" if "email" in others else email)
         if "Shared contact details" not in tags:
             tags = tags + ["Shared contact details"]
     try:

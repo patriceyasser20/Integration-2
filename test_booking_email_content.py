@@ -80,10 +80,13 @@ check("the fields are looked up once per run", [x[0] for x in calls] == ["put"])
 print("--- the booking's values")
 import scheduler  # noqa: E402
 start = datetime.datetime(2026, 12, 14, 10, 30)
-v = scheduler._booking_fields({"existing": "no", "notes": "It hurts"}, "Dental Emergency", start)
+v = scheduler._booking_fields({"first": "sara", "last": "lewis", "existing": "no", "notes": "It hurts"},
+                              "Dental Emergency", start)
 check("a new patient (answered 'No, I'm new'), the treatment, the date and time, the message",
       v == {"Booking New Patient": "Yes", "Booking Treatment": "Dental Emergency",
-            "Booking Date and Time": "Monday, December 14, 2026 at 10:30 AM", "Booking Message": "It hurts"})
+            "Booking Date and Time": "Monday, December 14, 2026 at 10:30 AM", "Booking Message": "It hurts",
+            "Booking Appointments": "<b>Sara Lewis</b> (new patient)<br>Dental Emergency<br>"
+                                    "Monday, December 14, 2026 at 10:30 AM<br>Message: It hurts"})
 v = scheduler._booking_fields({"existing": "yes", "notes": ""}, "Cleaning", start)
 check("an existing patient, no message: '-'", v["Booking New Patient"] == "No" and v["Booking Message"] == "-")
 v = scheduler._booking_fields({"existing": "", "notes": ""}, "Cleaning", start)
