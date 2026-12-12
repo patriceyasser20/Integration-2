@@ -49,6 +49,16 @@ def get_contact(cid):
 
 
 ghl.get_contact = get_contact
+descs = []
+_real_create = type(ghl).create_calendar_appointment
+
+
+def _create(cal, contact, s_, e_, title, user_id=None, notify=True, description=None):
+    descs.append(description)
+    return _real_create(ghl, cal, contact, s_, e_, title, user_id=user_id, notify=notify)
+
+
+ghl.create_calendar_appointment = _create
 fields = []
 ghl.set_contact_fields = lambda cid, v: fields.append((cid, dict(v)))
 scheduler._family_in_background = scheduler._send_family_emails   # inline here (a thread on the server)
@@ -86,6 +96,8 @@ check("all three booked", r.status_code == 200 and len(rows) == 3 and all(x["ok"
 g = [x.get("ghl") for x in rows]
 check("Sara's form to GHL: her phone and email (her own contact has them): the workflow runs once, for her",
       g[0] == {"email": "sara@t.com", "phone": "+14165550400"})
+check("(Dec 12) Sara's appointment description: her own details, nothing added", descs[-3] ==
+      "Phone: +14165550400<br>\nEmail: sara@t.com")
 sara = [v for c_, v in fields if c_ == f"C{nc + 1}" and v.get("Booking Email")]
 check("(Dec 12) Sara's own email and phone as typed (hers: no \"belongs to\")", sara
       and sara[-1]["Booking Email"] == "sara@t.com" and sara[-1]["Booking Phone"] == "(416) 555-0400")
@@ -157,6 +169,8 @@ mine = {}
 for cid_, v in fields:
     if v.get("Booking Email"):
         mine = v
+check("(Dec 12) the appointment's description says whose the email is", bool(descs) and descs[-1] ==
+      "Phone: +14165550500<br>\nEmail: jade@t.com (belongs to Jade Franklin)")
 check("(Dec 12) the workflow's clinic email can show the email she typed: Booking Email / Booking Phone on her contact",
       mine.get("Booking Email") == "jade@t.com (belongs to Jade Franklin)"
       and mine.get("Booking Phone") == "(416) 555-0500")

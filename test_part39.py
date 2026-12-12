@@ -43,7 +43,8 @@ scheduler._hits.clear()
 r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=D2, time="10:00", first_name="Mia"),
                                                           dict(BODY, date=D2, time="10:00", first_name="Leo")]})
 check("several patients: each appointment has them (the second shares them: still there)", r.status_code == 200
-      and made[-2:] == ["Phone: +14165550199<br>\nEmail: zed@test.com"] * 2)
+      and made[-2:] == ["Phone: +14165550199<br>\nEmail: zed@test.com",   # (Dec 12) Leo's: whose they are
+                        "Phone: +14165550199 (belongs to Mia Tester)<br>\nEmail: zed@test.com (belongs to Mia Tester)"])
 ghl.create_calendar_appointment = old_create
 scheduler._hits.clear()
 check("a GHL client without 'description': still booked", book(time="11:00").status_code == 200)

@@ -1059,7 +1059,7 @@ def scheduler_book():
             handlers.save_contacts(contacts)
         except Exception as e:
             log(f"Scheduler: couldn't remember the gender: {e}")
-        event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f)
+        event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
         invalidate()
     log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
     try:
@@ -1183,7 +1183,7 @@ def scheduler_book_many():
                     handlers.save_contacts(contacts)
                 except Exception as e:
                     log(f"Scheduler: couldn't remember the gender: {e}")
-                event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f)
+                event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
                 row["ok"], row["ghl"] = True, _ghl_ids(f, info)
                 # (Dec 11, Patrice) one email for the family: a patient without a phone / email of their own (a kid
                 # sharing their mother's) goes in the email of the patient of this visit whose details they share
@@ -1277,13 +1277,16 @@ def _card_for_booking(ghl, contact_id, f, start=None, type_name="", event_id="")
     return booking_card.ensure_card(ghl, contact_id, name)
 
 
-def _create_appointment(ghl, cal, contact_id, start, end, title, f):
+def _create_appointment(ghl, cal, contact_id, start, end, title, f, info=None):
     """The booking in GHL, with the phone and email typed on the form as its description (Dec 4: the team's booking
     email shows them even when the contact couldn't get them). A client without 'description': booked without it."""
     kw = dict(user_id=cal.get("ghl_user_id"), notify=_cfg("SCHEDULER_NOTIFY", True))
     args = (cal["ghl_calendar_id"], contact_id, cs._iso(start), cs._iso(end), title)
     try:
-        return ghl.create_calendar_appointment(*args, description=f"Phone: {f['phone']}<br>\nEmail: {f['email']}", **kw)   # <br>: a new line in GHL's email
+        names = (info or {}).get("foreign_names") or {}   # (Dec 12) whose they are, when someone else's
+        ph, em = (f"{v} (belongs to {names[k]})" if v and names.get(k) else v
+                  for k, v in (("phone", f["phone"]), ("email", f["email"])))
+        return ghl.create_calendar_appointment(*args, description=f"Phone: {ph}<br>\nEmail: {em}", **kw)   # <br>: a new line in GHL's email
     except TypeError:
         return ghl.create_calendar_appointment(*args, **kw)
 
