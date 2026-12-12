@@ -148,6 +148,8 @@ check("the form to GHL: the phone only (GHL finds this patient's contact by it, 
 check("the workflow emails the clinic: no server email for it", not [n for n in notes if n.get("server") == "1"])
 check("the patient's confirmation: from the server to that address (the workflow can't: no email on the contact)",
       len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDJ")
+check("(Dec 12) her form says whose the email is", rows and rows[0].get("belongs") == "Email belongs to: Jade Franklin"
+      and not rows[0].get("name_only"))
 ghl.sent.clear(); notes.clear(); ghl.owners = {}
 
 print("--- (Dec 12) the email AND the phone belong to someone else (Nicolas Shawn's test)")
@@ -159,6 +161,7 @@ rows = (r.get_json() or {}).get("appointments") or []
 check("no form to GHL at all (the phone went before: GHL ran the workflow on Jana's contact, without the details)",
       rows and rows[0].get("ok") and rows[0].get("ghl") == {"email": "", "phone": ""})
 check("Nicolas's own contact: neither Jana's email nor her phone", ghl.contacts[-1][2:4] == ("", ""))
+check("(Dec 12) no name-only form (D) unless the clinic is switched to test it", not rows[0].get("name_only"))
 mine = [n for n in notes if n.get("server") == "1"]
 check("the server's clinic email for it, with every detail", len(mine) == 1 and mine[0]["new"] == "Yes"
       and mine[0]["message"] == "Broken crown" and mine[0]["email"] == "janat@t.com"
@@ -169,6 +172,8 @@ check("... worded like the workflow's clinic email", subj ==
       and text.startswith("Hi Demo Dental Team,\nThere is a new Appointment Form\n\nNew Patient? Yes\n")
       and "Patient Name: Nicolas Shawn" in text and f"Patient Treatment: {mine[0]['type'] if mine else '?'}" in text
       and "Message: Broken crown" in text)
+check("(Dec 12) ... and says whose the details are", mine and mine[0].get("belongs") ==
+      "Phone and email belong to: Jana Tadros" and "Phone and email belong to: Jana Tadros" in text)
 sent = ghl.sent[0][2] if ghl.sent else ""
 check("the patient's confirmation: worded like the workflow's, no address or phone", len(ghl.sent) == 1
       and ghl.sent[0][0] == "OLDN" and sent.startswith("<p>Hi Nicolas,</p>")
@@ -177,6 +182,27 @@ check("the patient's confirmation: worded like the workflow's, no address or pho
       and "Questions or changes" not in sent)
 check("(Dec 12) its subject: \"We received your Appointment - <clinic>\"",
       bool(ghl.sent) and ghl.sent[0][1].startswith("We received your Appointment - "))
+ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
+
+print("--- (Dec 12) the name-only form test (D), switched on for one clinic")
+real_no = scheduler._name_only_forms
+scheduler._name_only_forms = lambda: True
+ghl.owners = {"janat@t.com": ("OLDN", "Jana", "Tadros"), "+14165550800": ("OLDN", "Jana", "Tadros")}
+scheduler._hits.clear()
+r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=(d + timedelta(days=16)).isoformat(),
+           time="15:00", first_name="kim", last_name="other", email="janat@t.com", phone="14165550800")]})
+rows = (r.get_json() or {}).get("appointments") or []
+check("on: the row asks for a form with the name only (and says whose the details are)", rows and rows[0].get("ok")
+      and rows[0].get("ghl") == {"email": "", "phone": ""} and rows[0].get("name_only") is True
+      and rows[0].get("belongs") == "Phone and email belong to: Jana Tadros")
+scheduler._hits.clear()
+r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=(d + timedelta(days=16)).isoformat(), **x) for x in ({"time": "10:00", "first_name": "Sara", "last_name": "Lewis", "email": "sara2@t.com", "phone": "14165550900"},
+         {"time": "10:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara2@t.com", "phone": "14165550900",
+          "birth_date": "2015-02-03"})]})
+rows = (r.get_json() or {}).get("appointments") or []
+check("on: a kid in the family's email still sends nothing (he's in Sara's)", len(rows) == 2
+      and not rows[1].get("name_only") and rows[0].get("also") == ["Adam Lewis"])
+scheduler._name_only_forms = real_no
 ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
 
 print("--- one booking (/scheduler/book)")
@@ -293,6 +319,18 @@ if ns["sync_playwright"]:
             ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "ann@example.com", "phone": "+1"})]}
             check("... and no such field when nobody else is in it",
                   ns["run"](br, lambda pg: None)[1] == ["Ann|ann@example.com|"])
+            ns["PAGE"] = ns["PAGE"].replace("((f.querySelector('[name=also_booked]')||{}).value||'')",
+                                            "((f.querySelector('[name=also_booked]')||{}).value||'')+'|'+"
+                                            "((f.querySelector('[name=shared_details]')||{}).value||'')+'|'+"
+                                            "((f.querySelector('[name=phone]')||{}).value||'')")
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "", "phone": "+14165550123"},
+                                                  belongs="Email belongs to: Jade Franklin")]}
+            check("(Dec 12) her form says whose the email is", ns["run"](br, lambda pg: None)[1] ==
+                  ["Ann|||Email belongs to: Jade Franklin|+14165550123"])
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "", "phone": ""}, name_only=True,
+                                                  belongs="Phone and email belong to: Jana Tadros")]}
+            check("(D) a form with the name only, no email or phone", ns["run"](br, lambda pg: None)[1] ==
+                  ["Ann|||Phone and email belong to: Jana Tadros|"])
             br.close()
 else:
     print("(Playwright isn't installed here: skipped)")

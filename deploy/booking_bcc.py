@@ -22,7 +22,7 @@ from email.message import EmailMessage
 
 FOLDER = "booking_bcc"
 KEEP_HOURS = 24
-FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email", "server", "new", "message")   # phone / email: Dec 7, for the one email
+FIELDS = ("cal", "cal_name", "name", "type", "when", "phone", "email", "server", "new", "message", "belongs")   # phone / email: Dec 7, for the one email
 
 
 def log(msg):
@@ -186,6 +186,8 @@ def clinic_message(note, clinic):
              f"Patient Treatment: {note.get('type') or '-'}",
              f"Date and Time: {note.get('when') or '-'}",
              f"Message: {note.get('message') or '-'}"]
+    if note.get("belongs"):   # (Dec 12) why the email / phone aren't on the patient's contact
+        lines += ["", note["belongs"]]
     return "New Website Appointment Form Opportunity in CRM - Immediate Attention Required", "\n".join(lines)
 
 

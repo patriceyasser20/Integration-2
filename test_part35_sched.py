@@ -26,7 +26,7 @@ D2 = (d + timedelta(days=7)).isoformat()
 scheduler._hits.clear()
 r = book(time="09:00")
 check("one patient: one note (who, the service, when, the calendar and its name)", r.status_code == 200
-      and [{k: v for k, v in x.items() if k not in ("phone", "email", "server", "new", "message")} for x in notes] == [
+      and [{k: v for k, v in x.items() if k not in ("phone", "email", "server", "new", "message", "belongs")} for x in notes] == [
           {"cal": ghl.created[-1][0], "cal_name": f"Chair {1 if ghl.created[-1][0] == 'CAL1' else 2}",
            "name": "Zed Tester", "type": r.get_json()["type"], "when": r.get_json()["when"]}])
 check("... with the phone and email for the one email (Dec 7, option a), never the birth date",

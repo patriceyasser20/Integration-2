@@ -912,6 +912,29 @@ def _workflow_clinic():
         return False
 
 
+def _belongs(info):
+    """(Dec 12, Patrice) Whose the patient's email / phone are when they belong to someone else:
+    "Email belongs to: Jade Franklin", "Phone and email belong to: Jana Tadros", or ""."""
+    names = info.get("foreign_names") or {}
+    e, p = names.get("email"), names.get("phone")
+    if e and p and e == p:
+        return f"Phone and email belong to: {e}"
+    return "; ".join(x for x in (f"Email belongs to: {e}" if e else "", f"Phone belongs to: {p}" if p else "") if x)
+
+
+def _name_only_forms():
+    """(Dec 12) The name-only form test (D): CFG_GHL_NAME_ONLY_FORM "1" on this clinic. A patient whose phone and
+    email both belong to someone else (and nobody of the visit to share the family's email with) then hands GHL a
+    form with the name only, to see whether GHL keeps it as a Submissions row without making a contact."""
+    try:
+        import clinic_registry
+        import ghl_auth
+        st = (clinic_registry.get(ghl_auth.clinic()) or {}).get("settings") or {}
+        return str(st.get("CFG_GHL_NAME_ONLY_FORM") or "") == "1"
+    except Exception:
+        return False
+
+
 def _ghl_ids(f, info):
     """(Dec 11) The phone / email the booking form hands GHL's tracker for this patient: only those THEIR OWN contact
     has, so GHL can't file the booking on another person's contact (a kid's on their mother's: her workflow ran again,
@@ -1068,13 +1091,17 @@ def scheduler_book():
     if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
         _bcc_note(cal, _display_name(f), t["name"], _when(start), phone=f["phone"], email=f["email"],
                   server=wf and not any(ids.values()),
-                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "")
+                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "",
+                  belongs=_belongs(info))
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
         _family_in_background([{"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                 "owner": info.get("email_owner"), "name": f"{f['first']} {f['last']}".strip(),
                                 "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"],
                                 "first": _display_name(dict(f, last="")), "block": _appt_block(f, t["name"], start)}])
-    return jsonify(ok=True, when=_when(start), type=t["name"], ghl=ids)
+    extra = {"belongs": _belongs(info)} if _belongs(info) else {}
+    if wf and not any(ids.values()) and _name_only_forms():
+        extra["name_only"] = True   # (Dec 12) the D test
+    return jsonify(ok=True, when=_when(start), type=t["name"], ghl=ids, **extra)
 
 
 @bp.post("/scheduler/book_many")
@@ -1171,7 +1198,12 @@ def scheduler_book_many():
                 done[i] = {"contact": contact_id, "ids": row["ghl"], "kept": info.get("email_kept", True)}
                 _bcc_note(cal, _display_name(f), t["name"], row["when"], phone=f["phone"], email=f["email"],
                           server=wf and not any(row["ghl"].values()) and j is None,
-                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "")
+                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "",
+                  belongs=_belongs(info))
+                if _belongs(info) and (any(row["ghl"].values()) or j is None):
+                    row["belongs"] = _belongs(info)   # (Dec 12) on their GHL form
+                if wf and j is None and not any(row["ghl"].values()) and _name_only_forms():
+                    row["name_only"] = True   # (Dec 12) the D test
                 family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"],
@@ -1254,7 +1286,7 @@ def _create_appointment(ghl, cal, contact_id, start, end, title, f):
         return ghl.create_calendar_appointment(*args, **kw)
 
 
-def _bcc_note(cal, name, type_name, when, phone="", email="", server=False, new="", message=""):
+def _bcc_note(cal, name, type_name, when, phone="", email="", server=False, new="", message="", belongs=""):
     """A note for this booking's email (booking_bcc.py: the front door sends it, then deletes the note). Dec 7: with
     the phone and email, for the one email To / CC / BCC that has GHL's details. Dec 11, server: a workflow clinic's
     booking its workflow won't email about (no form went to GHL): the front door sends this one. Never raises."""
@@ -1262,7 +1294,8 @@ def _bcc_note(cal, name, type_name, when, phone="", email="", server=False, new=
         import booking_bcc
         booking_bcc.queue({"cal": cal.get("ghl_calendar_id"), "cal_name": cal.get("name") or "", "name": name,
                            "type": type_name, "when": when, "phone": phone, "email": email,
-                           "server": "1" if server else "", "new": new, "message": message})
+                           "server": "1" if server else "", "new": new, "message": message,
+                           "belongs": belongs})
     except Exception as e:
         log(f"Scheduler: couldn't leave the BCC note ({e.__class__.__name__})")
 
@@ -1411,6 +1444,10 @@ def _contact(ghl, f, shares=None, info=None):
     phone, email = f["phone"], f["email"]
     if shares:   # same phone / email as another patient of this visit: only what they share is left out (Dec 4:
         # a family member with their own email keeps it, so GHL's own confirmation reaches them)
+        owner = _display_name(shares)
+        for kind in ("email", "phone"):   # (Dec 12) whose they are, for the GHL form / the clinic email
+            if shares[kind] and shares[kind] == f[kind]:
+                info.setdefault("foreign_names", {})[kind] = owner
         phone = "" if shares["phone"] == phone else phone
         email = "" if shares["email"] == email else email
         tags = tags + ["Shared contact details"]
@@ -1428,6 +1465,8 @@ def _contact(ghl, f, shares=None, info=None):
             same_id = same_id or hit.get("id")
         else:
             others[kind] = hit
+            info.setdefault("foreign_names", {})[kind] = (
+                f"{hit.get('firstName', '')} {hit.get('lastName', '')}".strip() or "another contact")
     info["foreign"] = set(others)   # (Dec 12) never handed to GHL's tracker as this patient's (_ghl_ids)
     if others and not same_id:
         hit = others.get("email") or others["phone"]
@@ -1449,6 +1488,8 @@ def _contact(ghl, f, shares=None, info=None):
             return d.meta["contactId"]   # the same person is already a contact: use it
         info["dup_name"] = d.meta.get("contactName") or "another contact"
         field = str(d.meta.get("matchingField", "")).lower()   # drop what clashed first, then both
+        if field in ("email", "phone"):
+            info.setdefault("foreign_names", {})[field] = info["dup_name"]
         if field == "email" and d.meta.get("contactId"):
             info["email_owner"] = d.meta["contactId"]
         res = None
