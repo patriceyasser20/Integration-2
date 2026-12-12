@@ -323,7 +323,7 @@
     document.body.appendChild(sc);
   }
 
-  function ghlMirror(f) {   // GHL's tracker can't see inside this shadow DOM: hand it an off-screen copy of the contact
+  function ghlMirror(f, also) {   // GHL's tracker can't see inside this shadow DOM: hand it an off-screen copy of the contact
     if (!(window._lcTracking && window._lcTracking.tracker) && !document.querySelector('script[data-tracking-id]')) return false;
     var key = ["first_name", "last_name", "phone", "email"].map(function (k) { return String(f[k] || "").trim().toLowerCase(); }).join("|");
     ghlMirror.sent = ghlMirror.sent || {};
@@ -341,6 +341,12 @@
       inp.tabIndex = -1; lb.htmlFor = inp.id; lb.textContent = p[1];
       fm.appendChild(lb); fm.appendChild(inp);
     });
+    if (also && also.length) {   // (Dec 12) the family booked with them, named in their GHL submission
+      var al = document.createElement("label"), ai = document.createElement("input");
+      ai.type = "text"; ai.name = "also_booked"; ai.id = "lc-also_booked-" + ghlMirror.n; ai.tabIndex = -1;
+      ai.value = also.join(", "); al.htmlFor = ai.id; al.textContent = "Also booked";
+      fm.appendChild(al); fm.appendChild(ai);
+    }
     var b = document.createElement("button");
     b.type = "submit"; b.tabIndex = -1;
     fm.appendChild(b);
@@ -600,7 +606,7 @@
       var g = r && r.ghl;   // (Dec 11) only the phone / email the patient's OWN contact has (the server says which):
       if (!g) return ghlMirror(p.f);   // GHL then can't file a kid's booking on their mother's contact
       if (!g.email && !g.phone) return;   // none of their own: they're in the family's one email (or the server's)
-      ghlMirror(Object.assign({}, p.f, { email: g.email || "", phone: g.phone || "" }));
+      ghlMirror(Object.assign({}, p.f, { email: g.email || "", phone: g.phone || "" }), r.also);
     });
   }
 

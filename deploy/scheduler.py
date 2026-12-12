@@ -1214,6 +1214,7 @@ def scheduler_book_many():
     for k, items in groups.items():   # the family's email: every appointment of it, on the one contact
         if len(items) > 1 and k in done:
             _write_fields(ghl, done[k]["contact"], _family_fields(items))
+            results[k]["also"] = [_display_name(f) for f, _ty, _st in items[1:]]   # (Dec 12) in their GHL form
     for r in family:   # booked with an email another patient of the visit (or another contact) has: theirs gets it
         r["owner"] = r["owner"] or owners.get(r["email"])
     _family_in_background(family)

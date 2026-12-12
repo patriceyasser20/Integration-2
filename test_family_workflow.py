@@ -88,6 +88,8 @@ check("Sara's form to GHL: her phone and email (her own contact has them): the w
       g[0] == {"email": "sara@t.com", "phone": "+14165550400"})
 check("Adam's and Lina's: no form (their contacts have neither): the workflow doesn't run for them",
       g[1] == {"email": "", "phone": ""} and g[2] == {"email": "", "phone": ""})
+check("(Dec 12) Sara's form also names the rest of the family (\"Also booked\" in her GHL submission)",
+      rows[0].get("also") == ["Adam Lewis", "Lina Lewis"] and not rows[1].get("also") and not rows[2].get("also"))
 sara_id = f"C{nc + 1}"
 mine = [x[1] for x in fields if x[0] == sara_id]
 fam = mine[-1] if mine else {}
@@ -114,6 +116,9 @@ r = many({"time": "15:00", "first_name": "Sara", "last_name": "Lewis", "email": 
          {"time": "16:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
           "birth_date": "2015-02-03"})
 g = [x.get("ghl") for x in (r.get_json() or {}).get("appointments") or []]
+rr = (r.get_json() or {}).get("appointments") or []
+check("Sara's form names Adam only (Omar has his own form)", rr and rr[0].get("also") == ["Adam Lewis"]
+      and not rr[1].get("also"))
 check("Omar's form: his own email (not the shared phone); Adam: none", g[1:] ==
       [{"email": "omar@t.com", "phone": ""}, {"email": "", "phone": ""}])
 fam = [x[1] for x in fields if x[0] == f"C{nc + 1}"][-1:] or [{}]
@@ -278,6 +283,16 @@ if ns["sync_playwright"]:
             ns["BOOKED"] = {"appointments": [row]}
             check("an older server that doesn't say: as before (what was typed)",
                   ns["run"](br, lambda pg: None)[1] == ["Ann|ann@example.com"])
+            ns["PAGE"] = ns["PAGE"].replace("+'|'+(f.querySelector('[name=email]')||{}).value",
+                                            "+'|'+(f.querySelector('[name=email]')||{}).value+'|'+"
+                                            "((f.querySelector('[name=also_booked]')||{}).value||'')")
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "ann@example.com", "phone": "+1"},
+                                                  also=["Adam Lee", "Lina Lee"])]}
+            check("(Dec 12) her form carries \"Also booked: Adam Lee, Lina Lee\"",
+                  ns["run"](br, lambda pg: None)[1] == ["Ann|ann@example.com|Adam Lee, Lina Lee"])
+            ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "ann@example.com", "phone": "+1"})]}
+            check("... and no such field when nobody else is in it",
+                  ns["run"](br, lambda pg: None)[1] == ["Ann|ann@example.com|"])
             br.close()
 else:
     print("(Playwright isn't installed here: skipped)")
