@@ -1327,8 +1327,7 @@ def _family_message(items):
     clinic = _cfg("SCHEDULER_CLINIC", {}) or {}
     name = str(clinic.get("name") or "").strip() or _clinic_display_name()
     one = len(items) == 1
-    at = f" at {name}" if name else ""
-    subject = f"Your appointment{at} is confirmed" if one else f"Your appointments{at} are confirmed"
+    subject = "We received your Appointment" + (f" - {name}" if name else "")   # (Dec 12, Patrice)
     first = (items[0].get("first") or "").strip()
     blocks = "<br><br>".join(i.get("block") or (f"<b>{_h.escape(i['name'])}</b><br>{_h.escape(i['type'])}<br>"
                                                 f"{_h.escape(i['when'])}") for i in items)
@@ -1336,7 +1335,6 @@ def _family_message(items):
            f"<p>Thank you for booking with {_h.escape(name) or 'us'}. Here are the details of your "
            f"{'appointment' if one else 'appointments'}:</p>",
            f"<p>{blocks}</p>",
-           f"<p>If you need to change or cancel {'it' if one else 'them'}, please call us.</p>",
            f"<p>See you soon,{'<br>' + _h.escape(name) if name else ''}</p>"]
     return subject, "".join(out)
 

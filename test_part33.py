@@ -79,7 +79,7 @@ check("one email, to the contact that has that email (through GHL)", len(ghl.sen
 cid_, subject, html = ghl.sent[0] if ghl.sent else ("", "", "")
 check("it says what was booked: who, the service, when; the clinic (Dec 12, Patrice: no address or phone)",
       "Janat Lewis" in html and "Wednesday" in html and "9:00 AM" in html and "Demo Dental" in html
-      and "(416) 555-0100" not in html and "confirmed" in subject.lower())
+      and "(416) 555-0100" not in html and subject == "We received your Appointment - Demo Dental")
 ghl.sent.clear()
 r = one(first_name="Allan", last_name="Lewis", email="fam@t.com", time="10:00")
 check("the person who has the email: no email from us (GHL's own reaches them)", r.status_code == 200 and not ghl.sent)

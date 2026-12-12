@@ -168,8 +168,10 @@ sent = ghl.sent[0][2] if ghl.sent else ""
 check("the patient's confirmation: worded like the workflow's, no address or phone", len(ghl.sent) == 1
       and ghl.sent[0][0] == "OLDN" and sent.startswith("<p>Hi Nicolas,</p>")
       and "Here are the details of your appointment:" in sent and "<b>Nicolas Shawn</b> (new patient)" in sent
-      and "Message: Broken crown" in sent and "If you need to change or cancel it, please call us." in sent
-      and "Questions or changes" not in sent and ghl.sent[0][1].startswith("Your appointment"))
+      and "Message: Broken crown" in sent and "change or cancel" not in sent
+      and "Questions or changes" not in sent)
+check("(Dec 12) its subject: \"We received your Appointment - <clinic>\"",
+      bool(ghl.sent) and ghl.sent[0][1].startswith("We received your Appointment - "))
 ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
 
 print("--- one booking (/scheduler/book)")
