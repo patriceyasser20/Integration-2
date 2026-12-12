@@ -922,19 +922,6 @@ def _belongs(info):
     return "; ".join(x for x in (f"Email belongs to: {e}" if e else "", f"Phone belongs to: {p}" if p else "") if x)
 
 
-def _name_only_forms():
-    """(Dec 12) The name-only form test (D): CFG_GHL_NAME_ONLY_FORM "1" on this clinic. A patient whose phone and
-    email both belong to someone else (and nobody of the visit to share the family's email with) then hands GHL a
-    form with the name only, to see whether GHL keeps it as a Submissions row without making a contact."""
-    try:
-        import clinic_registry
-        import ghl_auth
-        st = (clinic_registry.get(ghl_auth.clinic()) or {}).get("settings") or {}
-        return str(st.get("CFG_GHL_NAME_ONLY_FORM") or "") == "1"
-    except Exception:
-        return False
-
-
 def _ghl_ids(f, info):
     """(Dec 11) The phone / email the booking form hands GHL's tracker for this patient: only those THEIR OWN contact
     has, so GHL can't file the booking on another person's contact (a kid's on their mother's: her workflow ran again,
@@ -1099,8 +1086,6 @@ def scheduler_book():
                                 "type": t["name"], "when": _when(start), "cal": cal["ghl_calendar_id"],
                                 "first": _display_name(dict(f, last="")), "block": _appt_block(f, t["name"], start)}])
     extra = {"belongs": _belongs(info)} if _belongs(info) else {}
-    if wf and not any(ids.values()) and _name_only_forms():
-        extra["name_only"] = True   # (Dec 12) the D test
     return jsonify(ok=True, when=_when(start), type=t["name"], ghl=ids, **extra)
 
 
@@ -1202,8 +1187,6 @@ def scheduler_book_many():
                   belongs=_belongs(info))
                 if _belongs(info) and (any(row["ghl"].values()) or j is None):
                     row["belongs"] = _belongs(info)   # (Dec 12) on their GHL form
-                if wf and j is None and not any(row["ghl"].values()) and _name_only_forms():
-                    row["name_only"] = True   # (Dec 12) the D test
                 family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"],

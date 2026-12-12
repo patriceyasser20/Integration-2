@@ -184,25 +184,20 @@ check("(Dec 12) its subject: \"We received your Appointment - <clinic>\"",
       bool(ghl.sent) and ghl.sent[0][1].startswith("We received your Appointment - "))
 ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
 
-print("--- (Dec 12) the name-only form test (D), switched on for one clinic")
-real_no = scheduler._name_only_forms
-scheduler._name_only_forms = lambda: True
+print("--- (Dec 12) the name-only form (D) is gone: the Demo Dental test made an empty second contact and a second,")
+print("    empty clinic email (the form started the workflow on it)")
+import clinic_registry  # noqa: E402
+real_get = clinic_registry.get
+clinic_registry.get = lambda cid: {"settings": {"CFG_GHL_NAME_ONLY_FORM": "1"}}   # even a clinic left switched on
 ghl.owners = {"janat@t.com": ("OLDN", "Jana", "Tadros"), "+14165550800": ("OLDN", "Jana", "Tadros")}
 scheduler._hits.clear()
 r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=(d + timedelta(days=16)).isoformat(),
            time="15:00", first_name="kim", last_name="other", email="janat@t.com", phone="14165550800")]})
 rows = (r.get_json() or {}).get("appointments") or []
-check("on: the row asks for a form with the name only (and says whose the details are)", rows and rows[0].get("ok")
-      and rows[0].get("ghl") == {"email": "", "phone": ""} and rows[0].get("name_only") is True
-      and rows[0].get("belongs") == "Phone and email belong to: Jana Tadros")
-scheduler._hits.clear()
-r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=(d + timedelta(days=16)).isoformat(), **x) for x in ({"time": "10:00", "first_name": "Sara", "last_name": "Lewis", "email": "sara2@t.com", "phone": "14165550900"},
-         {"time": "10:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara2@t.com", "phone": "14165550900",
-          "birth_date": "2015-02-03"})]})
-rows = (r.get_json() or {}).get("appointments") or []
-check("on: a kid in the family's email still sends nothing (he's in Sara's)", len(rows) == 2
-      and not rows[1].get("name_only") and rows[0].get("also") == ["Adam Lewis"])
-scheduler._name_only_forms = real_no
+clinic_registry.get = real_get
+check("no name-only form, whatever the clinic's old setting", rows and rows[0].get("ok")
+      and rows[0].get("ghl") == {"email": "", "phone": ""} and "name_only" not in rows[0]
+      and not hasattr(scheduler, "_name_only_forms"))
 ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
 
 print("--- one booking (/scheduler/book)")
@@ -329,8 +324,8 @@ if ns["sync_playwright"]:
                   ["Ann|||Email belongs to: Jade Franklin|+14165550123"])
             ns["BOOKED"] = {"appointments": [dict(row, ghl={"email": "", "phone": ""}, name_only=True,
                                                   belongs="Phone and email belong to: Jana Tadros")]}
-            check("(D) a form with the name only, no email or phone", ns["run"](br, lambda pg: None)[1] ==
-                  ["Ann|||Phone and email belong to: Jana Tadros|"])
+            check("(D removed) neither phone nor email of their own: no form, even if an old server asks",
+                  ns["run"](br, lambda pg: None)[1] == [])
             br.close()
 else:
     print("(Playwright isn't installed here: skipped)")
