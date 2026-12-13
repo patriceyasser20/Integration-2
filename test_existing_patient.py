@@ -32,8 +32,7 @@ check("the sliding highlight has no motion when the visitor asks for less",
       "prefers-reduced-motion" in w and ".seg .thumb" in w)
 dv = re.search(r"\.seg::before\{([^}]*)\}", w)
 check("(Dec 13) a line divides Yes from No, in the middle, before anything is picked",
-      dv is not None and "left:calc(50% - 1px)" in dv.group(1) and "width:2px" in dv.group(1)
-      and "background:#8a94a3" in dv.group(1))   # Dec 13: 2px and dark grey, so it's clear
+      dv is not None and "left:50%" in dv.group(1) and "width:1px" in dv.group(1) and "background:#c4cbd5" in dv.group(1))   # darker than the border: easy to see
 check("...and fades once an answer is picked (the highlight shows the two halves then)",
       ".seg.on-yes::before,.seg.on-no::before{opacity:0}" in w)
 
@@ -101,8 +100,8 @@ if sync_playwright:
             line = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
                                " const s = r.querySelector('.seg'), d = getComputedStyle(s, '::before'), b = s.getBoundingClientRect();"
                                " return [d.opacity, d.width, parseFloat(d.left), b.width]; }")
-            check("browser: nothing picked: the dividing line shows in the middle", line[0] == "1" and line[1] == "2px"
-                  and abs(line[2] + 1 - line[3] / 2) < 2)
+            check("browser: nothing picked: the dividing line shows in the middle", line[0] == "1" and line[1] == "1px"
+                  and abs(line[2] - line[3] / 2) < 2)
             pg.screenshot(path="/tmp/existing_none.png", clip=pg.locator(".seg").bounding_box())
             pg.locator(".seg label").nth(1).click()
             pg.wait_for_timeout(600)
