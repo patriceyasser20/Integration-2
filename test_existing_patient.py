@@ -7,6 +7,7 @@ patient"). The server takes a booking without it (a form opened before this chan
 """
 import datetime
 import json
+import re
 import os
 import sys
 
@@ -29,6 +30,11 @@ check("kept per patient (a second patient starts without an answer)", w.count('e
 check("required in the form", "Please tell us whether you're an existing patient." in w)
 check("the sliding highlight has no motion when the visitor asks for less",
       "prefers-reduced-motion" in w and ".seg .thumb" in w)
+dv = re.search(r"\.seg::before\{([^}]*)\}", w)
+check("(Dec 13) a line divides Yes from No, in the middle, before anything is picked",
+      dv is not None and "left:50%" in dv.group(1) and "width:1px" in dv.group(1) and "background:#c4cbd5" in dv.group(1))   # darker than the border: easy to see
+check("...and fades once an answer is picked (the highlight shows the two halves then)",
+      ".seg.on-yes::before,.seg.on-no::before{opacity:0}" in w)
 
 print("--- the server")
 import scheduler  # noqa: E402
@@ -91,12 +97,21 @@ if sync_playwright:
             pg.locator("button[type=submit].btn").click()
             pg.wait_for_timeout(200)
             check("Continue without an answer: asked for it", "existing patient" in pg.locator(".err").inner_text())
+            line = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
+                               " const s = r.querySelector('.seg'), d = getComputedStyle(s, '::before'), b = s.getBoundingClientRect();"
+                               " return [d.opacity, d.width, parseFloat(d.left), b.width]; }")
+            check("browser: nothing picked: the dividing line shows in the middle", line[0] == "1" and line[1] == "1px"
+                  and abs(line[2] - line[3] / 2) < 2)
+            pg.screenshot(path="/tmp/existing_none.png", clip=pg.locator(".seg").bounding_box())
             pg.locator(".seg label").nth(1).click()
             pg.wait_for_timeout(600)
             seg = pg.locator(".seg")
             moved = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
                                 " const t = r.querySelector('.seg .thumb'); return getComputedStyle(t).transform; }")
             check("answered: the message asking for it goes away", pg.locator(".err").count() == 0)
+            faded = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
+                                " return getComputedStyle(r.querySelector('.seg'), '::before').opacity; }")
+            check("browser: answered: the dividing line has faded", faded == "0")
             check("'No, I'm new' picked: the highlight slid under it", "on-no" in seg.get_attribute("class")
                   and moved not in ("none", "matrix(1, 0, 0, 1, 0, 0)"))
             pg.screenshot(path="/tmp/existing_no.png", full_page=True)

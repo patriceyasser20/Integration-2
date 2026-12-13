@@ -2,8 +2,8 @@
 phone on one line, the form's name under it; steps as dots on a line (Appointment, Patient info, Review); one box with
 the service and "Available appointments", the week with day tiles, Month view and "Next available ->", the day in
 full and the times as round buttons by part of the day; the Continue bar at the bottom. No coloured band any more.
-On the form's own page (and in the iframe), the round logo glides along when the page scrolls: it stays at the top,
-in the centre, the same size, and the form moves under it.   python test_form_design.py"""
+Dec 13 (Patrice): the round logo stays at the top of the form and scrolls away with the page; it no longer follows
+the visitor down.   python test_form_design.py"""
 import datetime
 import json
 import os
@@ -60,9 +60,10 @@ check("'Month view' and 'Next available ->'", "Next available &rarr;" in w and "
 check("the day in full, with the year", "'<div class=\"dl\">' + longDate(S.date) + '</div>'" in w)
 check("times as round buttons", "border-radius:999px" in rule(".tm"))
 
-print("--- the glide")
-check("the logo glides along: it stays at the top, in the centre (the form's own page / the iframe)",
-      "position:sticky" in rule(".stand .lgw") and "justify-content:center" in rule(".lgw") and 'class="lgw"' in w)
+print("--- the logo when scrolling")
+check("the logo stays at the top of the form, in the centre: it no longer follows the page down (Dec 13)",
+      "sticky" not in rule(".lgw") and ".stand .lgw{" not in css and "justify-content:center" in rule(".lgw")
+      and 'class="lgw"' in w and "scrolled" not in w)
 check("...the same size: never shrunk, never moved to the side, no second small bar",
       not re.search(r"\.logo[^{]*\{[^}]*(scale|translate)", css) and 'class="mini"' not in w and "var(--p" not in css)
 check("motion off for people who ask for less", re.search(r"prefers-reduced-motion:reduce\)\{[^}]*transition:none", css) is not None)
@@ -102,7 +103,6 @@ if sync_playwright:
             got["before"] = pg.evaluate(f"(r => [r.left, r.width])(({sh}).querySelector('.logo').getBoundingClientRect())")
             pg.mouse.wheel(0, 600)
             pg.wait_for_timeout(700)
-            got["scrolled"] = pg.evaluate(f"(({sh}).querySelector('.w').classList.contains('scrolled'))")
             got["after"] = pg.evaluate(f"(r => [r.left, r.width, r.top])(({sh}).querySelector('.logo').getBoundingClientRect())")
             b.close()
     if got:
@@ -110,8 +110,8 @@ if sync_playwright:
         check("browser: the page shows the name, the form, the steps, the box and the times",
               all(x in txt for x in ("Trio Dentistry", "Emergency", "Appointment", "Patient info", "Review",
                                      "Dental Emergency", "Available appointments", "Next available", "9:30 AM")))
-        check("browser: scrolled down, the logo is still on screen at the top, same place across, same size",
-              got["scrolled"] and 0 <= got["after"][2] <= 20 and abs(got["after"][0] - got["before"][0]) < 1
+        check("browser: scrolled down, the logo went up with the page (off the screen), same place across, same size",
+              got["after"][2] + 120 < 0 and abs(got["after"][0] - got["before"][0]) < 1
               and abs(got["after"][1] - got["before"][1]) < 1)
 else:
     print("(Playwright isn't installed here: the browser check is skipped)")

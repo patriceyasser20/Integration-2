@@ -82,10 +82,10 @@
       "button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--main);outline-offset:2px}",
       /* Dec 8, the combined design: the clinic's name large and centred, its round logo, its address and phone on one line */
       ".head{text-align:center;padding:154px 28px 16px;border-bottom:1px solid var(--line)}",
-      /* Dec 8: the round logo glides along when the page scrolls: it stays at the top, in the centre, the same size */
-      ".lgw{display:flex;justify-content:center;height:0;position:relative;z-index:40}.stand .lgw{position:sticky;top:-16px}",
-      ".logo{margin-top:24px;width:120px;height:120px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main);transition:box-shadow .3s}",
-      ".w.scrolled .logo{box-shadow:0 8px 22px rgba(16,24,40,.18)}.logo img{width:100%;height:100%;display:block;object-fit:contain}",
+      /* Dec 13: the round logo stays at the top of the form, in the centre, and scrolls away with the page */
+      ".lgw{display:flex;justify-content:center;height:0;position:relative;z-index:40}",
+      ".logo{margin-top:24px;width:120px;height:120px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main)}",
+      ".logo img{width:100%;height:100%;display:block;object-fit:contain}",
       ".head h1{margin:0;font-size:28px;line-height:1.2;font-weight:700;color:var(--main);letter-spacing:-.01em}",
       ".meta{margin:6px 0 0;font-size:13.5px;color:var(--mut)}.meta a{color:inherit;text-decoration:none}.meta a:hover{color:var(--main);text-decoration:underline}.meta a.ph{color:var(--main);font-weight:600}",
       ".meta .dot{margin:0 6px;color:#c5ccd6}",
@@ -154,6 +154,9 @@
       ".fld .rr{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0}",
       /* (Dec 11) "Are you an existing patient?": two options, the highlight slides to the answer */
       ".seg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--wash);isolation:isolate;margin-top:6px}",
+      /* Dec 13: a line divides Yes from No until one is picked (then the highlight shows the two halves) */
+      ".seg::before{content:\"\";position:absolute;z-index:0;left:50%;top:8px;bottom:8px;width:1px;background:#c4cbd5;transition:opacity .2s ease}",
+      ".seg.on-yes::before,.seg.on-no::before{opacity:0}",
       ".seg .thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:10px;background:var(--main);box-shadow:0 4px 12px color-mix(in srgb,var(--main) 28%,transparent);opacity:0;transform:translateX(0) scale(.92);transition:transform .38s cubic-bezier(.34,1.45,.5,1),opacity .2s ease}",
       ".seg.on-yes .thumb{opacity:1;transform:translateX(0) scale(1)}.seg.on-no .thumb{opacity:1;transform:translateX(100%) scale(1)}",
       ".seg label{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;margin:0;padding:11px 10px;border-radius:10px;font-weight:600;color:var(--ink);cursor:pointer;text-align:center;transition:color .25s ease}",
@@ -161,7 +164,7 @@
       ".seg.on-yes label.y,.seg.on-no label.n{color:#fff}.seg label:has(input:focus-visible){outline:2px solid var(--main);outline-offset:2px}",
       ".seg .ck{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .35s ease .12s}",
       ".seg.on-yes label.y .ck,.seg.on-no label.n .ck{stroke-dashoffset:0}",
-      "@media(prefers-reduced-motion:reduce){.seg .thumb,.seg label,.seg .ck{transition:none}}",
+      "@media(prefers-reduced-motion:reduce){.seg::before,.seg .thumb,.seg label,.seg .ck{transition:none}}",
       /* confirm */
       ".note{background:var(--wash);border:1px solid var(--line);border-radius:12px;padding:14px 16px;line-height:1.55;font-size:14px;color:var(--mut);margin-bottom:22px}",
       ".rule{display:flex;align-items:center;gap:14px;color:var(--mut);margin:6px 0 18px}.rule span{flex:1;border-top:1px solid var(--line)}.rule b{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}",
@@ -207,7 +210,7 @@
     }
     var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + '">';
     var logo = cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : icon("tooth", 30);   // no logo: a tooth
-    h += '<div class="lgw"><div class="logo">' + logo + '</div></div>';   // glides along at the top when the page scrolls
+    h += '<div class="lgw"><div class="logo">' + logo + '</div></div>';   // at the top of the form; scrolls away with the page
     var meta = [];
     if (cl.address) meta.push('<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(cl.address) + '">' + esc(cl.address) + '</a>');   // a map link
     if (cl.phone) meta.push('<a class="ph" href="' + 'tel:' + esc(cl.phone.replace(/[^\d+]/g, "")) + '">' + esc(cl.phone) + '</a>');
@@ -224,7 +227,6 @@
     h += S.step === 0 ? stepType() : S.step === 1 ? stepInfo() : S.step === 2 ? stepReview() : stepDone();
     h += '</div>';
     root.innerHTML = h;
-    if (STAND) glide();   // keep the top as it was while the page is scrolled (a re-draw)
     wire();
   }
 
@@ -638,11 +640,6 @@
       .catch(function () { S.busy = false; S.error = "We couldn't reach the booking service. Please try again, or call us."; render(); });
   }
 
-  function glide() {   // Dec 8: once the page scrolls, a soft shadow under the logo that glides along at the top
-    var w = root.querySelector(".w");
-    if (w) w.classList.toggle("scrolled", window.scrollY > 16);
-  }
-  if (STAND) window.addEventListener("scroll", glide, { passive: true });
   root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">Loading…</div>';
   fetch(API + "/config" + (FORM ? "?form=" + encodeURIComponent(FORM) : "")).then(function (r) { return r.json(); }).then(function (c) {
     if (c.error) { root.innerHTML = '<div style="font-family:system-ui;padding:20px;text-align:center;color:#777">' + esc(c.error) + '</div>'; return; }
