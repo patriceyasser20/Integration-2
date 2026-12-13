@@ -155,7 +155,7 @@
       /* (Dec 11) "Are you an existing patient?": two options, the highlight slides to the answer */
       ".seg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--wash);isolation:isolate;margin-top:6px}",
       /* Dec 13: a line divides Yes from No until one is picked (then the highlight shows the two halves) */
-      ".seg::before{content:\"\";position:absolute;z-index:0;left:50%;top:8px;bottom:8px;width:1px;background:#c4cbd5;transition:opacity .2s ease}",
+      ".seg::before{content:\"\";position:absolute;z-index:0;left:calc(50% - 1px);top:6px;bottom:6px;width:2px;border-radius:1px;background:#8a94a3;transition:opacity .2s ease}",
       ".seg.on-yes::before,.seg.on-no::before{opacity:0}",
       ".seg .thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:10px;background:var(--main);box-shadow:0 4px 12px color-mix(in srgb,var(--main) 28%,transparent);opacity:0;transform:translateX(0) scale(.92);transition:transform .38s cubic-bezier(.34,1.45,.5,1),opacity .2s ease}",
       ".seg.on-yes .thumb{opacity:1;transform:translateX(0) scale(1)}.seg.on-no .thumb{opacity:1;transform:translateX(100%) scale(1)}",
