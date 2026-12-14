@@ -258,7 +258,7 @@ s, rows = R.answer("GET", "/procedurelogs", {"AptNum": 104})
 codes = {r["ProcNum"]: r for r in rows}
 check("procedures of an appointment, with their code and status words",
       codes[2]["procCode"] == "D1110" and codes[2]["ProcStatus"] == "C" and codes[3]["ProcStatus"] == "D"
-      and float(codes[2]["ProcFee"]) == 120.5 and codes[2]["ProcDate"] == str(TODAY)
+      and codes[2]["ProcFee"] == "120.50" and codes[2]["ProcDate"] == str(TODAY)
       and codes[2]["PlaceService"] == "Office" and codes[2]["HideGraphics"] == "false" and codes[2]["dxName"] == "")
 s, rows = R.answer("GET", "/payments", {"PatNum": 22})
 check("payments, refunds negative", sorted(float(r["PayAmt"]) for r in rows) == [-10.0, 80.0])

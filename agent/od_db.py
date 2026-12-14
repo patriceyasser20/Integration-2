@@ -86,6 +86,8 @@ def _value(col, v):
             else float(v)
     if isinstance(v, (bytes, bytearray)):
         return int.from_bytes(v, "little") if len(v) <= 8 else v.decode("utf-8", "replace")
+    if col == "ProcFee" and isinstance(v, (int, float)) and not isinstance(v, bool):
+        return f"{v:.2f}"                                # Open Dental keeps it as a DOUBLE; the API says "95.00"
     if col in BOOL_COLUMNS and isinstance(v, int):
         return "true" if v else "false"
     return v
