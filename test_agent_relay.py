@@ -222,6 +222,49 @@ r = c.post("/opendental/deleted", headers={"Authorization": "ODFHIR DEV/CUST", "
            json=[{"AptNum": 13}])
 check("deleted appointments are queued as deletions", got == [("od_deleted", 13)])
 
+print("--- 11. a dashboard helper (own process, PORT 0) goes through the clinic's sync and its agent, not the cloud")
+relay._reset_for_tests()
+config.OPENDENTAL_ROUTE = "agent"
+saved_env = {k: os.environ.get(k) for k in ("PORT", "CLINIC_ID", "FRONT_DOOR_PORT")}
+os.environ.update(PORT="0", CLINIC_ID="od230196", FRONT_DOOR_PORT="10000")
+check("recognised as a helper process", relay.helper_process())
+posted = []
+
+
+def to_clinic(url, json=None, headers=None, timeout=None, **kw):
+    posted.append((url, headers))
+    resp = c.post("/agent/relay", json=json, headers=headers)
+    return R(resp.status_code, resp.get_json())
+requests.post = to_clinic
+cloud.clear()
+seen, t = fake_agent(lambda j: {"status": 200, "text": '[{"OperatoryNum": 1, "OpName": "Op 1"}]', "headers": {}})
+ops = od.get_operatories()
+check("the helper's request reached the clinic's sync at /c/<id>/agent/relay with the clinic's token",
+      posted and posted[0][0] == "http://127.0.0.1:10000/c/od230196/agent/relay"
+      and posted[0][1]["X-Agent-Token"] == "tok-123")
+check("...and the agent answered it", ops == [{"OperatoryNum": 1, "OpName": "Op 1"}] and seen
+      and seen[0]["path"] == "/operatories")
+check("never the cloud", cloud == [])
+relay._reset_for_tests()
+try:
+    od.get_operatories()            # no agent this time
+    check("agent offline -> the helper gets an outage error", False)
+except requests.ConnectionError as e:
+    check("agent offline -> the helper gets an outage error", ws.od_unavailable(e))
+check("/agent/relay refuses a wrong token", c.post("/agent/relay", json={"method": "GET", "path": "/operatories"},
+                                                    headers={"X-Agent-Token": "x"}).status_code == 401)
+config.OPENDENTAL_ROUTE = "cloud"
+cloud.clear()
+requests.post = cloud_post
+od.get_operatories()
+check("on the cloud route a helper still goes straight to the cloud (as before)", len(cloud) == 1)
+for k, v in saved_env.items():
+    if v is None:
+        os.environ.pop(k, None)
+    else:
+        os.environ[k] = v
+check("a normal process is not a helper", not relay.helper_process())
+
 requests.get, requests.post, requests.put = real_get, real_post, real_put
 print(f"\n{'AGENT RELAY TESTS PASSED' if not failed else f'{failed} FAILED'}")
 sys.exit(1 if failed else 0)

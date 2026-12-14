@@ -12,7 +12,7 @@ from opendental_client import OpenDentalClient
 
 
 def get(od, path):
-    r = requests.get(f"{od.base_url}/{path}", headers=od.headers, params={"Offset": 0}, timeout=30)
+    r = getattr(od, "_http", requests).get(f"{od.base_url}/{path}", headers=od.headers, params={"Offset": 0}, timeout=30)
     if r.status_code >= 400:
         print(f"  (couldn't read /{path}: HTTP {r.status_code} {r.text[:200]})")
         return []

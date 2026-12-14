@@ -125,13 +125,62 @@ class Transport:
 
     def request(self, method, url, **kw):
         """kw are the caller's own arguments, passed on untouched to `requests` when the cloud is used."""
+        in_clinic = kw.pop("_in_clinic", False)   # already inside the clinic's sync (/agent/relay): never hand on again
         r = route()
         if r == "cloud" or not url.startswith(self.base_url):
             return _cloud(method, url, kw)
+        if helper_process() and not in_clinic:
+            return _through_clinic(method, url, url[len(self.base_url):] or "/", kw)
         if r == "agent_then_cloud" and not agent_online():
             return _cloud(method, url, kw)
         return _through_agent(method, url, url[len(self.base_url):] or "/", kw,
                               cloud_if_untaken=(r == "agent_then_cloud"))
+
+
+def helper_process():
+    """True in a dashboard helper (chairs list, connection check, missing-contacts scan, ...): it runs with the clinic's
+    settings but in its OWN process (PORT 0), where no agent is waiting. Its Open Dental requests are handed to the
+    clinic's running sync (POST /c/<id>/agent/relay), whose agent runs them, so they never use Open Dental's cloud."""
+    import os
+    return (os.environ.get("PORT") == "0" and bool(os.environ.get("CLINIC_ID"))
+            and bool(os.environ.get("FRONT_DOOR_PORT")))
+
+
+def _through_clinic(method, url, path, kw):
+    import os
+    timeout = kw.get("timeout") or 30
+    timeout = float(sum(timeout)) if isinstance(timeout, tuple) else float(timeout)
+    addr = f"http://127.0.0.1:{os.environ['FRONT_DOOR_PORT']}/c/{os.environ['CLINIC_ID']}/agent/relay"
+    try:
+        r = requests.post(addr, json={"method": method, "path": path, "params": kw.get("params") or {},
+                                      "json": kw.get("json"), "timeout": timeout},
+                          headers={"X-Agent-Token": token()}, timeout=timeout + EXTRA_WAIT_SECONDS + 30)
+        res = r.json() if r.status_code == 200 else {"error": f"the clinic's sync answered {r.status_code}"}
+    except (requests.RequestException, ValueError) as e:
+        res = {"error": f"the clinic's sync couldn't be reached ({type(e).__name__})"}
+    if res.get("error"):
+        raise _fail(method, url, str(res["error"])[:300])
+    return AgentResponse(res.get("status", 502), res.get("text", ""), res.get("headers") or {}, url)
+
+
+def run_for_helper(method, path, params, body, timeout):
+    """The clinic's sync runs a dashboard helper's request (the /agent/relay address): through the agent, exactly as
+    its own requests go. Returns what _through_clinic expects."""
+    base = str(getattr(config, "OPENDENTAL_BASE_URL", "")).rstrip("/")
+    headers = {"Authorization": f"ODFHIR {getattr(config, 'OPENDENTAL_DEVELOPER_KEY', '')}/"
+                                f"{getattr(config, 'OPENDENTAL_CUSTOMER_KEY', '')}",
+               "Content-Type": "application/json"}
+    kw = {"headers": headers, "timeout": timeout, "_in_clinic": True}
+    if params:
+        kw["params"] = params
+    if body is not None:
+        kw["json"] = body
+    try:
+        r = Transport(base).request(str(method).upper(), base + str(path), **kw)
+    except requests.RequestException as e:
+        return {"error": str(e)[:300]}
+    keep = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "retry-after")}
+    return {"status": r.status_code, "text": r.text, "headers": keep}
 
 
 def _cloud(method, url, kw):

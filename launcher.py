@@ -223,6 +223,8 @@ def child_environment(cid, ids, environ, port, data_root):
         "CLINIC_ID": cid,
         "CFG_KEEPALIVE_MINUTES": "0",       # the front door keeps the host awake, once for everyone
         "PYTHONUNBUFFERED": "1",
+        # how a dashboard helper (PORT 0) reaches this clinic's running sync, e.g. for its Open Dental agent
+        "FRONT_DOOR_PORT": str(environ.get("PORT") or "8080"),
     })
     return env
 

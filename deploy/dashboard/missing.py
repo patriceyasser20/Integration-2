@@ -168,7 +168,7 @@ def bulk_patients(od, wanted):
     try:
         for _ in range(2000):
             for attempt in range(5):
-                r = requests.get(f"{od.base_url}/patients/Simple", headers=od.headers, params={"Offset": offset},
+                r = getattr(od, "_http", requests).get(f"{od.base_url}/patients/Simple", headers=od.headers, params={"Offset": offset},
                                  timeout=120)
                 if r.status_code != 429:
                     break

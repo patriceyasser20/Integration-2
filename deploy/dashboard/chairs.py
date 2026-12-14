@@ -35,7 +35,7 @@ def main():
     provs = []
     try:                                       # GET /providers: the dentists / hygienists (for each chair's default)
         import requests
-        r = requests.get(f"{od.base_url}/providers", headers=od.headers, timeout=30)
+        r = getattr(od, "_http", requests).get(f"{od.base_url}/providers", headers=od.headers, timeout=30)
         if r.status_code < 300:
             for p in r.json() or []:
                 if str(p.get("IsHidden", "")).strip().lower() in ("true", "1") or not p.get("ProvNum"):

@@ -49,7 +49,7 @@ if pms.name() != "opendental":
 from opendental_client import OpenDentalClient
 od = OpenDentalClient()
 for label, path in (("Open Dental operatories", "operatories"), ("Open Dental providers", "providers")):
-    r = requests.get(f"{od.base_url}/{path}", headers=od.headers, timeout=30)
+    r = getattr(od, "_http", requests).get(f"{od.base_url}/{path}", headers=od.headers, timeout=30)
     print(f"\n{label}  (status {r.status_code})")
     if r.ok:
         for x in r.json():

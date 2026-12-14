@@ -314,7 +314,7 @@ def first_of(*values):
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
                             "/scheduler/config", "/scheduler/widget.js", "/scheduler/version",
-                            "/agent/jobs", "/agent/results"):  # polled often: keep the log readable
+                            "/agent/jobs", "/agent/results", "/agent/relay"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
 
@@ -544,6 +544,22 @@ def agent_results():
         return jsonify(error="unauthorized"), 401
     data = request.get_json(silent=True) or {}
     return jsonify(ok=True, matched=relay.give_results(data.get("results") or []))
+
+
+@app.post("/agent/relay")
+def agent_relay():
+    """A dashboard helper of THIS clinic (its own process, no agent there) hands us an Open Dental request: it goes
+    through this clinic's agent like the sync's own requests (pms/opendental/relay.py)."""
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    d = request.get_json(silent=True) or {}
+    try:
+        timeout = min(float(d.get("timeout") or 30), 180.0)
+    except (TypeError, ValueError):
+        timeout = 30.0
+    return jsonify(relay.run_for_helper(d.get("method", "GET"), d.get("path", "/"), d.get("params") or {},
+                                        d.get("json"), timeout))
 
 
 @app.get("/agent/status")
