@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -465,13 +465,16 @@ def make_reader(cfg):
     return od_db.Reader(connect)
 
 
-COMPARE_SKIP = {"serverDateTime"}
+COMPARE_SKIP = {"serverDateTime", "SSN"}      # the SSN never leaves the clinic's computer through the agent
 
 
 def _id_key(rows):
-    for k in ("AptNum", "PatNum", "ProcNum", "PayNum", "OperatoryNum", "ProvNum", "DefNum", "ReferralNum",
-              "RefAttachNum", "ScheduleNum", "ProdDay"):
-        if rows and all(isinstance(r, dict) and k in r for r in rows):
+    """The field that names each row: the first of these present in every row AND different in every row
+    (procedures share their AptNum, so they are matched by ProcNum)."""
+    for k in ("ProcNum", "PayNum", "RefAttachNum", "ScheduleNum", "AptNum", "PatNum", "OperatoryNum", "ProvNum",
+              "DefNum", "ReferralNum", "ProdDay"):
+        if rows and all(isinstance(r, dict) and k in r for r in rows) and \
+                len({str(r[k]) for r in rows}) == len(rows):
             return k
     return None
 
@@ -546,7 +549,14 @@ def compare(agent):
                                    headers=agent.od_headers, timeout=60)
             api = r.json() if r.status_code == 200 else None
             if r.status_code != 200:
-                print(f"  ?     {name}: the API Service answered {r.status_code}; not compared")
+                try:
+                    st, _db = agent.reader.answer(method, path, params, body)
+                except Exception:
+                    st = None
+                same = st == r.status_code
+                all_ok = all_ok and (same or st is None)
+                print(("  SAME  " if same else "  ?     ") + f"{name}: the API Service answered {r.status_code}"
+                      + (", the database too" if same else (f", the database {st}" if st else "; not compared")))
                 return None
         except requests.RequestException as e:
             print(f"  ?     {name}: the API Service didn't answer ({type(e).__name__}); not compared")
@@ -559,6 +569,10 @@ def compare(agent):
         except Exception as e:
             all_ok = False
             print(f"  FAIL  {name}: the database couldn't answer ({type(e).__name__}: {str(e)[:150]})")
+            return api
+        if status != 200:
+            print(f"  DIFF  {name}: the API Service answered 200, the database {status}")
+            all_ok = False
             return api
         notes = compare_answers(api, db)
         serious = [n for n in notes if not n.startswith("only in the database")]

@@ -30,18 +30,47 @@ SCHED_TYPE = {0: "Practice", 1: "Provider", 2: "Blockout", 3: "Employee", 4: "We
 SCHED_TYPE_NUM = {v.lower(): k for k, v in SCHED_TYPE.items()}
 REF_TYPE = {0: "RefTo", 1: "RefFrom", 2: "RefCustom"}
 PRIORITY = {0: "Normal", 1: "ASAP"}
+PROV_STATUS = {0: "Active", 1: "Deleted"}
+POSITION = {0: "Single", 1: "Married", 2: "Child", 3: "Widowed", 4: "Divorced"}
+CONTACT_METHOD = {0: "None", 1: "DoNotContact", 2: "HmPhone", 3: "WkPhone", 4: "WirelessPh", 5: "Email",
+                  6: "SeeNotes", 7: "Mail", 8: "TextMessage"}
+YN = {0: "Unknown", 1: "Yes", 2: "No"}
+PLACE_OF_SERVICE = {0: "Office", 1: "PatientsHome", 2: "InpatHospital", 3: "OutpatHospital", 4: "SkilledNursFac",
+                    5: "CustodialCareFacility", 6: "OtherLocation", 7: "MobileUnit", 8: "School",
+                    9: "MilitaryTreatFac", 10: "FederalHealthCenter", 11: "PublicHealthClinic",
+                    12: "RuralHealthClinic", 13: "EmergencyRoomHospital", 14: "AmbulatorySurgicalCenter",
+                    15: "TelehealthOutsideHome", 16: "TelehealthInHome", 17: "OutreachSiteOrStreet"}
+DEF_CATEGORY = {2: "ApptConfirmed"}       # the only list the server reads (definitions?Category=2)
+
+
+def _rgb(v):
+    try:
+        c = int(v) & 0xFFFFFF
+        return f"{c >> 16 & 255},{c >> 8 & 255},{c & 255}"
+    except (TypeError, ValueError):
+        return "0,0,0"
+
+
+def _enum(r, col, names):
+    if isinstance(r.get(col), int):
+        r[col] = names.get(r[col], r[col])
 
 # Columns Open Dental's API shows as "true" / "false"
 BOOL_COLUMNS = {"TimeLocked", "IsNewPatient", "IsHygiene", "IsMirrored", "IsHidden", "IsDoctor", "IsWebSched",
-                "IsLocked", "IsPreferred", "TxtMsgOk", "IsTrustedDirect", "IsNotPerson", "IsInstructor",
+                "IsLocked", "IsPreferred", "IsTrustedDirect", "IsNotPerson", "IsInstructor",
                 "IsCDAnet", "IsSecondary", "IsRadiology", "IsHygienist", "IsNewPatAppt", "SetPrompt",
-                "IsCanadianLab", "IsDateProsthEst", "HideOnStatement"}
+                "IsCanadianLab", "IsDateProsthEst", "HideOnStatement", "SetProspective", "IsHiddenReport",
+                "SigOnFile", "UsingTIN", "Premed", "HideGraphics", "IsNewPatAppt", "IsWebSchedNewPat"}
 # Columns that never leave the clinic's computer through the agent
 SECRET_COLUMNS = {"SSN", "Password", "PasswordHash", "WebPassword", "OnlinePassword"}
 
 
 class Unsupported(Exception):
     """This read isn't answered from the database: ask the API Service."""
+
+
+class NotFound(Exception):
+    """Open Dental's API answers 404 here (for instance: a patient without any referral)."""
 
 
 def _value(col, v):
@@ -157,12 +186,16 @@ class Reader:
             if kind != "patients":
                 raise Unsupported(route)
             return 200, self.patients_simple(p)
-        return 200, getattr(self, kind)(p)
+        try:
+            return 200, getattr(self, kind)(p)
+        except NotFound as e:
+            return 404, {"message": str(e)}
 
     # ── appointments ──
 
-    APPT_SQL = ("SELECT a.*, d.ItemName AS confirmed, pr.Abbr AS provAbbr FROM appointment a "
-                "LEFT JOIN definition d ON d.DefNum = a.Confirmed LEFT JOIN provider pr ON pr.ProvNum = a.ProvNum")
+    APPT_SQL = ("SELECT a.*, d.ItemName AS confirmed, pr.Abbr AS provAbbr, du.ItemName AS unschedStatus "
+                "FROM appointment a LEFT JOIN definition d ON d.DefNum = a.Confirmed "
+                "LEFT JOIN provider pr ON pr.ProvNum = a.ProvNum LEFT JOIN definition du ON du.DefNum = a.UnschedStatus")
 
     @staticmethod
     def _appt(r):
@@ -171,13 +204,9 @@ class Reader:
             r["Priority"] = PRIORITY.get(r["Priority"], r["Priority"])
         r["confirmed"] = r.get("confirmed") or ""
         r["provAbbr"] = r.get("provAbbr") or ""
+        r["unschedStatus"] = r.get("unschedStatus") or ""
         if "ColorOverride" in r:
-            c = r.pop("ColorOverride")
-            try:
-                c = int(c) & 0xFFFFFF
-                r["colorOverride"] = f"{c >> 16 & 255},{c >> 8 & 255},{c & 255}"
-            except (TypeError, ValueError):
-                r["colorOverride"] = "0,0,0"
+            r["colorOverride"] = _rgb(r.pop("ColorOverride"))
         return r
 
     def appointments(self, p):
@@ -235,19 +264,32 @@ class Reader:
             tail = want[-4:]
             where.append("(p.HmPhone LIKE %s OR p.WkPhone LIKE %s OR p.WirelessPhone LIKE %s)")
             args += ["%" + tail + "%"] * 3
-        rows, now = self._query("SELECT p.* FROM patient p WHERE " + " AND ".join(where) +
+        rows, now = self._query(self.PAT_SQL + " WHERE " + " AND ".join(where) +
                                 " ORDER BY p.PatNum LIMIT 1000", tuple(args))
         if want:
             rows = [r for r in rows if any(same_phone(want, r.get(k)) for k in ("HmPhone", "WkPhone", "WirelessPhone"))]
         off = _offset(p)
         return [self._patient(_row(r, now)) for r in rows[off:off + PAGE]]
 
+    PAT_SQL = ("SELECT p.*, bt.ItemName AS billingTypeName, pp.Abbr AS priProvAbbr, sp.Abbr AS secProvAbbr, "
+               "cl.Abbr AS clinicAbbr, st.Description AS siteDesc FROM patient p "
+               "LEFT JOIN definition bt ON bt.DefNum = p.BillingType LEFT JOIN provider pp ON pp.ProvNum = p.PriProv "
+               "LEFT JOIN provider sp ON sp.ProvNum = p.SecProv LEFT JOIN clinic cl ON cl.ClinicNum = p.ClinicNum "
+               "LEFT JOIN site st ON st.SiteNum = p.SiteNum")
+
     @staticmethod
     def _patient(r):
-        if isinstance(r.get("PatStatus"), int):
-            r["PatStatus"] = PAT_STATUS.get(r["PatStatus"], r["PatStatus"])
-        if isinstance(r.get("Gender"), int):
-            r["Gender"] = GENDER.get(r["Gender"], r["Gender"])
+        _enum(r, "PatStatus", PAT_STATUS)
+        _enum(r, "Gender", GENDER)
+        _enum(r, "Position", POSITION)
+        for col in ("PreferConfirmMethod", "PreferContactMethod", "PreferRecallMethod"):
+            _enum(r, col, CONTACT_METHOD)
+        _enum(r, "TxtMsgOk", YN)
+        name = r.pop("billingTypeName", None)
+        if "BillingType" in r and name is not None:
+            r["BillingType"] = name
+        for k in ("priProvAbbr", "secProvAbbr", "clinicAbbr", "siteDesc"):
+            r[k] = r.get(k) or ""
         return r
 
     def patients_simple(self, p):
@@ -255,15 +297,18 @@ class Reader:
         if p.get("DateTStamp"):
             where.append("DateTStamp > %s")
             args.append(_stamp(p["DateTStamp"], "DateTStamp"))
-        rows, now = self._query("SELECT * FROM patient WHERE " + " AND ".join(where) +
-                                f" ORDER BY PatNum LIMIT {PAGE} OFFSET {_offset(p)}", tuple(args))
+        where = ["p." + w for w in where]
+        rows, now = self._query(self.PAT_SQL + " WHERE " + " AND ".join(where) +
+                                f" ORDER BY p.PatNum LIMIT {PAGE} OFFSET {_offset(p)}", tuple(args))
         return [self._patient(_row(r, now)) for r in rows]
 
     # ── procedures, payments ──
 
-    PROC_SQL = ("SELECT pl.*, pc.ProcCode AS procCode, pc.Descript AS descript, pr.Abbr AS provAbbr "
+    PROC_SQL = ("SELECT pl.*, pc.ProcCode AS procCode, pc.Descript AS descript, pr.Abbr AS provAbbr, "
+                "dx.ItemName AS dxName, pri.ItemName AS priority "
                 "FROM procedurelog pl LEFT JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum "
-                "LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum")
+                "LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum LEFT JOIN definition dx ON dx.DefNum = pl.Dx "
+                "LEFT JOIN definition pri ON pri.DefNum = pl.Priority")
 
     @staticmethod
     def _proc(r):
@@ -272,6 +317,9 @@ class Reader:
         r["procCode"] = r.get("procCode") or ""
         r["descript"] = r.get("descript") or ""
         r["provAbbr"] = r.get("provAbbr") or ""
+        r["dxName"] = r.get("dxName") or ""
+        r["priority"] = r.get("priority") or ""
+        _enum(r, "PlaceService", PLACE_OF_SERVICE)
         return r
 
     def procedurelogs(self, p):
@@ -308,12 +356,29 @@ class Reader:
     # ── lists ──
 
     def operatories(self, p):
-        rows, now = self._query("SELECT * FROM operatory ORDER BY ItemOrder, OperatoryNum")
-        return [_row(r, now) for r in rows]
+        try:
+            rows, now = self._query("SELECT o.*, d.ItemName AS operatoryType FROM operatory o "
+                                    "LEFT JOIN definition d ON d.DefNum = o.OperatoryType "
+                                    "ORDER BY o.ItemOrder, o.OperatoryNum")
+        except Exception:      # an older Open Dental without operatory types: the chairs still matter
+            rows, now = self._query("SELECT * FROM operatory ORDER BY ItemOrder, OperatoryNum")
+        out = []
+        for r in rows:
+            r = _row(r, now)
+            r["operatoryType"] = r.get("operatoryType") or ""
+            out.append(r)
+        return out
 
     def providers(self, p):
         rows, now = self._query("SELECT * FROM provider ORDER BY ItemOrder, ProvNum")
-        return [_row(r, now) for r in rows]
+        out = []
+        for r in rows:
+            r = _row(r, now)
+            _enum(r, "ProvStatus", PROV_STATUS)
+            if "ProvColor" in r:
+                r["provColor"] = _rgb(r.pop("ProvColor"))
+            out.append(r)
+        return out
 
     def definitions(self, p):
         where, args = [], []
@@ -322,7 +387,15 @@ class Reader:
             args.append(_int(p["Category"], "Category"))
         rows, now = self._query("SELECT * FROM definition" + (" WHERE " + " AND ".join(where) if where else "") +
                                 " ORDER BY Category, ItemOrder, DefNum", tuple(args))
-        return [_row(r, now) for r in rows]
+        out = []
+        for r in rows:
+            r = _row(r, now)
+            if "IsHidden" in r:
+                r["isHidden"] = r.pop("IsHidden")
+            if r.get("Category") in DEF_CATEGORY:
+                r["category"] = DEF_CATEGORY[r["Category"]]
+            out.append(r)
+        return out
 
     def referrals(self, p):
         rows, now = self._query("SELECT * FROM referral ORDER BY ReferralNum "
@@ -334,6 +407,8 @@ class Reader:
             raise Unsupported("every referral attach")
         rows, now = self._query("SELECT * FROM refattach WHERE PatNum = %s ORDER BY ItemOrder, RefAttachNum",
                                 (_int(p["PatNum"], "PatNum"),))
+        if not rows:
+            raise NotFound("RefAttaches not found.")     # Open Dental's API answers 404 when there are none
         out = []
         for r in rows:
             r = _row(r, now)
@@ -382,7 +457,7 @@ class Reader:
             rows, now = self._query(self.APPT_SQL + " WHERE a.AptNum = %s", (num,))
             conv = lambda r: self._appt(_row(r, now))  # noqa: E731
         elif kind == "patients":
-            rows, now = self._query("SELECT * FROM patient WHERE PatNum = %s", (num,))
+            rows, now = self._query(self.PAT_SQL + " WHERE p.PatNum = %s", (num,))
             conv = lambda r: self._patient(_row(r, now))  # noqa: E731
         elif kind == "procedurelogs":
             rows, now = self._query(self.PROC_SQL + " WHERE pl.ProcNum = %s", (num,))

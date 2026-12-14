@@ -33,21 +33,25 @@ SCHEMA = [
     "CREATE TABLE appointment (AptNum INTEGER PRIMARY KEY, PatNum INT, AptStatus INT, Pattern VARCHAR(255), "
     "Confirmed INT, TimeLocked INT, Op INT, Note TEXT, ProvNum INT, ProvHyg INT, AptDateTime DATETIME, "
     "IsNewPatient INT, ProcDescript VARCHAR(255), ClinicNum INT, IsHygiene INT, DateTStamp DATETIME, Priority INT, "
-    "ColorOverride INT, SecDateTEntry DATETIME)",
+    "ColorOverride INT, SecDateTEntry DATETIME, UnschedStatus INT)",
     "CREATE TABLE definition (DefNum INTEGER PRIMARY KEY, Category INT, ItemOrder INT, ItemName VARCHAR(255), "
     "ItemValue VARCHAR(255), IsHidden INT)",
     "CREATE TABLE provider (ProvNum INTEGER PRIMARY KEY, Abbr VARCHAR(255), FName VARCHAR(255), LName VARCHAR(255), "
-    "ItemOrder INT, IsHidden INT)",
+    "ItemOrder INT, IsHidden INT, ProvStatus INT, ProvColor INT, SigOnFile INT)",
     "CREATE TABLE patient (PatNum INTEGER PRIMARY KEY, LName VARCHAR(100), FName VARCHAR(100), PatStatus INT, "
     "Gender INT, Birthdate DATE, HmPhone VARCHAR(30), WkPhone VARCHAR(30), WirelessPhone VARCHAR(30), "
-    "Email VARCHAR(100), SSN VARCHAR(20), DateTStamp DATETIME, SecDateEntry DATE, DateFirstVisit DATE)",
+    "Email VARCHAR(100), SSN VARCHAR(20), DateTStamp DATETIME, SecDateEntry DATE, DateFirstVisit DATE, "
+    "BillingType INT, PriProv INT, SecProv INT, ClinicNum INT, SiteNum INT, Position INT, PreferContactMethod INT, "
+    "TxtMsgOk INT, Premed INT)",
     "CREATE TABLE procedurecode (CodeNum INTEGER PRIMARY KEY, ProcCode VARCHAR(15), Descript VARCHAR(255))",
     "CREATE TABLE procedurelog (ProcNum INTEGER PRIMARY KEY, PatNum INT, AptNum INT, PlannedAptNum INT, CodeNum INT, "
     "ProcStatus INT, ProcDate DATE, ProcFee DECIMAL(10,2), UnitQty INT, BaseUnits INT, ProvNum INT, ClinicNum INT, "
-    "DateTStamp DATETIME)",
+    "DateTStamp DATETIME, Dx INT, Priority INT, PlaceService INT, HideGraphics INT)",
     "CREATE TABLE payment (PayNum INTEGER PRIMARY KEY, PatNum INT, PayDate DATE, PayAmt DECIMAL(10,2))",
     "CREATE TABLE operatory (OperatoryNum INTEGER PRIMARY KEY, OpName VARCHAR(255), Abbrev VARCHAR(255), "
-    "ItemOrder INT, IsHidden INT, ProvDentist INT, ProvHygienist INT, IsHygiene INT)",
+    "ItemOrder INT, IsHidden INT, ProvDentist INT, ProvHygienist INT, IsHygiene INT, OperatoryType INT)",
+    "CREATE TABLE clinic (ClinicNum INTEGER PRIMARY KEY, Abbr VARCHAR(255))",
+    "CREATE TABLE site (SiteNum INTEGER PRIMARY KEY, Description VARCHAR(255))",
     "CREATE TABLE referral (ReferralNum INTEGER PRIMARY KEY, LName VARCHAR(100), FName VARCHAR(100), IsDoctor INT)",
     "CREATE TABLE refattach (RefAttachNum INTEGER PRIMARY KEY, ReferralNum INT, PatNum INT, ItemOrder INT, "
     "RefType INT)",
@@ -71,14 +75,19 @@ def fill(cur, ph):
     ins("definition", DefNum=19, Category=2, ItemOrder=0, ItemName="Unconfirmed", ItemValue="", IsHidden=0)
     ins("definition", DefNum=22, Category=2, ItemOrder=2, ItemName="Arrived", ItemValue="", IsHidden=0)
     ins("definition", DefNum=50, Category=1, ItemOrder=0, ItemName="Other list", ItemValue="", IsHidden=0)
-    ins("provider", ProvNum=1, Abbr="DOC1", FName="Ann", LName="Lee", ItemOrder=0, IsHidden=0)
-    ins("provider", ProvNum=2, Abbr="HYG1", FName="Bo", LName="Ray", ItemOrder=1, IsHidden=0)
+    ins("definition", DefNum=60, Category=4, ItemOrder=0, ItemName="Standard Account", ItemValue="", IsHidden=0)
+    ins("definition", DefNum=70, Category=1, ItemOrder=0, ItemName="Patient asked", ItemValue="", IsHidden=0)
+    ins("provider", ProvNum=1, Abbr="DOC1", FName="Ann", LName="Lee", ItemOrder=0, IsHidden=0, ProvStatus=0,
+        ProvColor=65280, SigOnFile=1)
+    ins("provider", ProvNum=2, Abbr="HYG1", FName="Bo", LName="Ray", ItemOrder=1, IsHidden=0, ProvStatus=0,
+        ProvColor=0, SigOnFile=0)
     for n, name in ((1, "Operatory 1"), (2, "Operatory 2"), (3, "Hygiene Op 1")):
         ins("operatory", OperatoryNum=n, OpName=name, Abbrev=f"OP{n}", ItemOrder=n, IsHidden=0, ProvDentist=1,
             ProvHygienist=2 if n == 3 else 0, IsHygiene=1 if n == 3 else 0)
     ins("patient", PatNum=22, LName="Franklin", FName="Micheal", PatStatus=0, Gender=0, Birthdate="1990-04-02",
         HmPhone="", WkPhone="", WirelessPhone="(416) 555-0100", Email="Micheal.F@example.com", SSN="123456789",
-        DateTStamp=ts(60), SecDateEntry="2026-01-05", DateFirstVisit="2026-01-05")
+        DateTStamp=ts(60), SecDateEntry="2026-01-05", DateFirstVisit="2026-01-05", BillingType=60, PriProv=1,
+        SecProv=0, ClinicNum=0, SiteNum=0, Position=1, PreferContactMethod=4, TxtMsgOk=1, Premed=0)
     ins("patient", PatNum=73, LName="Test", FName="Agent", PatStatus=0, Gender=1, Birthdate="0001-01-01",
         HmPhone="416-555-0177", WkPhone="", WirelessPhone="", Email="agent@test.com", SSN="",
         DateTStamp=ts(30), SecDateEntry="2026-12-14", DateFirstVisit="0001-01-01")
@@ -90,7 +99,8 @@ def fill(cur, ph):
         ClinicNum=0, IsHygiene=0, DateTStamp=ts(90), Priority=0, ColorOverride=0, SecDateTEntry=ts(300))
     ins("appointment", AptNum=107, PatNum=73, AptStatus=1, Pattern="//XX//", Confirmed=19, TimeLocked=0, Op=2,
         Note="Booked online", ProvNum=1, ProvHyg=0, AptDateTime=at(1, "13:30"), IsNewPatient=1, ProcDescript="Ex",
-        ClinicNum=0, IsHygiene=0, DateTStamp=ts(2), Priority=0, ColorOverride=16711680, SecDateTEntry=ts(2))
+        ClinicNum=0, IsHygiene=0, DateTStamp=ts(2), Priority=0, ColorOverride=16711680, SecDateTEntry=ts(2),
+        UnschedStatus=70)
     ins("appointment", AptNum=105, PatNum=22, AptStatus=5, Pattern="//XX//", Confirmed=19, TimeLocked=0, Op=3,
         Note="", ProvNum=2, ProvHyg=2, AptDateTime=at(-3, "09:00"), IsNewPatient=0, ProcDescript="Pro",
         ClinicNum=0, IsHygiene=1, DateTStamp=ts(4000), Priority=0, ColorOverride=0, SecDateTEntry=ts(5000))
@@ -104,7 +114,8 @@ def fill(cur, ph):
         ProcDate=str(TODAY + timedelta(days=1)), ProcFee=95.0, UnitQty=1, BaseUnits=0, ProvNum=1, ClinicNum=0,
         DateTStamp=ts(2))
     ins("procedurelog", ProcNum=2, PatNum=22, AptNum=104, PlannedAptNum=0, CodeNum=2, ProcStatus=2,
-        ProcDate=str(TODAY), ProcFee=120.5, UnitQty=1, BaseUnits=0, ProvNum=1, ClinicNum=0, DateTStamp=ts(60))
+        ProcDate=str(TODAY), ProcFee=120.5, UnitQty=1, BaseUnits=0, ProvNum=1, ClinicNum=0, DateTStamp=ts(60),
+        PlaceService=0, HideGraphics=0)
     ins("procedurelog", ProcNum=3, PatNum=22, AptNum=104, PlannedAptNum=0, CodeNum=1, ProcStatus=6,
         ProcDate=str(TODAY), ProcFee=999, UnitQty=1, BaseUnits=0, ProvNum=1, ClinicNum=0, DateTStamp=ts(60))
     ins("payment", PayNum=1, PatNum=22, PayDate=str(TODAY), PayAmt=80.0)
@@ -221,6 +232,9 @@ check("one appointment", s == 200 and one["AptNum"] == 107 and one["PatNum"] == 
 s, none = R.answer("GET", "/appointments/999999")
 check("a missing appointment answers 404 (the server reads that as deleted)", s == 404)
 
+check("unschedStatus is the definition's name", a["unschedStatus"] == "Patient asked"
+      and by[104]["unschedStatus"] == "")
+
 print("--- 2. patients")
 s, rows = R.answer("GET", "/patients", {"Email": "micheal.f@EXAMPLE.com"})
 check("by email, not case-sensitive", [r["PatNum"] for r in rows] == [22])
@@ -231,6 +245,10 @@ check("the home phone counts too", [r["PatNum"] for r in rows] == [73])
 s, p = R.answer("GET", "/patients/22")
 check("one patient: words for status and gender", p["PatStatus"] == "Patient" and p["Gender"] == "Male"
       and p["Birthdate"] == "1990-04-02" and p["SecDateEntry"] == "2026-01-05")
+check("Position, contact preference, TxtMsgOk, Premed and BillingType as the API words them",
+      p["Position"] == "Married" and p["PreferContactMethod"] == "WirelessPh" and p["TxtMsgOk"] == "Yes"
+      and p["Premed"] == "false" and p["BillingType"] == "Standard Account" and p["priProvAbbr"] == "DOC1"
+      and p["secProvAbbr"] == "" and p["clinicAbbr"] == "" and p["siteDesc"] == "")
 check("the SSN never leaves the clinic's computer", "SSN" not in p and all("SSN" not in r for r in rows))
 s, rows = R.answer("GET", "/patients/Simple", {"Offset": 0})
 check("the simple list (deleted ones left out)", sorted(r["PatNum"] for r in rows) == [22, 73])
@@ -240,16 +258,22 @@ s, rows = R.answer("GET", "/procedurelogs", {"AptNum": 104})
 codes = {r["ProcNum"]: r for r in rows}
 check("procedures of an appointment, with their code and status words",
       codes[2]["procCode"] == "D1110" and codes[2]["ProcStatus"] == "C" and codes[3]["ProcStatus"] == "D"
-      and float(codes[2]["ProcFee"]) == 120.5 and codes[2]["ProcDate"] == str(TODAY))
+      and float(codes[2]["ProcFee"]) == 120.5 and codes[2]["ProcDate"] == str(TODAY)
+      and codes[2]["PlaceService"] == "Office" and codes[2]["HideGraphics"] == "false" and codes[2]["dxName"] == "")
 s, rows = R.answer("GET", "/payments", {"PatNum": 22})
 check("payments, refunds negative", sorted(float(r["PayAmt"]) for r in rows) == [-10.0, 80.0])
 s, rows = R.answer("GET", "/operatories")
 check("chairs", [r["OpName"] for r in rows] == ["Operatory 1", "Operatory 2", "Hygiene Op 1"]
       and rows[2]["IsHygiene"] == "true" and rows[0]["IsHidden"] == "false")
 s, rows = R.answer("GET", "/providers")
-check("providers", {r["Abbr"] for r in rows} == {"DOC1", "HYG1"})
+check("providers (status word, colour r,g,b, true/false)", {r["Abbr"] for r in rows} == {"DOC1", "HYG1"}
+      and rows[0]["ProvStatus"] == "Active" and rows[0]["provColor"] == "0,255,0" and rows[0]["SigOnFile"] == "true")
 s, rows = R.answer("GET", "/definitions", {"Category": 2})
-check("confirmation statuses only", {r["ItemName"] for r in rows} == {"Unconfirmed", "Arrived"})
+check("confirmation statuses only, with category and isHidden as the API names them",
+      {r["ItemName"] for r in rows} == {"Unconfirmed", "Arrived"} and rows[0]["category"] == "ApptConfirmed"
+      and rows[0]["isHidden"] == "false" and "IsHidden" not in rows[0])
+s, none_ = R.answer("GET", "/referralattaches", {"PatNum": 22})
+check("no patient source -> 404, as Open Dental's API answers", s == 404)
 s, rows = R.answer("GET", "/referralattaches", {"PatNum": 73})
 check("patient sources, RefType as a word", {r["RefType"] for r in rows} == {"RefFrom"} and len(rows) == 2)
 s, rows = R.answer("GET", "/referrals")
@@ -439,6 +463,11 @@ notes = pa.compare_answers([{"AptNum": 1, "AptStatus": "Scheduled", "IsNewPatien
 check("compare: different values, missing fields and rows are named (never the values)",
       any("AptStatus (1)" in n for n in notes) and any("IsNewPatient" in n for n in notes)
       and any("rows differ" in n for n in notes) and not any("Scheduled" in n for n in notes))
+notes = pa.compare_answers([{"ProcNum": 1, "AptNum": 9, "ProcFee": "10.00"}, {"ProcNum": 2, "AptNum": 9, "ProcFee": "20.00"}],
+                           [{"ProcNum": 2, "AptNum": 9, "ProcFee": "20.00"}, {"ProcNum": 1, "AptNum": 9, "ProcFee": "10.00"}])
+check("compare: rows sharing an AptNum are matched by their own ProcNum (no false difference)", notes == [])
+check("compare: the SSN left out on purpose isn't reported", pa.compare_answers([{"PatNum": 1, "SSN": "x"}],
+                                                                                [{"PatNum": 1}]) == [])
 ag = pa.Agent(dict(CFG), http=Api())
 ag.reader, ag.db_mode = R, "fallback"
 ag.reader.grants = lambda: ["GRANT SELECT ON `opendental`.* TO `ro`@`localhost`"]
