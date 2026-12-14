@@ -38,6 +38,7 @@ PMS_DOWN_MIN = 15      # its practice system not answering for this long
 CRASHES = 3            # restarts within CRASH_WINDOW_MIN
 CRASH_WINDOW_MIN = 15
 FAILED_PER_HOUR = 3    # "A change failed after every retry" in the last hour
+WAITING_MIN = 30       # an online booking waiting this long for the practice system to be written
 SIGNIN_FAILS = 10      # wrong dashboard passwords within 15 minutes
 DISK_FULL = 0.90
 QUEUE_STUCK = 200
@@ -263,6 +264,16 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
         hour_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3600))
         failed = sum(1 for e in probs.values() if isinstance(e, dict) and e.get("kind") == "failed"
                      and str(e.get("last") or "") >= hour_ago)
+        long_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - WAITING_MIN * 60))
+        waiting = sum(1 for e in probs.values() if isinstance(e, dict) and e.get("kind") == "waiting"
+                      and str(e.get("first") or "9") <= long_ago)
+        if waiting:
+            out[f"waiting:{cid}"] = (f"{cid}: online bookings waiting for the practice system",
+                                     f"{waiting} online booking(s) at '{cid}' have waited more than {WAITING_MIN} "
+                                     f"minutes to be written into the practice system (it can't be written right "
+                                     f"now: its API Service / eConnector, or the clinic's agent). Patients are booked "
+                                     f"in GHL; the bookings are added automatically when it can be written. The "
+                                     f"dashboard's Problems tab lists them.")
         if failed >= FAILED_PER_HOUR:
             out[f"failed:{cid}"] = (f"{cid}: changes failing to sync",
                                     f"{failed} changes failed after every retry in the last hour at '{cid}'. "

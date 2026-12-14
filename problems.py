@@ -21,6 +21,8 @@ KINDS = {
     "no_details": "Patient not imported: no phone and no email",
     "refused_detail": "GHL refused a phone or email",
     "failed": "A change failed after every retry",
+    "waiting": "Online booking not in the practice system yet (added automatically when it can be written)",
+    "waited_taken": "Online booking cancelled: its time was taken in the practice system while it waited",
 }
 
 

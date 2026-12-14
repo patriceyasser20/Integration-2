@@ -274,7 +274,7 @@ def _schedule_rows(od, params, first=None, last=None):
     last (a date range): _NoDateRange when Open Dental refuses the range or ignores it (rows outside it)."""
     out, off = [], 0
     for _ in range(200):
-        r = requests.get(f"{od.base_url}/schedules", headers=od.headers, timeout=30, params=dict(params, Offset=off))
+        r = getattr(od, "_http", requests).get(f"{od.base_url}/schedules", headers=od.headers, timeout=30, params=dict(params, Offset=off))
         if r.status_code == 404:
             break   # Open Dental answers 404 when nothing is scheduled
         if first and r.status_code == 400:

@@ -776,11 +776,16 @@ def _chips(picked, hide_empty):
 
 PROBLEM_KINDS = {"no_details": "Missing phone & email",
                  "refused_detail": "Invalid phone/email",
-                 "failed": "Sync failed"}
+                 "failed": "Sync failed",
+                 "waiting": "Online booking waiting",
+                 "waited_taken": "Online booking cancelled"}
 PROBLEM_HELP = {"no_details": "The patient has no phone and no email, so GHL can't take them. Add one in the practice system.",
                 "refused_detail": "GHL refused the phone or email (a typo?). Fix it in the practice system.",
-                "failed": "A change didn't go through, even after retrying (its details say which side refused). It's tried again at the patient's next change."}
-PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber"}
+                "failed": "A change didn't go through, even after retrying (its details say which side refused). It's tried again at the patient's next change.",
+                "waiting": "The patient is booked (it's in GHL), but Open Dental can't be written right now. It's added to Open Dental automatically as soon as it can be. If you enter it by hand, use the same time and chair so it isn't added twice.",
+                "waited_taken": "While the booking waited, someone took that time in Open Dental, so the online booking was cancelled. Please call the patient to book another time."}
+PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber", "waiting": "amber",
+                    "waited_taken": "red"}
 
 
 def _resolved_file():

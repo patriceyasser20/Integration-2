@@ -36,7 +36,7 @@ class Resp:
 
 
 class World:
-    """Open Dental at http://localhost:30223/api/v1 and the server at https://srv.test/c/demo."""
+    """Open Dental at http://127.0.0.1:30223/api/v1 and the server at https://srv.test/c/demo."""
 
     def __init__(self):
         self.appts = {}          # AptNum -> row
@@ -55,12 +55,12 @@ class World:
 
     def request(self, method, url, params=None, json=None, headers=None, timeout=None):
         self.calls.append((method, url, params, json, headers))
-        if url.startswith("http://localhost:30223/api/v1"):
+        if url.startswith("http://127.0.0.1:30223/api/v1"):
             if self.od_down:
                 raise requests.ConnectionError("refused")
             if headers.get("Authorization") != "ODFHIR DEV/CUST":
                 return Resp(401, {"message": "bad key"})
-            path = url[len("http://localhost:30223/api/v1"):]
+            path = url[len("http://127.0.0.1:30223/api/v1"):]
             if path == "/operatories":
                 return Resp(200, [{"OperatoryNum": 1}, {"OperatoryNum": 2}])
             if path == "/appointments" and method == "GET":
@@ -120,7 +120,7 @@ res = a.run_job({"id": "1", "method": "POST", "path": "/appointments", "params":
                  "json": {"PatNum": 4, "Op": 2}, "timeout": 30})
 check("a booking reaches the local API Service with the clinic's keys",
       res["status"] == 201 and json.loads(res["text"])["PatNum"] == 4 and
-      w.calls[-1][1] == "http://localhost:30223/api/v1/appointments" and
+      w.calls[-1][1] == "http://127.0.0.1:30223/api/v1/appointments" and
       w.calls[-1][4]["Authorization"] == "ODFHIR DEV/CUST")
 res = a.run_job({"id": "2", "method": "GET", "path": "/appointments/55", "params": {}, "json": None, "timeout": 30})
 check("Open Dental's 404 is handed back as a 404 (not an error)", res["status"] == 404 and "error" not in res)
@@ -212,7 +212,7 @@ buf = io.StringIO()
 with redirect_stdout(buf):
     ok = pa.check(a)
 out = buf.getvalue()
-check("everything working -> OK lines and True", ok and "OK    Open Dental's API Service answers here (2 operatories)"
+check("everything working -> OK lines and True", ok and "OK    Open Dental's API Service (port 30223) answers here (2 operatories)"
       in out and "the server knows this agent" in out)
 w.od_down = True
 buf = io.StringIO()
@@ -221,6 +221,56 @@ with redirect_stdout(buf):
 check("API Service down -> says where to look", not ok and "Service Manager" in buf.getvalue())
 check("the check never prints the keys", "DEV" not in buf.getvalue() + out and "CUST" not in buf.getvalue() + out
       and "TOK" not in buf.getvalue() + out)
+
+print("--- 7b. the check: a slow first answer, and what to look at when nothing answers")
+w, a = new()
+slow = {"n": 0}
+real_request = w.request
+
+
+def first_slow(method, url, **kw):
+    if url.endswith("/operatories") and slow["n"] == 0:
+        slow["n"] += 1
+        raise requests.ReadTimeout("slow")
+    return real_request(method, url, **kw)
+w.request = first_slow
+buf = io.StringIO()
+with redirect_stdout(buf):
+    ok = pa.check(a)
+out = buf.getvalue()
+check("a slow first answer is tried once more, not a FAIL",
+      ok and "slow to answer" in out and "OK    Open Dental's API Service (port 30223) answers here" in out)
+w, a = new()
+w.od_down = True
+tmp_dir = os.path.join(HERE, "test_agent_tmp_service")
+os.makedirs(tmp_dir, exist_ok=True)
+saved = (pa.IS_WINDOWS, pa.API_SERVICE_DIR)
+pa.IS_WINDOWS, pa.API_SERVICE_DIR = True, tmp_dir
+buf = io.StringIO()
+with redirect_stdout(buf):
+    pa.check(a)
+out = buf.getvalue()
+check("API Service folder without OpenDentalWebConfig.xml -> says it's the cause and how to fix it",
+      "FOUND THE CAUSE" in out and "Copy-Item" in out and "Restart-Service OpenDentalAPIService" in out)
+open(os.path.join(tmp_dir, "OpenDentalWebConfig.xml"), "w").close()
+buf = io.StringIO()
+with redirect_stdout(buf):
+    pa.check(a)
+check("with the file there -> points to the service's log instead", "FOUND THE CAUSE" not in buf.getvalue()
+      and "Logger" in buf.getvalue())
+pa.IS_WINDOWS, pa.API_SERVICE_DIR = saved
+import shutil  # noqa: E402
+shutil.rmtree(tmp_dir, ignore_errors=True)
+cfg = dict(CFG, opendental="http://localhost:30222/api/v1")
+w = World()
+w.request = lambda method, url, **kw: (_ for _ in ()).throw(requests.ConnectionError("refused"))
+a = pa.Agent(cfg, http=w)
+buf = io.StringIO()
+with redirect_stdout(buf):
+    pa.check(a)
+out = buf.getvalue()
+check("on the Local API (30222) -> says it needs Open Dental open, suggests 30223 and 127.0.0.1",
+      "only while Open Dental is open" in out and "30223" in out and "127.0.0.1 instead of localhost" in out)
 
 print("--- 8. settings")
 tmp = os.path.join(HERE, "test_agent_tmp.json")
@@ -236,7 +286,7 @@ with open(tmp, "w") as f:
                "customer_key": "C", "watch_seconds": 10}, f)
 cfg = pa.load_config(tmp)
 os.remove(tmp)
-check("defaults filled in, own values kept", cfg["opendental"] == "http://localhost:30223/api/v1" and
+check("defaults filled in, own values kept", cfg["opendental"] == "http://127.0.0.1:30223/api/v1" and
       cfg["watch_seconds"] == 10 and pa.Agent(cfg, http=World()).server == "https://x/c/demo")
 
 print(f"\n{'AGENT PROGRAM TESTS PASSED' if not failed else f'{failed} FAILED'}")

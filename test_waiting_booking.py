@@ -1,0 +1,273 @@
+"""Online bookings that WAIT when Open Dental can't be written (its API Service / eConnector, or the clinic's agent):
+the patient stays booked in GHL, the front desk sees it on the Problems screen, it's written automatically later,
+never twice, and the front desk is told if the time was taken meanwhile. Offline (no network).
+Run: python test_waiting_booking.py"""
+import os, tempfile
+import requests
+import config, handlers, calendar_sync as cs
+config.GHL_STAGE_ID_NEW_APPOINTMENT = "S_BOOKED"
+config.GHL_PIPELINE_ID = "P"
+config.VALUE_MODE = "payments"
+
+tmp = tempfile.mkdtemp()
+cs.BLOCKS_FILE = os.path.join(tmp, "block_map.json")
+handlers.CONTACTS_FILE = os.path.join(tmp, "contacts.json")
+handlers.MAP_FILE = os.path.join(tmp, "apt_map.json")
+config.GHL_STAGE_ID_TREATMENT_STARTED = "S_TREAT"
+config.GHL_STAGE_ID_NO_SHOW = "S_NOSHOW"
+config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1, "prov": 1},
+                       {"ghl_calendar_id": "CAL2", "op": 2, "prov": 2}]
+config.GHL_TIMEZONE = ""
+config.GHL_TIMEZONE_OFFSET = "+03:00"
+
+
+def http404():
+    r = requests.Response(); r.status_code = 404
+    return requests.HTTPError(response=r)
+
+
+class OD:
+    def __init__(self):
+        self.appts, self.calls, self.n = {}, [], 100
+        self.patients = [{"PatNum": 10, "FName": "Ann", "LName": "Existing", "Email": "a@x.com", "WirelessPhone": "1"}]
+    def get_appointments(self, date_start=None, date_end=None, offset=0):
+        return [a for a in self.appts.values() if date_start <= a["AptDateTime"][:10] <= date_end]
+    def get_appointment(self, n):
+        if n not in self.appts: raise http404()
+        return self.appts[n]
+    chart = {}
+    def get_patient_procedures(self, pat): return list(self.chart.get(pat, []))
+    def get_patient(self, n): return next((p for p in self.patients if p.get("PatNum") == n), {"FName": "Ann", "LName": "Existing"})
+    def get_procedures_for_appointment(self, n): return [{"ProcCode": "T1356", "descript": "Exam"}]
+    def find_patient_by_phone_or_email(self, phone=None, email=None, first_name=None, last_name=None):
+        for p in self.patients:
+            if p["Email"] == email and (p["FName"], p["LName"]) == (first_name, last_name): return p
+    def create_patient(self, first, last, phone, email, birthdate=None, gender=None):
+        self.n += 1
+        p = {"PatNum": 500 + self.n, "FName": first, "LName": last, "Email": email, "WirelessPhone": phone}
+        self.patients.append(p); self.calls.append(("patient", p["PatNum"])); return p
+    def create_appointment(self, pat_num, apt_datetime, prov_num, op, is_new_patient=None, pattern=None):
+        self.n += 1
+        self.appts[self.n] = {"AptNum": self.n, "PatNum": pat_num, "AptDateTime": apt_datetime, "Op": op,
+                              "Pattern": pattern, "AptStatus": "Scheduled"}
+        self.calls.append(("create", self.n, apt_datetime, op, pattern)); return {"AptNum": self.n}
+    def attach_procedure(self, *a, **k): self.calls.append(("proc", a[1], a[2]))
+    def update_appointment(self, n, dt, pattern=None):
+        self.calls.append(("move", n, dt) if not pattern else ("resize", n, dt, pattern))
+        self.appts[n]["AptDateTime"] = dt
+        if pattern: self.appts[n]["Pattern"] = pattern
+    def break_appointment(self, n, send_to_unscheduled_list=None, break_type=None):
+        self.calls.append(("break", n)); self.appts[n]["AptStatus"] = "Broken"
+        self.__dict__.setdefault("breaks", []).append((n, send_to_unscheduled_list, break_type))
+    def set_confirmed(self, n, name):
+        self.__dict__.setdefault("confirmed_set", []).append((n, name))
+
+
+class GHL:
+    def __init__(self):
+        self.blocks, self.events, self.calls, self.k, self.titles = {}, {}, [], 0, {}
+        self.opps = {}
+        self.contacts = {"CX": {"firstName": "Ann", "lastName": "Existing", "email": "a@x.com", "phone": "1"},
+                         "CY": {"firstName": "Lee", "lastName": "Lead", "email": "l@x.com", "phone": "2"}}
+    def create_block_slot(self, cal, s, e, title="x", user_id=None):
+        self.k += 1; self.blocks[f"B{self.k}"] = (cal, s, e); self.titles[f"B{self.k}"] = title; self.calls.append(("block", cal, s, e)); return {"id": f"B{self.k}"}
+    def update_block_slot(self, bid, cal, s, e, title="x", user_id=None): self.blocks[bid] = (cal, s, e); self.calls.append(("reblock", bid, s, e))
+    def delete_calendar_event(self, bid):
+        if bid in self.events: self.events.pop(bid); self.calls.append(("delete_event", bid))
+        self.blocks.pop(bid, None); self.calls.append(("unblock", bid))
+    def update_calendar_appointment_time(self, eid, cal, s, e, user_id=None):
+        self.events[eid]["startTime"], self.events[eid]["endTime"] = s, e; self.events[eid]["calendarId"] = cal
+        self.calls.append(("gtime", eid, s, e))
+    def get_calendar_events(self, cal, s, e, user_id=None):
+        return [{"id": k, **v} for k, v in self.events.items() if v.get("calendarId") == cal]
+    def get_blocked_slots(self, cal, s, e, user_id=None):
+        # like GHL: blocked slots are listed here and NOT by get_calendar_events
+        return [{"id": k, "calendarId": c, "title": self.titles.get(k, "x"), "startTime": st, "endTime": en}
+                for k, (c, st, en) in self.blocks.items() if c == cal]
+    def get_calendar_appointment(self, eid):
+        if eid not in self.events: raise http404()
+        return self.events[eid]
+    def set_calendar_appointment_status(self, eid, st): self.events[eid]["appointmentStatus"] = st; self.calls.append(("status", eid, st))
+    def get_contact(self, cid): return self.contacts[cid]
+    def add_contact_tags(self, cid, tags): self.calls.append(("tag", cid, tags))
+    # --- pipeline / opportunity pieces used by the stage move
+    opps = None
+    def get_pipeline_stage_ids(self, pid): return ["S_LEAD1", "S_LEAD2", "S_LEAD3", "S_BOOKED", "S_TREAT"]
+    def get_custom_field_ids(self, model):
+        return {"procedures": "PID", "appointment_date_time": "FID"} if model == "opportunity" else {"procedures": "CPID"}
+    def ensure_dropdown_options(self, fid, labels): return []
+    def search_opportunities_by_contact(self, cid, pipeline_id=None, status=None):
+        return [o for o in (self.opps or {}).values() if o["contactId"] == cid]
+    def get_opportunity(self, oid): return self.opps[oid]
+    def update_opportunity(self, oid, name=None, monetary_value=None, custom_fields=None, stage_id=None,
+                           pipeline_id=None, source=None):
+        o = self.opps[oid]
+        if stage_id: o["pipelineStageId"] = stage_id
+        if monetary_value is not None: o["monetaryValue"] = monetary_value
+        self.calls.append(("upd", oid, monetary_value, stage_id, custom_fields))
+    def create_opportunity(self, contact_id, name, monetary_value=0, source=None, custom_fields=None, stage_id=None):
+        oid = f"N{len(self.opps) + 1}"
+        self.opps[oid] = {"id": oid, "contactId": contact_id, "pipelineStageId": "S_BOOKED", "monetaryValue": monetary_value, "customFields": []}
+        self.calls.append(("newcard", oid, monetary_value, custom_fields)); return {"opportunity": {"id": oid}}
+
+
+def ev(cid, cal, start, end, status="confirmed"):
+    return {"contactId": cid, "calendarId": cal, "startTime": start, "endTime": end, "appointmentStatus": status, "title": "Visit"}
+
+
+import json  # noqa: E402
+import problems  # noqa: E402
+import server_alerts  # noqa: E402
+import time as _time  # noqa: E402
+problems.FILE = os.path.join(tmp, "problems.json")
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    print(("PASS " if ok else "FAIL ") + name)
+    failed += 0 if ok else 1
+
+
+class DownOD(OD):
+    """Open Dental that can be read but not written (the API Service's key check failed; reads come from the
+    clinic's database)."""
+    down = False
+
+    def create_appointment(self, *a, **k):
+        if self.down:
+            raise requests.ConnectionError("Open Dental (through the clinic's agent): the API Service didn't answer")
+        return super().create_appointment(*a, **k)
+
+    def create_patient(self, *a, **k):
+        if self.down:
+            raise requests.ConnectionError("Open Dental (through the clinic's agent): the API Service didn't answer")
+        return super().create_patient(*a, **k)
+
+
+def waiting():
+    return {k: v for k, v in problems._load().items() if v.get("kind") == "waiting"}
+
+
+od, ghl = DownOD(), GHL()
+ghl.contacts["CN"] = {"firstName": "Nora", "lastName": "New", "email": "n@x.com", "phone": "4165550111"}
+
+print("--- 1. Open Dental can't be written: the booking waits, the front desk sees it")
+od.down = True
+ghl.events["W1"] = ev("CN", "CAL1", "2027-02-01T10:00:00+03:00", "2027-02-01T11:00:00+03:00")
+try:
+    cs.ghl_appointment_event("W1", ghl, od)
+    check("the failure still reaches the worker (it retries: 2, 5, 15 min, then the 15-minute catch-up)", False)
+except requests.ConnectionError:
+    check("the failure still reaches the worker (it retries: 2, 5, 15 min, then the 15-minute catch-up)", True)
+w = waiting()
+check("one 'waiting' entry on the Problems screen, with the patient's name, phone and email",
+      list(w) == ["waiting:W1"] and w["waiting:W1"]["patient"]["name"] == "Nora New"
+      and "4165550111" in w["waiting:W1"]["patient"]["detail"] and "2027-02-01" in w["waiting:W1"]["text"])
+check("the GHL booking stays (the patient is booked)", ghl.events["W1"]["appointmentStatus"] == "confirmed")
+try:
+    cs.ghl_appointment_event("W1", ghl, od)
+except requests.ConnectionError:
+    pass
+check("a retry doesn't add a second entry", list(waiting()) == ["waiting:W1"] and
+      waiting()["waiting:W1"]["count"] == 2)
+
+print("--- 2. the watchdog emails Profound when a booking waits more than 30 minutes (no patient details)")
+folder = os.path.join(tmp, "clinics", "demo")
+os.makedirs(folder, exist_ok=True)
+data = problems._load()
+data["waiting:W1"]["first"] = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(_time.time() - 3600))
+with open(os.path.join(folder, "problems.json"), "w") as f:
+    json.dump(data, f)
+
+
+class C:
+    problem = ""
+    restarts = 0
+
+    def running(self):
+        return True
+out = server_alerts.check({"demo": C()}, os.path.join(tmp, "clinics"))
+check("an alert 'online bookings waiting' for the clinic", "waiting:demo" in out and "1 online booking"
+      in out["waiting:demo"][1])
+check("...with no patient name in it", "Nora" not in str(out["waiting:demo"]))
+data["waiting:W1"]["first"] = _time.strftime("%Y-%m-%d %H:%M:%S")
+with open(os.path.join(folder, "problems.json"), "w") as f:
+    json.dump(data, f)
+check("a booking waiting a few minutes isn't alerted yet", "waiting:demo" not in
+      server_alerts.check({"demo": C()}, os.path.join(tmp, "clinics")))
+
+print("--- 3. Open Dental can be written again: added once, the entry goes away")
+od.down = False
+cs.ghl_appointment_event("W1", ghl, od)
+made = [c for c in od.calls if c[0] == "create"]
+check("the appointment is created in Open Dental", len(made) == 1 and made[0][2].startswith("2027-02-01 10:00"))
+check("the 'waiting' entry is gone", not waiting())
+n = len(od.calls)
+cs.ghl_appointment_event("W1", ghl, od)
+check("the next look adds nothing (never twice)", len([c for c in od.calls[n:] if c[0] == "create"]) == 0)
+
+print("--- 4. while it waited, the front desk entered the same appointment by hand: linked, not added twice")
+od.down = True
+ghl.contacts["CH"] = {"firstName": "Hal", "lastName": "Hand", "email": "h@x.com", "phone": "4165550122"}
+ghl.events["W2"] = ev("CH", "CAL2", "2027-02-02T09:00:00+03:00", "2027-02-02T09:30:00+03:00")
+try:
+    cs.ghl_appointment_event("W2", ghl, od)
+except requests.ConnectionError:
+    pass
+check("waiting", "waiting:W2" in waiting())
+od.down = False
+od.patients.append({"PatNum": 77, "FName": "Hal", "LName": "Hand", "Email": "h@x.com", "WirelessPhone": "4165550122"})
+od.appts[900] = {"AptNum": 900, "PatNum": 77, "AptDateTime": "2027-02-02 09:00:00", "Op": 2, "Pattern": "XXXXXX",
+                 "AptStatus": "Scheduled"}
+n = len([c for c in od.calls if c[0] == "create"])
+cs.ghl_appointment_event("W2", ghl, od)
+check("the hand-made appointment is linked, nothing new created",
+      len([c for c in od.calls if c[0] == "create"]) == n and cs._state()["ghl"]["W2"]["apt_num"] == 900)
+check("the 'waiting' entry is gone", "waiting:W2" not in waiting())
+
+print("--- 5. while it waited, someone else took that time: cancelled, and the front desk is asked to call")
+od.down = True
+ghl.contacts["CT"] = {"firstName": "Tia", "lastName": "Taken", "email": "t@x.com", "phone": "4165550133"}
+ghl.events["W3"] = ev("CT", "CAL1", "2027-02-03T14:00:00+03:00", "2027-02-03T15:00:00+03:00")
+try:
+    cs.ghl_appointment_event("W3", ghl, od)
+except requests.ConnectionError:
+    pass
+od.down = False
+od.appts[901] = {"AptNum": 901, "PatNum": 10, "AptDateTime": "2027-02-03 14:00:00", "Op": 1, "Pattern": "X" * 12,
+                 "AptStatus": "Scheduled"}
+cs.ghl_appointment_event("W3", ghl, od)
+probs = problems._load()
+check("the online booking is cancelled in GHL (the existing rule)", ghl.events["W3"]["appointmentStatus"] == "cancelled")
+check("'waiting' replaced by 'cancelled: please call the patient', with the patient's details",
+      "waiting:W3" not in probs and probs.get("waited_taken:W3", {}).get("patient", {}).get("name") == "Tia Taken"
+      and "call the patient" in probs["waited_taken:W3"]["text"])
+
+print("--- 6. a booking that never waited and finds its time taken: as before, no new entry")
+ghl.contacts["CZ"] = {"firstName": "Zed", "lastName": "Zero", "email": "z@x.com", "phone": "4165550144"}
+ghl.events["W4"] = ev("CZ", "CAL1", "2027-02-03T14:00:00+03:00", "2027-02-03T15:00:00+03:00")
+cs.ghl_appointment_event("W4", ghl, od)
+check("cancelled as before, nothing on the Problems screen", ghl.events["W4"]["appointmentStatus"] == "cancelled"
+      and "waited_taken:W4" not in problems._load())
+
+print("--- 7. a real error (not an outage) is not shown as 'waiting'")
+
+
+class BadOD(OD):
+    def create_appointment(self, *a, **k):
+        r = requests.Response()
+        r.status_code = 400
+        r._content = b'{"message": "Op is invalid"}'
+        raise requests.HTTPError("400", response=r)
+od2 = BadOD()
+ghl.events["W5"] = ev("CY", "CAL1", "2027-02-04T08:00:00+03:00", "2027-02-04T09:00:00+03:00")
+try:
+    cs.ghl_appointment_event("W5", ghl, od2)
+except requests.HTTPError:
+    pass
+check("no 'waiting' entry (it fails and is reported as before)", "waiting:W5" not in waiting())
+
+print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
+import sys  # noqa: E402
+sys.exit(1 if failed else 0)

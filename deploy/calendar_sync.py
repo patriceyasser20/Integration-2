@@ -29,6 +29,7 @@ import requests
 
 import config
 import handlers
+import problems
 import reverse_sync as rs
 from handlers import log, _load, _save, _is_404
 
@@ -170,7 +171,7 @@ def _provider_name(prov, od):
         _prov_names.clear()
         _prov_names["_at"] = time.time()
         try:
-            r = requests.get(f"{od.base_url}/providers", headers=od.headers, timeout=30)
+            r = getattr(od, "_http", requests).get(f"{od.base_url}/providers", headers=od.headers, timeout=30)
             r.raise_for_status()
             rows = r.json()
             for p in (rows if isinstance(rows, list) else []):
@@ -926,6 +927,7 @@ def ghl_appointment_event(event_id, ghl, od):
         if twin:
             # The patient already has exactly this appointment in Open Dental (made by staff, or a
             # retry of this very booking): this GHL booking IS that appointment. No second one.
+            problems.resolve(f"waiting:{event_id}")
             apt_num = twin.get("AptNum")
             _remove_block(str(apt_num), st, ghl)
             st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
@@ -946,20 +948,36 @@ def ghl_appointment_event(event_id, ghl, od):
             ghl.set_calendar_appointment_status(event_id, "cancelled")
             log(f"Calendar: {first} {last} booked {span[0]} but the slot is taken in Open Dental "
                 f"(same chair or the patient already has an appointment then) -> GHL booking cancelled.")
+            if _was_waiting(event_id):
+                # It waited (Open Dental couldn't be written) and meanwhile the time was taken: the front desk calls.
+                problems.resolve(f"waiting:{event_id}")
+                problems.record("waited_taken", f"Online booking for {span[0][:16]} waited for Open Dental, and "
+                                                f"meanwhile that time was taken there: the online booking was "
+                                                f"cancelled. Please call the patient to book another time.",
+                                key=f"waited_taken:{event_id}",
+                                patient={"name": f"{first} {last}".strip(), "detail": " / ".join(
+                                    x for x in (contact.get("phone"), contact.get("email")) if x)})
             return
 
         # Link to the patient's record, or create it (only GHL bookings do this).
-        pat_num, pstatus, created = handlers._resolve_patient(
-            od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-            birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
-        )
-        log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
-            else f"linked to their existing Open Dental record ({pstatus})."))
-        minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
-        appt = od.create_appointment(
-            pat_num=pat_num, apt_datetime=_fmt(start), prov_num=cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM),
-            op=cal["op"], is_new_patient=(pstatus == "new"), pattern="X" * (minutes // 5),
-        )
+        try:
+            pat_num, pstatus, created = handlers._resolve_patient(
+                od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
+                birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
+            )
+            log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
+                else f"linked to their existing Open Dental record ({pstatus})."))
+            minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
+            appt = od.create_appointment(
+                pat_num=pat_num, apt_datetime=_fmt(start),
+                prov_num=cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM),
+                op=cal["op"], is_new_patient=(pstatus == "new"), pattern="X" * (minutes // 5),
+            )
+        except Exception as e:
+            if _od_cannot_write(e):
+                _waiting(event_id, first, last, span[0][:16], contact)
+            raise
+        problems.resolve(f"waiting:{event_id}")
         apt_num = appt.get("AptNum")
         st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
                                "start": span[0], "end": span[1], "status": status}
@@ -976,6 +994,39 @@ def ghl_appointment_event(event_id, ghl, od):
         except Exception as e:
             log(f"WARNING: couldn't move the card for {first} {last}: {e}")
         log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in Open Dental.")
+
+
+_OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running")
+
+
+def _od_cannot_write(e):
+    """Open Dental can't be written right now (not answering, its eConnector / API Service down, the clinic's agent
+    offline): the booking waits and is written later (the 15-minute catch-up)."""
+    if isinstance(e, (requests.Timeout, requests.ConnectionError)):
+        return True
+    resp = getattr(e, "response", None)
+    if isinstance(e, requests.HTTPError) and resp is not None:
+        try:
+            return any(t in (resp.text or "").lower() for t in _OD_OUTAGE_TEXTS)
+        except Exception:
+            return False
+    return False
+
+
+def _waiting(event_id, first, last, when, contact):
+    """The online booking is in GHL but can't be written into Open Dental yet: on the Problems screen (front desk)."""
+    problems.record("waiting", f"Online booking for {when} is saved in GHL but isn't in Open Dental yet (Open Dental "
+                               f"can't be written right now). It's added automatically when it can be.",
+                    key=f"waiting:{event_id}",
+                    patient={"name": f"{first} {last}".strip(), "detail": " / ".join(
+                        x for x in (contact.get("phone"), contact.get("email")) if x)})
+
+
+def _was_waiting(event_id):
+    try:
+        return f"waiting:{event_id}" in problems._load()
+    except Exception:
+        return False
 
 
 _OD_CONFIRMATION = {"confirmed": "Confirmed", "new": "Unconfirmed"}

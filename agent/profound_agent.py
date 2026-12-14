@@ -4,7 +4,7 @@ Profound server never needs Open Dental's cloud (api.opendental.com / the eConne
 
 WHAT IT DOES
   1. Runs the server's Open Dental requests here. It waits on the server for work (GET /c/<clinic>/agent/jobs),
-     sends each request to Open Dental's API Service on this computer (http://localhost:30223/api/v1) and posts the
+     sends each request to Open Dental's API Service on this computer (http://127.0.0.1:30223/api/v1) and posts the
      answer back (POST /c/<clinic>/agent/results). Bookings, moves, reads: exactly what the server does today.
   2. Tells the server when something changes in Open Dental. Every few seconds it asks the API Service which
      appointments changed (DateTStamp) and posts them to the server's existing Open Dental address
@@ -16,6 +16,8 @@ RUN
   ProfoundAgent.exe check     checks Open Dental's API Service here and the server, then stops
   ProfoundAgent.exe run       runs for good (what the Windows service does)
   ProfoundAgent.exe once      one look for changes, prints what it would send, sends nothing
+  ProfoundAgent.exe setup-database   makes the read-only database user (asks an administrator login once)
+  ProfoundAgent.exe compare   the same reads from the API Service and the database, side by side (names only)
   (python profound_agent.py ... works the same while developing)
 
 SETTINGS: agent.json next to the program (or --config <path>). See agent.example.json.
@@ -36,7 +38,12 @@ from datetime import datetime, timedelta
 
 import requests
 
-VERSION = "0.1.0"
+try:
+    import od_db
+except ImportError:          # run from the project folder (tests)
+    from agent import od_db
+
+VERSION = "0.2.0"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -47,13 +54,21 @@ DEFAULTS = {
     "agent_token": "",
     "developer_key": "",
     "customer_key": "",
-    "opendental": "http://localhost:30223/api/v1",
+    "opendental": "http://127.0.0.1:30223/api/v1",
     "watch_seconds": 5,          # how often changed appointments are looked for
     "full_scan_seconds": 60,     # how often deleted appointments are looked for
     "days_back": 1,
     "days_ahead": 120,
     "workers": 4,                # server requests run at the same time (the booking form asks several at once)
+    # Open Dental's database, read with a READ-ONLY user (see README): reads keep working when the API Service
+    # can't answer (its key check needs Open Dental's servers every six hours). Leave "user" empty to switch it off.
+    "database": {"host": "127.0.0.1", "port": 3306, "name": "opendental", "user": "", "password": ""},
+    # "fallback": reads go to the API Service, and to the database when it can't answer (default)
+    # "first": reads go to the database, and to the API Service for anything it doesn't know
+    # "off": the database is never used
+    "database_reads": "fallback",
 }
+API_DOWN_SECONDS = 300           # after the API Service failed a read, reads use the database for this long
 REQUIRED = ("server", "clinic", "agent_token", "developer_key", "customer_key")
 
 
@@ -112,6 +127,9 @@ class Agent:
         self.pending_changed = set()  # not delivered yet (server unreachable): sent again next round
         self.pending_deleted = set()
         self.pool = ThreadPoolExecutor(max_workers=int(cfg.get("workers", 4)))
+        self.reader = make_reader(cfg)
+        self.db_mode = str(cfg.get("database_reads") or "fallback").lower() if self.reader else "off"
+        self.api_down_until = 0.0     # the API Service failed a read: the database answers reads until then
 
     # ── Open Dental (the API Service on this computer) ──
 
@@ -134,19 +152,56 @@ class Agent:
 
     def run_job(self, job):
         jid = job.get("id")
+        method = str(job.get("method", "GET")).upper()
+        path = str(job.get("path", ""))
+        label = f"job {jid}: {job.get('method')} {path.split('?')[0]}"
+        reads = method == "GET" or (method == "PUT" and path.split("?")[0] == "/queries/ShortQuery")
+        use_db = reads and self.db_mode != "off" and (self.db_mode == "first" or time.time() < self.api_down_until)
+        if use_db:
+            res = self.from_database(jid, method, path, job, label)
+            if res:
+                return res
         try:
             kw = {"params": job.get("params") or None, "headers": self.od_headers,
                   "timeout": float(job.get("timeout") or 30)}
             if job.get("json") is not None:
                 kw["json"] = job["json"]
-            r = self.http.request(str(job.get("method", "GET")).upper(), self.od + str(job.get("path", "")), **kw)
+            r = self.http.request(method, self.od + path, **kw)
+            if reads and self.db_mode == "fallback" and (r.status_code in (401, 403) or r.status_code >= 500):
+                # The API Service answered, but couldn't serve the read: most likely its key check with Open
+                # Dental's servers failed. The database can answer it.
+                res = self.from_database(jid, method, path, job, label, why=f"the API Service answered {r.status_code}")
+                if res:
+                    self.api_down_until = time.time() + API_DOWN_SECONDS
+                    return res
             keep = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "retry-after")}
-            log.info(f"job {jid}: {job.get('method')} {str(job.get('path', '')).split('?')[0]} -> {r.status_code}")
+            log.info(f"{label} -> {r.status_code}")
             return {"id": jid, "status": r.status_code, "text": r.text, "headers": keep}
         except requests.RequestException as e:
-            log.warning(f"job {jid}: Open Dental's API Service didn't answer ({type(e).__name__})")
+            if reads and self.db_mode == "fallback":
+                res = self.from_database(jid, method, path, job, label,
+                                         why=f"the API Service didn't answer ({type(e).__name__})")
+                if res:
+                    self.api_down_until = time.time() + API_DOWN_SECONDS
+                    return res
+            log.warning(f"{label}: Open Dental's API Service didn't answer ({type(e).__name__})")
             return {"id": jid, "error": f"Open Dental's API Service on the clinic's computer didn't answer "
                                         f"({type(e).__name__}). Is the OpenDentalAPIService service running?"}
+
+    def from_database(self, jid, method, path, job, label, why=""):
+        """The read answered from Open Dental's database (read-only), or None when it can't be."""
+        if not self.reader:
+            return None
+        try:
+            status, data = self.reader.answer(method, path, job.get("params") or {}, job.get("json"))
+        except od_db.Unsupported:
+            return None
+        except Exception as e:       # the database can't be reached: the API Service's own answer stands
+            log.warning(f"{label}: the database couldn't answer ({type(e).__name__}: {str(e)[:120]})")
+            return None
+        log.info(f"{label} -> {status} (database{'; ' + why if why else ''})")
+        return {"id": jid, "status": status, "text": json.dumps(data),
+                "headers": {"Content-Type": "application/json; charset=utf-8"}}
 
     def post_result(self, result):
         for attempt in range(3):
@@ -189,6 +244,35 @@ class Agent:
     # ── 2. Telling the server what changed ──
 
     def changed_since(self):
+        if self.reader and self.db_mode != "off":
+            try:
+                return self._changed_since_db()
+            except Exception as e:
+                log.warning(f"change check: the database couldn't answer ({type(e).__name__}); asking the API Service")
+        return self._changed_since_api()
+
+    def _changed_since_db(self):
+        if self.since is None:
+            self.since = stamp(parse_stamp(self.reader.now()) - timedelta(minutes=5))
+        rows, now = self.reader.changed_since(self.since)
+        fresh = []
+        newest = None
+        for n, ts in rows:
+            if self.recent.get(n) == ts and ts:
+                continue
+            self.recent[n] = ts
+            fresh.append(n)
+            t = parse_stamp(ts)
+            if t and (newest is None or t > newest):
+                newest = t
+        nxt = (newest or parse_stamp(now) or datetime.now()) - timedelta(seconds=2)
+        if parse_stamp(self.since) is None or nxt > parse_stamp(self.since):
+            self.since = stamp(nxt)
+        if len(self.recent) > 5000:
+            self.recent = dict(list(self.recent.items())[-2000:])
+        return fresh
+
+    def _changed_since_api(self):
         """AptNums whose appointment changed since the last look (Open Dental's DateTStamp)."""
         if self.since is None:
             self.since = stamp(datetime.now() - timedelta(minutes=5))   # same computer as Open Dental's database
@@ -219,6 +303,25 @@ class Agent:
         return fresh
 
     def deleted_since(self):
+        if self.reader and self.db_mode != "off":
+            try:
+                return self._deleted_since_db()
+            except Exception as e:
+                log.warning(f"deletion check: the database couldn't answer ({type(e).__name__}); asking the API Service")
+        return self._deleted_since_api()
+
+    def _deleted_since_db(self):
+        today = datetime.now().date()
+        now = self.reader.window(str(today - timedelta(days=int(self.cfg["days_back"]))),
+                                 str(today + timedelta(days=int(self.cfg["days_ahead"]))))
+        gone, moved = [], []
+        if self.known is not None:
+            for n in sorted(self.known - now):
+                (moved if self.reader.exists(n) else gone).append(n)
+        self.known = now
+        return gone, moved
+
+    def _deleted_since_api(self):
         """AptNums that were in the window at the last scan and are gone from Open Dental now."""
         today = datetime.now().date()
         rows = self.od_list("/appointments", {"dateStart": str(today - timedelta(days=int(self.cfg["days_back"]))),
@@ -296,6 +399,257 @@ class Agent:
         log.info("Profound Agent stopped")
 
 
+def _port(url):
+    try:
+        from urllib.parse import urlparse
+        return urlparse(url).port
+    except ValueError:
+        return None
+
+
+def describe_port(url):
+    p = _port(url)
+    if p == 30223:
+        return "Open Dental's API Service (port 30223)"
+    if p == 30222:
+        return "Open Dental's Local API (port 30222, only while Open Dental is open)"
+    return "Open Dental's API"
+
+
+IS_WINDOWS = os.name == "nt"
+API_SERVICE_DIR = r"C:\Program Files (x86)\Open Dental\OpenDentalAPIService"
+ECONNECTOR_DIR = r"C:\Program Files (x86)\Open Dental\OpenDentalEConnector"
+
+
+def port_hints(url, err):
+    """What to look at when Open Dental doesn't answer: the plain causes found on a real computer (Dec 14)."""
+    p = _port(url)
+    refused = isinstance(err, requests.ConnectionError) and not isinstance(err, requests.Timeout)
+    if p == 30222:
+        hints = ["The Local API runs only while Open Dental is open and signed in on this computer (only the first",
+                 "Open Dental window opens it). For a clinic, use the API Service: http://127.0.0.1:30223/api/v1"]
+        if "localhost" in url:
+            hints.append("Tip: use 127.0.0.1 instead of localhost in agent.json (some computers refuse localhost's "
+                         "IPv6 address).")
+        return hints
+    hints = ["In Open Dental: Setup > Advanced Setup > API: 'Enabled' must be ticked and the key enabled.",
+             "Tools > Misc Tools > Service Manager: OpenDentalAPIService installed and running."]
+    if refused or p == 30223:
+        cfg = os.path.join(API_SERVICE_DIR, "OpenDentalWebConfig.xml")
+        if IS_WINDOWS and os.path.isdir(API_SERVICE_DIR) and not os.path.exists(cfg):
+            hints += ["FOUND THE CAUSE: the API Service has no settings file, so it can't reach the database and",
+                      f"never opens its port (it still shows 'Running'). Missing: {cfg}",
+                      "Fix (PowerShell as administrator):",
+                      f'  Copy-Item "{os.path.join(ECONNECTOR_DIR, "OpenDentalWebConfig.xml")}" "{cfg}"',
+                      "  Restart-Service OpenDentalAPIService"]
+        else:
+            hints += ["If the service shows 'Running' but nothing listens (netstat -ano | findstr \":30223\"), its log",
+                      f"says why: {os.path.join(API_SERVICE_DIR, 'Logger', 'APIService')}",
+                      "A missing OpenDentalWebConfig.xml in its folder is the usual cause: copy it from the",
+                      "OpenDentalEConnector folder, then Restart-Service OpenDentalAPIService."]
+    if "localhost" in url:
+        hints.append("Tip: use 127.0.0.1 instead of localhost in agent.json (some computers refuse localhost's IPv6 address).")
+    return hints
+
+
+def make_reader(cfg):
+    db = dict(DEFAULTS["database"], **(cfg.get("database") or {}))
+    if not str(db.get("user") or "").strip() or str(cfg.get("database_reads") or "").lower() == "off":
+        return None
+
+    def connect():
+        import pymysql
+        return pymysql.connect(host=db["host"], port=int(db.get("port") or 3306), user=db["user"],
+                               password=str(db.get("password") or ""), database=db.get("name") or "opendental",
+                               connect_timeout=10, read_timeout=60, charset="utf8mb4")
+    return od_db.Reader(connect)
+
+
+COMPARE_SKIP = {"serverDateTime"}
+
+
+def _id_key(rows):
+    for k in ("AptNum", "PatNum", "ProcNum", "PayNum", "OperatoryNum", "ProvNum", "DefNum", "ReferralNum",
+              "RefAttachNum", "ScheduleNum", "ProdDay"):
+        if rows and all(isinstance(r, dict) and k in r for r in rows):
+            return k
+    return None
+
+
+def compare_answers(api, db):
+    """Field names that differ between the API's answer and the database's (never the values)."""
+    notes = []
+    a = api if isinstance(api, list) else [api]
+    d = db if isinstance(db, list) else [db]
+    key = _id_key(a) or _id_key(d)
+    if key:
+        am = {str(r.get(key)): r for r in a if isinstance(r, dict)}
+        dm = {str(r.get(key)): r for r in d if isinstance(r, dict)}
+        if set(am) != set(dm):
+            notes.append(f"rows differ: API {len(am)}, database {len(dm)} ({len(set(am) - set(dm))} only in the "
+                         f"API, {len(set(dm) - set(am))} only in the database)")
+        pairs = [(am[k], dm[k]) for k in am if k in dm]
+    else:
+        if len(a) != len(d):
+            notes.append(f"rows differ: API {len(a)}, database {len(d)}")
+        pairs = list(zip(a, d))
+    missing, extra, differ = {}, {}, {}
+    for x, y in pairs:
+        if not (isinstance(x, dict) and isinstance(y, dict)):
+            continue
+        for k in x:
+            if k in COMPARE_SKIP:
+                continue
+            if k not in y:
+                missing[k] = missing.get(k, 0) + 1
+            elif str(x[k]).strip() != str(y[k]).strip():
+                differ[k] = differ.get(k, 0) + 1
+        for k in y:
+            if k not in x and k not in COMPARE_SKIP:
+                extra[k] = extra.get(k, 0) + 1
+    if differ:
+        notes.append("different values in: " + ", ".join(f"{k} ({n})" for k, n in sorted(differ.items())))
+    if missing:
+        notes.append("not in the database's answer: " + ", ".join(sorted(missing)))
+    if extra:
+        notes.append("only in the database's answer (harmless): " + ", ".join(sorted(extra)))
+    return notes
+
+
+def compare(agent):
+    """The same reads from the API Service and from the database, side by side. Prints field names only."""
+    if not agent.reader:
+        print("No database settings in agent.json (database > user): nothing to compare.")
+        return False
+    today = datetime.now().date()
+    print(f"Profound Agent {VERSION} - comparing the API Service with the database (names only, no patient data)")
+    reads = [("GET", "/operatories", {}), ("GET", "/providers", {}), ("GET", "/definitions", {"Category": 2}),
+             ("GET", "/appointments", {"dateStart": str(today - timedelta(days=30)),
+                                        "dateEnd": str(today + timedelta(days=60)), "ClinicNum": 0, "Offset": 0}),
+             ("GET", "/appointments", {"DateTStamp": stamp(datetime.now() - timedelta(days=7))}),
+             ("GET", "/schedules", {"dateStart": str(today), "dateEnd": str(today + timedelta(days=30)),
+                                    "SchedType": "Provider", "Offset": 0}),
+             ("GET", "/patients/Simple", {"Offset": 0}),
+             ("PUT", "/queries/ShortQuery", {"_body": {"SqlCommand":
+                 "SELECT DATE_FORMAT(ProcDate,'%Y-%m-%d') AS ProdDay, COUNT(*) AS Procs, "
+                 "ROUND(SUM(ProcFee*(UnitQty+BaseUnits)),2) AS Gross FROM procedurelog WHERE ProcStatus=2 AND "
+                 f"ProcDate >= '{today - timedelta(days=90)}' GROUP BY ProdDay ORDER BY ProdDay"}})]
+    all_ok = True
+    sample = {}
+
+    def one(method, path, params):
+        nonlocal all_ok
+        body = params.pop("_body", None) if isinstance(params, dict) else None
+        name = path + ("?" + "&".join(f"{k}" for k in params) if params else "")
+        try:
+            r = agent.http.request(method, agent.od + path, params=params or None, json=body,
+                                   headers=agent.od_headers, timeout=60)
+            api = r.json() if r.status_code == 200 else None
+            if r.status_code != 200:
+                print(f"  ?     {name}: the API Service answered {r.status_code}; not compared")
+                return None
+        except requests.RequestException as e:
+            print(f"  ?     {name}: the API Service didn't answer ({type(e).__name__}); not compared")
+            return None
+        try:
+            status, db = agent.reader.answer(method, path, params, body)
+        except od_db.Unsupported as e:
+            print(f"  -     {name}: not read from the database ({e}); the API Service is used for it")
+            return api
+        except Exception as e:
+            all_ok = False
+            print(f"  FAIL  {name}: the database couldn't answer ({type(e).__name__}: {str(e)[:150]})")
+            return api
+        notes = compare_answers(api, db)
+        serious = [n for n in notes if not n.startswith("only in the database")]
+        all_ok = all_ok and not serious
+        print(("  SAME  " if not serious else "  DIFF  ") + name +
+              (f" ({len(api) if isinstance(api, list) else 1} row(s))" if api is not None else ""))
+        for n in notes:
+            print("          " + n)
+        return api
+
+    for method, path, params in reads:
+        got = one(method, path, dict(params))
+        if path == "/appointments" and isinstance(got, list) and got and "apt" not in sample:
+            sample["apt"] = got[0]
+    apt = sample.get("apt") or {}
+    if apt.get("AptNum"):
+        one("GET", f"/appointments/{apt['AptNum']}", {})
+        one("GET", "/procedurelogs", {"AptNum": apt["AptNum"]})
+    if apt.get("PatNum"):
+        pat = one("GET", f"/patients/{apt['PatNum']}", {}) or {}
+        one("GET", "/procedurelogs", {"PatNum": apt["PatNum"]})
+        one("GET", "/payments", {"PatNum": apt["PatNum"]})
+        one("GET", "/referralattaches", {"PatNum": apt["PatNum"]})
+        phone = od_db.digits(pat.get("WirelessPhone") or pat.get("HmPhone") or "")
+        if phone:
+            one("GET", "/patients", {"Phone": phone})
+        if pat.get("Email"):
+            one("GET", "/patients", {"Email": pat["Email"]})
+    one("GET", "/appointments/999999999", {})
+    print("Everything matches." if all_ok else "Some answers differ: send the DIFF lines to Profound before relying "
+                                                "on the database.")
+    return all_ok
+
+
+RO_USER = "profound_ro"
+
+
+def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save=True):
+    """Makes the agent's READ-ONLY database user (SELECT on Open Dental's database, nothing else) and writes it into
+    agent.json. Asks once for a database administrator's login (typed hidden, never saved). Returns True when done."""
+    import getpass
+    import secrets
+    db = dict(DEFAULTS["database"], **(cfg.get("database") or {}))
+    name = str(db.get("name") or "opendental")
+    if not __import__("re").fullmatch(r"[A-Za-z0-9_]+", name):
+        print("The database name in agent.json looks wrong.")
+        return False
+    if admin_user is None:
+        print("This makes a database user that can ONLY READ Open Dental's data, for the Profound Agent.")
+        print("It needs a database administrator's login once (often 'root' and the MySQL password Open Dental "
+              "uses). It isn't saved anywhere.")
+        admin_user = input("Administrator user [root]: ").strip() or "root"
+    if admin_password is None:
+        admin_password = getpass.getpass("Administrator password (hidden): ")
+    if connect is None:
+        def connect():
+            import pymysql
+            return pymysql.connect(host=db["host"], port=int(db.get("port") or 3306), user=admin_user,
+                                   password=admin_password, connect_timeout=10, autocommit=True)
+    password = secrets.token_urlsafe(24)
+    try:
+        con = connect()
+        cur = con.cursor()
+        cur.execute(f"SHOW TABLES FROM `{name}` LIKE 'appointment'")
+        if not cur.fetchall():
+            print(f"There's no Open Dental database called '{name}' here: check 'database' > 'name' in agent.json.")
+            return False
+        for host in ("localhost", "127.0.0.1"):
+            cur.execute(f"DROP USER IF EXISTS '{RO_USER}'@'{host}'")
+            cur.execute(f"CREATE USER '{RO_USER}'@'{host}' IDENTIFIED BY %s", (password,))
+            cur.execute(f"GRANT SELECT ON `{name}`.* TO '{RO_USER}'@'{host}'")
+        con.close()
+    except Exception as e:
+        print(f"Couldn't make the user: {type(e).__name__}: {str(e)[:200]}")
+        print("Check the administrator login, and that MySQL/MariaDB runs on this computer.")
+        return False
+    db.update(user=RO_USER, password=password)
+    cfg["database"] = db
+    if save:
+        path = cfg.get("_path") or os.path.join(HERE, "agent.json")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        data["database"] = db
+        data.setdefault("database_reads", "fallback")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    print(f"Done: the read-only user '{RO_USER}' is made and saved in agent.json (its password too; nobody needs to "
+          f"know it). Now run:  ProfoundAgent.exe check")
+    return True
+
+
 def check(agent):
     """Plain checks, one line each. Returns True when everything works."""
     ok = True
@@ -306,23 +660,53 @@ def check(agent):
         print(("  OK    " if good else "  FAIL  ") + text)
 
     print(f"Profound Agent {VERSION} - checking (settings: {agent.cfg['_path']})")
-    try:
-        r = agent.od_get("/operatories", timeout=15)
-        if r.status_code == 200:
-            line(True, f"Open Dental's API Service answers here ({len(r.json())} operatories)")
-        elif r.status_code == 401:
-            line(False, "Open Dental's API Service refused the keys (developer_key / customer_key in agent.json; "
-                        "the key must be enabled in Open Dental: Setup > Advanced Setup > API)")
-        else:
-            line(False, f"Open Dental's API Service answered {r.status_code}: {r.text[:200]}")
-    except requests.RequestException as e:
-        line(False, f"Open Dental's API Service doesn't answer at {agent.od} ({type(e).__name__}). In Open Dental: "
-                    f"Tools > Misc Tools > Service Manager: is OpenDentalAPIService installed and running?")
+    what = describe_port(agent.od)
+    r, err = None, None
+    for wait in (60, 60):                      # the first answer after the service starts can take a while: it
+        try:                                   # checks the keys with Open Dental once (then good for six hours)
+            r = agent.od_get("/operatories", timeout=wait)
+            break
+        except requests.ReadTimeout as e:
+            err = e
+            print(f"        {what} is slow to answer (the first answer after a start can be); trying once more")
+        except requests.RequestException as e:
+            err = e
+            break
+    if r is not None and r.status_code == 200:
+        line(True, f"{what} answers here ({len(r.json())} operatories)")
+    elif r is not None and r.status_code == 401:
+        line(False, f"{what} refused the keys (developer_key / customer_key in agent.json; the key must be enabled "
+                    f"in Open Dental: Setup > Advanced Setup > API)")
+    elif r is not None:
+        line(False, f"{what} answered {r.status_code}: {r.text[:200]}")
+    else:
+        line(False, f"{what} doesn't answer at {agent.od} ({type(err).__name__}).")
+        for hint in port_hints(agent.od, err):
+            print("        " + hint)
     try:
         rows = agent.od_list("/appointments", {"DateTStamp": stamp(datetime.now() - timedelta(days=1))})
         line(True, f"changes can be read ({len(rows)} appointment(s) changed in the last 24 hours)")
     except Exception as e:
         line(False, f"changes can't be read ({type(e).__name__}: {str(e)[:150]})")
+    if agent.reader:
+        try:
+            n = len(agent.reader.operatories({}))
+            line(True, f"Open Dental's database can be read ({n} operatories; reads keep working without the API "
+                       f"Service, mode '{agent.db_mode}')")
+            try:
+                grants = agent.reader.grants()
+                if od_db.read_only(grants):
+                    line(True, "the database user can only read (as it must)")
+                else:
+                    line(False, "the database user can do MORE than read: give the agent a read-only user "
+                                "(see README: 'Read-only database user')")
+            except Exception:
+                print("        note: couldn't list the database user's rights")
+        except Exception as e:
+            line(False, f"Open Dental's database can't be read ({type(e).__name__}: {str(e)[:150]}). Check "
+                        f"'database' in agent.json (host, port, name, user, password)")
+    else:
+        print("        note: no database settings: reads need the API Service (see README: 'Read-only database user')")
     try:
         code, body = agent.hello()
         if code == 200:
@@ -342,13 +726,17 @@ def check(agent):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ProfoundAgent", description="Profound Agent for Open Dental")
-    p.add_argument("command", nargs="?", default="run", choices=["run", "check", "once"])
+    p.add_argument("command", nargs="?", default="run", choices=["run", "check", "once", "compare", "setup-database"])
     p.add_argument("--config", help="path to agent.json (default: next to the program)")
     a = p.parse_args(argv)
     cfg = load_config(a.config)
     agent = Agent(cfg)
     if a.command == "check":
         return 0 if check(agent) else 1
+    if a.command == "compare":
+        return 0 if compare(agent) else 1
+    if a.command == "setup-database":
+        return 0 if setup_database(cfg) else 1
     if a.command == "once":
         agent.since = stamp(datetime.now() - timedelta(hours=1))
         print("changed in the last hour:", agent.changed_since())

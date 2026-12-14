@@ -20,6 +20,53 @@ Profound server  <── the agent calls out (HTTPS) ──  Profound Agent  ─
 
 Its only contact with Open Dental's cloud is the API Service's own key check, which lasts six hours.
 
+## Reads without the API Service: the clinic's database (read-only)
+
+The API Service checks its keys with Open Dental's servers when it starts and every six hours. If Open Dental's
+servers are down longer than that, the API Service stops answering. So the agent also reads Open Dental's database
+directly, with a user that can **only read** (Open Dental allows third parties to read; writes only go through the
+API).
+
+- **Reads** (appointments, patients, procedures, payments, chairs, providers, schedules, changes, deletions): the
+  API Service as usual; **the database when the API Service can't answer** (`"database_reads": "fallback"`). After
+  a failed read, the database answers reads for 5 minutes before the API Service is tried again.
+  `"first"` reads from the database always; `"off"` never uses it.
+- **The change watcher** (every 5 s) and the deletion check read the database whenever it's set up.
+- **Writes** (bookings, moves, cancellations) always go through the API Service, never the database.
+
+### Read-only database user
+
+On the clinic's main computer, in `agent\dist` (or the agent's folder):
+
+```
+.\ProfoundAgent.exe setup-database
+```
+
+It asks once for a database administrator's login (often `root` and the MySQL password Open Dental uses; typed
+hidden, never saved), makes the user `profound_ro` with `SELECT` only, gives it a long random password and writes
+both into `agent.json`. Then `check` shows "Open Dental's database can be read" and "the database user can only read".
+
+### Check the database's answers against the API Service
+
+```
+.\ProfoundAgent.exe compare
+```
+
+The same reads from both, side by side. It prints `SAME` or `DIFF` per read, with field **names** only (never patient
+data). Send the `DIFF` lines to Profound before relying on the database.
+
+## Online bookings when Open Dental can't be written
+
+A booking is saved in GHL first (the patient is booked, the slot is held), then written into Open Dental. When
+Open Dental can't be written, the server keeps trying (after 2, 5 and 15 minutes, then every 15 minutes) and:
+
+- the clinic's **Problems** screen shows **"Online booking waiting"** with the patient's name, phone and email;
+- after 30 minutes, Profound's server-alert email says how many bookings are waiting (no patient details);
+- once it's written, the entry goes away by itself. If the front desk entered it by hand at the same time and chair,
+  it's linked, not added twice;
+- if someone took that time in Open Dental meanwhile, the online booking is cancelled (the usual rule) and the
+  Problems screen says **"Online booking cancelled"**: call the patient.
+
 ## Server settings (per clinic, on Render)
 
 | Setting | Value |
@@ -54,11 +101,34 @@ This makes `agent\dist\ProfoundAgent.exe` (Python is included in the file), plus
    ProfoundAgent.exe check
    ```
    Every line should say `OK`. A `FAIL` line says what to fix.
-4. **Look without sending.** Change an appointment in Open Dental, then:
+4. **Read-only database user** (recommended): `ProfoundAgent.exe setup-database`, then `check` again, then
+   `ProfoundAgent.exe compare`.
+5. **Look without sending.** Change an appointment in Open Dental, then:
    ```
    ProfoundAgent.exe once
    ```
    It lists the appointments changed in the last hour (only numbers). It sends nothing.
+
+## If the API Service shows "Running" but doesn't answer
+
+Found on a real computer (Dec 14): the service was "Installed, Running" in Service Manager, but nothing listened on
+port 30223. Its log (`C:\Program Files (x86)\Open Dental\OpenDentalAPIService\Logger\APIService`) repeated
+"Entering InitDatabaseConnection" every 11 seconds, because its settings file `OpenDentalWebConfig.xml` was missing.
+Without it the service can't reach the database and never opens its port.
+
+The fix, in PowerShell as administrator:
+
+```
+Copy-Item "C:\Program Files (x86)\Open Dental\OpenDentalEConnector\OpenDentalWebConfig.xml" "C:\Program Files (x86)\Open Dental\OpenDentalAPIService\OpenDentalWebConfig.xml"
+Restart-Service OpenDentalAPIService
+netstat -ano | findstr ":30223"
+```
+
+`ProfoundAgent.exe check` spots this case and prints the same fix.
+
+- The first answer after the service starts can take a while, because it checks the keys with Open Dental once
+  (then good for six hours). `check` waits and tries once more.
+- Use `127.0.0.1` rather than `localhost` in `agent.json`: some computers refuse localhost's IPv6 address.
 
 ## Install at a clinic (as a Windows service)
 
