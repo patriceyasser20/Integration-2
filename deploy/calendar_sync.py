@@ -1201,6 +1201,10 @@ def catch_up_ghl(od, ghl, days=60):
                 continue
             if _event_status(ev) in ("cancelled", "canceled", "invalid", "noshow"):
                 continue
+            if ev.get("calendarId") and not calendar_by_id(ev.get("calendarId")):
+                # Asked by team member, GHL also lists that person's bookings on OTHER calendars (e.g. the booking
+                # form's own calendar, whose bookings the form already wrote into Open Dental): not ours to book.
+                continue
             try:
                 log(f"Calendar catch-up: GHL booking {eid} ({title}) has no Open Dental appointment yet -> booking it.")
                 ghl_appointment_event(eid, ghl, od)

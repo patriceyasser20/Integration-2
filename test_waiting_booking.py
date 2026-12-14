@@ -268,6 +268,21 @@ except requests.HTTPError:
     pass
 check("no 'waiting' entry (it fails and is reported as before)", "waiting:W5" not in waiting())
 
+print("--- 8. the catch-up skips another calendar's bookings quietly (GHL lists a team member's on every calendar)")
+logged = []
+real_log = cs.log
+cs.log = lambda m: logged.append(m)
+ghl.events["F1"] = ev("CN", "FORMCAL", "2027-03-01T10:00:00+03:00", "2027-03-01T11:00:00+03:00")
+real_events_for = cs._events_for
+cs._events_for = lambda g, cal, lo, hi: [{"id": k, **v} for k, v in g.events.items()]
+n = len(od.calls)
+cs.catch_up_ghl(od, ghl)
+cs._events_for, cs.log = real_events_for, real_log
+check("no 'booking it' / 'isn't in CALENDAR_MAP' lines for the form calendar's booking",
+      not any("F1" in m for m in logged))
+check("...and nothing booked for it", not [c for c in od.calls[n:] if c[0] == "create" and
+                                        str(c[2]).startswith("2027-03-01")])
+
 print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402
 sys.exit(1 if failed else 0)
