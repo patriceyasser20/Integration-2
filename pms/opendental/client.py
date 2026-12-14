@@ -19,6 +19,8 @@ import re
 import requests
 import config
 
+from pms.opendental import relay
+
 
 class OpenDentalClient:
     def __init__(self):
@@ -36,6 +38,15 @@ class OpenDentalClient:
             "Content-Type": "application/json",
         }
 
+    @property
+    def _http(self):
+        """Straight to Open Dental's cloud, or through the clinic's Profound Agent: see pms/opendental/relay.py.
+        A property (not set in __init__) so a client made without __init__ (tests, tools) works the same."""
+        t = self.__dict__.get("_transport")
+        if t is None or t.base_url != str(self.base_url).rstrip("/"):
+            t = self.__dict__["_transport"] = relay.Transport(self.base_url)
+        return t
+
     def get_appointments(self, date_start=None, date_end=None, offset=0, pat_num=None, op=None):
         """
         Fetch appointments, optionally filtered by date range.
@@ -52,7 +63,7 @@ class OpenDentalClient:
         if date_end:
             params["dateEnd"] = date_end
 
-        resp = requests.get(
+        resp = self._http.get(
             f"{self.base_url}/appointments",
             headers=self.headers,
             params=params,
@@ -63,14 +74,14 @@ class OpenDentalClient:
 
     def get_operatories(self):
         """The clinic's operatories (chairs): OpNum, OpName, Abbrev, ..."""
-        resp = requests.get(f"{self.base_url}/operatories", headers=self.headers, timeout=30)
+        resp = self._http.get(f"{self.base_url}/operatories", headers=self.headers, timeout=30)
         self._raise_for_status(resp)
         data = resp.json()
         return data if isinstance(data, list) else []
 
     def get_patient(self, pat_num):
         """Fetch a single patient's details by their Open Dental PatNum."""
-        resp = requests.get(
+        resp = self._http.get(
             f"{self.base_url}/patients/{pat_num}",
             headers=self.headers,
             timeout=30,
@@ -94,7 +105,7 @@ class OpenDentalClient:
         so rows marked IsDoctor are skipped; so are outgoing rows (RefType other than 1: specialists the clinic sent
         the patient TO). Any failure is swallowed: a missing source must never stop an appointment from syncing."""
         try:
-            resp = requests.get(f"{self.base_url}/referralattaches", headers=self.headers,
+            resp = self._http.get(f"{self.base_url}/referralattaches", headers=self.headers,
                                 params={"PatNum": pat_num}, timeout=30)
             if resp.status_code >= 400:
                 return ""
@@ -102,7 +113,7 @@ class OpenDentalClient:
             if not isinstance(rows, list):
                 return ""
             if self._source_names is None:
-                r = requests.get(f"{self.base_url}/referrals", headers=self.headers, timeout=30)
+                r = self._http.get(f"{self.base_url}/referrals", headers=self.headers, timeout=30)
                 data = r.json() if r.status_code < 400 else []
                 type(self)._source_names = {
                     str(x.get("ReferralNum")): ("" if self._is_doctor(x)
@@ -143,7 +154,7 @@ class OpenDentalClient:
         cur = str(self.get_patient(pat_num).get("Birthdate") or "")
         if cur and not cur.startswith("0001") and cur != "0000-00-00":
             return False
-        resp = requests.put(f"{self.base_url}/patients/{pat_num}", headers=self.headers,
+        resp = self._http.put(f"{self.base_url}/patients/{pat_num}", headers=self.headers,
                             json={"Birthdate": birthdate}, timeout=30)
         self._raise_for_status(resp)
         return True
@@ -154,7 +165,7 @@ class OpenDentalClient:
         can total up their fees (ProcFee) for the GHL opportunity value.
         Returns a list of procedure records (possibly empty).
         """
-        resp = requests.get(
+        resp = self._http.get(
             f"{self.base_url}/procedurelogs",
             headers=self.headers,
             params={"AptNum": apt_num},
@@ -180,7 +191,7 @@ class OpenDentalClient:
     def get_patient_procedures(self, pat_num):
         """Every procedure on a patient's chart (used to see whether Open Dental recorded a
         broken appointment as Missed, D9986, or Cancelled, D9987)."""
-        resp = requests.get(
+        resp = self._http.get(
             f"{self.base_url}/procedurelogs",
             headers=self.headers,
             params={"PatNum": pat_num},
@@ -205,7 +216,7 @@ class OpenDentalClient:
         out, offset = {}, 0
         for _ in range(100):                      # 100 pages x 100 days: far more than any clinic needs
             url = f"{self.base_url}/queries/ShortQuery" + (f"?Offset={offset}" if offset else "")
-            resp = requests.put(url, headers=self.headers, json={"SqlCommand": sql}, timeout=120)
+            resp = self._http.put(url, headers=self.headers, json={"SqlCommand": sql}, timeout=120)
             self._raise_for_status(resp)
             rows = resp.json()
             rows = rows if isinstance(rows, list) else []
@@ -254,7 +265,7 @@ class OpenDentalClient:
             searches.append({"Phone": digits})
 
         for params in searches:
-            resp = requests.get(
+            resp = self._http.get(
                 f"{self.base_url}/patients",
                 headers=self.headers,
                 params=params,
@@ -292,7 +303,7 @@ class OpenDentalClient:
             payload["Birthdate"] = birthdate   # yyyy-MM-dd
         if gender in ("Male", "Female"):
             payload["Gender"] = gender
-        resp = requests.post(
+        resp = self._http.post(
             f"{self.base_url}/patients",
             headers=self.headers,
             json=payload,
@@ -328,7 +339,7 @@ class OpenDentalClient:
         }
         if is_new_patient is not None:
             payload["IsNewPatient"] = "true" if is_new_patient else "false"
-        resp = requests.post(
+        resp = self._http.post(
             f"{self.base_url}/appointments",
             headers=self.headers,
             json=payload,
@@ -337,7 +348,7 @@ class OpenDentalClient:
         if resp.status_code == 400 and "IsNewPatient" in payload and "IsNewPatient" in resp.text:
             print("  NOTE: this Open Dental version didn't accept IsNewPatient; booking without it.")
             payload.pop("IsNewPatient")
-            resp = requests.post(
+            resp = self._http.post(
                 f"{self.base_url}/appointments",
                 headers=self.headers,
                 json=payload,
@@ -362,7 +373,7 @@ class OpenDentalClient:
             "ProcDate": proc_date,  # required: "YYYY-MM-DD"
             "ProcStatus": "TP",  # Treatment Planned
         }
-        resp = requests.post(
+        resp = self._http.post(
             f"{self.base_url}/procedurelogs",
             headers=self.headers,
             json=payload,
@@ -373,7 +384,7 @@ class OpenDentalClient:
 
     def delete_procedure(self, proc_num):
         """Remove a procedure from the chart (DELETE /procedurelogs/{ProcNum})."""
-        resp = requests.delete(
+        resp = self._http.delete(
             f"{self.base_url}/procedurelogs/{proc_num}",
             headers=self.headers,
             timeout=30,
@@ -386,7 +397,7 @@ class OpenDentalClient:
         timeout = getattr(config, "OPENDENTAL_PAYMENT_TIMEOUT", 90)
         for attempt in (1, 2):  # Open Dental's API is sometimes slow: one retry
             try:
-                resp = requests.get(
+                resp = self._http.get(
                     f"{self.base_url}/payments",
                     headers=self.headers,
                     params={"PatNum": pat_num},
@@ -402,7 +413,7 @@ class OpenDentalClient:
 
     def get_appointment(self, apt_num):
         """Fetch a single appointment by AptNum (404 if it was deleted)."""
-        resp = requests.get(
+        resp = self._http.get(
             f"{self.base_url}/appointments/{apt_num}",
             headers=self.headers,
             timeout=30,
@@ -416,7 +427,7 @@ class OpenDentalClient:
         body = {"AptDateTime": apt_datetime}
         if pattern:
             body["Pattern"] = pattern
-        resp = requests.put(
+        resp = self._http.put(
             f"{self.base_url}/appointments/{apt_num}",
             headers=self.headers,
             json=body,
@@ -440,7 +451,7 @@ class OpenDentalClient:
         body = {"sendToUnscheduledList": send_to_unscheduled_list}
         if break_type:
             body["breakType"] = break_type
-        resp = requests.put(
+        resp = self._http.put(
             f"{self.base_url}/appointments/{apt_num}/Break",
             headers=self.headers,
             json=body,
@@ -449,7 +460,7 @@ class OpenDentalClient:
         if resp.status_code == 400 and break_type and "breakType" in resp.text:
             print("  NOTE: this Open Dental version didn't accept breakType; breaking without it.")
             body.pop("breakType")
-            resp = requests.put(
+            resp = self._http.put(
                 f"{self.base_url}/appointments/{apt_num}/Break",
                 headers=self.headers,
                 json=body,
@@ -485,7 +496,7 @@ class OpenDentalClient:
             # gives every number even when no appointment has that status yet
             self._defs_asked = True
             try:
-                resp = requests.get(f"{self.base_url}/definitions", headers=self.headers,
+                resp = self._http.get(f"{self.base_url}/definitions", headers=self.headers,
                                     params={"Category": 2}, timeout=30)
                 self._raise_for_status(resp)
                 for d in resp.json() or []:
@@ -517,7 +528,7 @@ class OpenDentalClient:
                 f"on an appointment that already has that status, see tools/show_appointment.py)")
         got = None
         for body in ({"Confirmed": defnum}, {"confirmed": defnum}):
-            resp = requests.put(
+            resp = self._http.put(
                 f"{self.base_url}/appointments/{apt_num}",
                 headers=self.headers,
                 json=body,

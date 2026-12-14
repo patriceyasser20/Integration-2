@@ -313,7 +313,8 @@ def first_of(*values):
 @app.before_request
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
-                            "/scheduler/config", "/scheduler/widget.js", "/scheduler/version"):  # polled often: keep the log readable
+                            "/scheduler/config", "/scheduler/widget.js", "/scheduler/version",
+                            "/agent/jobs", "/agent/results"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
 
@@ -370,7 +371,9 @@ def home():
 
 @app.get("/health")
 def health():
-    return jsonify(status="ok", queued=work.qsize() + slow_work.qsize())
+    from pms.opendental import relay
+    extra = {"agent": relay.status()} if PMS.has_pms and relay.route() != "cloud" else {}
+    return jsonify(status="ok", queued=work.qsize() + slow_work.qsize(), **extra)
 
 
 @app.get("/calendar-version")
@@ -498,6 +501,57 @@ def pipeline_changed():
         return jsonify(error="unauthorized"), 401
     snapshots.changed("ghl workflow")
     return "", 200
+
+
+# ── The Profound Agent on the clinic's computer (agent/profound_agent.py; see pms/opendental/relay.py) ──
+
+def agent_auth_ok():
+    from pms.opendental import relay
+    expected = relay.token()
+    sent = request.headers.get("X-Agent-Token", "")
+    return bool(expected) and bool(sent) and hmac.compare_digest(sent, expected)
+
+
+@app.get("/agent/hello")
+def agent_hello():
+    """The agent's start-up check: is this the right clinic and the right token?"""
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    return jsonify(ok=True, clinic=os.environ.get("CLINIC_ID", "") or "main", pms=PMS.label,
+                   route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
+
+
+@app.get("/agent/jobs")
+def agent_jobs():
+    """Long poll: the agent waits here for Open Dental requests to run at the clinic."""
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    try:
+        wait = float(request.args.get("wait", relay.LONG_POLL_SECONDS))
+    except ValueError:
+        wait = relay.LONG_POLL_SECONDS
+    return jsonify(jobs=relay.take_jobs(wait))
+
+
+@app.post("/agent/results")
+def agent_results():
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    data = request.get_json(silent=True) or {}
+    return jsonify(ok=True, matched=relay.give_results(data.get("results") or []))
+
+
+@app.get("/agent/status")
+def agent_status():
+    from pms.opendental import relay
+    if not agent_auth_ok() and not ghl_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    return jsonify(relay.status())
 
 
 @app.post("/pms", strict_slashes=False)

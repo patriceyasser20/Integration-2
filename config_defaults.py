@@ -64,6 +64,12 @@ BLOCK_DETAIL = _env("BLOCK_DETAIL", "full")                 # "minimal" = just "
 OPENDENTAL_CONFIRMED_DEFNUMS = _env("OPENDENTAL_CONFIRMED_DEFNUMS", {})
 NON_BLOCKING_APT_STATUSES = ("Broken", "UnschedList", "Planned")   # these don't occupy the chair
 
+# ── How the server reaches the clinic's Open Dental (pms/opendental/relay.py) ─────
+# "cloud" (default): api.opendental.com, as always. "agent": through the Profound Agent on the clinic's computer to
+# Open Dental's API Service there (no Open Dental cloud). "agent_then_cloud": the agent while online, else the cloud.
+OPENDENTAL_ROUTE = _env("OPENDENTAL_ROUTE", "cloud")
+AGENT_TOKEN = _env("AGENT_TOKEN", "")                      # per clinic: the agent's password (long random text)
+
 # ── Fixed: the same for everyone ────────────────────────────────────
 OPENDENTAL_BASE_URL = "https://api.opendental.com/api/v1"
 GHL_BASE_URL = "https://services.leadconnectorhq.com"

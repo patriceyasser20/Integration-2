@@ -34,7 +34,7 @@ OPTIONAL_FILES = ["CLINICS.md", "clinic_notify.py", "first_run_preview.py", "fil
 # are only for your own computer (count_split_by_phone.py, oryx_no_details.py, ...) stay out of tools/ and never
 # reach the server.
 SECRETS = ["OPENDENTAL_DEVELOPER_KEY", "OPENDENTAL_CUSTOMER_KEY", "GHL_PRIVATE_TOKEN", "WEBHOOK_SECRET",
-           "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME"]
+           "SMTP_PASSWORD", "ORYX_PASSWORD", "ORYX_USERNAME", "AGENT_TOKEN"]
 
 REQUIREMENTS = "flask>=3.0\nrequests>=2.31\nwaitress>=3.0\ntzdata\ncryptography\npsycopg[binary]\n"
 GITIGNORE = ("__pycache__/\n*.pyc\n*.json\n!package.json\n.env\n*.log\nlocal_data/\nclinic_data/\n"

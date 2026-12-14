@@ -1,0 +1,29 @@
+<!--
+  Windows service for the Profound Agent, run by WinSW (https://github.com/winsw/winsw, release v2.12.0,
+  file WinSW-x64.exe). Put WinSW-x64.exe next to ProfoundAgent.exe, rename it ProfoundAgentService.exe, keep this
+  file next to it with the same name (ProfoundAgentService.xml), then in an administrator Command Prompt:
+
+      ProfoundAgentService.exe install
+      ProfoundAgentService.exe start
+
+  The service starts with Windows, restarts the agent if it stops, and needs nobody signed in.
+-->
+<service>
+  <id>ProfoundAgent</id>
+  <name>Profound Agent</name>
+  <description>Connects this clinic's Open Dental to Profound (online booking and GoHighLevel sync).</description>
+  <executable>%BASE%\ProfoundAgent.exe</executable>
+  <arguments>run</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <depend>OpenDentalAPIService</depend>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <log mode="roll-by-size">
+    <sizeThreshold>1024</sizeThreshold>
+    <keepFiles>3</keepFiles>
+  </log>
+</service>

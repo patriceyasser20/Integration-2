@@ -46,3 +46,9 @@ subs_check.py
 aroma_columns.py
 
 ghl_auth.json
+
+# Profound Agent (clinic computer): its settings hold keys; the built program is made by agent\build.cmd
+agent/agent.json
+agent/agent_state.json
+agent/dist/
+agent/build/
