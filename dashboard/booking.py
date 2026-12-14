@@ -33,7 +33,7 @@ CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
 NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
-         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS")
+         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS", "PREVENT_DOUBLE_BOOKING")
 
 
 def chairs(cid):
@@ -197,6 +197,8 @@ def current(c):
             "od_days": _od_days(val("SCHEDULER_OD_SCHEDULE_DAYS", [])),
             "step": val("SCHEDULER_STEP_MINUTES", 30), "notice": val("SCHEDULER_MIN_NOTICE_HOURS", 4),
             "window": val("SCHEDULER_WINDOW_DAYS", 60),
+            # Dec 14: the clinic's "Allow double booking" switch (PREVENT_DOUBLE_BOOKING, on = not allowed)
+            "double": str(val("PREVENT_DOUBLE_BOOKING", True)).strip().lower() in ("false", "0", "no", "off"),
             "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
                          if isinstance(x, dict) and "op" in x and str(x.get("op")) != "*" and x.get("online") is not False]}
 
@@ -352,6 +354,8 @@ def parse(form, cur, bookable, with_types=True, logo=None):
              "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
              "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
              "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}
+    if form.get("double_shown"):   # Dec 14: "Allow double booking" (Open Dental / Oryx clinics; the card shows it)
+        rules["PREVENT_DOUBLE_BOOKING"] = not form.get("double")
     if not with_types:
         return rules
     old = {str(t.get("id")): t for t in cur["types"] if isinstance(t, dict)}

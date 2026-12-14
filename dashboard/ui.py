@@ -168,6 +168,7 @@ SETTING_LABELS = {
     "SCHEDULER_MIN_NOTICE_HOURS": "Booking form: minimum notice", "SCHEDULER_WINDOW_DAYS": "Booking form: days ahead",
     "SCHEDULER_CLINIC": "Booking form: clinic details", "SCHEDULER_ALERT_EMAILS": "Booking form: alert emails",
     "SCHEDULER_GAP_MINUTES": "Booking form: gap between appointments",
+    "PREVENT_DOUBLE_BOOKING": "Double booking not allowed",
 }
 _PREFIXES = (("GHL_STAGE_ID_", "Column: "), ("GHL_CUSTOM_FIELD_", "Custom field: "), ("GHL_TAG_", "Tag: "),
              ("SCHEDULER_", "Booking form: "), ("OPENDENTAL_", "Open Dental: "), ("ORYX_", "Oryx: "), ("GHL_", "GHL: "))

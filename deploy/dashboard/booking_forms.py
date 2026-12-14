@@ -295,6 +295,10 @@ def _parse_chairs(form, catalog, old, taken, bookable):
                 t["op"] = int(op) if op.isdigit() else op
             else:
                 return None, None, f"\"{t['name']}\": that chair isn't one the booking form books into."
+            if form.get(f"svc_rule_{t['id']}"):   # its chair switches (Dec 14); an older page without them: kept
+                err = _chair_rule(t, form.get(f"svc_only_{t['id']}"), form.get(f"svc_else_{t['id']}"), bookable)
+                if err:
+                    return None, None, err
         if form.get(f"codes_{t['id']}") is not None:
             codes = [x.strip() for x in form.get(f"codes_{t['id']}").split(",") if x.strip()]
             bad = [x for x in codes if not CODE.match(x)]
@@ -343,6 +347,10 @@ def _parse_chairs(form, catalog, old, taken, bookable):
             if op not in bookable:
                 return None, None, f"\"{nm}\": that chair isn't one the booking form books into."
             t["op"] = int(op) if op.isdigit() else op
+        if form.get(f"new_rule_{i}"):
+            err = _chair_rule(t, form.get(f"new_only_{i}"), form.get(f"new_else_{i}"), bookable)
+            if err:
+                return None, None, err
         codes = [x.strip() for x in (form.get(f"new_codes_{i}") or "").split(",") if x.strip()]
         bad = [x for x in codes if not CODE.match(x)]
         if bad:
@@ -377,6 +385,26 @@ def _parse_chairs(form, catalog, old, taken, bookable):
     fid = old["id"] if old else make_id(title, set(taken) | {"main"})
     return ({"id": fid, "name": name, "title": title, "color": "", "types": types, "ops": ops,
              "hours": hours, "breaks": breaks, "thank_you_url": thanks}, catalog, None)
+
+
+def _chair_rule(t, only, other, bookable):
+    """A service's chair switches (Dec 14): "Only this chair" (on: "op_only" left out, the default) and, when it's
+    off, where its bookings move when that chair is busy ("op_else": a chair; left out: any free chair). A service
+    with no preferred chair (Any chair) keeps neither. The reason when refused, else None."""
+    t.pop("op_only", None)
+    t.pop("op_else", None)
+    if t.get("op") in (None, "") or only:
+        return None
+    t["op_only"] = False
+    other = (other or "").strip()
+    if not other:
+        return None
+    if other not in bookable:
+        return f"\"{t['name']}\": the chair to move to when busy isn't one the booking form books into."
+    if other == str(t["op"]):
+        return f"\"{t['name']}\": pick another chair to move to when busy (that one is its own)."
+    t["op_else"] = int(other) if other.isdigit() else other
+    return None
 
 
 def _minutes(raw, name):

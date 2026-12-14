@@ -678,8 +678,12 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
     (e.g. a hygiene chair) is never given to the online booking form; its Open Dental appointments still block time.
     SCHEDULER_GAP_MINUTES: that many free minutes must stay before and after the other appointments in the chair.
     want_op: the chair this appointment type asks for ("op" on its SCHEDULER_TYPES entry, e.g. emergencies in the
-    clinic's emergency column). It is tried first and the rest are kept in their usual order behind it, so a busy
-    chair never makes the form look full -- the booking simply goes where it fits, as before.
+    clinic's emergency column). Dec 14 (Patrice): the service books ONLY into that chair ("op_only", on unless saved
+    False); when it's busy the time isn't free. With "op_only" False it moves to its "op_else" chair, or to any free
+    chair when none is picked. No preferred chair ("Any chair"): any free chair, as before. A preferred chair that
+    isn't bookable online any more (left the map, "online": false): any free chair too, so the service never
+    vanishes from the form. The clinic's "Allow double booking" (PREVENT_DOUBLE_BOOKING False): when no chair is
+    free, the time is still booked, into the first chair it may use (its preferred one).
     type_id: the service being booked. On a booking-only clinic's form a service can have its own GHL calendar
     ("svc_calendars", Dec 3): it books there only, else into the form's calendar."""
     gap = timedelta(minutes=_gap_minutes())
@@ -690,15 +694,31 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
         own = (f.get("svc_calendars") or {}).get(type_id) if type_id else None
         cal = dict(own or f.get("calendar") or {})
         cals = [dict(cal, op=cs.ANY_CHAIR)] if cal.get("ghl_calendar_id") else []
-    if want_op is not None:
-        cals.sort(key=lambda c: str(c.get("op")) != str(want_op))   # stable: only the wanted chair moves to the front
+    chairs_form = f is None or "ops" in f   # an Open Dental / Oryx clinic's chairs (not a booking-only form)
+    if want_op not in (None, "") and chairs_form:
+        def chair(op):
+            return [c for c in cals if "op" in c and c.get("online") is not False and str(c.get("op")) == str(op)]
+        mine = chair(want_op)
+        if mine:
+            t = next((x for x in _cfg("SCHEDULER_TYPES", DEFAULT_TYPES) or []
+                      if isinstance(x, dict) and str(x.get("id")) == str(type_id)), {}) if type_id else {}
+            if t.get("op_only", True) is False:   # its switch "Only this chair" is off
+                other = t.get("op_else")
+                rest = chair(other) if other not in (None, "") else [c for c in cals if c not in mine]
+                cals = mine + [c for c in rest if c not in mine]   # its own chair first, then where it may move
+            else:
+                cals = mine   # its preferred chair only
+    usable = []
     for cal in cals:
         if cal.get("online") is False or "op" not in cal:
             continue   # (a provider's calendar is never a chair the form books into)
         if str(cal.get("op")) == cs.ANY_CHAIR and not _oryx():
             continue   # Open Dental needs a real chair to write the booking into
+        usable.append(cal)
         if not any(start - gap < e and end + gap > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
             return cal
+    if usable and chairs_form and _cfg("PREVENT_DOUBLE_BOOKING", True) is False:
+        return usable[0]   # the clinic allows double booking: two appointments at once in that chair
     return None
 
 

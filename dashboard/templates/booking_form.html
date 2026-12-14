@@ -4,6 +4,10 @@
 {% include "clinic_tabs.html" %}
 {% from "_work_row.html" import work_row, work_style %}{{ work_style() }}
 <style>
+/* Dec 14: a service's chair switches. "If busy, move to" only while "Only this chair" is off; neither for Any chair */
+.chairrule{display:flex;flex-direction:column;gap:6px;margin-top:6px}.chairrule label{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.chairrule:has(input[type=checkbox]:checked) .movebox{display:none}
+td:has(>select option[value=""]:checked) .chairrule{display:none}
 .bf input[type=text],.bf input[type=number],.bf input[type=time],.bf select{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink)}
 .bf input:focus-visible,.bf select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .bf input[type=number]{width:74px}.bf td{vertical-align:middle;padding:5px 6px}
@@ -50,6 +54,10 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 </style>
 {% macro picker(name, cur, label) %}<details class="icpick"><summary aria-label="{{ label }}: icon ({{ dict(icons).get(cur, 'Tooth') }})" title="Icon">{{ icon_svg(cur)|safe }}<span class="car" aria-hidden="true">▾</span></summary>
 <div class="icmenu" role="radiogroup" aria-label="{{ label }}: icon">{% for k, lbl in icons %}<label><input type="radio" name="{{ name }}" value="{{ k }}" {{ 'checked' if cur == k }}><span>{{ icon_svg(k)|safe }}<em>{{ lbl }}</em></span></label>{% endfor %}</div></details>{% endmacro %}
+{% macro chairrule(rule, only, other, only_on, other_now, own, oryx_mode, label) %}<div class="chairrule"><input type="hidden" name="{{ rule }}" value="1">
+<label class="small"><input type="checkbox" name="{{ only }}" value="1" aria-label="{{ label }}: only this {{ 'calendar' if oryx_mode else 'chair' }}" {{ 'checked' if only_on }}> Only this {{ 'calendar' if oryx_mode else 'chair' }}</label>
+<label class="small movebox">If busy, move to <select name="{{ other }}" aria-label="{{ label }}: if busy, move to"><option value="">Any free {{ 'calendar' if oryx_mode else 'chair' }}</option>
+{% for ch in chairs if ch.num != own %}<option value="{{ ch.num }}" {{ 'selected' if other_now == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></label></div>{% endmacro %}
 {% macro grip(label) %}<button type="button" class="grip" aria-label="Move {{ label }}: drag, or use the arrow keys" title="Drag to change the order"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>{% endmacro %}
 {% macro bin() %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>{% endmacro %}
 {% macro svccal(name, cur, label) %}<select name="{{ name }}" class="svccal" aria-label="{{ label }}: GHL calendar" title="This service's bookings on this form go into this calendar">
@@ -60,7 +68,8 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <td><input type="text" class="svcname" name="new_name_{{ i }}" maxlength="60" placeholder="Service name" value="{{ f.get('new_name_' ~ i, '') if f else '' }}" aria-label="New service name"></td>
 <td><input type="number" name="new_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('new_min_' ~ i, 30) if f else 30 }}" aria-label="Minutes"></td>
 <td><select name="new_op_{{ i }}" aria-label="{{ 'Preferred calendar' if c.system_key == 'oryx' else 'Preferred chair' }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any chair' }}</option>
-{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if f and f.get('new_op_' ~ i) == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
+{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if f and f.get('new_op_' ~ i) == ch.num }}>{{ ch.name }}</option>{% endfor %}</select>
+{{ chairrule('new_rule_' ~ i, 'new_only_' ~ i, 'new_else_' ~ i, (f.get('new_only_' ~ i) if f else True), (f.get('new_else_' ~ i, '') if f else ''), '', c.system_key == 'oryx', 'New service') }}</td>
 {% if c.system_key != 'oryx' %}<td><input type="text" name="new_codes_{{ i }}" style="width:100px" placeholder="Codes" aria-label="Procedure codes, separated by commas" value="{{ f.get('new_codes_' ~ i, '') if f else '' }}"></td>{% endif %}
 <td>{{ picker('new_icon_' ~ i, (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth'), 'New service') }}</td>
 <td><button type="button" class="trash" data-drop-row aria-label="Remove this new service" title="Remove">{{ bin() }}</button></td></tr>{% endmacro %}
@@ -90,7 +99,7 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 </section>
 
 <section class="card fsec"><div class="shead"><div><h3>Services</h3>
-<p class="small muted">{% if chairs_mode %}Switch on what patients can book on this form. Each service tries its preferred {{ 'calendar' if oryx else 'chair' }} first.{% else %}Switch on what patients can book on this form, and pick the GHL calendar each one books into.{% endif %}</p></div>
+<p class="small muted">{% if chairs_mode %}Switch on what patients can book on this form. Each service books only into its preferred {{ 'calendar' if oryx else 'chair' }} (Any {{ 'calendar' if oryx else 'chair' }}: whichever is free). Switch off "Only this {{ 'calendar' if oryx else 'chair' }}" to pick where its bookings move when that one is busy.{% else %}Switch on what patients can book on this form, and pick the GHL calendar each one books into.{% endif %}</p></div>
 {% if not chairs_mode %}<details class="newcal"{{ ' open' if cal_error }}><summary><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Create new calendar in GHL</summary>
 <div class="ncpanel">
 <p class="small muted" style="margin:0">Made in the clinic's GHL right away (this form isn't saved). Then pick it for the services that should use it.</p>
@@ -115,7 +124,8 @@ a.btnlink{display:inline-flex;align-items:center;padding:9px 18px;border-radius:
 <td style="white-space:nowrap"><input type="number" name="min_{{ t.id }}" min="5" max="480" step="5" value="{{ f.get('min_' ~ t.id, t.minutes) if f else t.minutes }}" aria-label="{{ t.name }}: minutes"></td>
 <td><select name="svc_op_{{ t.id }}" aria-label="{{ t.name }}: {{ 'preferred calendar' if oryx else 'preferred chair' }}"><option value="">{{ 'Any calendar' if oryx else 'Any chair' }}</option>
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op_now == ch.num }}>{{ ch.name }}</option>{% endfor %}
-{% if own and own not in chairs|map(attribute='num')|list %}<option value="{{ own }}" {{ 'selected' if op_now == own }}>{{ chair_names.get(own, ('Calendar ' if oryx else 'Chair ') ~ own) }} (not bookable online)</option>{% endif %}</select></td>
+{% if own and own not in chairs|map(attribute='num')|list %}<option value="{{ own }}" {{ 'selected' if op_now == own }}>{{ chair_names.get(own, ('Calendar ' if oryx else 'Chair ') ~ own) }} (not bookable online)</option>{% endif %}</select>
+{{ chairrule('svc_rule_' ~ t.id, 'svc_only_' ~ t.id, 'svc_else_' ~ t.id, (f.get('svc_only_' ~ t.id) if f else t.op_only is not defined or t.op_only is not false), (f.get('svc_else_' ~ t.id, '') if f else (t.op_else|string if t.op_else is defined and t.op_else is not none else '')), own, oryx, t.name) }}</td>
 {% if not oryx %}<td><input type="text" name="codes_{{ t.id }}" style="width:100px" placeholder="Codes" aria-label="{{ t.name }}: procedure codes, separated by commas" title="Procedure codes added to the Open Dental appointment, separated by commas" value="{{ f.get('codes_' ~ t.id, (t.codes or [])|join(', ')) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
 <td>{{ picker('icon_' ~ t.id, ic, t.name) }}</td>
 <td><label class="trash" title="Remove from every form"><input type="checkbox" class="vh" name="remove_{{ t.id }}" value="1" aria-label="Remove {{ t.name }} from every form" {{ 'checked' if f and f.get('remove_' ~ t.id) }}>{{ bin() }}</label></td>

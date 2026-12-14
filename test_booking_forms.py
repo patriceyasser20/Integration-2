@@ -191,16 +191,16 @@ try:
     config.SCHEDULER_FORMS = []
     with app.test_request_context():
         scheduler._use_form(None)
-        check("no forms: exactly as today (all services, Open Dental's Tuesday, the preferred chair first)",
+        check("no forms: exactly as today (all services, Open Dental's Tuesday, the preferred chair only: Dec 14)",
               scheduler._form(None) is None and not scheduler._not_set_up() and len(scheduler._types()) == 3
               and scheduler._windows(TUE) == [(540, 840)]
               and scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="2")["ghl_calendar_id"] == "CAL-2"
-              and scheduler._free_calendar(two_busy, s10, s10 + timedelta(minutes=30), want_op="2")["ghl_calendar_id"] == "CAL-3")
+              and scheduler._free_calendar(two_busy, s10, s10 + timedelta(minutes=30), want_op="2") is None)
     check("no forms: the form's page answers as today (not 'not set up')", c.get("/scheduler/config").status_code == 200)
     config.SCHEDULER_FORMS = [MAIN, EMG]
     with app.test_request_context():
         scheduler._use_form(None)
-        check("Form 1 (the current form): every service, Open Dental's Tuesday, any chair (preferred first), as today",
+        check("Form 1 (the current form): every service, Open Dental's Tuesday, each service's preferred chair",
               scheduler._form(None)["id"] == "main" and len(scheduler._types()) == 3
               and scheduler._windows(TUE) == [(540, 840)]
               and scheduler._free_calendar(free, s10, s10 + timedelta(minutes=30), want_op="2")["ghl_calendar_id"] == "CAL-2"

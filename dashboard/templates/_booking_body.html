@@ -124,6 +124,9 @@
 <label>How far ahead (days)<input type="number" name="window" min="1" max="365" value="{{ f.get('window') if f else v.window }}"></label>
 </div>
 <p class="small muted" style="margin:10px 0 0">Example: every 30 minutes offers 9:00, 9:30, 10:00…; a notice of 4 hours means nobody can book a time less than 4 hours away.</p>
+{% if c.system_key != 'ghl_only' %}<input type="hidden" name="double_shown" value="1">
+<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin-top:14px"><input type="checkbox" name="double" value="1" {{ 'checked' if (f.get('double') if f else v.double) }}>
+<span><b>Allow double booking</b><br><span class="muted">On: the booking form still offers a time when the chair is taken, and books it into that chair (two appointments at once){% if c.system_key != 'oryx' %}, and double bookings made in Open Dental are left as they are. Off: a taken time isn't offered, and a double booking made in Open Dental is moved to the Unscheduled List{% else %}. Off: a taken time isn't offered{% endif %}.</span></span></label>{% endif %}
 </div>
 
 {% if c.system_key != 'ghl_only' and not forms %}<div class="card" id="types"><h3 style="margin:0 0 6px">Visit types</h3>
@@ -181,5 +184,5 @@
 
 
 <div class="savebar"><button>{% if registered %}Save{% elif session_role == 'profound_admin' %}Make the settings to paste{% else %}Send to Profound{% endif %}</button><span class="small muted">{% if has_booking is defined and has_booking %}Saves everything on this page: the clinic's name, its pipeline, clinic details, opening hours, booking rules and booking alerts.{% else %}Saves everything on this page.{% endif %}</span></div>
-<style>.savebar{position:sticky;bottom:16px;z-index:10;width:fit-content;max-width:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:var(--panel);border:1px solid var(--card-line,var(--line));border-radius:18px;box-shadow:0 10px 28px rgba(10,20,30,.18)}</style>
+<style>.savebar{position:sticky;bottom:16px;z-index:10;margin-bottom:18px;width:fit-content;max-width:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:var(--panel);border:1px solid var(--card-line,var(--line));border-radius:18px;box-shadow:0 10px 28px rgba(10,20,30,.18)}</style>
 </form>
