@@ -11,10 +11,14 @@
 </div>
 
 <div class="card"><h3 style="margin:0 0 8px">Upload a new version</h3>
-<form method="post" enctype="multipart/form-data">
+<form method="post" enctype="multipart/form-data" data-upload>
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="file" name="program" accept=".exe" aria-label="The new program file">
 <button>Upload</button></form>
+<div id="upbox" hidden style="margin-top:10px">
+<div class="progress" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="upbar" style="width:0%"></span></div>
+<p class="small" id="uptext" aria-live="polite" style="margin:4px 0 0"></p></div>
+<div class="err" id="uperr" hidden style="margin:10px 0 0"></div>
 <p class="small muted" style="margin:8px 0 0">The file is named like ProfoundAgent-0.3.1.exe. Only a newer version is taken.</p>
 </div>
 

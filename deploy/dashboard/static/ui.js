@@ -364,3 +364,54 @@ document.addEventListener("click", function (e) {
     })
     .catch(function () {});
 });
+
+// Clinic program page (Dec 15): the upload shows its progress and the time left, then the page opens again.
+document.addEventListener("submit", function (e) {
+  var f = e.target;
+  if (!f || !f.hasAttribute || !f.hasAttribute("data-upload") || !window.XMLHttpRequest || !window.FormData) return;
+  var input = f.querySelector('input[type="file"]');
+  if (!input || !input.files || !input.files.length) return;     // nothing picked: the page says so itself
+  e.preventDefault();
+  var box = document.getElementById("upbox"), bar = document.getElementById("upbar"),
+      text = document.getElementById("uptext"), err = document.getElementById("uperr"),
+      btn = f.querySelector("button"), meter = box ? box.querySelector(".progress") : null;
+  if (err) err.hidden = true;
+  if (box) box.hidden = false;
+  if (btn) btn.disabled = true;
+  var start = Date.now(), xhr = new XMLHttpRequest();
+  function mb(n) { return (n / 1048576).toFixed(1); }
+  function left(sec) {
+    if (!isFinite(sec) || sec <= 0) return "";
+    if (sec < 60) return "about " + Math.max(1, Math.round(sec)) + " seconds left";
+    var m = Math.round(sec / 60);
+    return "about " + m + (m === 1 ? " minute" : " minutes") + " left";
+  }
+  function fail(msg) {
+    if (box) box.hidden = true;
+    if (btn) btn.disabled = false;
+    if (err) { err.textContent = msg; err.hidden = false; }
+  }
+  xhr.upload.addEventListener("progress", function (ev) {
+    if (!ev.lengthComputable) return;
+    var pct = Math.floor(ev.loaded * 100 / ev.total), secs = (Date.now() - start) / 1000,
+        rate = secs > 0 ? ev.loaded / secs : 0;
+    if (bar) bar.style.width = pct + "%";
+    if (meter) meter.setAttribute("aria-valuenow", String(pct));
+    if (text) text.textContent = "Uploading: " + pct + "% (" + mb(ev.loaded) + " of " + mb(ev.total) + " MB)" +
+      (pct < 100 && rate > 0 ? " \u00b7 " + left((ev.total - ev.loaded) / rate) : "");
+  });
+  xhr.upload.addEventListener("load", function () {
+    if (bar) bar.style.width = "100%";
+    if (text) text.textContent = "Uploaded. Checking the file\u2026";
+  });
+  xhr.addEventListener("load", function () {
+    var j = null;
+    try { j = JSON.parse(xhr.responseText); } catch (x) { j = null; }
+    if (xhr.status === 200 && j && j.ok) { window.location.href = f.getAttribute("action") || window.location.pathname; return; }
+    fail(j && j.error ? j.error : "Not uploaded: something went wrong. Try again.");
+  });
+  xhr.addEventListener("error", function () { fail("Not uploaded: the connection dropped. Try again."); });
+  xhr.open("POST", f.getAttribute("action") || window.location.pathname);
+  xhr.setRequestHeader("X-Requested-With", "fetch");
+  xhr.send(new FormData(f));
+});

@@ -197,6 +197,64 @@ check("...recorded in the Activity log", "uploaded a new clinic computer program
 r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.8.0.exe")},
            content_type="multipart/form-data")
 check("an older one is refused, in plain words", "Not uploaded" in html.unescape(r.get_data(as_text=True)))
+r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.9.5.exe")},
+           content_type="multipart/form-data", headers={"X-Requested-With": "fetch"})
+check("sent by the progress bar: a short 'done' answer; the page then shows it ready",
+      r.status_code == 200 and r.get_json() == {"ok": True} and "Version 0.9.5 is ready" in a.get(CP).get_data(as_text=True))
+r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.1.0.exe")},
+           content_type="multipart/form-data", headers={"X-Requested-With": "fetch"})
+check("...or why not, in plain words", r.status_code == 400 and "isn't newer" in r.get_json()["error"])
+page = a.get(CP).get_data(as_text=True)
+check("the page has the progress bar (hidden until an upload starts)", 'id="upbar"' in page and "data-upload" in page)
+import shutil, subprocess  # noqa: E401,E402
+if shutil.which("node"):
+    js = open(os.path.join(HERE, "dashboard", "static", "ui.js"), encoding="utf-8").read()
+    js = js[js.index("// Clinic program page (Dec 15)"):]
+    harness = r"""
+var handler, el = {}, xhrs = [], went = null;
+function mk(id){ return el[id] = {id: id, hidden: true, style: {}, textContent: "", attrs: {},
+  setAttribute: function(k, v){ this.attrs[k] = v; }, querySelector: function(){ return el.meter; }}; }
+["upbox", "upbar", "uptext", "uperr"].forEach(mk); el.meter = mk("meter");
+var btn = {disabled: false};
+var form = {hasAttribute: function(n){ return n === "data-upload"; }, getAttribute: function(){ return "/dashboard/clinic-program"; },
+  querySelector: function(q){ return q.indexOf("file") >= 0 ? {files: [{name: "ProfoundAgent-1.0.0.exe"}]} : btn; }};
+var document = {addEventListener: function(t, f){ if (t === "submit") handler = f; }, getElementById: function(id){ return el[id]; }};
+var window = {XMLHttpRequest: 1, FormData: 1, location: {pathname: "/x", set href(v){ went = v; }}};
+function FormData(f){}
+function XMLHttpRequest(){ this.l = {}; this.upload = {l: {}, addEventListener: function(t, f){ this.l[t] = f; }}; this.headers = {}; xhrs.push(this); }
+XMLHttpRequest.prototype.addEventListener = function(t, f){ this.l[t] = f; };
+XMLHttpRequest.prototype.open = function(m, u){ this.url = u; };
+XMLHttpRequest.prototype.setRequestHeader = function(k, v){ this.headers[k] = v; };
+XMLHttpRequest.prototype.send = function(){};
+var realNow = Date.now, t0 = realNow(), tick = 0; Date.now = function(){ return t0 + (tick++) * 10000; };
+""" + js + r"""
+var prevented = false;
+handler({target: form, preventDefault: function(){ prevented = true; }});
+var x = xhrs[0];
+var start = 0;
+x.upload.l.progress({lengthComputable: true, loaded: 5 * 1048576, total: 20 * 1048576});
+var mid = el.uptext.textContent, w = el.upbar.style.width;
+x.upload.l.load();
+var checking = el.uptext.textContent;
+x.status = 200; x.responseText = '{"ok": true}'; x.l.load();
+var okWent = went;
+handler({target: form, preventDefault: function(){}});
+var y = xhrs[1]; y.status = 400; y.responseText = '{"error": "Not uploaded: version 1.0.0 is not newer."}'; y.l.load();
+console.log(JSON.stringify({prevented: prevented, mid: mid, w: w, checking: checking, okWent: okWent,
+  err: el.uperr.textContent, errShown: !el.uperr.hidden, hdr: x.headers["X-Requested-With"], btn: btn.disabled}));
+"""
+    out = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+    res = json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode == 0 else {}
+    if out.returncode != 0:
+        print(out.stderr[:500])
+    check("the upload is sent in the background, not as a page load", res.get("prevented") and res.get("hdr") == "fetch")
+    check("progress in plain words: percent, MB and the time left",
+          res.get("mid", "").startswith("Uploading: 25% (5.0 of 20.0 MB)") and "about 30 seconds left" in res.get("mid", "")
+          and res.get("w") == "25%")
+    check("...then 'Checking the file', then the page opens again", res.get("checking", "").startswith("Uploaded. Checking")
+          and res.get("okWent") == "/dashboard/clinic-program")
+    check("...or the reason it wasn't taken, and Upload can be clicked again", res.get("errShown")
+          and "not newer" in res.get("err", "") and res.get("btn") is False)
 check("never without the page's security code", a.post(CP, data={"program": (io.BytesIO(prog), "ProfoundAgent-1.0.0.exe")},
                                                        content_type="multipart/form-data").status_code in (400, 403))
 

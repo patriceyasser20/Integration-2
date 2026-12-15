@@ -2579,9 +2579,13 @@ def clinic_program():
             store.audit(current_user()["email"], "uploaded a new clinic computer program", rel["version"])
             flash(f"Version {rel['version']} is ready. Every clinic's computer takes it by itself within an hour; "
                   f"the list below shows each one as it does.")
+            if request.headers.get("X-Requested-With") == "fetch":   # sent by the page's progress bar (ui.js)
+                return jsonify(ok=True)
             return redirect(url_for("dashboard.clinic_program"))   # a reload doesn't send the file again
         except ValueError as e:
             error = f"Not uploaded: {e}."
+            if request.headers.get("X-Requested-With") == "fetch":
+                return jsonify(error=error), 400
     rel = agent_release.info(path)
     if rel:
         rel = dict(rel, uploaded_local=clinics.local_time(rel.get("uploaded_ts") or 0) if rel.get("uploaded_ts")
