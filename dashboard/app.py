@@ -841,7 +841,7 @@ def agent_page(system, cid):
                     store.audit(who, "set up the clinic computer connection", cid)
                     note = ("Moved here. Profound's developer still removes the old setting on the server; nothing "
                             "changes for the clinic meanwhile." if old_way else
-                            "Ready. Download the install file below for the clinic's computer.")
+                            "Ready. Download the install files below for the clinic's computer.")
                     more = _agent_used(cid)
                     note += (" " + more) if more else ""
                 else:
@@ -871,15 +871,27 @@ def agent_page(system, cid):
                     raise ValueError("This can't be changed here yet: ask Profound's developer.")
                 store.audit(who, "replaced the clinic computer's install file", cid)
                 more = _agent_used(cid)
-                note = ("Replaced. Download the new install file for the clinic's computer: it stops working until "
-                        "it gets it." + ((" " + more) if more else ""))
+                note = ("Replaced. Download the new install files for the clinic's computer: it stops working until "
+                        "it gets them." + ((" " + more) if more else ""))
             elif action == "download":
                 if not reg.agent_token(cid):
                     raise ValueError("Start the setup first.")
-                store.audit(who, "downloaded the clinic computer's install file (holds the clinic's keys)", cid)
-                body = json.dumps(agent_file(cid, golive.public_base(request)), indent=2)
-                return Response(body, mimetype="application/json", headers={
-                    "Content-Disposition": "attachment; filename=agent.json", "Cache-Control": "no-store"})
+                # Dec 15: one zip with both files: the newest program (Clinic program page) and the install file
+                import io
+                import zipfile
+                import agent_release
+                rel_dir = agent_release.folder(clinics.DATA_ROOT)
+                if not agent_release.info(rel_dir):
+                    raise ValueError("The program isn't on the server yet: upload it first on the Clinic program "
+                                     "page (Admin menu).")
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    z.write(os.path.join(rel_dir, "ProfoundAgent.exe"), "ProfoundAgent.exe")
+                    z.writestr("agent.json", json.dumps(agent_file(cid, golive.public_base(request)), indent=2))
+                store.audit(who, "downloaded the clinic computer's install files (they hold the clinic's keys)", cid)
+                return Response(buf.getvalue(), mimetype="application/zip", headers={
+                    "Content-Disposition": f"attachment; filename=Profound setup {cid.upper()}.zip",
+                    "Cache-Control": "no-store"})
             else:
                 abort(400)
         except ValueError as e:

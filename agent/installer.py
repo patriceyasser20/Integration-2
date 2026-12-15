@@ -169,8 +169,8 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
         src_file = os.path.join(install_dir, "agent.json")   # already installed here: just a newer program
     if not src_file:
         say("The install file isn't next to this program.")
-        say("Download it from the Profound dashboard (Clinic computer tab), put it in the same folder as")
-        say("ProfoundAgent.exe, and run this again.")
+        say("If you opened it from inside the downloaded folder: close this, right-click the folder, choose")
+        say("Extract All, and double-click ProfoundAgent in the extracted folder.")
         return False
     try:
         with open(src_file, encoding="utf-8") as f:

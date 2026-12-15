@@ -189,7 +189,7 @@ FakePA.db_result = "made"
 
 print("--- 5. what it can't do, it says")
 ok, said, _ = run(FakeWindows(), tempfile.mkdtemp())
-check("no install file: where to get it", not ok and "Clinic computer tab" in said)
+check("no install file: probably opened inside the zip, so how to extract it", not ok and "Extract All" in said)
 ok, said, _ = run(FakeWindows(), downloads(body={"clinic": "x"}))
 check("a damaged install file: download it again", not ok and "damaged" in said)
 FakePA.hello_code = 401

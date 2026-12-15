@@ -24,9 +24,14 @@
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="prepare">Start the setup</button></form>
 </div>
 {% else %}
-<div class="card" id="agent-setup"><h3 style="margin:0 0 8px">Install file</h3>
-<p class="small muted" style="margin:0 0 8px">Give it only to the person installing the program at the clinic: it holds the clinic's private connection details. Each download is recorded.</p>
-<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download">Download the install file</button></form>
+<div class="card" id="agent-setup"><h3 style="margin:0 0 8px">Install on the clinic's computer</h3>
+<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download">Download the install files</button></form>
+<ol class="small" style="margin:10px 0 0;padding-left:18px">
+<li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
+<li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
+<li>Wait for <b>Done</b>. This page then shows the computer as Connected.</li>
+</ol>
+<p class="small muted" style="margin:8px 0 0">Give the files only to the person installing it: they hold the clinic's private connection details. Each download is recorded.</p>
 </div>
 
 <div class="card" id="agent-route"><h3 style="margin:0 0 8px">How the sync works with Open Dental</h3>
@@ -36,8 +41,8 @@
 <button>Save</button></form>
 </div>
 
-<div class="card" id="agent-token"><h3 style="margin:0 0 8px">Replace the install file</h3>
-<p class="small muted" style="margin:0 0 8px">Only if the install file was sent to the wrong person, or the clinic got a new computer. The program at the clinic stops working until it gets the new file. Type the clinic's code to confirm.</p>
+<div class="card" id="agent-token"><h3 style="margin:0 0 8px">Replace the install files</h3>
+<p class="small muted" style="margin:0 0 8px">Only if the install files were sent to the wrong person, or the clinic got a new computer. The program at the clinic stops working until it gets new ones. Type the clinic's code to confirm.</p>
 <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="{{ c.id|upper }}" autocomplete="off" aria-label="Type {{ c.id|upper }} to confirm">
 <button class="ghost" name="action" value="new_token">Replace it</button></form>
 </div>

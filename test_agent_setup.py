@@ -80,20 +80,42 @@ plain(r.get_data(as_text=True), "set up")
 post(a, PAGE, action="prepare")
 check("a second click keeps the same token", clinic_registry.agent_token("od300001") == token)
 
-print("--- 3. agent.json: ready to put next to the program, recorded")
+print("--- 3. one zip with both files: the newest program and the install file, recorded")
+import io, zipfile, agent_release  # noqa: E401,E402
 r = post(a, PAGE, action="download")
-f = json.loads(r.get_data(as_text=True)) if r.status_code == 200 else {}
-check("downloads as agent.json", r.status_code == 200 and "agent.json" in r.headers.get("Content-Disposition", ""))
-check("...with the server, the clinic, its token and both keys",
+check("no program on the server yet: it says to upload it first (plain words)",
+      "upload it first on the Clinic program page" in html.unescape(r.get_data(as_text=True)))
+PROGRAM = b"MZ" + os.urandom(1_050_000)
+agent_release.save(agent_release.folder(clinics.DATA_ROOT), "ProfoundAgent-0.4.2.exe", io.BytesIO(PROGRAM), "t")
+
+
+def unzip(resp):
+    try:
+        z = zipfile.ZipFile(io.BytesIO(resp.data))
+        return {n: z.read(n) for n in z.namelist()}
+    except zipfile.BadZipFile:
+        return {}
+
+
+r = post(a, PAGE, action="download")
+files = unzip(r)
+f = json.loads(files.get("agent.json", b"{}"))
+check("downloads as one zip named for the clinic", r.status_code == 200
+      and "Profound setup OD300001.zip" in r.headers.get("Content-Disposition", ""))
+check("...with exactly the program and the install file, side by side",
+      sorted(files) == ["ProfoundAgent.exe", "agent.json"] and files["ProfoundAgent.exe"] == PROGRAM)
+check("...the install file has the server, the clinic, its token and both keys",
       f.get("clinic") == "od300001" and f.get("agent_token") == token and f.get("customer_key") == "LAKE-KEY"
       and f.get("developer_key") == "DEV-KEY" and f.get("server", "").startswith("https://"))
-check("...the database user left for setup-database", f.get("database", {}).get("user") == ""
+check("...the database user left for the program to make", f.get("database", {}).get("user") == ""
       and f.get("database_reads") == "fallback")
 check("...the download is in the Activity log",
-      "downloaded the clinic computer's install file" in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
+      "downloaded the clinic computer's install files" in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
 check("...never without the page's security code",
       a.post(PAGE, data={"action": "download"}).status_code in (400, 403))
-
+page = a.get(PAGE).get_data(as_text=True)
+check("the page says how to install it: Extract All, double-click, Done", "Extract All" in page
+      and "Run anyway" in page and "Download the install files" in page)
 print("--- 4. the route: the agent only once it's online")
 r = post(a, PAGE, action="route", route="agent")
 check("'the clinic's computer' refused while it never connected", "isn't connected yet" in html.unescape(r.get_data(as_text=True))
@@ -172,14 +194,14 @@ post(a, RP, action="route", route="agent_then_cloud")
 check("...and its route is changed here now", clinic_registry.agent_settings("rend")["route"] == "agent_then_cloud"
       and (vault.get("rend", clinic_registry.KEYS) or {}).get("OPENDENTAL_ROUTE") == "agent_then_cloud")
 r = post(a, RP, action="download")
-check("its agent.json has its own key", json.loads(r.get_data(as_text=True)).get("customer_key") == "REND-KEY")
+check("its install file has its own key", json.loads(unzip(r).get("agent.json", b"{}")).get("customer_key") == "REND-KEY")
 
 print("--- 9. the Clinic program page: a new version for every clinic computer (Profound admin only)")
 import io  # noqa: E402
 CP = "/dashboard/clinic-program"
 check("staff can't open it", s.get(CP).status_code == 403)
 html_ = a.get(CP).get_data(as_text=True)
-check("in the Admin menu, plain words, nothing uploaded yet", "Clinic program" in html_ and "None uploaded yet" in html_)
+check("in the Admin menu, plain words, the version clinics get", "Clinic program" in html_ and "0.4.2" in html_)
 prog = b"MZ" + os.urandom(1_100_000)
 r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.9.0.exe")},
            content_type="multipart/form-data")
