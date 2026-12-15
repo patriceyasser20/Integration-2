@@ -251,6 +251,9 @@ def minus_day_breaks(hours, breaks):
 ADDRESS = re.compile(r"^[\w\s,.#'&()/\-]{3,200}$", re.UNICODE)
 
 
+LOGO_MIN, LOGO_MAX, LOGO_DEFAULT = 64, 140, 104   # the round logo on the booking form (scheduler_widget.js has the same)
+
+
 def _clinic_details(form, cur, logo=None):
     """What the booking form shows about the clinic, each only if given (Dec 4: the name is optional too): name,
     phone, email, location, logo. logo: the address of a logo just uploaded; None keeps the current one (or removes
@@ -275,6 +278,9 @@ def _clinic_details(form, cur, logo=None):
         if not ADDRESS.match(address):
             raise ValueError("Clinic details: the location may use letters, numbers, spaces and , . # ' & ( ) / -")
         out["address"] = address
+    size = (form.get("c_logo_size") or "").strip()      # (Dec 15) its size on the form, 64-140 px; else kept as it was
+    if size.isdigit():
+        out["logo_size"] = max(LOGO_MIN, min(LOGO_MAX, int(size)))
     if logo:                                             # optional: many clinics have no logo (uploaded, Dec 2)
         out["logo"] = logo
     elif old.get("logo") and not form.get("c_logo_remove"):

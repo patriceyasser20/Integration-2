@@ -51,6 +51,11 @@
   };
 
   var MAX_PATIENTS = 6;
+  var LOGO_DEFAULT = 104, LOGO_MIN = 64, LOGO_MAX = 140;   // (Dec 15) the round logo's size; the clinic sets its own (Setup)
+  function logoSize(cl) {
+    var n = parseInt(cl && cl.logo_size, 10);
+    return isNaN(n) ? LOGO_DEFAULT : Math.max(LOGO_MIN, Math.min(LOGO_MAX, n));
+  }
   var REDIRECT_SECONDS = 5;   // (Dec 10) after booking: "You'll be redirected in 5 seconds", then the thank-you page
   function blankF() { return { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }; }
   function snap() { return { type: S.type, date: S.date, time: S.time, f: Object.assign({}, S.f) }; }
@@ -81,10 +86,10 @@
       "-webkit-font-smoothing:antialiased;position:relative}",
       "button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--main);outline-offset:2px}",
       /* Dec 8, the combined design: the clinic's name large and centred, its round logo, its address and phone on one line */
-      ".head{text-align:center;padding:154px 28px 16px;border-bottom:1px solid var(--line)}",
+      ".head{text-align:center;padding:calc(var(--lg) + 34px) 28px 16px;border-bottom:1px solid var(--line)}",
       /* Dec 13: the round logo stays at the top of the form, in the centre, and scrolls away with the page */
       ".lgw{display:flex;justify-content:center;height:0;position:relative;z-index:40}",
-      ".logo{margin-top:24px;width:120px;height:120px;flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main)}",
+      ".logo{margin-top:24px;width:var(--lg);height:var(--lg);flex:none;border-radius:50%;border:3px solid var(--main);background:#fff;padding:8px;box-sizing:border-box;overflow:hidden;display:grid;place-items:center;color:var(--main)}",
       ".logo img{width:100%;height:100%;display:block;object-fit:contain}",
       ".head h1{margin:0;font-size:28px;line-height:1.2;font-weight:700;color:var(--main);letter-spacing:-.01em}",
       ".meta{margin:6px 0 0;font-size:13.5px;color:var(--mut)}.meta a{color:inherit;text-decoration:none}.meta a:hover{color:var(--main);text-decoration:underline}.meta a.ph{color:var(--main);font-weight:600}",
@@ -138,6 +143,8 @@
       ".times.in .tm{animation:rise .42s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i) * 22ms)}",
       "@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}",
       ".none,.hint{color:var(--mut);margin:16px 0 0}.err{color:#b42318;background:#fef3f2;border-radius:10px;padding:10px 14px;margin:14px 0 0}",
+      /* (Dec 15) the field to fix: red border, its message right under it */
+      ".fld.bad input{border-color:#d92d20}.fld.bad input:focus{box-shadow:0 0 0 3px #fee4e2}.fld.bad .seg label,.fld.bad .rad label{border-color:#d92d20}.fld .err{margin:8px 0 0;padding:8px 12px;font-size:14px}",
       /* the bar at the bottom */
       ".bar{z-index:20;display:flex;align-items:center;gap:12px;padding:16px 28px;margin-top:22px;border-top:1px solid var(--line);background:rgba(255,255,255,.95);border-radius:0 0 20px 20px}",
       ".stand .bar{position:sticky;bottom:0;backdrop-filter:blur(8px)}",
@@ -152,19 +159,15 @@
       ".rad{display:flex;gap:10px}.rad label{display:flex;align-items:center;gap:8px;margin:0;border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-weight:500;cursor:pointer}",
       ".rad label:has(input:checked){border-color:var(--main);background:var(--tint)}.rad input{width:18px;height:18px;accent-color:var(--main);margin:0}",
       ".fld .rr{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0}",
-      /* (Dec 11) "Are you an existing patient?": two options, the highlight slides to the answer */
-      ".seg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--wash);isolation:isolate;margin-top:6px}",
-      /* Dec 13: a line divides Yes from No until one is picked (then the highlight shows the two halves) */
-      ".seg::before{content:\"\";position:absolute;z-index:0;left:50%;top:8px;bottom:8px;width:1px;background:#c4cbd5;transition:opacity .2s ease}",
-      ".seg.on-yes::before,.seg.on-no::before{opacity:0}",
-      ".seg .thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:10px;background:var(--main);box-shadow:0 4px 12px color-mix(in srgb,var(--main) 28%,transparent);opacity:0;transform:translateX(0) scale(.92);transition:transform .38s cubic-bezier(.34,1.45,.5,1),opacity .2s ease}",
-      ".seg.on-yes .thumb{opacity:1;transform:translateX(0) scale(1)}.seg.on-no .thumb{opacity:1;transform:translateX(100%) scale(1)}",
-      ".seg label{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;margin:0;padding:11px 10px;border-radius:10px;font-weight:600;color:var(--ink);cursor:pointer;text-align:center;transition:color .25s ease}",
-      ".seg label:hover{color:var(--main)}.seg input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}",
-      ".seg.on-yes label.y,.seg.on-no label.n{color:#fff}.seg label:has(input:focus-visible){outline:2px solid var(--main);outline-offset:2px}",
+      /* "Are you an existing patient?" (Dec 15): two separate buttons; the picked one fills with the form's colour */
+      ".seg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}",
+      ".seg label{position:relative;display:flex;align-items:center;justify-content:center;gap:7px;margin:0;padding:12px 10px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:600;color:var(--ink);cursor:pointer;text-align:center;transition:background-color .2s ease,border-color .2s ease,color .2s ease}",
+      ".seg label:hover{border-color:var(--main);color:var(--main)}.seg input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}",
+      ".seg.on-yes label.y,.seg.on-no label.n{background:var(--main);border-color:var(--main);color:#fff;box-shadow:0 4px 12px color-mix(in srgb,var(--main) 28%,transparent)}",
+      ".seg label:has(input:focus-visible){outline:2px solid var(--main);outline-offset:2px}",
       ".seg .ck{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .35s ease .12s}",
       ".seg.on-yes label.y .ck,.seg.on-no label.n .ck{stroke-dashoffset:0}",
-      "@media(prefers-reduced-motion:reduce){.seg::before,.seg .thumb,.seg label,.seg .ck{transition:none}}",
+      "@media(prefers-reduced-motion:reduce){.seg label,.seg .ck{transition:none}}",
       /* confirm */
       ".note{background:var(--wash);border:1px solid var(--line);border-radius:12px;padding:14px 16px;line-height:1.55;font-size:14px;color:var(--mut);margin-bottom:22px}",
       ".rule{display:flex;align-items:center;gap:14px;color:var(--mut);margin:6px 0 18px}.rule span{flex:1;border-top:1px solid var(--line)}.rule b{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}",
@@ -183,7 +186,7 @@
       ".rdr{margin:12px 0 0;color:var(--mut)}.rdr b{color:var(--ink,#101828);font-variant-numeric:tabular-nums}",
       "@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
       "@media(max-width:640px){.types{gap:12px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:118px;font-size:14px;padding:14px 8px}",
-      ".w{border-radius:0;box-shadow:none}.head{padding:126px 16px 14px}.logo{width:96px;height:96px;margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
+      ".w{border-radius:0;box-shadow:none}.head{padding:calc(var(--lg) * .8 + 30px) 16px 14px}.logo{width:calc(var(--lg) * .8);height:calc(var(--lg) * .8);margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
       ".steps{padding:18px 0 4px}.st{font-size:13px}.trk{top:25px}.body{padding:14px 14px 4px}.box{padding:16px 12px 20px}.wkh b{font-size:16px}",
       ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}",
       ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}"
@@ -208,7 +211,7 @@
       var one = S.type;
       setTimeout(function () { if (PRE[one.id] && !S.list.length) PRE[one.id].then(function (j) { if (S.type === one) shown(j); }, function () { load(); }); else load(); }, 0);
     }
-    var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + '">';
+    var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + '" style="--lg:' + logoSize(cl) + 'px">';
     var logo = cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : icon("tooth", 30);   // no logo: a tooth
     h += '<div class="lgw"><div class="logo">' + logo + '</div></div>';   // at the top of the form; scrolls away with the page
     var meta = [];
@@ -311,8 +314,14 @@
     return h + '</div></div>';
   }
 
+  function fieldErr(id) {   // (Dec 15) the message under the field it's about
+    return S.error && S.errField === id ? '<div class="err" role="alert" id="err-' + id + '">' + esc(S.error) + '</div>' : '';
+  }
+  function badCls(id) { return S.error && S.errField === id ? " bad" : ""; }
   function field(id, label, type, extra) {
-    return '<div class="fld' + (extra && extra.full ? " full" : "") + '"><label for="' + id + '">' + label + ' <span class="rq">*</span></label><input id="' + id + '" name="' + id + '" type="' + type + '" value="' + esc(S.f[id]) + '"' + ((extra && extra.attrs) || "") + '></div>';
+    var b = badCls(id);
+    return '<div class="fld' + (extra && extra.full ? " full" : "") + b + '"><label for="' + id + '">' + label + ' <span class="rq">*</span></label><input id="' + id + '" name="' + id + '" type="' + type + '" value="' + esc(S.f[id]) + '"' + ((extra && extra.attrs) || "") +
+      (b ? ' aria-invalid="true" aria-describedby="err-' + id + '"' : '') + '>' + fieldErr(id) + '</div>';
   }
 
   function track(cl) {   // GHL's External Tracking (the clinic's tracking ID): loaded once, unless the site has it
@@ -375,20 +384,20 @@
         '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>' + t + '</span></label>';
     };
     return '<form class="card" novalidate data-form name="' + esc(formName()) + '"><div class="body"><div class="q">Your details</div><div class="g2">' +
-      '<div class="fld full"><div class="lb" id="exl">Are you an existing patient? <span class="rq">*</span></div>' +
-      '<div class="seg' + (f.existing ? " on-" + f.existing : "") + '" role="radiogroup" aria-labelledby="exl"><span class="thumb" aria-hidden="true"></span>' +
-      opt("yes", "y", "Yes") + opt("no", "n", "No, I&#39;m new") + '</div></div>' +
+      '<div class="fld full' + badCls("existing") + '"><div class="lb" id="exl">Are you an existing patient? <span class="rq">*</span></div>' +
+      '<div class="seg' + (f.existing ? " on-" + f.existing : "") + '" role="radiogroup" aria-labelledby="exl">' +
+      opt("yes", "y", "Yes") + opt("no", "n", "No, I&#39;m new") + '</div>' + fieldErr("existing") + '</div>' +
       field("first_name", "First name", "text", { attrs: ' autocomplete="given-name"' }) +
       field("last_name", "Last name", "text", { attrs: ' autocomplete="family-name"' }) +
       field("birth_date", "Birth Date", "date", { attrs: ' autocomplete="bday" min="' + iso(new Date(new Date().getFullYear() - 120, new Date().getMonth(), new Date().getDate())) + '" max="' + iso(addDays(new Date(), -1)) + '"' }) +
       field("phone", "Cell", "tel", { attrs: ' autocomplete="tel" inputmode="tel" maxlength="20" placeholder="1 (416) 555-0123"' }) +
       field("email", "Email", "email", { full: true, attrs: ' autocomplete="email"' }) +
-      '<div class="fld full"><div class="lb rr" id="gnl"><span>Gender <span class="rq">*</span></span>' +
+      '<div class="fld full' + badCls("gender") + '"><div class="lb rr" id="gnl"><span>Gender <span class="rq">*</span></span>' +
       '<span class="rad" role="radiogroup" aria-labelledby="gnl"><label><input type="radio" name="gender" value="Male"' + (f.gender === "Male" ? " checked" : "") + '> Male</label>' +
-      '<label><input type="radio" name="gender" value="Female"' + (f.gender === "Female" ? " checked" : "") + '> Female</label></span></div></div>' +
+      '<label><input type="radio" name="gender" value="Female"' + (f.gender === "Female" ? " checked" : "") + '> Female</label></span></div>' + fieldErr("gender") + '</div>' +
       '<div class="fld full"><label for="notes">Notes</label><textarea id="notes" name="notes" maxlength="800" placeholder="Anything you would like us to know?">' + esc(f.notes) + '</textarea></div>' +
       '<div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div></div>' +
-      (S.error ? '<div class="err" role="alert">' + esc(S.error) + '</div>' : '') + '</div>' +
+      (S.error && !S.errField ? '<div class="err" role="alert">' + esc(S.error) + '</div>' : '') + '</div>' +
       '<div class="bar"><button type="button" class="btn alt" data-act="back1">Previous</button><span class="sp"></span><button type="submit" class="btn">Continue ' + SVG.next + '</button></div></form>';
   }
 
@@ -485,17 +494,41 @@
           if (dg.length > 11) { var keep = 0, out = ""; for (var i = 0; i < e.target.value.length && keep < 11; i++) { var ch = e.target.value.charAt(i); out += ch; if (/\d/.test(ch)) keep++; } e.target.value = out; }
         }
         if (e.target.name in S.f) S.f[e.target.name] = e.target.value;
+        clearErr(e.target.name);
       });
       form.addEventListener("change", function (e) {
         if (e.target.name === "gender") S.f[e.target.name] = e.target.value;
+        if (e.target.name === "gender" || e.target.name === "birth_date") clearErr(e.target.name);
         if (e.target.name === "existing") {   // (Dec 11) only the switch's class changes, so its highlight slides
           S.f.existing = e.target.value;
           var sg = form.querySelector(".seg"); if (sg) sg.className = "seg on-" + e.target.value;
-          if (/existing patient/.test(S.error || "")) { S.error = ""; var er = form.querySelector(".err"); if (er) er.remove(); }
+          clearErr("existing");
         }
       });
-      form.onsubmit = function (e) { e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || ""; var m = check(); S.error = m; if (m) { render(); return; } S.step = 2; render(); };
+      form.onsubmit = function (e) {
+        e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || "";
+        var m = check(); S.error = m;
+        if (m) { render(); goToErr(); return; }
+        S.step = 2; render();
+      };
     }
+  }
+
+  function goToErr() {   // (Dec 15) scroll to the field to fix and put the cursor in it
+    var fld = root.querySelector(".fld.bad");
+    if (!fld) return;
+    var el = fld.querySelector("input:not([type=radio])") || fld.querySelector("input:checked") || fld.querySelector("input");
+    fld.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (el) try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+  }
+  function clearErr(name) {   // the visitor changed the field the message was about: the message goes
+    if (!S.error || S.errField !== name) return;
+    S.error = ""; S.errField = "";
+    var fld = root.querySelector(".fld.bad");
+    if (!fld) return;
+    fld.classList.remove("bad");
+    var er = fld.querySelector(".err"); if (er) er.remove();
+    [].forEach.call(fld.querySelectorAll("[aria-invalid]"), function (x) { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); });
   }
 
   /* The only rule: 10 digits (spaces, dashes, brackets and a leading +1 are ignored). */
@@ -503,21 +536,24 @@
   function phoneProblem(v) { return phoneDigits(v).length === 11 ? "" : "Please enter exactly 11 digits for the cell phone number, e.g. 1 (416) 555-0123."; }
   function fmtPhone(v) { var d = phoneDigits(v); return d.charAt(0) + " (" + d.slice(1, 4) + ") " + d.slice(4, 7) + "-" + d.slice(7); }
 
-  function check() {
-    var f = S.f;
-    if (f.existing !== "yes" && f.existing !== "no") return "Please tell us whether you're an existing patient.";
-    if (!f.first_name.trim() || !f.last_name.trim()) return "Please enter your first and last name.";
-    if (!f.birth_date) return "Please enter your birth date.";
+  function check() {   // the first problem, and (Dec 15) which field it's in: S.errField
+    var f = S.f, bad = function (fld, msg) { S.errField = fld; return msg; };
+    S.errField = "";
+    if (f.existing !== "yes" && f.existing !== "no") return bad("existing", "Please tell us whether you're an existing patient.");
+    if (!f.first_name.trim()) return bad("first_name", "Please enter your first and last name.");
+    if (!f.last_name.trim()) return bad("last_name", "Please enter your first and last name.");
+    if (!f.birth_date) return bad("birth_date", "Please enter your birth date.");
     var bd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f.birth_date), now = new Date();
     var bdate = bd && new Date(+bd[1], +bd[2] - 1, +bd[3]);
-    if (!bdate || bdate.getFullYear() !== +bd[1] || bdate.getMonth() !== +bd[2] - 1 || bdate.getDate() !== +bd[3]) return "Please enter a valid birth date.";
-    if (bdate >= new Date(now.getFullYear(), now.getMonth(), now.getDate())) return "Your birth date can't be today or in the future.";
-    if (bdate < new Date(now.getFullYear() - 120, now.getMonth(), now.getDate())) return "Please check your birth date: it is more than 120 years ago.";
-    var pm = phoneProblem(f.phone); if (pm) return pm;
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(f.email.trim())) return "Please enter a valid email address.";
-    if (!f.gender) return "Please select your gender.";
+    if (!bdate || bdate.getFullYear() !== +bd[1] || bdate.getMonth() !== +bd[2] - 1 || bdate.getDate() !== +bd[3]) return bad("birth_date", "Please enter a valid birth date.");
+    if (bdate >= new Date(now.getFullYear(), now.getMonth(), now.getDate())) return bad("birth_date", "Your birth date can't be today or in the future.");
+    if (bdate < new Date(now.getFullYear() - 120, now.getMonth(), now.getDate())) return bad("birth_date", "Please check your birth date: it is more than 120 years ago.");
+    var pm = phoneProblem(f.phone); if (pm) return bad("phone", pm);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(f.email.trim())) return bad("email", "Please enter a valid email address.");
+    if (!f.gender) return bad("gender", "Please select your gender.");
     return "";
   }
+
 
   function act(a) {
     if (a === "chg") { S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.notice = ""; S.monthOpen = false; }

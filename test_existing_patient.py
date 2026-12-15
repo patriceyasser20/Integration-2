@@ -28,13 +28,9 @@ check("a radio group 'existing' (yes / no) on the details step", 'name="existing
       and 'opt("yes", "y", "Yes")' in w and 'opt("no", "n", "No, I&#39;m new")' in w and "Are you an existing patient?" in w)
 check("kept per patient (a second patient starts without an answer)", w.count('existing: ""') >= 2)
 check("required in the form", "Please tell us whether you're an existing patient." in w)
-check("the sliding highlight has no motion when the visitor asks for less",
-      "prefers-reduced-motion" in w and ".seg .thumb" in w)
-dv = re.search(r"\.seg::before\{([^}]*)\}", w)
-check("(Dec 13) a line divides Yes from No, in the middle, before anything is picked",
-      dv is not None and "left:50%" in dv.group(1) and "width:1px" in dv.group(1) and "background:#c4cbd5" in dv.group(1))   # darker than the border: easy to see
-check("...and fades once an answer is picked (the highlight shows the two halves then)",
-      ".seg.on-yes::before,.seg.on-no::before{opacity:0}" in w)
+check("no motion for a visitor who asks for less", "prefers-reduced-motion" in w and ".seg label,.seg .ck{transition:none}" in w)
+check("(Dec 15) Yes and No, I'm new are two separate buttons (no sliding highlight, no dividing line)",
+      ".seg{display:grid;grid-template-columns:1fr 1fr;gap:12px" in w and ".seg .thumb" not in w and "seg::before" not in w)
 
 print("--- the server")
 import scheduler  # noqa: E402
@@ -97,27 +93,19 @@ if sync_playwright:
             pg.locator("button[type=submit].btn").click()
             pg.wait_for_timeout(200)
             check("Continue without an answer: asked for it", "existing patient" in pg.locator(".err").inner_text())
-            line = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
-                               " const s = r.querySelector('.seg'), d = getComputedStyle(s, '::before'), b = s.getBoundingClientRect();"
-                               " return [d.opacity, d.width, parseFloat(d.left), b.width]; }")
-            check("browser: nothing picked: the dividing line shows in the middle", line[0] == "1" and line[1] == "1px"
-                  and abs(line[2] - line[3] / 2) < 2)
             pg.screenshot(path="/tmp/existing_none.png", clip=pg.locator(".seg").bounding_box())
             pg.locator(".seg label").nth(1).click()
             pg.wait_for_timeout(600)
             seg = pg.locator(".seg")
-            moved = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
-                                " const t = r.querySelector('.seg .thumb'); return getComputedStyle(t).transform; }")
+            filled = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
+                                 " return [...r.querySelectorAll('.seg label')].map(l => getComputedStyle(l).backgroundColor); }")
             check("answered: the message asking for it goes away", pg.locator(".err").count() == 0)
-            faded = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document;"
-                                " return getComputedStyle(r.querySelector('.seg'), '::before').opacity; }")
-            check("browser: answered: the dividing line has faded", faded == "0")
-            check("'No, I'm new' picked: the highlight slid under it", "on-no" in seg.get_attribute("class")
-                  and moved not in ("none", "matrix(1, 0, 0, 1, 0, 0)"))
+            check("'No, I'm new' picked: that button fills with the form's colour", "on-no" in seg.get_attribute("class")
+                  and filled[1] == "rgb(31, 58, 104)" and filled[0] == "rgb(255, 255, 255)")
             pg.screenshot(path="/tmp/existing_no.png", full_page=True)
             pg.locator(".seg label").nth(0).click()
             pg.wait_for_timeout(600)
-            check("then 'Yes': back under Yes", "on-yes" in seg.get_attribute("class"))
+            check("then 'Yes': Yes is the picked one", "on-yes" in seg.get_attribute("class"))
             pg.screenshot(path="/tmp/existing_yes.png", full_page=True)
             pg.locator("button[type=submit].btn").click()
             pg.wait_for_timeout(300)

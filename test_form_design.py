@@ -36,12 +36,12 @@ def px(rule_text, prop):
     return int(m.group(1)) if m else 0
 
 
-check("the circle is big (Dec 9: 72px looked too small): 120px on a computer, 96px on a phone",
-      px(rule(".logo"), "width") == 120 and px(rule(".logo"), "height") == 120
-      and "width:96px;height:96px" in css)
-check("the space above the clinic's name fits the bigger circle (no overlap)",
-      int(re.search(r"padding:(\d+)px", rule(".head")).group(1)) >= px(rule(".logo"), "margin-top") + 120 + 8
-      and ".head{padding:126px" in css)
+check("the circle's size is the clinic's (Dec 15: 104px by default, set on Setup; 80% on a phone)",
+      "width:var(--lg);height:var(--lg)" in rule(".logo") and "width:calc(var(--lg) * .8);height:calc(var(--lg) * .8)" in css
+      and "var LOGO_DEFAULT = 104" in w)
+check("the space above the clinic's name follows the circle (no overlap): margin 24 + circle + 10",
+      "padding:calc(var(--lg) + 34px)" in rule(".head") and px(rule(".logo"), "margin-top") == 24
+      and ".head{padding:calc(var(--lg) * .8 + 30px)" in css)
 check("the clinic's name large, in its colour, centred", "color:var(--main)" in rule(".head h1")
       and "text-align:center" in rule(".head"))
 check("address (map link) and phone (call link) on one line, no 'Call us' boxes", 'class="meta"' in w
