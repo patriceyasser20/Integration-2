@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -110,6 +110,21 @@ def parse_stamp(text):
         return None
 
 
+_KEY_WORDS = ("credential", "key", "licens", "validat", "authoriz", "unauthor", "econnector", "not enabled",
+              "subscription", "hq", "connect to open dental")
+
+
+def _sounds_like_keys(text):
+    """The API Service's answer says it couldn't confirm the keys / reach Open Dental's servers."""
+    t = str(text or "").lower()
+    return any(w in t for w in _KEY_WORDS)
+
+
+def _short(text, n=120):
+    """The first words of the API Service's refusal, for the log (its error messages hold no patient details)."""
+    return " ".join(str(text or "").split())[:n]
+
+
 class Agent:
     def __init__(self, cfg, http=None):
         self.cfg = cfg
@@ -167,15 +182,19 @@ class Agent:
             if job.get("json") is not None:
                 kw["json"] = job["json"]
             r = self.http.request(method, self.od + path, **kw)
-            if reads and self.db_mode == "fallback" and (r.status_code in (401, 403) or r.status_code >= 500):
+            said = _short(r.text) if r.status_code >= 400 else ""
+            if reads and self.db_mode == "fallback" and (r.status_code in (400, 401, 403) or r.status_code >= 500):
                 # The API Service answered, but couldn't serve the read: most likely its key check with Open
-                # Dental's servers failed. The database can answer it.
-                res = self.from_database(jid, method, path, job, label, why=f"the API Service answered {r.status_code}")
+                # Dental's servers failed (Dec 15: after a restart with Open Dental's servers out of reach it answers
+                # 400 to every read). The database can answer it.
+                res = self.from_database(jid, method, path, job, label,
+                                         why=f"the API Service answered {r.status_code}" + (f": {said}" if said else ""))
                 if res:
-                    self.api_down_until = time.time() + API_DOWN_SECONDS
+                    if r.status_code != 400 or _sounds_like_keys(r.text):
+                        self.api_down_until = time.time() + API_DOWN_SECONDS
                     return res
             keep = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "retry-after")}
-            log.info(f"{label} -> {r.status_code}")
+            log.info(f"{label} -> {r.status_code}" + (f" ({said})" if said else ""))
             return {"id": jid, "status": r.status_code, "text": r.text, "headers": keep}
         except requests.RequestException as e:
             if reads and self.db_mode == "fallback":

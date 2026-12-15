@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import threading
+import time
 from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta
 
@@ -372,6 +373,10 @@ class Api:
             raise requests.ConnectionError("refused")
         if self.mode == "keycheck":
             return R2(401, {"message": "Unable to validate credentials."})
+        if self.mode == "keycheck400":   # Dec 15: after a restart with Open Dental's servers blocked
+            return R2(400, "Developer key could not be validated.")
+        if self.mode == "bad400":
+            return R2(400, "Invalid date format.")
         if method == "POST":
             return R2(201, {"AptNum": 500})
         return R2(200, [{"from": "api"}])
@@ -416,6 +421,23 @@ api.mode = "keycheck"
 res = ag.run_job(dict(job, id="5"))
 check("API Service failing its key check (401): the database answers the read", res["status"] == 200 and
       json.loads(res["text"])["AptNum"] == 107)
+ag.api_down_until = 0
+api.mode = "keycheck400"
+res = ag.run_job(dict(job, id="5b"))
+check("API Service answering 400 to every read after a restart (Dec 15): the database answers",
+      res["status"] == 200 and json.loads(res["text"])["AptNum"] == 107)
+check("...and the next reads go to the database straight away (its answer is about the keys)",
+      ag.api_down_until > time.time())
+res = ag.run_job({"id": "5c", "method": "POST", "path": "/appointments", "params": {}, "json": {"PatNum": 73},
+                  "timeout": 30})
+check("...a booking gets the API Service's own answer back (never written another way)",
+      res.get("status") == 400 and "validated" in res.get("text", ""))
+ag.api_down_until = 0
+api.mode = "bad400"
+res = ag.run_job(dict(job, id="5d"))
+check("an ordinary 400 (not about keys): the database still answers that read",
+      res["status"] == 200 and json.loads(res["text"])["AptNum"] == 107)
+check("...but it doesn't switch every read to the database", ag.api_down_until == 0)
 api.mode = "up"
 ag.api_down_until = 0
 ag.db_mode = "first"
