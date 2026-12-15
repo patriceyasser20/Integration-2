@@ -25,7 +25,7 @@ table.probs .raw{font-family:ui-monospace,Consolas,monospace;font-size:12px;colo
 <tr><th>Problem</th>{% if names %}<th>Patient</th>{% endif %}<th>What to do</th><th>Last seen</th><th class="n">Times</th><th></th></tr>
 {% for r in rows %}
 <tr class="sev {{ r.severity }}"><td><span class="sevtag {{ r.severity }}">{{ kinds.get(r.kind, r.kind) }}</span></td>
-{% if names %}<td>{{ r.patient or '-' }}{% if r.pat_num %} <span class="small muted">#{{ r.pat_num }}</span>{% endif %}</td>{% endif %}
+{% if names %}<td>{{ r.patient or '-' }}{% if r.pat_num %} <span class="small muted">#{{ r.pat_num }}</span>{% endif %}{% if r.contact %}<br><span class="small muted">{{ r.contact }}</span>{% endif %}</td>{% endif %}
 <td class="small">{{ r.help or r.text }}{% if r.help %}<details class="toggle"><summary><span class="s">Show details</span><span class="h">Hide details</span></summary><div class="raw">{{ r.text }}</div></details>{% endif %}</td>
 <td class="small" style="white-space:nowrap">{{ r.last|ago }}</td><td class="n">{{ r.count }}</td>
 <td class="acts small" style="white-space:nowrap;text-align:right">
