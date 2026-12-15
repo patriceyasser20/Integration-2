@@ -134,5 +134,13 @@ check("a database without Open Dental's tables: not made there",
       pa.auto_setup_database(pa.load_config(path3), logins=pa.open_dental_logins([plain]),
                              connect_for=lambda login: (lambda: Con([], has_db=False))) == "needs a hand")
 
+import io, logging  # noqa: E401,E402
+buf = io.StringIO()
+h = logging.StreamHandler(buf)
+pa.log.addHandler(h)
+pa.auto_setup_database(pa.load_config(path3), logins=[], warn=False)
+pa.log.removeHandler(h)
+check("warn=False (the installer): no technical line", "couldn't be made" not in buf.getvalue())
+
 print(f"\n{'AGENT AUTO-SETUP TESTS PASSED' if not failed else f'{failed} FAILED'}")
 sys.exit(1 if failed else 0)

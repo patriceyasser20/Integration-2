@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -842,7 +842,7 @@ def open_dental_logins(paths=None):
     return found
 
 
-def auto_setup_database(cfg, logins=None, connect_for=None):
+def auto_setup_database(cfg, logins=None, connect_for=None, warn=True):
     """At the start: when there's no read-only database user yet, make it with Open Dental's own login. Returns
     "ready" (one already set), "made", or "needs a hand" (the agent still works, through the API Service only)."""
     if str((cfg.get("database") or {}).get("user") or "").strip():
@@ -856,9 +856,10 @@ def auto_setup_database(cfg, logins=None, connect_for=None):
         if setup_database(trial, login["user"], login["password"], connect=connect, save=True, quiet=True):
             cfg["database"] = trial["database"]
             return "made"
-    log.warning("The read-only database user couldn't be made by itself (Open Dental's database login isn't readable "
-                "here). The agent works through the API Service only. Profound can run:  ProfoundAgent.exe "
-                "setup-database")
+    if warn:                                   # the installer says it in plain words itself (Dec 15)
+        log.warning("The read-only database user couldn't be made by itself (Open Dental's database login isn't readable "
+                    "here). The agent works through the API Service only. Profound can run:  ProfoundAgent.exe "
+                    "setup-database")
     return "needs a hand"
 
 

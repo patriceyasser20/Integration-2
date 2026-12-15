@@ -78,8 +78,11 @@ class FakePA:
     hello_code = 200
     setup_calls = []
 
+    warned = []
+
     @classmethod
-    def auto_setup_database(cls, cfg):
+    def auto_setup_database(cls, cfg, warn=True):
+        cls.warned.append(warn)
         if cls.db_result == "made":
             cfg["database"] = dict(cfg.get("database") or {}, user="profound_ro", password="RANDOM")
             path = cfg["_path"]
@@ -181,6 +184,7 @@ check("a wrong password: asked again; the right one: done", ok and FakePA.setup_
                                                                                           ("root", "right-pw")]
       and "Read-only access" in said)
 check("...it says why in plain words", "IT person" in said and "never saved or sent" in said)
+check("...and the program's technical log line isn't shown in the window", FakePA.warned and not any(FakePA.warned))
 FakePA.setup_calls.clear()
 ok, said, _ = run(FakeWindows(), downloads(), ask_secret=lambda q: "", ask=lambda q: "")
 check("Enter skips it: installed anyway, and it says what that means", ok and "Skipped" in said

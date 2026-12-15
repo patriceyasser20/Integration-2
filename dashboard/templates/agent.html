@@ -37,7 +37,7 @@
 <div class="card" id="agent-route"><h3 style="margin:0 0 8px">How the sync works with Open Dental</h3>
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="route">
 {% for key, label in routes.items() %}<label style="display:block;margin:4px 0"><input type="radio" name="route" value="{{ key }}" {{ 'checked' if a.route == key }}> {{ label }}</label>{% endfor %}
-<p class="small muted" style="margin:6px 0 8px">"Through the clinic's computer" can be chosen once the computer shows Connected.</p>
+<p class="small muted" style="margin:6px 0 8px">"The clinic's computer" can be chosen once the computer shows Connected.</p>
 <button>Save</button></form>
 </div>
 

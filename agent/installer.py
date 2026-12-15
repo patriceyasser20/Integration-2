@@ -235,7 +235,7 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
 
     # 4. the read-only database user
     cfg = pa.load_config(target)
-    result = pa.auto_setup_database(cfg)
+    result = pa.auto_setup_database(cfg, warn=False)   # the plain-words question below says it, not the log
     if result == "needs a hand":
         say("")
         say("Open Dental's database has a password, so it's needed once to let the program READ appointments.")
