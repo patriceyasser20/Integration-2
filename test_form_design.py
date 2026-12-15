@@ -38,7 +38,7 @@ def px(rule_text, prop):
 
 check("the circle's size is the clinic's (Dec 15: 104px by default, set on Setup; 80% on a phone)",
       "width:var(--lg);height:var(--lg)" in rule(".logo") and "width:calc(var(--lg) * .8);height:calc(var(--lg) * .8)" in css
-      and "var LOGO_DEFAULT = 104" in w)
+      and 'style="--lg:104px"' in w)
 check("the space above the clinic's name follows the circle (no overlap): margin 24 + circle + 10",
       "padding:calc(var(--lg) + 34px)" in rule(".head") and px(rule(".logo"), "margin-top") == 24
       and ".head{padding:calc(var(--lg) * .8 + 30px)" in css)

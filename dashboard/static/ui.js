@@ -152,18 +152,6 @@ document.addEventListener("click", function (e) {
   }
 })();
 
-// (Dec 15) The logo's size on the form: the round preview takes the slider's size as it moves
-(function () {
-  var range = document.querySelector("input[data-logo-size]");
-  if (!range) return;
-  var box = document.querySelector("[data-logo-prev]"), out = document.querySelector("[data-logo-size-out]");
-  range.addEventListener("input", function () {
-    var n = range.value + "px";
-    if (box) { box.style.width = n; box.style.height = n; }
-    if (out) out.textContent = range.value + " px";
-  });
-})();
-
 // The clinic's logo (Online booking, Dec 2): the picked file shown before saving, with its name; too big says so
 (function () {
   var input = document.querySelector("input[data-logo-file]");

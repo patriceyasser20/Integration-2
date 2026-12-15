@@ -1,9 +1,10 @@
 """Booking form updates (Dec 15, Patrice):  python test_form_logo_errors.py
-1. The logo a little smaller (104px, was 120px) and its size set by the clinic (Setup > Clinic details, 64-140px;
-   80% of it on a phone).
+1. The logo a little smaller: 104px for every clinic (was 120px; 80% of it on a phone). Dec 15, 12:13 PM: the
+   size slider on Setup removed, 104px for all.
 2. A field typed wrong or left empty: the message shows under THAT field, the field is marked, and the form scrolls
    to it and puts the cursor there. The message goes once the visitor changes that field.
-3. "Are you an existing patient?": Yes and No, I'm new are two separate buttons with space between them."""
+3. "Are you an existing patient?": Yes and No, I'm new are two separate buttons with space between them; their words
+   are centred in each button (12:13 PM: the hidden check mark no longer pushes them to the right)."""
 import datetime
 import json
 import os
@@ -27,8 +28,14 @@ check("the circle's size comes from --lg, and the space above the name follows i
       ".logo{margin-top:24px;width:var(--lg);height:var(--lg);" in w and ".head{text-align:center;padding:calc(var(--lg) + 34px) 28px 16px;" in w)
 check("on a phone: 80% of it", ".logo{width:calc(var(--lg) * .8);height:calc(var(--lg) * .8);margin-top:20px}" in w
       and ".head{padding:calc(var(--lg) * .8 + 30px) 16px 14px}" in w)
-check("default 104px (a little smaller than 120); the clinic's own size between 64 and 140",
-      "var LOGO_DEFAULT = 104, LOGO_MIN = 64, LOGO_MAX = 140;" in w and "function logoSize(cl)" in w)
+check("104px for every clinic: no size of its own any more",
+      'style="--lg:104px"' in w and "logo_size" not in w and "logoSize" not in w)
+body = open(os.path.join(HERE, "dashboard", "templates", "_booking_body.html"), encoding="utf-8").read()
+bk = open(os.path.join(HERE, "dashboard", "booking.py"), encoding="utf-8").read()
+ui = open(os.path.join(HERE, "dashboard", "static", "ui.js"), encoding="utf-8").read()
+check("Setup: the logo size slider is gone (and nothing saves a size)",
+      "c_logo_size" not in body and "Logo size on the form" not in body and "c_logo_size" not in bk
+      and "data-logo-size" not in ui and 'class="logoprev" data-logo-prev>' in body)
 print("--- Yes / No, I'm new (static)")
 check("two separate buttons: a gap, no sliding highlight, no dividing line",
       ".seg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}" in w and ".seg .thumb" not in w
@@ -89,6 +96,16 @@ def submit(pg):
     pg.wait_for_timeout(900)   # the smooth scroll
 
 
+def centred(pg):
+    """Each button's words sit in its middle (within 1px)."""
+    d = pg.evaluate(f"""() => [...{SH}.querySelectorAll('.seg label')].map(l => {{
+        const a = l.getBoundingClientRect(), r = document.createRange();
+        r.selectNodeContents(l.querySelector('.t').lastChild);   // the words only, not the check mark
+        const t = r.getBoundingClientRect();
+        return Math.abs((t.left + t.right) / 2 - (a.left + a.right) / 2); }})""")
+    return len(d) == 2 and max(d) < 1
+
+
 def where(pg, sel):
     """[message under that field?, field marked?, in view?, focused?]"""
     return pg.evaluate("""(sel) => { const r = """ + SH + """, el = r.querySelector(sel), fld = el.closest('.fld');
@@ -110,16 +127,13 @@ if sync_playwright:
             check("no size set: the circle is 104px", abs(logo_w(pg) - 104) < 1)
             pg.close()
             pg = open_form(b, cfg(logo_size=88))
-            check("the clinic's 88px: the circle is 88px", abs(logo_w(pg) - 88) < 1)
+            check("a size saved before (88): ignored, still 104px", abs(logo_w(pg) - 104) < 1)
             name_top = pg.evaluate(f"() => {SH}.querySelector('.head h1, .head .fname').getBoundingClientRect().top")
             bottom = pg.evaluate(f"() => {SH}.querySelector('.logo').getBoundingClientRect().bottom")
             check("...and the name sits just under it (no overlap, no big gap)", 0 <= name_top - bottom <= 20)
             pg.close()
-            pg = open_form(b, cfg(logo_size=500))
-            check("a size out of range: kept within 140px", abs(logo_w(pg) - 140) < 1)
-            pg.close()
-            pg = open_form(b, cfg(logo_size=100), width=390)
-            check("on a phone: 80% (80px)", abs(logo_w(pg) - 80) < 1)
+            pg = open_form(b, cfg(), width=390)
+            check("on a phone: 80% (about 83px)", abs(logo_w(pg) - 83.2) < 1)
             pg.close()
 
             print("--- a field to fix: the form goes to it")
@@ -187,12 +201,24 @@ if sync_playwright:
             check("a 12px gap between them, each with its own border", abs(box[0] - 12) < 1 and box[1] == "1px" and box[2] == "solid")
             pg.locator(".seg").scroll_into_view_if_needed()
             pg.screenshot(path="/tmp/split_none.png", clip=pg.locator(".seg").bounding_box())
+            check("the words are centred in each button", centred(pg))
             pg.locator(".seg label").nth(1).click()
             pg.wait_for_timeout(400)
             bg = pg.evaluate(f"() => [...{SH}.querySelectorAll('.seg label')].map(l => getComputedStyle(l).backgroundColor)")
             check("'No, I'm new' picked: it fills with the form's colour, Yes stays white",
                   bg[1] == "rgb(31, 58, 104)" and bg[0] == "rgb(255, 255, 255)")
             pg.screenshot(path="/tmp/split_no.png", clip=pg.locator(".seg").bounding_box())
+            check("...still centred once picked (the check mark sits to the left of the words)", centred(pg))
+            pg.close()
+            pg = open_form(b, cfg(), width=390)
+            details(pg, existing=1)
+            pg.locator(".seg").scroll_into_view_if_needed()
+            check("on a phone: centred in both", centred(pg))
+            pg.screenshot(path="/tmp/split_phone.png", clip=pg.locator(".seg").bounding_box())
+            pg.locator(".seg label").nth(0).click()
+            pg.wait_for_timeout(400)
+            check("on a phone, 'Yes' picked: still centred", centred(pg))
+            pg.screenshot(path="/tmp/split_phone_yes.png", clip=pg.locator(".seg").bounding_box())
             b.close()
 else:
     print("(Playwright isn't installed here: skipped)")

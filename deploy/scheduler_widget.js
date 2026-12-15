@@ -51,11 +51,6 @@
   };
 
   var MAX_PATIENTS = 6;
-  var LOGO_DEFAULT = 104, LOGO_MIN = 64, LOGO_MAX = 140;   // (Dec 15) the round logo's size; the clinic sets its own (Setup)
-  function logoSize(cl) {
-    var n = parseInt(cl && cl.logo_size, 10);
-    return isNaN(n) ? LOGO_DEFAULT : Math.max(LOGO_MIN, Math.min(LOGO_MAX, n));
-  }
   var REDIRECT_SECONDS = 5;   // (Dec 10) after booking: "You'll be redirected in 5 seconds", then the thank-you page
   function blankF() { return { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }; }
   function snap() { return { type: S.type, date: S.date, time: S.time, f: Object.assign({}, S.f) }; }
@@ -165,7 +160,7 @@
       ".seg label:hover{border-color:var(--main);color:var(--main)}.seg input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}",
       ".seg.on-yes label.y,.seg.on-no label.n{background:var(--main);border-color:var(--main);color:#fff;box-shadow:0 4px 12px color-mix(in srgb,var(--main) 28%,transparent)}",
       ".seg label:has(input:focus-visible){outline:2px solid var(--main);outline-offset:2px}",
-      ".seg .ck{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .35s ease .12s}",
+      ".seg .t{position:relative}.seg .ck{position:absolute;right:calc(100% + 7px);top:50%;margin-top:-8px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .35s ease .12s}",
       ".seg.on-yes label.y .ck,.seg.on-no label.n .ck{stroke-dashoffset:0}",
       "@media(prefers-reduced-motion:reduce){.seg label,.seg .ck{transition:none}}",
       /* confirm */
@@ -211,7 +206,7 @@
       var one = S.type;
       setTimeout(function () { if (PRE[one.id] && !S.list.length) PRE[one.id].then(function (j) { if (S.type === one) shown(j); }, function () { load(); }); else load(); }, 0);
     }
-    var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + '" style="--lg:' + logoSize(cl) + 'px">';
+    var h = '<style>' + css(main) + '</style><div class="w' + (STAND ? " stand" : "") + '" style="--lg:104px">';   // (Dec 15) the logo: 104px for every clinic
     var logo = cl.logo ? '<img src="' + esc(cl.logo) + '" alt="' + esc(cl.name || "") + '">' : icon("tooth", 30);   // no logo: a tooth
     h += '<div class="lgw"><div class="logo">' + logo + '</div></div>';   // at the top of the form; scrolls away with the page
     var meta = [];
@@ -381,7 +376,7 @@
     var f = S.f;
     var opt = function (v, c, t) {
       return '<label class="' + c + '"><input type="radio" name="existing" value="' + v + '"' + (f.existing === v ? " checked" : "") + '>' +
-        '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>' + t + '</span></label>';
+        '<span class="t"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' + t + '</span></label>';
     };
     return '<form class="card" novalidate data-form name="' + esc(formName()) + '"><div class="body"><div class="q">Your details</div><div class="g2">' +
       '<div class="fld full' + badCls("existing") + '"><div class="lb" id="exl">Are you an existing patient? <span class="rq">*</span></div>' +

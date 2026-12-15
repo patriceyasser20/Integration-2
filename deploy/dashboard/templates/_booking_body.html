@@ -17,7 +17,6 @@
 .logoprev img{max-width:100%;max-height:100%;object-fit:contain}
 .upl{display:inline-flex;align-items:center;padding:8px 16px;border-radius:999px;border:1px solid var(--pill-line);font-weight:500;cursor:pointer;font-size:14px}
 .upl:hover{background:var(--accent-soft);border-color:var(--accent)}.upl:focus-within{outline:2px solid var(--accent);outline-offset:2px}
-.lsize{display:flex;flex-direction:column;gap:6px;width:100%;max-width:220px}.lsize span{display:flex;justify-content:space-between;gap:8px}.lsize output{font-weight:600}.lsize input[type=range]{width:100%;height:22px;margin:0;padding:0;border:0 !important;background:none !important;box-shadow:none !important;accent-color:var(--accent,#5bb6e8)}
 .rmlogo{display:flex;align-items:center;gap:6px;color:var(--red);cursor:pointer}
 .cdfields{display:grid;grid-template-columns:1fr 1fr;gap:16px 18px}
 .cdfields label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:500;color:var(--ink)}.cdfields .full{grid-column:1/-1}
@@ -82,13 +81,10 @@
 <p class="small muted" style="margin:0 0 18px">Shown to patients on the booking form.</p>
 <div class="cdgrid">
 <div class="logobox">
-{% set lsize = (f.get('c_logo_size') if f and f.get('c_logo_size') else (v.clinic.logo_size or 104))|int %}<div class="logoprev" data-logo-prev style="width:{{ lsize }}px;height:{{ lsize }}px">{% if v.clinic.logo %}<img src="{{ v.clinic.logo }}" alt="The current logo">{% else %}<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>{% endif %}</div>
+<div class="logoprev" data-logo-prev>{% if v.clinic.logo %}<img src="{{ v.clinic.logo }}" alt="The current logo">{% else %}<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>{% endif %}</div>
 <label class="upl"><input type="file" class="vh" name="c_logo_file" accept="image/png,image/jpeg,image/webp,image/gif" data-logo-file>{{ 'Replace logo' if v.clinic.logo else 'Upload logo' }}</label>
 <span class="small muted" data-logo-name>PNG, JPG, WebP or GIF, up to 1 MB</span>
 {% if v.clinic.logo %}<label class="rmlogo small"><input type="checkbox" name="c_logo_remove" value="1"> Remove logo</label>{% endif %}
-<label class="lsize small"><span>Logo size on the form <output data-logo-size-out>{{ lsize }} px</output></span>
-<input type="range" name="c_logo_size" min="64" max="140" step="2" value="{{ lsize }}" data-logo-size aria-describedby="lsize-hint"></label>
-<span class="small muted" id="lsize-hint">The circle above is that size. On a phone the form shows it a little smaller.</span>
 </div>
 <div class="cdfields">
 <label class="full"><span>Clinic name <em>Optional</em></span><input type="text" name="c_name" maxlength="80" value="{{ f.get('c_name') if f else (v.clinic.name or '') }}"></label>
