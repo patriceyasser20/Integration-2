@@ -838,7 +838,8 @@ def problems(cid, names=False):
                      "severity": PROBLEM_SEVERITY.get(e.get("kind"), "amber"), "help": PROBLEM_HELP.get(e.get("kind"), ""),
                      "ghl_url": f"https://app.gohighlevel.com/v2/location/{loc}/contacts/detail/{contact}" if contact and loc else "",
                      "patient": (p.get("name") or "") if names else ("hidden" if p else ""),
-                     "pat_num": p.get("pat_num") if names else None})
+                     "pat_num": p.get("pat_num") if names else None,
+                     "contact": (p.get("detail") or "") if names else ""})
     rows.sort(key=lambda r: r["last"], reverse=True)
     return rows
 

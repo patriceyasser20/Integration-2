@@ -197,6 +197,19 @@ with open(os.path.join(folder, "problems.json"), "w") as f:
 check("a booking waiting a few minutes isn't alerted yet", "waiting:demo" not in
       server_alerts.check({"demo": C()}, os.path.join(tmp, "clinics")))
 
+print("--- 2b. the Problems screen shows the front desk who to call: name AND phone / email")
+from dashboard import clinics as dc  # noqa: E402
+real = (dc.data_dir, dc.info, dc.resolved)
+dc.data_dir, dc.info, dc.resolved = (lambda cid: folder), (lambda cid, fresh=False: {"settings": {}}), (lambda cid: {})
+rows = [r for r in dc.problems("demo", names=True) if r["kind"] == "waiting"]
+hidden = [r for r in dc.problems("demo", names=False) if r["kind"] == "waiting"]
+dc.data_dir, dc.info, dc.resolved = real
+check("the row has the patient's phone and email", rows and "4165550111" in rows[0]["contact"]
+      and "n@x.com" in rows[0]["contact"])
+check("...but not for a user who may not see patient names", hidden and hidden[0]["contact"] == "")
+page = open(os.path.join("dashboard", "templates", "problems.html")).read()
+check("...and the page prints it under the name", "r.contact" in page)
+
 print("--- 3. Open Dental can be written again: added once, the entry goes away")
 od.down = False
 cs.ghl_appointment_event("W1", ghl, od)
