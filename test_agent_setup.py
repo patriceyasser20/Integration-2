@@ -102,8 +102,9 @@ files = unzip(r)
 f = json.loads(files.get("agent.json", b"{}"))
 check("downloads as one zip named for the clinic", r.status_code == 200
       and "Profound setup OD300001.zip" in r.headers.get("Content-Disposition", ""))
-check("...with exactly the program and the install file, side by side",
-      sorted(files) == ["ProfoundAgent.exe", "agent.json"] and files["ProfoundAgent.exe"] == PROGRAM)
+check("...with the program, the install file and the clinic's guide, side by side",
+      sorted(files) == ["How to install.pdf", "ProfoundAgent.exe", "agent.json"] and files["ProfoundAgent.exe"] == PROGRAM
+      and files["How to install.pdf"].startswith(b"%PDF"))
 check("...the install file has the server, the clinic, its token and both keys",
       f.get("clinic") == "od300001" and f.get("agent_token") == token and f.get("customer_key") == "LAKE-KEY"
       and f.get("developer_key") == "DEV-KEY" and f.get("server", "").startswith("https://"))

@@ -888,6 +888,9 @@ def agent_page(system, cid):
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
                     z.write(os.path.join(rel_dir, "ProfoundAgent.exe"), "ProfoundAgent.exe")
                     z.writestr("agent.json", json.dumps(agent_file(cid, golive.public_base(request)), indent=2))
+                    guide = os.path.join(os.path.dirname(os.path.abspath(__file__)), "files", "How to install.pdf")
+                    if os.path.exists(guide):         # Dec 15: the clinic's one-page guide travels with the files
+                        z.write(guide, "How to install.pdf")
                 store.audit(who, "downloaded the clinic computer's install files (they hold the clinic's keys)", cid)
                 return Response(buf.getvalue(), mimetype="application/zip", headers={
                     "Content-Disposition": f"attachment; filename=Profound setup {cid.upper()}.zip",
