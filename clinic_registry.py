@@ -477,3 +477,79 @@ def apply(cid):
             return False, why
         log(f"[{cid}] restarted from the dashboard to use its new settings.")
         return True, ""
+
+
+# ── the Profound Agent (Dec 15): its token and route, made and kept here, never typed on Render ─────────────────────
+AGENT_ROUTES = {"cloud": "Open Dental's online service",
+                "agent": "The clinic's computer",
+                "agent_then_cloud": "The clinic's computer, and Open Dental's online service when it's off"}
+
+
+def agent_settings(cid, environ=None):
+    """{"has_token", "route", "token_from", "route_from"} for the clinic. *_from: where the value the clinic really
+    uses comes from ("dashboard", "Render variable", "Secret File"). The token itself is never returned."""
+    environ = os.environ if environ is None else environ
+    route = str(effective(cid, "OPENDENTAL_ROUTE") or "cloud").strip().strip('"').lower()
+    return {"has_token": bool(str(effective(cid, "AGENT_TOKEN") or "").strip()),
+            "route": route if route in AGENT_ROUTES else "cloud",
+            "token_from": login_source(cid, "AGENT_TOKEN", environ),
+            "route_from": login_source(cid, "OPENDENTAL_ROUTE", environ)}
+
+
+def agent_token(cid):
+    """The token the clinic's program checks (for its agent.json download). Empty when none."""
+    return str(effective(cid, "AGENT_TOKEN") or "").strip()
+
+
+def _save_agent(cid, values):
+    """Keeps AGENT_TOKEN (secret) and OPENDENTAL_ROUTE (plain) encrypted / in the clinic's settings."""
+    if get(cid):                                    # a clinic added here: its own settings
+        if "OPENDENTAL_ROUTE" in values:
+            update_settings(cid, {"CFG_OPENDENTAL_ROUTE": values["OPENDENTAL_ROUTE"]})
+        if "AGENT_TOKEN" in values:
+            vault.update(cid, SECRET, lambda old: dict(old or {}, AGENT_TOKEN=values["AGENT_TOKEN"]))
+    else:                                           # a clinic set up on Render: the encrypted store, like its keys
+        vault.update(cid, KEYS, lambda old: dict(old or {}, **values))
+    merge_into(os.environ)
+
+
+def prepare_agent(cid, who):
+    """Gives the clinic an agent token if it has none (the route stays as it is, so nothing changes for the clinic
+    until its agent is installed and the route is switched). A token already in use (e.g. set on Render during the
+    pilot) is kept and copied here, so its agent keeps working. Returns True when something was saved."""
+    st = agent_settings(cid)
+    values = {}
+    if not (st["token_from"] == "dashboard" and agent_token(cid)):
+        values["AGENT_TOKEN"] = agent_token(cid) or secrets.token_urlsafe(32)
+    if st["route_from"] != "dashboard":             # the route set on Render is kept too, so deleting it there
+        values["OPENDENTAL_ROUTE"] = st["route"]    # doesn't send the clinic back to the cloud
+    if not values:
+        return False
+    had = agent_token(cid)
+    _save_agent(cid, values)
+    log(f"[{cid}] agent {'settings copied into the encrypted store' if had else 'token made'} by {who}.")
+    return True
+
+
+def new_agent_token(cid, who):
+    """A fresh token: the agent installed with the old one is refused until it gets the new agent.json.
+    ValueError when Render sets the token (that one wins)."""
+    src = login_source(cid, "AGENT_TOKEN")
+    if src != "dashboard":
+        raise ValueError(f"the token is set on Render ({src}), which wins: remove it there first")
+    _save_agent(cid, {"AGENT_TOKEN": secrets.token_urlsafe(32)})
+    log(f"[{cid}] new agent token made by {who}.")
+
+
+def set_agent_route(cid, route, who):
+    """Where the clinic's Open Dental requests go. ValueError: an unknown route, no token yet, or set on Render."""
+    route = str(route or "").strip().lower()
+    if route not in AGENT_ROUTES:
+        raise ValueError("pick one of the listed ways")
+    if route != "cloud" and not agent_token(cid):
+        raise ValueError("the clinic has no agent token yet")
+    src = login_source(cid, "OPENDENTAL_ROUTE")
+    if src != "dashboard":
+        raise ValueError(f"the route is set on Render ({src}), which wins: remove it there first")
+    _save_agent(cid, {"OPENDENTAL_ROUTE": route})
+    log(f"[{cid}] Open Dental route set to '{route}' by {who}.")

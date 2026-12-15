@@ -1,0 +1,191 @@
+"""The Profound Agent set up from the dashboard (Dec 15): its token and route are made here and kept encrypted (the
+Supabase vault), never typed on Render; a ready agent.json downloads (recorded); the Agent tab shows online / last
+seen from the clinic's heartbeat; the Overview turns amber and an email goes out when the agent is offline.
+    python test_agent_setup.py"""
+import json
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+src = open(os.path.join(HERE, "test_clinic_form.py"), encoding="utf-8").read()
+exec(src.split("# the rest of this test uses fixed ids")[0])   # dashboard, an admin signed in (a), staff (s)
+os.environ["CLINICS"] = "demo,rend"
+os.environ["REND__OPENDENTAL_CUSTOMER_KEY"] = "REND-KEY"
+os.environ["OPENDENTAL_DEVELOPER_KEY"] = "DEV-KEY"
+clinic_registry.merge_into(os.environ)
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    print(("PASS " if ok else "FAIL ") + name)
+    failed += 0 if ok else 1
+
+
+TECH = ("token", "route", "agent.json", "render", "__", "setup-database", "profoundagent", "api", "0.2.2",
+        "cfg_", "variable", "deploy", "vault", "supabase", "json")
+
+
+def plain(page, when):
+    """The Clinic computer tab, for a non-technical admin: none of the technical words in what they read."""
+    body = page.split('<p class="crumbs">', 1)[-1]
+    body = re.sub(r"<script.*?</script>|<style.*?</style>", "", body, flags=re.S)
+    body = re.sub(r'<(input|form|button)[^>]*>', "", body)             # field names / values aren't read
+    text = re.sub(r"<[^>]+>", " ", body).lower()
+    found = [w for w in TECH if w in text]
+    check(f"plain words only ({when})", not found or print("   found:", found))
+
+
+def post(client, url, **data):
+    return client.post(url, data=dict(data, csrf=csrf_of(client.get(url))))
+
+
+def beat(cid, agent, at=None):
+    d = os.path.join(ROOT, cid)
+    os.makedirs(d, exist_ok=True)
+    hb = {"at": time.time() if at is None else at, "pms": "Open Dental", "queued": 0, "pms_down_since": None}
+    if agent:
+        hb["agent"] = agent
+    json.dump(hb, open(os.path.join(d, "heartbeat.json"), "w"))
+
+
+clinic_registry.add("od300001", "Lakeside Dental", "opendental", {}, {"OPENDENTAL_CUSTOMER_KEY": "LAKE-KEY"}, "t")
+restarted = []
+clinic_registry.apply = lambda cid: restarted.append(cid) or (True, "")
+PAGE = "/dashboard/opendental/od300001/agent"
+
+print("--- 1. a new clinic: no agent yet, nothing changes")
+html_ = a.get(PAGE).get_data(as_text=True)
+check("the Clinic computer tab opens for a Profound admin, 'Not set up', Open Dental's online service",
+      "Not set up" in html_ and "Start the setup" in html_ and ">Clinic computer<" in html_)
+plain(html_, "not set up")
+check("...not for Profound staff", s.get(PAGE).status_code == 403)
+check("...and the clinic's route is cloud", clinic_registry.agent_settings("od300001")["route"] == "cloud")
+
+print("--- 2. make the token: kept encrypted, in Supabase, the route unchanged")
+r = post(a, PAGE, action="prepare")
+token = clinic_registry.agent_token("od300001")
+stored = vault.get("od300001", clinic_registry.SECRET) or {}
+check("a long random token is made", len(token) >= 40 and stored.get("AGENT_TOKEN") == token)
+check("...in the encrypted store, the database holding unreadable bytes only",
+      token.encode() not in open(os.environ["VAULT_SQLITE"], "rb").read())
+check("...the clinic's program gets it (OD300001__AGENT_TOKEN), the route still cloud",
+      os.environ.get("OD300001__AGENT_TOKEN") == token and clinic_registry.agent_settings("od300001")["route"] == "cloud")
+check("...the clinic restarted to use it", restarted == ["od300001"])
+check("...the token never shown on the page", token not in r.get_data(as_text=True))
+plain(r.get_data(as_text=True), "set up")
+post(a, PAGE, action="prepare")
+check("a second click keeps the same token", clinic_registry.agent_token("od300001") == token)
+
+print("--- 3. agent.json: ready to put next to the program, recorded")
+r = post(a, PAGE, action="download")
+f = json.loads(r.get_data(as_text=True)) if r.status_code == 200 else {}
+check("downloads as agent.json", r.status_code == 200 and "agent.json" in r.headers.get("Content-Disposition", ""))
+check("...with the server, the clinic, its token and both keys",
+      f.get("clinic") == "od300001" and f.get("agent_token") == token and f.get("customer_key") == "LAKE-KEY"
+      and f.get("developer_key") == "DEV-KEY" and f.get("server", "").startswith("https://"))
+check("...the database user left for setup-database", f.get("database", {}).get("user") == ""
+      and f.get("database_reads") == "fallback")
+check("...the download is in the Activity log",
+      "downloaded the clinic computer's install file" in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
+check("...never without the page's security code",
+      a.post(PAGE, data={"action": "download"}).status_code in (400, 403))
+
+print("--- 4. the route: the agent only once it's online")
+r = post(a, PAGE, action="route", route="agent")
+check("'the clinic's computer' refused while it never connected", "isn't connected yet" in html.unescape(r.get_data(as_text=True))
+      and clinic_registry.agent_settings("od300001")["route"] == "cloud")
+beat("od300001", {"route": "cloud", "last_seen": time.time() - 15, "version": "0.2.2", "computer": "FRONTDESK-PC"})
+html_ = a.get(PAGE).get_data(as_text=True)
+check("the tab shows it Connected and the computer's name", "Connected" in html_ and "FRONTDESK-PC" in html_)
+plain(html_, "connected")
+restarted.clear()
+post(a, PAGE, action="route", route="agent")
+check("now switched: kept in the clinic's settings (CFG_OPENDENTAL_ROUTE), restarted",
+      clinic_registry.agent_settings("od300001")["route"] == "agent"
+      and os.environ.get("OD300001__CFG_OPENDENTAL_ROUTE") == "agent" and restarted == ["od300001"])
+post(a, PAGE, action="route", route="nonsense")
+check("an unknown route is refused", clinic_registry.agent_settings("od300001")["route"] == "agent")
+
+print("--- 5. the agent goes offline: Overview amber, an email")
+beat("od300001", {"route": "agent", "last_seen": time.time() - 20 * 60, "version": "0.2.2", "computer": "FRONTDESK-PC"})
+o = clinics.overview("od300001")
+check("Overview: 'Computer offline', and why it matters", o["health_label"] == "Computer offline"
+      and "online bookings wait" in o["health_note"])
+import server_alerts  # noqa: E402
+
+
+class C:
+    problem, restarts = "", 0
+
+    def running(self):
+        return True
+
+
+server_alerts._started[0] = time.time() - 3600
+out = server_alerts.check({"od300001": C()}, ROOT)
+check("the watchdog's alert 'its Profound Agent is offline' (no keys or patients in it)",
+      "agent:od300001" in out and token not in str(out["agent:od300001"]) and "LAKE-KEY" not in str(out))
+beat("od300001", {"route": "agent", "last_seen": time.time() - 60})
+check("...not while it's heard from", "agent:od300001" not in server_alerts.check({"od300001": C()}, ROOT)
+      and clinics.overview("od300001")["health_label"] == "Running")
+beat("od300001", {"route": "cloud", "last_seen": time.time() - 99 * 60})
+check("...nor when the route is Open Dental's cloud (nothing waits for it)",
+      "agent:od300001" not in server_alerts.check({"od300001": C()}, ROOT)
+      and clinics.overview("od300001")["health_label"] == "Running")
+beat("od300001", None)
+check("a clinic without an agent: no agent line at all", clinics.agent_status("od300001") is None)
+
+print("--- 6. a new token: confirm by typing the id")
+post(a, PAGE, action="new_token", confirm="nope")
+check("a wrong id: nothing changes", clinic_registry.agent_token("od300001") == token)
+post(a, PAGE, action="new_token", confirm="OD300001")
+check("the right id: a different token", clinic_registry.agent_token("od300001") not in ("", token))
+
+print("--- 7. a clinic set up on Render (the pilot's token typed there)")
+os.environ["REND__AGENT_TOKEN"] = "PILOT-TOKEN-1234567890"
+os.environ["REND__CFG_OPENDENTAL_ROUTE"] = "agent"
+RP = "/dashboard/opendental/rend/agent"
+html_ = a.get(RP).get_data(as_text=True)
+check("no 'old way' button (Dec 15: not needed)", "Set up the old way" not in html_ and "Move it here" not in html_)
+plain(html_, "set up on Render")
+r = post(a, RP, action="prepare")
+check("'Keep it in the dashboard': the SAME token copied into the encrypted store (the agent keeps working)",
+      (vault.get("rend", clinic_registry.KEYS) or {}).get("AGENT_TOKEN") == "PILOT-TOKEN-1234567890"
+      and "next restart" in r.get_data(as_text=True))
+plain(r.get_data(as_text=True), "after moving")
+check("...and the route Render sets (agent) copied too, so deleting it there doesn't go back to the cloud",
+      (vault.get("rend", clinic_registry.KEYS) or {}).get("OPENDENTAL_ROUTE") == "agent")
+check("...the route can't be changed here while Render sets it",
+      "ask Profound's developer" in html.unescape(post(a, RP, action="route", route="cloud").get_data(as_text=True)))
+del os.environ["REND__AGENT_TOKEN"], os.environ["REND__CFG_OPENDENTAL_ROUTE"]
+clinic_registry.merge_into(os.environ)
+check("the Render variables deleted: the clinic gets the token AND the route from the store",
+      os.environ.get("REND__AGENT_TOKEN") == "PILOT-TOKEN-1234567890"
+      and os.environ.get("REND__CFG_OPENDENTAL_ROUTE") == "agent"
+      and clinic_registry.agent_settings("rend")["token_from"] == "dashboard")
+beat("rend", {"route": "cloud", "last_seen": time.time() - 5})
+post(a, RP, action="route", route="agent_then_cloud")
+check("...and its route is changed here now", clinic_registry.agent_settings("rend")["route"] == "agent_then_cloud"
+      and (vault.get("rend", clinic_registry.KEYS) or {}).get("OPENDENTAL_ROUTE") == "agent_then_cloud")
+r = post(a, RP, action="download")
+check("its agent.json has its own key", json.loads(r.get_data(as_text=True)).get("customer_key") == "REND-KEY")
+
+print("--- 8. the clinic's heartbeat carries the agent (only with a token)")
+import webhook_server as ws  # noqa: E402
+from pms.opendental import relay  # noqa: E402
+import config  # noqa: E402
+config.AGENT_TOKEN, config.OPENDENTAL_ROUTE = "", "cloud"
+check("no token: nothing about an agent", ws._agent_beat() is None or not ws.PMS.has_pms)
+config.AGENT_TOKEN, config.OPENDENTAL_ROUTE = "T", "agent"
+relay.seen("0.2.2", "PC-1")
+b = ws._agent_beat()
+check("with a token: route, last seen, version, computer", (not ws.PMS.has_pms) or (
+    b and b["route"] == "agent" and b["version"] == "0.2.2" and b["computer"] == "PC-1"
+    and time.time() - b["last_seen"] < 5))
+
+print(f"\n{'AGENT SETUP TESTS PASSED' if not failed else f'{failed} FAILED'}")
+sys.exit(1 if failed else 0)

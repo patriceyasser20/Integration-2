@@ -1,0 +1,46 @@
+{% extends "dash_base.html" %}{% block title %}{{ c.name }} · Clinic computer{% endblock %}
+{% block body %}
+{% include "clinic_tabs.html" %}
+<p class="sub">A small Profound program on the clinic's Open Dental computer lets the sync work with Open Dental directly, without depending on Open Dental's online service.</p>
+{% if note %}<div class="flash">{{ note }}</div>{% endif %}
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+<div class="card" id="agent-status"><h3 style="margin:0 0 8px">Status</h3>
+{% if not a or not a.has_token %}
+<p style="margin:0"><span class="dot"></span>Not set up. The sync uses Open Dental's online service, as before.</p>
+{% else %}
+<table>
+<tr><td style="width:30%">The sync works through</td><td>{{ routes.get(a.route, a.route) }}</td></tr>
+<tr><td>Clinic computer</td><td>{% if st and st.online %}<span class="dot green"></span>Connected{% elif st and st.last_seen %}<span class="dot {{ 'red' if a.route != 'cloud' else 'amber' }}"></span>Not connected{% else %}<span class="dot {{ 'red' if a.route != 'cloud' else 'amber' }}"></span>Not installed yet{% endif %}</td></tr>
+<tr><td>Last contact</td><td>{{ ago(st.last_seen if st else None) }}{% if st and st.computer %} <span class="small muted">· {{ st.computer }}</span>{% endif %}</td></tr>
+</table>
+{% endif %}
+</div>
+
+{% if a %}
+{% if not a.has_token %}
+<div class="card" id="agent-setup"><h3 style="margin:0 0 8px">Set it up</h3>
+<p class="small muted" style="margin:0 0 8px">Nothing changes for the clinic until the program is installed and you choose to use it.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="prepare">Start the setup</button></form>
+</div>
+{% else %}
+<div class="card" id="agent-setup"><h3 style="margin:0 0 8px">Install file</h3>
+<p class="small muted" style="margin:0 0 8px">Give it only to the person installing the program at the clinic: it holds the clinic's private connection details. Each download is recorded.</p>
+<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download">Download the install file</button></form>
+</div>
+
+<div class="card" id="agent-route"><h3 style="margin:0 0 8px">How the sync works with Open Dental</h3>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="route">
+{% for key, label in routes.items() %}<label style="display:block;margin:4px 0"><input type="radio" name="route" value="{{ key }}" {{ 'checked' if a.route == key }}> {{ label }}</label>{% endfor %}
+<p class="small muted" style="margin:6px 0 8px">"Through the clinic's computer" can be chosen once the computer shows Connected.</p>
+<button>Save</button></form>
+</div>
+
+<div class="card" id="agent-token"><h3 style="margin:0 0 8px">Replace the install file</h3>
+<p class="small muted" style="margin:0 0 8px">Only if the install file was sent to the wrong person, or the clinic got a new computer. The program at the clinic stops working until it gets the new file. Type the clinic's code to confirm.</p>
+<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="{{ c.id|upper }}" autocomplete="off" aria-label="Type {{ c.id|upper }} to confirm">
+<button class="ghost" name="action" value="new_token">Replace it</button></form>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

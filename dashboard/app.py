@@ -21,7 +21,7 @@ import time
 from datetime import datetime
 from functools import wraps
 
-from flask import (Blueprint, Flask, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
+from flask import (Blueprint, Flask, Response, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
 from . import booking, booking_forms, calendars, clinics, comments, contacts_scan, golive, keylinks, odkey, store
@@ -792,6 +792,119 @@ def keys_move(system, cid):
           f"(and any {reg._prefix(cid)}... Render variable of the same name), Save, then Manual Deploy."
           if names else "Nothing to copy: every key is already in the encrypted store.")
     return redirect(url_for("dashboard.config", system=system, cid=cid))
+
+
+# ── The Profound Agent (Dec 15): its token and route made here and kept in Supabase, its agent.json, its status ──
+
+def _agent_clinic(system, cid):
+    c = _clinic_or_404(system, cid)
+    if c["system_key"] != "opendental":
+        abort(404)
+    return c
+
+
+def _agent_used(cid):
+    """After a change: a dashboard clinic restarts now; a clinic set up on Render at its next restart."""
+    if _registry().get(cid):
+        done = _apply(cid)
+        return "" if not done.startswith("NOT") else "It couldn't be applied yet: tell Profound's developer."
+    return "It starts working after the server's next restart (Profound's developer does this)."
+
+
+def agent_file(cid, base):
+    """The agent.json for the clinic's computer: everything filled in but the read-only database user, which
+    'ProfoundAgent.exe setup-database' adds there. Holds the clinic's keys: only for a Profound admin, recorded."""
+    reg = _registry()
+    customer = _customer_key(cid) if reg.get(cid) else reg.effective(cid, "OPENDENTAL_CUSTOMER_KEY")
+    return {"server": base, "clinic": cid, "agent_token": reg.agent_token(cid),
+            "developer_key": _developer_key(cid), "customer_key": customer or "",
+            "opendental": "http://127.0.0.1:30223/api/v1",
+            "database": {"host": "127.0.0.1", "port": 3306, "name": "opendental", "user": "", "password": ""},
+            "database_reads": "fallback", "watch_seconds": 5, "full_scan_seconds": 60, "days_back": 1,
+            "days_ahead": 120, "workers": 4}
+
+
+@bp.route("/<system>/<cid>/agent", methods=["GET", "POST"])
+@needs("connect")
+def agent_page(system, cid):
+    c = _agent_clinic(system, cid)
+    reg = _registry()
+    note = error = None
+    if request.method == "POST":
+        if current_user().get("preview"):
+            abort(403)
+        action, who = request.form.get("action", ""), current_user()["email"]
+        try:
+            if action == "prepare":
+                old_way = reg.agent_settings(cid)["token_from"] != "dashboard"
+                if reg.prepare_agent(cid, who):
+                    store.audit(who, "set up the clinic computer connection", cid)
+                    note = ("Moved here. Profound's developer still removes the old setting on the server; nothing "
+                            "changes for the clinic meanwhile." if old_way else
+                            "Ready. Download the install file below for the clinic's computer.")
+                    more = _agent_used(cid)
+                    note += (" " + more) if more else ""
+                else:
+                    note = "This clinic is already set up."
+            elif action == "route":
+                route = request.form.get("route", "")
+                st = clinics.agent_status(cid)
+                if route not in reg.AGENT_ROUTES:
+                    raise ValueError("Pick one of the choices.")
+                if route == "agent" and not (st and st["online"]):
+                    raise ValueError("The clinic's computer isn't connected yet. Install the program there first, "
+                                     "or pick the last choice (it uses Open Dental's online service while the "
+                                     "computer is off).")
+                try:
+                    reg.set_agent_route(cid, route, who)
+                except ValueError:
+                    raise ValueError("This can't be changed here yet: ask Profound's developer.")
+                store.audit(who, "changed how the sync works with Open Dental", f"{cid}: {route}")
+                more = _agent_used(cid)
+                note = "Saved." + ((" " + more) if more else "")
+            elif action == "new_token":
+                if request.form.get("confirm", "").strip().lower() != cid:
+                    raise ValueError(f"Type the clinic's code ({cid.upper()}) in the box first.")
+                try:
+                    reg.new_agent_token(cid, who)
+                except ValueError:
+                    raise ValueError("This can't be changed here yet: ask Profound's developer.")
+                store.audit(who, "replaced the clinic computer's install file", cid)
+                more = _agent_used(cid)
+                note = ("Replaced. Download the new install file for the clinic's computer: it stops working until "
+                        "it gets it." + ((" " + more) if more else ""))
+            elif action == "download":
+                if not reg.agent_token(cid):
+                    raise ValueError("Start the setup first.")
+                store.audit(who, "downloaded the clinic computer's install file (holds the clinic's keys)", cid)
+                body = json.dumps(agent_file(cid, golive.public_base(request)), indent=2)
+                return Response(body, mimetype="application/json", headers={
+                    "Content-Disposition": "attachment; filename=agent.json", "Cache-Control": "no-store"})
+            else:
+                abort(400)
+        except ValueError as e:
+            error = str(e)
+        clinics._cache.pop(cid, None)
+    try:
+        settings = reg.agent_settings(cid)
+    except Exception as e:
+        settings, error = None, error or "This page couldn't be loaded right now. Try again, or tell Profound's developer."
+    return render_template("agent.html", c=c, tab="agent", st=clinics.agent_status(cid), a=settings,
+                           routes=reg.AGENT_ROUTES, prefix=reg._prefix(cid), note=note, error=error,
+                           ago=_ago_seconds)
+
+
+def _ago_seconds(ts):
+    if not ts:
+        return "never"
+    s = max(0, int(time.time() - ts))
+    if s < 90:
+        return "just now"
+    if s < 90 * 60:
+        return f"{s // 60} min ago"
+    if s < 36 * 3600:
+        return f"{s // 3600} h ago"
+    return f"{s // 86400} days ago"
 
 
 # ── Online booking: the website booking form's hours, visit types and rules (Open Dental clinics) ───────────────

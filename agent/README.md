@@ -67,17 +67,25 @@ Open Dental can't be written, the server keeps trying (after 2, 5 and 15 minutes
 - if someone took that time in Open Dental meanwhile, the online booking is cancelled (the usual rule) and the
   Problems screen says **"Online booking cancelled"**: call the patient.
 
-## Server settings (per clinic, on Render)
+## Server settings (per clinic, on the dashboard's Agent tab)
 
-| Setting | Value |
-|---|---|
-| `<ID>__AGENT_TOKEN` | a long random text; the same text goes in the agent's `agent.json` |
-| `<ID>__CFG_OPENDENTAL_ROUTE` | `cloud` (default, as before), `agent` (only the agent), or `agent_then_cloud` (the agent while it's online, otherwise the cloud) |
+A Profound admin opens the clinic's **Agent** tab (Open Dental clinics):
 
-With only the token set (route still `cloud`), the agent can connect and its `check` passes, but the server keeps
-using the cloud. Switch the route when the agent has been checked.
+1. **Make the agent token.** It's random, kept encrypted in the dashboard's store (Supabase), and never shown. The
+   route stays `cloud`, so nothing changes for the clinic yet.
+2. **Download agent.json.** Everything is filled in (server, clinic, token, both keys) except the read-only database
+   user, which `setup-database` adds. Each download is recorded in the Activity log.
+3. Once the agent runs at the clinic, the tab shows **Online**, its computer and version.
+4. **Switch the route:** `agent` (only once it's online) or `agent_then_cloud` (the cloud while the agent is offline).
 
-`/health` shows the agent's state (`online`, `seconds_ago`, `version`, `computer`) for clinics not on `cloud`.
+The Overview shows **Agent offline** (amber) and the watchdog emails Profound when an agent on route `agent` or
+`agent_then_cloud` hasn't been heard from for 10 minutes. **Make a new token** (type the id to confirm) if
+agent.json was shared by mistake: the installed agent is refused until it gets the new file.
+
+A clinic added from the dashboard restarts by itself to use a change; a clinic set up on Render uses it from its
+next restart (Manual Deploy). The old Render variables `<ID>__AGENT_TOKEN` and `<ID>__CFG_OPENDENTAL_ROUTE` still
+work and win while they're there: the tab says so and copies the same token into the store, then delete them on
+Render.
 
 ## Build the program (on your Windows computer)
 
@@ -148,7 +156,7 @@ netstat -ano | findstr ":30223"
    ProfoundAgentService.exe start
    ```
    It starts with Windows (after the API Service), restarts itself if it stops, and needs nobody signed in.
-5. On Render, set the clinic's `CFG_OPENDENTAL_ROUTE`. `/health` should show `"online": true`.
+5. On the dashboard's Agent tab it shows **Online**: switch the route there.
 
 ## Logs
 
@@ -161,4 +169,3 @@ no patient names.
   programs trust it.
 - Make an installer and add self-updating.
 - Store the keys encrypted by Windows instead of in `agent.json`.
-- Make the pairing code in the dashboard, and show the agent's status on the Overview.

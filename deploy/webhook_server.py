@@ -676,6 +676,19 @@ def watch_parent():
     threading.Thread(target=loop, name="watch-parent", daemon=True).start()
 
 
+def _agent_beat():
+    """The clinic's Profound Agent for heartbeat.json: where Open Dental requests go and when the agent was last
+    heard from. None when the clinic has no agent token (no agent)."""
+    try:
+        from pms.opendental import relay
+        if not PMS.has_pms or not relay.token():
+            return None
+        st = relay.status()
+        return {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs")}
+    except Exception:
+        return None
+
+
 def start_heartbeat():
     """Every minute: heartbeat.json in the clinic's folder says this copy of the sync is alive. The dashboard's
     Overview shows green / amber / red from it. No patient data in it."""
@@ -684,9 +697,13 @@ def start_heartbeat():
     def loop():
         while True:
             try:
+                beat = {"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize(),
+                        "pms_down_since": pms_health.down_since()}   # Dec 4: for the alert email
+                agent = _agent_beat()
+                if agent:
+                    beat["agent"] = agent   # Dec 15: the dashboard's "Agent online / last seen" and its alert
                 with open("heartbeat.json.tmp", "w") as f:
-                    json.dump({"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize(),
-                               "pms_down_since": pms_health.down_since()}, f)   # Dec 4: for the alert email
+                    json.dump(beat, f)
                 os.replace("heartbeat.json.tmp", "heartbeat.json")
             except Exception:
                 pass

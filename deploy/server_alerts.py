@@ -5,6 +5,7 @@ and at the server itself, and emails ALERT_EMAIL_TO:
   - a clinic not started (a setting missing), crashing again and again, or silent (no heartbeat) for 30+ minutes
   - a clinic's GHL sign-in not working (the sync can't reach GHL)
   - its practice system (Open Dental / Oryx) not answering for 15+ minutes
+  - its Profound Agent (the program on the clinic's computer) offline for 10+ minutes
   - errors: a crash (HTTP 500) in a clinic or in the dashboard; 3+ changes failing to sync within an hour
   - something unusual: 10+ wrong dashboard passwords in 15 minutes, the disk 90% full, a clinic's queue stuck above 200
   - 5+ events from Profound's GHL app refused in an hour for their signature (e.g. GHL switched its key)
@@ -39,6 +40,7 @@ CRASHES = 3            # restarts within CRASH_WINDOW_MIN
 CRASH_WINDOW_MIN = 15
 FAILED_PER_HOUR = 3    # "A change failed after every retry" in the last hour
 WAITING_MIN = 30       # an online booking waiting this long for the practice system to be written
+AGENT_OFFLINE_MIN = 10  # the clinic's Profound Agent not heard from this long (its route uses the agent)
 SIGNIN_FAILS = 10      # wrong dashboard passwords within 15 minutes
 DISK_FULL = 0.90
 QUEUE_STUCK = 200
@@ -248,6 +250,19 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
                                  f"{pms} hasn't answered the clinic '{cid}' since {_since(down)} "
                                  f"({int((now - down) // 60)} minutes). Appointments aren't syncing. For Open Dental "
                                  f"the office computer running the eConnector may be off.")
+        agent = beat.get("agent") if isinstance(beat.get("agent"), dict) else None
+        if (agent and running and at is not None and now - at < SILENT_MIN * 60
+                and str(agent.get("route") or "cloud") != "cloud" and up_for >= AGENT_OFFLINE_MIN * 60):
+            seen = agent.get("last_seen") if isinstance(agent.get("last_seen"), (int, float)) else None
+            if seen is None or now - seen >= AGENT_OFFLINE_MIN * 60:
+                meanwhile = ("Open Dental's cloud is used meanwhile." if agent.get("route") == "agent_then_cloud"
+                             else "Nothing is written into Open Dental meanwhile: online bookings wait and are added "
+                                  "when it's back.")
+                out[f"agent:{cid}"] = (f"{cid}: its Profound Agent is offline",
+                                       f"The Profound Agent on the clinic's computer at '{cid}' hasn't been heard "
+                                       f"from {'since it was set up' if seen is None else 'since ' + _since(seen)}. "
+                                       f"{meanwhile} The computer may be off, asleep or offline, or the agent "
+                                       f"stopped. The dashboard's Agent tab shows its last contact.")
         queued = beat.get("queued")
         if isinstance(queued, int) and queued > QUEUE_STUCK:
             out[f"queue:{cid}"] = (f"{cid}: work is piling up",

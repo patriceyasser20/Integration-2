@@ -545,6 +545,15 @@ def overview(cid, start=None):
             health, health_label, health_note = "amber", "Delayed", f"No sign of life for {int(age // 60)} min."
         else:
             health, health_label, health_note = "red", "Stopped", f"No sign of life for {int(age // 3600)} h."
+    agent = agent_status(cid, hb)
+    if agent and agent["route"] != "cloud" and not agent["online"] and health == "green":
+        health, health_label = "amber", "Computer offline"
+        health_note = (f"The clinic's Open Dental computer hasn't been in touch "
+                       f"{'yet' if not agent['last_seen'] else 'since ' + local_time(agent['last_seen'])}"
+                       + (". Open Dental's online service is used meanwhile."
+                          if agent["route"] == "agent_then_cloud" else
+                          ": new online bookings wait and are added when it's back. It may be turned off.")
+                       + " See the clinic's Clinic computer tab.")
     done = resolved(cid)                 # the same open problems the Problems tab lists (not the ones marked resolved)
     probs = [e for k, e in _load(cid, "problems.json").items()
              if isinstance(e, dict) and not (k in done and done[k] == e.get("last"))]
@@ -576,7 +585,25 @@ def overview(cid, start=None):
         "failing": failing,
         "waiting": hb.get("queued") if isinstance(beat, (int, float)) else None,
         "has_data": os.path.isdir(data_dir(cid)),
+        "agent": agent,
     }
+
+
+AGENT_OFFLINE_SECONDS = 180      # the agent asks for work every ~20 s: 3 minutes without it is offline
+
+
+def agent_status(cid, hb=None):
+    """The clinic's Profound Agent from its heartbeat (Dec 15): {"route", "online", "last_seen", "version",
+    "computer"}, or None when the clinic has no agent token. last_seen: a time.time() value or None (never seen)."""
+    hb = _load(cid, "heartbeat.json") if hb is None else hb
+    a = hb.get("agent") if isinstance(hb, dict) else None
+    if not isinstance(a, dict):
+        return None
+    seen = a.get("last_seen") if isinstance(a.get("last_seen"), (int, float)) else None
+    beat_fresh = isinstance(hb.get("at"), (int, float)) and time.time() - hb["at"] < 10 * 60
+    return {"route": a.get("route") or "cloud", "last_seen": seen, "version": a.get("version") or "",
+            "computer": a.get("computer") or "",
+            "online": bool(seen and beat_fresh and time.time() - seen < AGENT_OFFLINE_SECONDS)}
 
 
 def contacts(cid, scan, names=False):
