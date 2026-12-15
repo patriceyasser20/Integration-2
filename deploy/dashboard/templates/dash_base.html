@@ -303,7 +303,7 @@ nav.side nav.tabs a.tabextra{margin:4px 0 0;border:1px dashed var(--line);font-s
     {% if (can('results') or can('numbers') or can('appointments')) and key != 'ghl_only' %}<a class="{{ cls|trim }}" href="{{ url_for('dashboard.clinic', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% elif can('pipeline') %}<a class="{{ cls|trim }}" href="{{ first_tab(c.id) if key == 'ghl_only' else url_for('dashboard.pipeline', system=key, cid=c.id) }}">{{ icon('clinic') }}{{ c.name }}</a>{% else %}<span style="display:block;padding:6px 10px">{{ c.name }}</span>{% endif %}
     {% if opened %}{{ clinic_nav(c, tab if tab is defined else '', side=True) }}{% endif %}{% endfor %}
   {% endfor %}
-  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a>{% endif %}
+  {% if can('users') %}<h4>Admin</h4><a href="{{ url_for('dashboard.users') }}" class="{{ 'on' if request.endpoint=='dashboard.users' }}">{{ icon('users') }}Accounts</a><a href="{{ url_for('dashboard.clinic_program') }}" class="{{ 'on' if request.endpoint=='dashboard.clinic_program' }}">{{ icon('layers') }}Clinic program</a>{% endif %}
   {% set show_email_sending = false %}{# hidden Dec 6, kept: the page still opens at /dashboard/email-sending; set to true to show it in the menu #}
   {% if show_email_sending and can('users') %}<a href="{{ url_for('dashboard.email_sending') }}" class="{{ 'on' if request.endpoint=='dashboard.email_sending' }}">{{ icon('mail') }}Email sending</a>{% endif %}
   {% if can('users') %}<a href="{{ url_for('dashboard.activity_all') }}" class="{{ 'on' if request.endpoint=='dashboard.activity_all' }}">{{ icon('pulse') }}Activity log</a>{% endif %}

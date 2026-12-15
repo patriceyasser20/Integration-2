@@ -113,6 +113,53 @@ check("GHL timing out: the normal retry in 30 s (not Open Dental's outage)", tim
 run(timeout("services.leadconnectorhq.com"), 3)
 check("GHL timing out after 3 tries: shown on the dashboard as before", len(recorded) == 1)
 
+print("--- 5. Dec 15: the clinic's API Service refusing (its key check with Open Dental's servers failed)")
+REFUSED = '"API Service. Unable to process request."'
+run(http_error(400, REFUSED), 1)
+check("'Unable to process request' is an outage: again in 2 min, not 'Sync failed'",
+      timers == [(120, ("od_apt", "224116", 2))] and recorded == [])
+
+print("--- 6. Dec 15: a change made in GHL WAITS for Open Dental (a move, a cancellation, a confirmation)")
+resolved, saved = [], {}
+ws.problems.resolve = resolved.append
+ws.problems._load = lambda: dict(saved)
+ghl_job = {"err": None}
+
+
+def ghl_event(key, ghl, od):
+    if ghl_job["err"]:
+        raise ghl_job["err"]
+
+
+ws.calendar_sync.ghl_appointment_event = ghl_event
+
+
+def run_ghl(err, attempt):
+    timers.clear(); recorded.clear(); logged.clear(); resolved.clear()
+    ghl_job["err"] = err
+    q.put(("ghl_appt", "EV1", attempt))
+    q.join()
+
+
+run_ghl(http_error(400, REFUSED), 1)
+check("first try: on the Problems screen as waiting, in plain words", len(recorded) == 1 and recorded[0][0] == "waiting"
+      and "added automatically" in recorded[0][1])
+check("...tried again in 2 min", timers == [(120, ("ghl_appt", "EV1", 2))])
+saved["waiting:EV1"] = {"kind": "waiting"}          # a new online booking already has its own entry (name, phone)
+run_ghl(http_error(400, REFUSED), 1)
+check("an online booking's own entry (with the patient's name) is kept, not replaced", recorded == [])
+run_ghl(http_error(400, REFUSED), 4)
+check("after the 2, 5 and 15-minute tries: it keeps waiting, again every 15 minutes",
+      timers == [(900, ("ghl_appt", "EV1", 5))] and any("waits" in l for l in logged))
+run_ghl(http_error(400, REFUSED), 3 + ws.OD_WAIT_TRIES)
+check("...for up to a day", timers == [(900, ("ghl_appt", "EV1", 4 + ws.OD_WAIT_TRIES))])
+run_ghl(http_error(400, REFUSED), 4 + ws.OD_WAIT_TRIES)
+check("...then left for the catch-up, still never 'Sync failed'", timers == [] and recorded == [])
+run_ghl(None, 7)
+check("Open Dental takes it: the waiting entry goes away", resolved == ["waiting:EV1"])
+run_ghl(None, 1)
+check("a change that never waited touches nothing", resolved == [])
+
 if failed:
     print(f"{failed} failed")
     sys.exit(1)

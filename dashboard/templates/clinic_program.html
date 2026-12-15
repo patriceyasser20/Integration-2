@@ -1,0 +1,27 @@
+{% extends "dash_base.html" %}{% block title %}Clinic program{% endblock %}
+{% block body %}
+<h1>Clinic program</h1>
+<p class="sub">The Profound program on each clinic's Open Dental computer. Upload a new version here and every clinic's computer takes it by itself, within an hour, with nothing to do at the clinic.</p>
+{% if note %}<div class="flash">{{ note }}</div>{% endif %}
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+<div class="card"><h3 style="margin:0 0 8px">Version clinics get</h3>
+{% if rel %}<p style="margin:0">{{ rel.version }} <span class="small muted">· uploaded {{ rel.uploaded_at }} by {{ rel.uploaded_by }}</span></p>
+{% else %}<p style="margin:0" class="muted">None uploaded yet: clinic computers keep the version they were installed with.</p>{% endif %}
+</div>
+
+<div class="card"><h3 style="margin:0 0 8px">Upload a new version</h3>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="file" name="program" accept=".exe" aria-label="The new program file">
+<button>Upload</button></form>
+<p class="small muted" style="margin:8px 0 0">The file is named like ProfoundAgent-0.3.1.exe. Only a newer version is taken.</p>
+</div>
+
+{% if rows %}
+<div class="card"><h3 style="margin:0 0 8px">Clinic computers</h3>
+<table><tr><th>Clinic</th><th>Version</th><th></th></tr>
+{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.version or '?' }}</td><td>{% if not rel %}{% if r.online %}<span class="dot green"></span>Connected{% else %}<span class="dot amber"></span>Not connected{% endif %}{% elif r.current %}<span class="dot green"></span>Up to date{% elif not r.online %}<span class="dot amber"></span>Not connected: updates when it's back{% else %}<span class="dot amber"></span>Updating within the hour{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

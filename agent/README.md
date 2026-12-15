@@ -171,6 +171,25 @@ and keeps the database user. To remove it, in an administrator Command Prompt:
 `build.cmd` downloads WinSW v2.12.0 (`WinSW-x64.exe`, which runs the agent as a service) once and packs it inside
 `ProfoundAgent.exe`.
 
+## Updates (by itself)
+
+The installed program looks for a newer version 2 minutes after it starts and then every hour.
+
+1. Build: `agent\build.cmd` also makes `agent\dist\ProfoundAgent-<version>.exe`.
+2. On the dashboard (Admin > **Clinic program**), upload that file. Only a newer version is taken; the page lists
+   each clinic computer with its version ("Up to date" / "Updating within the hour").
+3. Each agent downloads it from its own clinic address (with its token), checks its SHA-256, renames itself to
+   `ProfoundAgent.old.exe`, puts the new one in place and ends with code 3; the Windows service starts the new one.
+   The old file is removed at the next start. A download that doesn't match is never used.
+
+Windows doesn't warn about these updates (they aren't browser downloads), so no code-signing certificate is needed.
+Only the first install shows "Windows protected your PC": **More info > Run anyway**. `"auto_update": false` in
+`agent.json` turns updates off. If a new version ever fails to start, put `ProfoundAgent.old.exe` back as
+`ProfoundAgent.exe` and restart the service.
+
+The program is built "run as administrator": double-clicking it shows Windows' permission box at once (one window).
+`check`, `compare` and `setup-database` then run in a window of their own that stays open until Enter.
+
 ## Logs
 
 `agent.log` in the agent's folder (1 MB, 5 old files kept). It holds appointment numbers and paths only: no keys,
@@ -178,7 +197,6 @@ no patient names.
 
 ## Still to do
 
-- Sign `ProfoundAgent.exe` (Azure Artifact Signing, in Profound's name) so Windows SmartScreen and antivirus
-  programs trust it.
-- Add self-updating.
+- (Optional) Sign `ProfoundAgent.exe` so the first install doesn't show the SmartScreen warning: decided against
+  for now (Dec 15); updates don't need it.
 - Store the keys encrypted by Windows instead of in `agent.json`.

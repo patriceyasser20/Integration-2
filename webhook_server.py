@@ -75,8 +75,16 @@ MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 30
 # Open Dental's short outages (its server or the office's eConnector, often at night): tried again later, never
 # shown as "Sync failed" on the dashboard. Seen Nov 24: 400 "An unexpected error occurred" for ~2 minutes.
-OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running")
+# Dec 15: "API Service. Unable to process request." is what the clinic's API Service answers to everything when it
+# can't confirm the keys with Open Dental's servers (tested with them blocked): an outage too.
+OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running", "unable to process request")
 OD_OUTAGE_DELAYS = (120, 300, 900)      # seconds: 2, 5 and 15 minutes
+# Dec 15: a change made in GHL (a booking, a move, a cancellation, a confirmation) that Open Dental can't take during
+# an outage WAITS: after the tries above, again every 15 minutes for up to a day, shown on the Problems screen as
+# "Online booking waiting" until it's written.
+GHL_WRITES = ("ghl_appt", "ghl_opp", "ghl_contact")
+OD_WAIT_EVERY = 900
+OD_WAIT_TRIES = 96                       # 96 x 15 min = 24 hours
 
 
 def od_unavailable(e):
@@ -140,6 +148,20 @@ def _connect():
             time.sleep(WORKER_RETRY_SECONDS)
 
 
+def _change_waiting(kind, key):
+    """A change made in GHL that Open Dental can't take right now, on the Problems screen. A new online booking already
+    has its own entry (calendar_sync: the patient's name and phone): kept as it is."""
+    try:
+        if f"waiting:{key}" in problems._load():
+            return
+    except Exception:
+        return
+    what = {"ghl_appt": "An appointment change made in GHL (a move, a cancellation or a confirmation)",
+            "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL"}[kind]
+    problems.record("waiting", f"{what} isn't in Open Dental yet (Open Dental can't be written right now). It's "
+                               f"added automatically when it can be.", key=f"waiting:{key}")
+
+
 def worker(q):
     od, ghl = _connect()
     while True:
@@ -191,13 +213,22 @@ def worker(q):
                         calendar_sync.overlap_sweep(od, ghl)  # two appointments in one slot: the later one yields
                     except Exception as e2:
                         log(f"Overlap sweep failed: {e2}")
+            if kind in GHL_WRITES and attempt > 1:
+                problems.resolve(f"waiting:{key}")       # it waited for Open Dental: written now
         except Exception as e:
             if od_unavailable(e):
+                if kind in GHL_WRITES and attempt == 1:
+                    _change_waiting(kind, key)
                 if attempt <= len(OD_OUTAGE_DELAYS):
                     wait = OD_OUTAGE_DELAYS[attempt - 1]
                     log(f"Open Dental isn't answering for {kind} {key} ({str(e)[:120]}) -- trying again in "
                         f"{wait // 60} min (try {attempt}/{len(OD_OUTAGE_DELAYS)}).")
                     threading.Timer(wait, enqueue, args=(kind, key, attempt + 1)).start()
+                elif kind in GHL_WRITES and attempt <= len(OD_OUTAGE_DELAYS) + OD_WAIT_TRIES:
+                    if attempt == len(OD_OUTAGE_DELAYS) + 1:
+                        log(f"Open Dental still can't be written for {kind} {key}: it waits, tried again every "
+                            f"{OD_WAIT_EVERY // 60} min for up to a day.")
+                    threading.Timer(OD_WAIT_EVERY, enqueue, args=(kind, key, attempt + 1)).start()
                 else:
                     log(f"Open Dental still isn't answering for {kind} {key}: left for the catch-up and the "
                         f"appointment's next change.")
@@ -314,7 +345,7 @@ def first_of(*values):
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
                             "/scheduler/config", "/scheduler/widget.js", "/scheduler/version",
-                            "/agent/jobs", "/agent/results", "/agent/relay"):  # polled often: keep the log readable
+                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
 
@@ -560,6 +591,29 @@ def agent_relay():
         timeout = 30.0
     return jsonify(relay.run_for_helper(d.get("method", "GET"), d.get("path", "/"), d.get("params") or {},
                                         d.get("json"), timeout))
+
+
+@app.get("/agent/update")
+def agent_update():
+    """Dec 15: the newest program for the clinic's computer (agent_release.py): its version and SHA-256."""
+    import agent_release
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    rel = agent_release.info(agent_release.for_clinic())
+    return jsonify({k: rel[k] for k in ("version", "sha256", "size")} if rel else {})
+
+
+@app.get("/agent/update/file")
+def agent_update_file():
+    import agent_release
+    from flask import send_file
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    path = agent_release.for_clinic()
+    if not agent_release.info(path):
+        return jsonify(error="none"), 404
+    return send_file(os.path.join(path, "ProfoundAgent.exe"), mimetype="application/octet-stream",
+                     as_attachment=True, download_name="ProfoundAgent.exe")
 
 
 @app.get("/agent/status")

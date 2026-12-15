@@ -2560,6 +2560,41 @@ def email_sending():
                            default_from=email_sender.DEFAULT_FROM, default_name=email_sender.DEFAULT_NAME)
 
 
+@bp.route("/clinic-program", methods=["GET", "POST"])
+@needs("users")
+def clinic_program():
+    """Dec 15: the newest program for clinic computers. Uploaded here; every clinic's computer takes it by itself."""
+    _program()
+    import agent_release
+    path = agent_release.folder(clinics.DATA_ROOT)
+    note = error = None
+    if request.method == "POST":
+        if current_user().get("preview"):
+            abort(403)
+        f = request.files.get("program")
+        try:
+            if not f or not f.filename:
+                raise ValueError("pick the file first")
+            rel = agent_release.save(path, f.filename, f.stream, current_user()["email"])
+            store.audit(current_user()["email"], "uploaded a new clinic computer program", rel["version"])
+            note = (f"Version {rel['version']} is ready. Every clinic's computer takes it by itself within an hour; "
+                    f"the list below shows each one as it does.")
+        except ValueError as e:
+            error = f"Not uploaded: {e}."
+    rel = agent_release.info(path)
+    rows = []
+    for c in clinics.all_clinics():
+        if c.get("system_key") != "opendental":
+            continue
+        st = clinics.agent_status(c["id"])
+        if not st:
+            continue
+        v = st.get("version") or ""
+        rows.append({"name": c["name"], "version": v, "online": st["online"],
+                     "current": bool(rel) and agent_release.version_tuple(v) >= agent_release.version_tuple(rel["version"])})
+    return render_template("clinic_program.html", rel=rel, rows=rows, note=note, error=error)
+
+
 @bp.route("/users", methods=["GET", "POST"])
 @needs("users")
 def users():

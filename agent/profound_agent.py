@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.3.0"
+VERSION = "0.4.1"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -126,7 +126,39 @@ def parse_stamp(text):
 
 
 _KEY_WORDS = ("credential", "key", "licens", "validat", "authoriz", "unauthor", "econnector", "not enabled",
-              "subscription", "hq", "connect to open dental")
+              "subscription", "hq", "connect to open dental", "unable to process request")
+
+
+UPDATE_FIRST_SECONDS = 120      # the first look for a newer program, after the start
+UPDATE_EVERY_SECONDS = 3600
+
+
+def _vt(v):
+    try:
+        return tuple(int(x) for x in str(v).strip().split("."))
+    except ValueError:
+        return ()
+
+
+def _own_console():
+    """True when this program has a window to itself (Windows opened one, e.g. after asking for administrator rights),
+    so its last lines would vanish when it ends. False in a PowerShell / Command Prompt it shares, and off Windows."""
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return False
+    try:
+        import ctypes
+        ids = (ctypes.c_uint * 4)()
+        return ctypes.windll.kernel32.GetConsoleProcessList(ids, 4) <= 1
+    except Exception:
+        return False
+
+
+def _remove_quietly(path):
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
 
 
 def _sounds_like_keys(text):
@@ -160,6 +192,7 @@ class Agent:
         self.reader = make_reader(cfg)
         self.db_mode = str(cfg.get("database_reads") or "fallback").lower() if self.reader else "off"
         self.api_down_until = 0.0     # the API Service failed a read: the database answers reads until then
+        self.exit_code = 0            # 3 after an update: the Windows service starts the new program
 
     # ── Open Dental (the API Service on this computer) ──
 
@@ -415,7 +448,72 @@ class Agent:
             self.flush()
             self.stop.wait(float(self.cfg["watch_seconds"]))
 
+    # ── 3. Updating itself (Dec 15) ──
+
+    def update_once(self, exe=None):
+        """Asks the server for a newer program; when there is one and its SHA-256 matches, puts it in place and
+        returns True (the caller then exits with an error code, so the Windows service starts the new one). Only
+        the installed copy updates itself (the service's), never one run by hand from a build folder."""
+        exe = exe or sys.executable
+        if not str(self.cfg.get("auto_update", True)).lower() in ("true", "1", "yes"):
+            return False
+        r = self.http.get(self.server + "/agent/update", headers=self.agent_headers, timeout=20)
+        if r.status_code != 200:
+            return False
+        rel = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        new = str(rel.get("version") or "")
+        if not new or _vt(new) <= _vt(VERSION) or not rel.get("sha256"):
+            return False
+        folder = os.path.dirname(os.path.abspath(exe))
+        part = os.path.join(folder, "ProfoundAgent.new.exe")
+        import hashlib
+        digest, size = hashlib.sha256(), 0
+        with self.http.get(self.server + "/agent/update/file", headers=self.agent_headers, timeout=300,
+                           stream=True) as d:
+            if d.status_code != 200:
+                return False
+            with open(part, "wb") as f:
+                for chunk in d.iter_content(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+                    f.write(chunk)
+        if digest.hexdigest() != str(rel["sha256"]).lower() or (rel.get("size") and size != int(rel["size"])):
+            os.remove(part)
+            log.warning(f"Update to {new} not used: the download didn't match (it's tried again later).")
+            return False
+        old = os.path.join(folder, "ProfoundAgent.old.exe")
+        try:
+            if os.path.exists(old):
+                os.remove(old)
+        except OSError:
+            pass
+        os.replace(exe, old)              # Windows lets a running program be renamed, not overwritten
+        os.replace(part, exe)
+        log.info(f"Updated from {VERSION} to {new}: restarting with the new version.")
+        return True
+
+    def update_loop(self):
+        if self.stop.wait(UPDATE_FIRST_SECONDS):
+            return
+        while not self.stop.is_set():
+            try:
+                if self.update_once():
+                    self.exit_code = 3       # not 0: the Windows service restarts the program (the new one)
+                    self.stop.set()
+                    return
+            except Exception as e:
+                log.warning(f"update check failed: {type(e).__name__}: {str(e)[:150]}")
+            self.stop.wait(UPDATE_EVERY_SECONDS)
+
     # ── Start / check ──
+
+    def installed(self):
+        """Running as the installed copy (the Windows service's), not a build run by hand."""
+        try:
+            import installer
+        except ImportError:
+            from agent import installer
+        return getattr(sys, "frozen", False) and os.path.normcase(HERE) == os.path.normcase(installer.INSTALL_DIR)
 
     def hello(self):
         r = self.http.get(self.server + "/agent/hello", headers=self.agent_headers, timeout=20)
@@ -425,6 +523,9 @@ class Agent:
         log.info(f"Profound Agent {VERSION} starting for clinic '{self.cfg['clinic']}' -> {self.cfg['server']}")
         threads = [threading.Thread(target=self.jobs_loop, name="jobs", daemon=True),
                    threading.Thread(target=self.watch_loop, name="watch", daemon=True)]
+        if self.installed():
+            _remove_quietly(os.path.join(HERE, "ProfoundAgent.old.exe"))   # left by the last update
+            threads.append(threading.Thread(target=self.update_loop, name="update", daemon=True))
         for t in threads:
             t.start()
         while not self.stop.is_set():
@@ -866,6 +967,9 @@ def main(argv=None):
         if getattr(sys, "frozen", False):
             input("\nPress Enter to close this window.")
         return 0 if ok else 1
+    if a.command != "run" and _own_console():
+        import atexit                          # Dec 15: started with administrator rights, Windows opened a window
+        atexit.register(lambda: input("\nPress Enter to close this window."))   # of its own: keep it readable
     cfg = load_config(a.config)
     if a.command in ("run", "check"):
         if a.command == "run":
@@ -887,7 +991,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, lambda *_: agent.stop.set())
     signal.signal(signal.SIGTERM, lambda *_: agent.stop.set())
     agent.run()
-    return 0
+    return agent.exit_code
 
 
 if __name__ == "__main__":

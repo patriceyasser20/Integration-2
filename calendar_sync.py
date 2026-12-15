@@ -996,7 +996,7 @@ def ghl_appointment_event(event_id, ghl, od):
         log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in Open Dental.")
 
 
-_OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running")
+_OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running", "unable to process request")
 
 
 def _od_cannot_write(e):

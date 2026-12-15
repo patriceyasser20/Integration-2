@@ -174,6 +174,30 @@ check("...and its route is changed here now", clinic_registry.agent_settings("re
 r = post(a, RP, action="download")
 check("its agent.json has its own key", json.loads(r.get_data(as_text=True)).get("customer_key") == "REND-KEY")
 
+print("--- 9. the Clinic program page: a new version for every clinic computer (Profound admin only)")
+import io  # noqa: E402
+CP = "/dashboard/clinic-program"
+check("staff can't open it", s.get(CP).status_code == 403)
+html_ = a.get(CP).get_data(as_text=True)
+check("in the Admin menu, plain words, nothing uploaded yet", "Clinic program" in html_ and "None uploaded yet" in html_)
+prog = b"MZ" + os.urandom(1_100_000)
+r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.9.0.exe")},
+           content_type="multipart/form-data")
+page = r.get_data(as_text=True)
+check("uploaded: ready, every clinic computer takes it by itself", "Version 0.9.0 is ready" in page
+      and "within an hour" in page)
+beat("rend", {"route": "agent", "last_seen": time.time() - 5, "version": "0.4.0"})
+page = a.get(CP).get_data(as_text=True)
+check("...each clinic computer listed with its version, 'Updating within the hour'",
+      "<td>0.4.0</td>" in page and "Updating within the hour" in page)
+check("...recorded in the Activity log", "uploaded a new clinic computer program" in
+      open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
+r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.8.0.exe")},
+           content_type="multipart/form-data")
+check("an older one is refused, in plain words", "Not uploaded" in html.unescape(r.get_data(as_text=True)))
+check("never without the page's security code", a.post(CP, data={"program": (io.BytesIO(prog), "ProfoundAgent-1.0.0.exe")},
+                                                       content_type="multipart/form-data").status_code in (400, 403))
+
 print("--- 8. the clinic's heartbeat carries the agent (only with a token)")
 import webhook_server as ws  # noqa: E402
 from pms.opendental import relay  # noqa: E402
