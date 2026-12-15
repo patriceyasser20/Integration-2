@@ -1,0 +1,221 @@
+"""Phone number check on the booking form, by a code texted through GHL (Dec 15, Patrice):  python test_phone_verify.py
+The patient types their cell number and presses Verify: our server makes a 6-digit code and texts it from the
+clinic's GHL number (GHL texts a contact, so the contact with that number is used, or made). The patient types the
+code: the number is verified and the booking's note says so. No tags anywhere (Patrice, 1:16 PM). If GHL
+can't send the text, the patient can still book; the booking says "Phone not verified". The server never says
+verified without the right code.
+Dec 15, 1:49 PM (Patrice): only Demo Dental's forms (bk514768, od230196) until it's proven; CFG_PHONE_VERIFY
+true / false on a clinic overrides that. Off: no Verify, no texts, no note line: the form as before."""
+import json
+import os
+import sys
+import tempfile
+from datetime import date, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from flask import Flask  # noqa: E402
+
+import config  # noqa: E402
+import phone_verify as pv  # noqa: E402
+import scheduler  # noqa: E402
+
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    print(("PASS " if ok else "FAIL ") + name)
+    failed += 0 if ok else 1
+
+
+print("--- the codes (phone_verify)")
+P = "+14165550123"
+code = pv.new_code(P, now=1000)
+check("a 6-digit code", len(code) == 6 and code.isdigit())
+check("right code: ok", pv.check(P, code, now=1010) == "ok")
+check("...only once (a used code can't verify again)", pv.check(P, code, now=1011) != "ok")
+code = pv.new_code(P, now=1100)
+check("wrong code: wrong", pv.check(P, "000000" if code != "000000" else "111111", now=1110) == "wrong")
+check("the right one still works after a wrong try", pv.check(P, code, now=1111) == "ok")
+code = pv.new_code(P, now=2000)
+check("after 10 minutes: expired", pv.check(P, code, now=2000 + 601) == "expired")
+code = pv.new_code(P, now=3000)
+for _ in range(5):
+    pv.check(P, "999999" if code != "999999" else "888888", now=3001)
+check("5 wrong codes: no more tries, even with the right one", pv.check(P, code, now=3002) == "tries")
+try:
+    pv.new_code(P, now=3010)
+    soon = False
+except pv.TooSoon as e:
+    soon = 1 <= e.wait <= 30
+check("a new code within 30 s of the last: wait", soon)
+Q = "+14165550999"
+for i in range(5):
+    pv.new_code(Q, now=5000 + i * 40)
+try:
+    pv.new_code(Q, now=5000 + 5 * 40)
+    many = False
+except pv.TooMany:
+    many = True
+check("6 codes for one number within an hour: refused", many)
+check("...an hour later: fine again", len(pv.new_code(Q, now=5000 + 3700)) == 6)
+check("another number has its own codes", pv.check("+14165550111", "123456", now=10) == "none")
+t = pv.token(P, True, now=100)
+check("the proof of a verified number reads back as verified, for that number only",
+      pv.read(t, P, now=200) is True and pv.read(t, Q, now=200) is None)
+check("the proof that the text couldn't be sent reads back as not verified", pv.read(pv.token(P, False, now=1), P, now=2) is False)
+check("a changed proof is worthless", pv.read(t.replace(t[-1], "0" if t[-1] != "0" else "1"), P, now=200) is None
+      and pv.read("1." + t.split(".", 1)[1], P, now=200) in (None, True) and pv.read("junk", P, now=200) is None
+      and pv.read(None, P, now=200) is None)
+check("a verified-number proof can't be made from a not-verified one",
+      pv.read("1" + pv.token(P, False, now=1)[1:], P, now=2) is None)
+check("a proof lasts 4 hours", pv.read(pv.token(P, True, now=0), P, now=4 * 3600 - 1) is True
+      and pv.read(pv.token(P, True, now=0), P, now=4 * 3600 + 1) is None)
+
+print("--- the server")
+os.chdir(tempfile.mkdtemp())
+config.PMS = "ghl_only"
+config.GHL_TIMEZONE = "America/Chicago"
+config.SCHEDULER_TYPES = [{"id": "consult", "name": "Consultation", "minutes": 30, "icon": "clipboard"}]
+config.SCHEDULER_HOURS = {1: [("13:00", "17:00")]}
+config.SCHEDULER_STEP_MINUTES = 60
+config.SCHEDULER_CLOSED_DATES = []
+config.SCHEDULER_GAP_MINUTES = 0
+config.SCHEDULER_MIN_NOTICE_HOURS = 0
+config.SCHEDULER_WINDOW_DAYS = 400
+config.SCHEDULER_CLINIC = {"name": "Trio Dental"}
+config.SCHEDULER_FORMS = [{"id": "main", "name": "Main", "title": "Book", "types": ["consult"],
+                           "calendar": {"ghl_calendar_id": "CAL", "name": "Op 1", "ghl_user_id": "U"}, "hours": None}]
+config.CALENDAR_MAP = [{"op": "*", "name": "Op 1", "ghl_calendar_id": "CAL", "ghl_user_id": "U"}]
+d = date.today() + timedelta(days=10)
+while d.weekday() != 1:
+    d += timedelta(days=1)
+
+
+class GHL:
+    def __init__(self):
+        self.contacts = {"+14165550500": {"id": "MUM", "firstName": "Sara", "lastName": "Lewis"}}
+        self.sms, self.made, self.notes, self.tags, self.fail_sms = [], [], [], [], False
+
+    def get_calendar_events(self, *a, **k):
+        return []
+
+    def find_contact_by_phone_or_email(self, phone=None, email=None):
+        c = self.contacts.get(phone)
+        return {"contact": c} if c else None
+
+    def upsert_contact(self, first, last, phone, email, tags=None, extra=None):
+        c = self.contacts.get(phone) or {"id": f"NEW{len(self.made) + 1}", "firstName": first, "lastName": last}
+        if phone not in self.contacts:
+            self.made.append((first, last, phone, email, tuple(tags or ())))
+            if phone:
+                self.contacts[phone] = c
+        return {"contact": c}
+
+    def send_sms(self, contact_id, text):
+        if self.fail_sms:
+            raise RuntimeError("400 no phone number on this sub-account")
+        self.sms.append((contact_id, text))
+
+    def add_contact_tags(self, cid, tags):
+        self.tags.append((cid, tuple(tags)))
+
+    def create_calendar_appointment(self, *a, **k):
+        return "EV1"
+
+    def add_contact_note(self, c, text):
+        self.notes.append((c, text))
+
+    def __getattr__(self, name):   # anything else the booking does: quietly fine
+        return lambda *a, **k: None
+
+
+ghl = GHL()
+import ghl_auth  # noqa: E402
+os.environ["CLINIC_ID"] = "bk514768"   # Demo Dental: on
+scheduler._clients = lambda: (None, ghl)
+scheduler._workflow_clinic = lambda: False
+app = Flask(__name__)
+scheduler.init(app, lambda k, v: None)
+c = app.test_client()
+
+
+def code_of(text):
+    import re
+    m = re.search(r"\b(\d{6})\b", text)
+    return m and m.group(1)
+
+
+r = c.post("/scheduler/verify/send", json={"form": "main", "phone": "+1 (416) 555-0777", "first_name": "Ann", "last_name": "Lee"})
+check("Verify: answered ok, sent", r.status_code == 200 and r.get_json().get("sent") is True)
+check("a new number: a contact made with the name typed, no email, no tag",
+      ghl.made and ghl.made[-1] == ("Ann", "Lee", "+14165550777", None, ()))
+check("the text goes to that contact, from the clinic, with the code and how long it lasts",
+      ghl.sms and ghl.sms[-1][0] == "NEW1" and "Trio Dental" in ghl.sms[-1][1] and code_of(ghl.sms[-1][1])
+      and "10 minutes" in ghl.sms[-1][1])
+check("the code never comes back to the browser", code_of(ghl.sms[-1][1]) not in r.get_data(as_text=True))
+sent = code_of(ghl.sms[-1][1])
+r = c.post("/scheduler/verify/check", json={"phone": "14165550777", "code": "000000" if sent != "000000" else "111111"})
+check("a wrong code: refused, with a plain message", r.status_code == 400 and "code" in r.get_json()["error"].lower()
+      and not r.get_json().get("token"))
+r = c.post("/scheduler/verify/check", json={"phone": "14165550777", "code": sent})
+tok = r.get_json().get("token")
+check("the right code: ok, with a proof", r.status_code == 200 and tok and pv.read(tok, "+14165550777") is True)
+check("no tag added to anyone", ghl.tags == [])
+r = c.post("/scheduler/verify/send", json={"phone": "14165550500", "first_name": "Adam", "last_name": "Lewis"})
+check("a number another contact has (mum's): texted to that contact, no new contact",
+      ghl.sms[-1][0] == "MUM" and len(ghl.made) == 1)
+r = c.post("/scheduler/verify/send", json={"phone": "14165550500"})
+check("asking again at once: wait (429, seconds to wait)", r.status_code == 429 and r.get_json().get("wait"))
+r = c.post("/scheduler/verify/send", json={"phone": "416555"})
+check("not 11 digits: refused before any text", r.status_code == 400 and len(ghl.sms) == 2)
+ghl.fail_sms = True
+r = c.post("/scheduler/verify/send", json={"phone": "14165550888", "first_name": "Bo", "last_name": "Ng"})
+j = r.get_json()
+check("GHL can't send the text: says so, and hands a not-verified proof so the patient can still book",
+      r.status_code == 200 and j.get("sent") is False and pv.read(j.get("token"), "+14165550888") is False
+      and "still book" in j.get("error", ""))
+ghl.fail_sms = False
+
+print("--- the booking says whether the number was verified")
+BODY = {"first_name": "Ann", "last_name": "Lee", "birth_date": "1990-04-02", "email": "ann@test.com",
+        "gender": "Female", "notes": "", "type": "consult", "date": d.isoformat(), "time": "14:00"}
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, phone="+14165550777", phone_token=tok)]})
+check("verified: booked, the note says the cell was verified by text",
+      r.status_code == 200 and "Cell phone verified by text: Yes." in ghl.notes[-1][1])
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, phone="+14165550888", time="15:00",
+                                                                                phone_token=j["token"])]})
+check("the text couldn't be sent: booked, the note says not verified",
+      r.status_code == 200 and "Cell phone verified by text: No (the text couldn't be sent)." in ghl.notes[-1][1])
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, phone="+14165550999", time="16:00",
+                                                                                phone_token=tok)]})
+check("another number's proof: not verified", r.status_code == 200 and "Cell phone verified by text: No." in ghl.notes[-1][1])
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, phone="+14165550999", time="13:00")]})
+check("no proof (a page opened before the change): booked, not verified (nobody stuck)",
+      r.status_code == 200 and "Cell phone verified by text: No." in ghl.notes[-1][1])
+
+check("...and no tags anywhere after the bookings either", ghl.tags == [])
+
+print("--- only Demo Dental's forms (until it's proven)")
+check("Demo Dental (bk514768): on, the form is told so", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
+os.environ["CLINIC_ID"] = "od230196"
+check("Demo Dental's Open Dental test clinic (od230196): on", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
+os.environ["CLINIC_ID"] = "aroma"
+check("any other clinic: off", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is False)
+n, m = len(ghl.sms), len(ghl.made)
+r = c.post("/scheduler/verify/send", json={"phone": "14165550444", "first_name": "Al", "last_name": "Ko"})
+check("off: no text sent, no contact made", r.status_code == 404 and len(ghl.sms) == n and len(ghl.made) == m)
+check("off: no code can be checked", c.post("/scheduler/verify/check", json={"phone": "14165550444", "code": "123456"}).status_code == 404)
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, phone="+14165550444", time="14:00",
+                                                                                date=(d + timedelta(days=7)).isoformat())]})
+check("off: booked as before, the note has no 'verified' line", r.status_code == 200 and "verified" not in ghl.notes[-1][1])
+config.PHONE_VERIFY = "true"
+check("CFG_PHONE_VERIFY true turns it on for another clinic", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
+os.environ["CLINIC_ID"] = "bk514768"
+config.PHONE_VERIFY = "false"
+check("...and false turns it off even for Demo Dental", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is False)
+del config.PHONE_VERIFY
+
+print("\n" + ("all passed" if not failed else f"{failed} FAILED"))
+sys.exit(1 if failed else 0)

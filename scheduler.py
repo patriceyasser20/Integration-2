@@ -805,6 +805,7 @@ def scheduler_config():
         thank_you_url=_thank_you_url(f),
         timezone=_cfg("GHL_TIMEZONE", ""),
         provider=_cfg("SCHEDULER_PROVIDER_NAME", ""),
+        phone_verify=_phone_verify_on(),   # (Dec 15) the cell number checked by a texted code (Demo Dental only, for now)
     )
 
 
@@ -1003,6 +1004,15 @@ def _existing_line(answer):
     return {"yes": "\nExisting patient: Yes.", "no": "\nExisting patient: No, a new patient."}.get(answer or "", "")
 
 
+def _phone_line(ok):
+    """(Dec 15) The note's line for the cell number check: ok True (the code typed), False (the text couldn't be
+    sent), None (not checked: no / wrong / old proof), "off" (the clinic doesn't check numbers: no line)."""
+    if ok == "off":
+        return ""
+    return {True: "\nCell phone verified by text: Yes.",
+            False: "\nCell phone verified by text: No (the text couldn't be sent)."}.get(ok, "\nCell phone verified by text: No.")
+
+
 def _validate(data):
     """-> (fields, error). Never trusts what the browser sent."""
     f = {
@@ -1034,7 +1044,95 @@ def _validate(data):
     if dob.year < today.year - 120:
         return None, "Please check your birth date: it is more than 120 years ago."
     f["dob"] = dob.isoformat()
+    import phone_verify   # (Dec 15) whether this number was checked with a texted code (only a signed proof says yes)
+    f["phone_ok"] = phone_verify.read(data.get("phone_token"), f["phone"]) if _phone_verify_on() else "off"
     return f, None
+
+
+# ── (Dec 15) The cell number check: a 6-digit code texted through the clinic's GHL ────────────
+
+NO_SMS = "We couldn't text this number just now. You can still book; the clinic will confirm your number."
+PHONE_VERIFY_TRIAL = ("bk514768", "od230196")   # Demo Dental's forms only, until it's proven (Patrice, Dec 15)
+
+
+def _phone_verify_on():
+    """Whether this clinic's form checks the cell number by text. CFG_PHONE_VERIFY true / false decides when set;
+    otherwise only Demo Dental's clinics (the trial)."""
+    v = _cfg("PHONE_VERIFY", None)
+    if v not in (None, ""):
+        return str(v).strip().lower() in ("1", "true", "yes", "on")
+    try:
+        import ghl_auth
+        return ghl_auth.clinic().strip().lower() in PHONE_VERIFY_TRIAL
+    except Exception:
+        return False
+
+
+def _texting_contact(ghl, phone, first, last):
+    """GHL texts a contact: the one that has this number, or a new one with the name typed (no email, no tag)."""
+    c = _lookup_contact(ghl, phone=phone)
+    if c and c.get("id"):
+        return c["id"]
+    res = ghl.upsert_contact(first, last, phone, None, tags=[]) or {}
+    cid = (res.get("contact") or {}).get("id") or res.get("id")
+    if not cid:
+        raise RuntimeError("no contact id")
+    return cid
+
+
+@bp.post("/scheduler/verify/send")
+def scheduler_verify_send():
+    """Body: {phone, first_name, last_name, form}. Texts the code. Answers {ok, sent: true, wait} or, when the text
+    can't be sent, {ok, sent: false, token, error} (the patient may still book, as not verified)."""
+    import phone_verify
+    if not _phone_verify_on():
+        return jsonify(error="Not available."), 404
+    data = request.get_json(silent=True) or {}
+    if _too_many("verify", 12, 3600):
+        return jsonify(error="Too many codes asked for. Please call the clinic to book."), 429
+    if _not_set_up():
+        return jsonify(error=NOT_SET_UP), 503
+    _use_form(str(data.get("form") or "") or None)
+    phone = _norm_phone(_clean(data.get("phone"), 25))
+    if not phone:
+        return jsonify(error="Please enter exactly 11 digits for the cell phone number, e.g. 1 (416) 555-0123."), 400
+    try:
+        code = phone_verify.new_code(phone)
+    except phone_verify.TooSoon as e:
+        return jsonify(error=f"Please wait {e.wait} seconds before asking for another code.", wait=e.wait), 429
+    except phone_verify.TooMany:
+        return jsonify(error="Too many codes for this number. Please wait a while, or call the clinic."), 429
+    name = _clinic_display_name() or str((_cfg("SCHEDULER_CLINIC", {}) or {}).get("name") or "").strip()
+    text = f"{name + ': y' if name else 'Y'}our code is {code}. It expires in 10 minutes."
+    try:
+        _, ghl = _clients()
+        cid = _texting_contact(ghl, phone, _clean(data.get("first_name"), 60), _clean(data.get("last_name"), 60))
+        ghl.send_sms(cid, text)
+    except Exception as e:   # no texting number in GHL, a carrier block, GHL down...: the patient isn't stuck
+        phone_verify.forget(phone)
+        log(f"Scheduler: couldn't text the code ({str(e)[:160]}); the patient may book as not verified.")
+        return jsonify(ok=True, sent=False, token=phone_verify.token(phone, False), error=NO_SMS)
+    return jsonify(ok=True, sent=True, wait=phone_verify.RESEND_SECONDS)
+
+
+@bp.post("/scheduler/verify/check")
+def scheduler_verify_check():
+    """Body: {phone, code}. Answers {ok, token} or {error} (400)."""
+    import phone_verify
+    if not _phone_verify_on():
+        return jsonify(error="Not available."), 404
+    data = request.get_json(silent=True) or {}
+    if _too_many("verify-check", 40, 3600):
+        return jsonify(error="Too many tries. Please call the clinic to book."), 429
+    phone = _norm_phone(_clean(data.get("phone"), 25))
+    res = phone_verify.check(phone, data.get("code")) if phone else "none"
+    if res == "ok":
+        return jsonify(ok=True, token=phone_verify.token(phone, True))
+    msg = {"wrong": "That code isn't right. Please check the text and try again.",
+           "expired": "That code has expired. Press Resend code for a new one.",
+           "tries": "Too many wrong codes. Press Resend code for a new one."}.get(
+        res, "Please press Verify to get a code first.")
+    return jsonify(error=msg, result=res), 400
 
 
 @bp.post("/scheduler/book")
@@ -1085,7 +1183,7 @@ def scheduler_book():
     try:
         note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
                 f"Gender: {f['gender']}.")
-        note += _existing_line(f["existing"])
+        note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok"))
         if info.get("dup_name"):
             note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact {info['dup_name']}, so "
                      f"this patient has a contact of their own: {f['phone']} {f['email']}")
@@ -1243,7 +1341,7 @@ def scheduler_book_many():
                 try:
                     note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
                             f"Gender: {f['gender']}.")
-                    note += _existing_line(f["existing"])
+                    note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok"))
                     if shares:
                         note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
                                  f"details: {f['phone']} {f['email']}")

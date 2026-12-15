@@ -807,6 +807,11 @@ class GHLClient:
                    and n.get("notificationType") == "confirmation" and n.get("isActive") and not n.get("deleted")
                    for n in rows)
 
+    def send_sms(self, contact_id, text):
+        """(Dec 15) A text to the contact from the clinic's GHL number (the booking form's phone check). Needs a
+        texting number on the sub-account (in the US also its A2P registration) and conversations/message.write."""
+        return self._cal("POST", "/conversations/messages", json={"type": "SMS", "contactId": contact_id, "message": text})
+
     def send_email(self, contact_id, subject, html):
         """An email to the contact from the clinic's GHL (it shows in their conversation). GHL needs the app's
         conversations/message.write permission (Dec 4: a clinic connected before then connects GHL again)."""

@@ -47,7 +47,8 @@
   var S = {
     cfg: null, step: 0, type: null, days: null, loading: false, error: "", date: null, time: null,
     weekStart: null, monthOpen: false, month: null, busy: false, done: null, list: [],
-    f: { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }
+    f: { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" },
+    pv: {}   // (Dec 15) the cell number check, per number's digits: {state: sent|ok|skip, token, until, err, msg}
   };
 
   var MAX_PATIENTS = 6;
@@ -138,6 +139,12 @@
       ".times.in .tm{animation:rise .42s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i) * 22ms)}",
       "@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}",
       ".none,.hint{color:var(--mut);margin:16px 0 0}.err{color:#b42318;background:#fef3f2;border-radius:10px;padding:10px 14px;margin:14px 0 0}",
+      /* (Dec 15) the cell number check: Verify, the texted code, Verified */
+      ".pv{margin-top:8px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}.pv-note{margin:0;font-size:13px;color:var(--mut)}",
+      ".pv-btn{font:inherit;font-size:14px;font-weight:600;padding:7px 16px;border-radius:999px;border:1px solid var(--main);background:#fff;color:var(--main);cursor:pointer;flex:none}.pv-btn:hover{background:var(--tint)}.pv-btn:disabled{opacity:.6;cursor:default}",
+      ".pv-row{display:flex;gap:8px;width:100%}.pv-row input{flex:1;min-width:0;font-variant-numeric:tabular-nums}.pv-row input:not(:placeholder-shown){letter-spacing:.25em}",
+      ".pv-ok{display:inline-flex;align-items:center;gap:6px;color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,#fff);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:650}.pv-ok svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}",
+      ".pv-err{margin:0;font-size:13px;color:#b42318}.pv-link{font:inherit;font-size:13px;background:none;border:0;padding:0;color:var(--main);text-decoration:underline;cursor:pointer}.pv-link:disabled{color:var(--mut);text-decoration:none;cursor:default}",
       /* (Dec 15) the field to fix: red border, its message right under it */
       ".fld.bad input{border-color:#d92d20}.fld.bad input:focus{box-shadow:0 0 0 3px #fee4e2}.fld.bad .seg label,.fld.bad .rad label{border-color:#d92d20}.fld .err{margin:8px 0 0;padding:8px 12px;font-size:14px}",
       /* the bar at the bottom */
@@ -316,7 +323,7 @@
   function field(id, label, type, extra) {
     var b = badCls(id);
     return '<div class="fld' + (extra && extra.full ? " full" : "") + b + '"><label for="' + id + '">' + label + ' <span class="rq">*</span></label><input id="' + id + '" name="' + id + '" type="' + type + '" value="' + esc(S.f[id]) + '"' + ((extra && extra.attrs) || "") +
-      (b ? ' aria-invalid="true" aria-describedby="err-' + id + '"' : '') + '>' + fieldErr(id) + '</div>';
+      (b ? ' aria-invalid="true" aria-describedby="err-' + id + '"' : '') + '>' + fieldErr(id) + ((extra && extra.after) || "") + '</div>';
   }
 
   function track(cl) {   // GHL's External Tracking (the clinic's tracking ID): loaded once, unless the site has it
@@ -385,7 +392,7 @@
       field("first_name", "First name", "text", { attrs: ' autocomplete="given-name"' }) +
       field("last_name", "Last name", "text", { attrs: ' autocomplete="family-name"' }) +
       field("birth_date", "Birth Date", "date", { attrs: ' autocomplete="bday" min="' + iso(new Date(new Date().getFullYear() - 120, new Date().getMonth(), new Date().getDate())) + '" max="' + iso(addDays(new Date(), -1)) + '"' }) +
-      field("phone", "Cell", "tel", { attrs: ' autocomplete="tel" inputmode="tel" maxlength="20" placeholder="1 (416) 555-0123"' }) +
+      field("phone", "Cell", "tel", { attrs: ' autocomplete="tel" inputmode="tel" maxlength="20" placeholder="1 (416) 555-0123"', after: '<div id="pvbox">' + pvHtml() + '</div>' }) +
       field("email", "Email", "email", { full: true, attrs: ' autocomplete="email"' }) +
       '<div class="fld full' + badCls("gender") + '"><div class="lb rr" id="gnl"><span>Gender <span class="rq">*</span></span>' +
       '<span class="rad" role="radiogroup" aria-labelledby="gnl"><label><input type="radio" name="gender" value="Male"' + (f.gender === "Male" ? " checked" : "") + '> Male</label>' +
@@ -482,6 +489,7 @@
       };
     });
     var form = $("[data-form]");
+    if (form) wirePv();
     if (form) {
       form.addEventListener("input", function (e) {
         if (e.target.name === "phone") {   // never more than 11 digits
@@ -490,6 +498,7 @@
         }
         if (e.target.name in S.f) S.f[e.target.name] = e.target.value;
         clearErr(e.target.name);
+        if (e.target.name === "phone") refreshPv();
       });
       form.addEventListener("change", function (e) {
         if (e.target.name === "gender") S.f[e.target.name] = e.target.value;
@@ -507,6 +516,94 @@
         S.step = 2; render();
       };
     }
+  }
+
+  // ── (Dec 15) The cell number check: a code texted through the clinic's GHL (our server sends it) ──
+  function pvOn() { return !!(S.cfg && S.cfg.phone_verify); }   // the server says this clinic checks numbers
+  function pvHtml() {
+    var d = phoneDigits(S.f.phone), e = S.pv[d];
+    if (!pvOn() || d.length !== 11) return "";
+    var err = e && e.err ? '<p class="pv-err" role="alert">' + esc(e.err) + '</p>' : "";
+    if (e && e.state === "ok") return '<div class="pv"><span class="pv-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Verified</span></div>';
+    if (e && e.state === "skip") return '<div class="pv"><p class="pv-note">' + esc(e.msg) + '</p></div>';
+    if (e && e.state === "sent") {
+      var left = Math.max(0, Math.ceil((e.until - Date.now()) / 1000));
+      return '<div class="pv"><p class="pv-note">We texted a code to ' + esc(fmtPhone(S.f.phone)) + '.</p>' +
+        '<div class="pv-row"><input id="pv_code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="The code we texted you"' + (e.code ? ' value="' + esc(e.code) + '"' : '') + '>' +
+        '<button type="button" class="pv-btn" data-pv="confirm"' + (e.busy ? " disabled" : "") + '>Confirm</button></div>' + err +
+        '<button type="button" class="pv-link" data-pv="resend"' + (left || e.busy ? " disabled" : "") + '>' + (left ? "Resend code in " + left + " s" : "Resend code") + '</button></div>';
+    }
+    return '<div class="pv"><button type="button" class="pv-btn" data-pv="send"' + (e && e.busy ? " disabled" : "") + '>Verify</button>' +
+      '<p class="pv-note">We&#39;ll text you a code to make sure this number is right.</p>' + err + '</div>';
+  }
+  function refreshPv(focusCode) {
+    var box = root.querySelector("#pvbox");
+    if (!box) return;
+    box.innerHTML = pvHtml();
+    wirePv();
+    if (focusCode) { var ci = root.querySelector("#pv_code"); if (ci) ci.focus(); }
+  }
+  function wirePv() {
+    var box = root.querySelector("#pvbox");
+    if (!box) return;
+    var b;
+    if ((b = box.querySelector("[data-pv=send]"))) b.onclick = function () { pvSend(); };
+    if ((b = box.querySelector("[data-pv=resend]"))) b.onclick = function () { pvSend(); };
+    if ((b = box.querySelector("[data-pv=confirm]"))) b.onclick = function () { pvConfirm(); };
+    var ci = box.querySelector("#pv_code");
+    if (ci) {
+      ci.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); pvConfirm(); } });
+      ci.addEventListener("input", function (ev) {
+        ev.stopPropagation();
+        ci.value = ci.value.replace(/\D/g, "").slice(0, 6);
+        var e = S.pv[phoneDigits(S.f.phone)]; if (e) e.code = ci.value;
+      });
+    }
+    clearInterval(S.pvTimer);
+    var e = S.pv[phoneDigits(S.f.phone)];
+    if (e && e.state === "sent" && e.until > Date.now()) {
+      S.pvTimer = setInterval(function () {
+        var rb = root.querySelector("[data-pv=resend]"), cur = S.pv[phoneDigits(S.f.phone)];
+        if (!rb || !cur || cur.state !== "sent") { clearInterval(S.pvTimer); return; }
+        var left = Math.max(0, Math.ceil((cur.until - Date.now()) / 1000));
+        rb.textContent = left ? "Resend code in " + left + " s" : "Resend code";
+        rb.disabled = !!left;
+        if (!left) clearInterval(S.pvTimer);
+      }, 1000);
+    }
+  }
+  function pvPost(path, body) {
+    return fetch(API + "/verify/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); })
+      .catch(function () { return { ok: false, j: { error: "We couldn't reach the booking service. Please try again." } }; });
+  }
+  function pvSend() {
+    var d = phoneDigits(S.f.phone), was = S.pv[d] || {};
+    if (d.length !== 11) return;
+    S.pv[d] = Object.assign({}, was, { busy: true, err: "" });
+    clearErr("phone");
+    refreshPv();
+    pvPost("send", { phone: "+" + d, first_name: S.f.first_name, last_name: S.f.last_name, form: FORM }).then(function (x) {
+      var e = { busy: false };
+      if (x.ok && x.j.sent) e = { state: "sent", until: Date.now() + (x.j.wait || 30) * 1000 };
+      else if (x.ok && x.j.token) e = { state: "skip", token: x.j.token, msg: x.j.error || "" };
+      else e = Object.assign({}, was, { busy: false, err: x.j.error || "Something went wrong. Please try again." });
+      S.pv[d] = e;
+      if (phoneDigits(S.f.phone) === d) refreshPv(e.state === "sent");
+    });
+  }
+  function pvConfirm() {
+    var d = phoneDigits(S.f.phone), e = S.pv[d], ci = root.querySelector("#pv_code");
+    if (!e || e.state !== "sent" || e.busy) return;
+    var code = ci ? ci.value.replace(/\D/g, "") : "";
+    if (code.length !== 6) { e.err = "Please type the 6 digits we texted you."; refreshPv(true); return; }
+    e.busy = true; e.code = code; e.err = "";
+    pvPost("check", { phone: "+" + d, code: code }).then(function (x) {
+      e.busy = false;
+      if (x.ok && x.j.token) S.pv[d] = { state: "ok", token: x.j.token };
+      else { e.err = x.j.error || "Something went wrong. Please try again."; e.code = ""; }
+      if (phoneDigits(S.f.phone) === d) { refreshPv(S.pv[d].state !== "ok"); if (S.pv[d].state === "ok") clearErr("phone"); }
+    });
   }
 
   function goToErr() {   // (Dec 15) scroll to the field to fix and put the cursor in it
@@ -544,6 +641,8 @@
     if (bdate >= new Date(now.getFullYear(), now.getMonth(), now.getDate())) return bad("birth_date", "Your birth date can't be today or in the future.");
     if (bdate < new Date(now.getFullYear() - 120, now.getMonth(), now.getDate())) return bad("birth_date", "Please check your birth date: it is more than 120 years ago.");
     var pm = phoneProblem(f.phone); if (pm) return bad("phone", pm);
+    var pe = S.pv[phoneDigits(f.phone)];
+    if (pvOn() && (!pe || !pe.token)) return bad("phone", "Please verify your cell number: press Verify and type the code we text you.");
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(f.email.trim())) return bad("email", "Please enter a valid email address.");
     if (!f.gender) return bad("gender", "Please select your gender.");
     return "";
@@ -651,7 +750,8 @@
     S.busy = true; S.error = ""; render();
     var all = people();
     var body = { website: S.hp || "", form: FORM, appointments: all.map(function (p) {
-      return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone) });
+      return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone),
+        phone_token: (S.pv[phoneDigits(p.f.phone)] || {}).token || "" });
     }) };
     fetch(API + "/book_many", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
