@@ -1,0 +1,307 @@
+"""The Profound Agent's installer (Dec 15): the clinic double-clicks ProfoundAgent.exe with the install file
+(agent.json, downloaded from the dashboard's Clinic computer tab) next to it, and it all happens by itself:
+
+  1. asks Windows for administrator rights (the usual "Do you want to allow..." box)
+  2. finds the install file next to the program (agent.json, or "agent (1).json" if the browser renamed it)
+  3. copies the program and the file to C:\\ProgramData\\ProfoundAgent, readable by administrators only
+  4. fixes Open Dental's API Service when its settings file is missing (the cause found on Dec 14)
+  5. makes the read-only database user with Open Dental's own login; only if that can't be read, asks once for the
+     database password (typed hidden, used once, never saved or sent)
+  6. installs the Windows service (starts with Windows, restarts itself, nobody needs to be signed in) and starts it
+  7. checks it reached Profound's server, and says in plain words what's done and what isn't
+
+Running it again updates the program (the read-only database user is kept). "ProfoundAgent.exe uninstall" removes it.
+Every Windows action goes through `System`, so tests run it on any computer with a stand-in.
+"""
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+INSTALL_DIR = r"C:\ProgramData\ProfoundAgent"
+SERVICE = "ProfoundAgent"
+WINSW = "ProfoundAgentService.exe"
+API_SERVICE = "OpenDentalAPIService"
+OD_DIRS = [r"C:\Program Files (x86)\Open Dental", r"C:\Program Files\Open Dental"]
+ELEVATED = "elevated"   # install() handed over to the window with administrator rights (this one just closes)
+INSTALL_FILE_SKIP = {"agent.example.json", "agent_database.json", "agent_state.json"}
+
+SERVICE_XML = """<service>
+  <id>ProfoundAgent</id>
+  <name>Profound Agent</name>
+  <description>Connects this clinic's Open Dental to Profound (online booking and GoHighLevel sync).</description>
+  <executable>%BASE%\\ProfoundAgent.exe</executable>
+  <arguments>run</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>false</delayedAutoStart>
+{depend}  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <log mode="roll-by-size">
+    <sizeThreshold>1024</sizeThreshold>
+    <keepFiles>3</keepFiles>
+  </log>
+</service>
+"""
+
+
+class System:
+    """The real Windows actions."""
+    def is_admin(self):
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+
+    def elevate(self, args):
+        """Starts this program again with administrator rights (Windows asks the user). True when it started."""
+        import ctypes
+        params = " ".join(f'"{a}"' for a in args)
+        return ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1) > 32
+
+    def run(self, cmd, cwd=None):
+        try:
+            r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=120,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return r.returncode, (r.stdout or "") + (r.stderr or "")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 1, str(e)
+
+    def service_state(self, name):
+        """"RUNNING", "STOPPED", ... or "" when the service isn't installed."""
+        code, out = self.run(["sc", "query", name])
+        if code != 0:
+            return ""
+        for word in ("RUNNING", "STOPPED", "START_PENDING", "STOP_PENDING"):
+            if word in out:
+                return word
+        return "UNKNOWN"
+
+    def restart_service(self, name):
+        return self.run(["powershell", "-NoProfile", "-Command", f"Restart-Service {name} -Force"])[0] == 0
+
+    def lock_folder(self, path):
+        # administrators (S-1-5-32-544) and the system (S-1-5-18) only: the folder holds the clinic's keys
+        return self.run(["icacls", path, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+                         "*S-1-5-18:(OI)(CI)F"])[0] == 0
+
+    def bundled(self, name):
+        """A file packed inside ProfoundAgent.exe by build.cmd (WinSW)."""
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(base, name)
+        return path if os.path.exists(path) else ""
+
+    def same_file(self, a, b):
+        try:
+            return os.path.samefile(a, b)
+        except OSError:
+            return False
+
+    def sleep(self, s):
+        time.sleep(s)
+
+
+def find_install_file(folder):
+    """The install file next to the program: agent.json, or the newest agent*.json (a browser renames a second
+    download "agent (1).json")."""
+    exact = os.path.join(folder, "agent.json")
+    if os.path.exists(exact):
+        return exact
+    found = [p for p in glob.glob(os.path.join(folder, "agent*.json"))
+             if os.path.basename(p).lower() not in INSTALL_FILE_SKIP]
+    return max(found, key=os.path.getmtime) if found else ""
+
+
+def api_service_dir():
+    for d in OD_DIRS:
+        p = os.path.join(d, "OpenDentalAPIService")
+        if os.path.isdir(p):
+            return p
+    return ""
+
+
+def fix_api_service(system, say, api_dir=None, econnector_dir=None):
+    """Open Dental's API Service without its settings file shows 'Running' but never answers (Dec 14). Copies the
+    eConnector's file there and restarts it. Returns "ok", "fixed", "missing" (not installed) or "broken"."""
+    api_dir = api_service_dir() if api_dir is None else api_dir
+    if not api_dir or not system.service_state(API_SERVICE):
+        return "missing"
+    cfg = os.path.join(api_dir, "OpenDentalWebConfig.xml")
+    if os.path.exists(cfg):
+        if system.service_state(API_SERVICE) != "RUNNING":
+            system.restart_service(API_SERVICE)
+        return "ok"
+    econ = econnector_dir or os.path.join(os.path.dirname(api_dir), "OpenDentalEConnector")
+    src = os.path.join(econ, "OpenDentalWebConfig.xml")
+    if not os.path.exists(src):
+        return "broken"
+    shutil.copyfile(src, cfg)
+    system.restart_service(API_SERVICE)
+    say("  Fixed Open Dental's API Service (its settings file was missing).")
+    return "fixed"
+
+
+def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None, install_dir=INSTALL_DIR,
+            wait_seconds=60):
+    """Returns True when the agent is installed, running and reached Profound's server."""
+    import getpass
+    system = system or System()
+    ask_secret = ask_secret or getpass.getpass
+    if pa is None:
+        import profound_agent as pa
+    if not system.is_admin():
+        if system.elevate(["install", "--from", src_dir]):
+            return ELEVATED                      # the window with administrator rights does the rest
+        say("Windows didn't give administrator rights. Right-click ProfoundAgent.exe > Run as administrator.")
+        return False
+    say("Profound Agent - installing")
+    say("")
+
+    # 1. the install file
+    src_file = find_install_file(src_dir)
+    if not src_file:
+        say("The install file isn't next to this program.")
+        say("Download it from the Profound dashboard (Clinic computer tab), put it in the same folder as")
+        say("ProfoundAgent.exe, and run this again.")
+        return False
+    try:
+        with open(src_file, encoding="utf-8") as f:
+            data = json.load(f)
+        missing = [k for k in pa.REQUIRED if not str(data.get(k) or "").strip()]
+    except (OSError, ValueError):
+        data, missing = {}, ["(the file can't be read)"]
+    if missing:
+        say("The install file looks damaged. Download it again from the Profound dashboard.")
+        return False
+    say(f"  Install file found for clinic {str(data['clinic']).upper()}.")
+
+    # 2. stop an older copy, then put the program and the file in place
+    winsw = os.path.join(install_dir, WINSW)
+    if system.service_state(SERVICE):
+        system.run([winsw, "stop"], cwd=install_dir)
+        for _ in range(20):
+            if system.service_state(SERVICE) in ("STOPPED", ""):
+                break
+            system.sleep(1)
+    os.makedirs(install_dir, exist_ok=True)
+    exe = sys.executable if getattr(sys, "frozen", False) else ""
+    if exe and not system.same_file(exe, os.path.join(install_dir, "ProfoundAgent.exe")):
+        shutil.copyfile(exe, os.path.join(install_dir, "ProfoundAgent.exe"))
+    target = os.path.join(install_dir, "agent.json")
+    old = {}
+    if os.path.exists(target):
+        try:
+            with open(target, encoding="utf-8") as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = {}
+    if not str((data.get("database") or {}).get("user") or "").strip() and (old.get("database") or {}).get("user"):
+        data["database"] = old["database"]       # an update keeps the read-only database user
+    with open(target, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    if not system.same_file(src_file, target):
+        try:
+            os.remove(src_file)                  # the copy in Downloads holds the clinic's keys: not left behind
+        except OSError:
+            pass
+    winsw_src = system.bundled("WinSW-x64.exe")
+    if winsw_src:
+        shutil.copyfile(winsw_src, winsw)
+    if not os.path.exists(winsw):
+        say("This copy of the program is missing a part (WinSW). Ask Profound for a new ProfoundAgent.exe.")
+        return False
+    system.lock_folder(install_dir)
+    say("  Program copied to " + install_dir + " (administrators only).")
+
+    # 3. Open Dental's API Service
+    api = fix_api_service(system, say)
+    if api == "missing":
+        say("  NOTE: Open Dental's API Service isn't installed on this computer. Profound will help set it up")
+        say("        (Open Dental: Setup > Advanced Setup > API, and Tools > Service Manager).")
+    elif api == "broken":
+        say("  NOTE: Open Dental's API Service has no settings file and none could be copied. Tell Profound.")
+    else:
+        say("  Open Dental's API Service is ready.")
+    with open(os.path.join(install_dir, "ProfoundAgentService.xml"), "w", encoding="utf-8") as f:
+        f.write(SERVICE_XML.format(depend="  <depend>OpenDentalAPIService</depend>\n" if api != "missing" else ""))
+
+    # 4. the read-only database user
+    cfg = pa.load_config(target)
+    result = pa.auto_setup_database(cfg)
+    if result == "needs a hand":
+        say("")
+        say("Open Dental's database has a password, so it's needed once to let the program READ appointments.")
+        say("Your IT person or Open Dental support knows it. It's used once and never saved or sent.")
+        for _ in range(3):
+            pw = ask_secret("Database password (or just press Enter to skip): ")
+            if not pw:
+                say("  Skipped: the program works, but can't read Open Dental while its API Service is down.")
+                break
+            user = (ask("Database user [root]: ") or "root").strip()
+            if pa.setup_database(cfg, user, pw, save=True, quiet=True):
+                result = "made"
+                break
+            say("  That didn't work. Check the password and try again.")
+    if result in ("made", "ready"):
+        say("  Read-only access to Open Dental's database is set up.")
+
+    # 5. the Windows service
+    if not system.service_state(SERVICE):
+        code, out = system.run([winsw, "install"], cwd=install_dir)
+        if code != 0:
+            say("The Windows service couldn't be installed: " + out.strip()[:200])
+            return False
+    else:
+        system.run([winsw, "refresh"], cwd=install_dir)   # an update: the service takes the new settings
+    # Dec 15: an existing service kept "Delayed Start" after WinSW's refresh, and a delayed start didn't happen
+    # after a restart. Windows itself is told: start with Windows, no delay.
+    system.run(["sc.exe", "config", SERVICE, "start=", "auto"])
+    system.run([winsw, "start"], cwd=install_dir)
+
+    # 6. did it reach Profound?
+    agent = pa.Agent(cfg)
+    reached = False
+    for _ in range(max(1, wait_seconds // 5)):
+        if system.service_state(SERVICE) == "RUNNING":
+            try:
+                code, _body = agent.hello()
+                if code == 200:
+                    reached = True
+                    break
+                if code == 401:
+                    say("Profound's server refused this install file (it was replaced on the dashboard?).")
+                    say("Download it again from the Clinic computer tab and run this again.")
+                    return False
+            except Exception:
+                pass
+        system.sleep(5)
+    say("")
+    if reached:
+        say("Done. The Profound program is running on this computer and starts by itself with Windows.")
+        say("The dashboard's Clinic computer tab shows it as Connected within a minute.")
+    else:
+        say("Installed, but it hasn't reached Profound's server yet. Check this computer's internet connection;")
+        say("it keeps trying by itself. If the dashboard doesn't show Connected in a few minutes, tell Profound.")
+    return reached
+
+
+def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
+    system = system or System()
+    if not system.is_admin():
+        if system.elevate(["uninstall"]):
+            return ELEVATED
+        say("Windows didn't give administrator rights. Right-click > Run as administrator.")
+        return False
+    winsw = os.path.join(install_dir, WINSW)
+    if system.service_state(SERVICE):
+        system.run([winsw, "stop"], cwd=install_dir)
+        system.run([winsw, "uninstall"], cwd=install_dir)
+    shutil.rmtree(install_dir, ignore_errors=True)
+    say("The Profound program was removed from this computer.")
+    return True

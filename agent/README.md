@@ -34,17 +34,26 @@ API).
 - **The change watcher** (every 5 s) and the deletion check read the database whenever it's set up.
 - **Writes** (bookings, moves, cancellations) always go through the API Service, never the database.
 
-### Read-only database user
+### Read-only database user (made by itself)
 
-On the clinic's main computer, in `agent\dist` (or the agent's folder):
+At its first start (`run` or `check`), when `agent.json` has no database user, the agent makes it **by itself**:
+
+1. It reads the database login Open Dental itself uses on this computer, from Open Dental's own settings file
+   (`FreeDentalConfig.xml` in the Open Dental folder, or the API Service's / eConnector's `OpenDentalWebConfig.xml`).
+   Usually `root` with no password. The login is used once, never saved, sent or logged.
+2. It makes the user `profound_ro` with `SELECT` only and a long random password, and saves it in `agent.json` and in
+   `agent_database.json` next to it.
+3. A new install file downloaded from the dashboard keeps that user (read from `agent_database.json`): no new step.
+
+It can't when Open Dental keeps its password scrambled (`MySQLPassHash`; the agent never decodes it). Then the log
+says so, the agent works through the API Service only, and Profound runs this once on that computer:
 
 ```
 .\ProfoundAgent.exe setup-database
 ```
 
-It asks once for a database administrator's login (often `root` and the MySQL password Open Dental uses; typed
-hidden, never saved), makes the user `profound_ro` with `SELECT` only, gives it a long random password and writes
-both into `agent.json`. Then `check` shows "Open Dental's database can be read" and "the database user can only read".
+It asks for a database administrator's login (typed hidden, never saved). Then `check` shows "Open Dental's
+database can be read" and "the database user can only read".
 
 ### Check the database's answers against the API Service
 
@@ -74,7 +83,7 @@ A Profound admin opens the clinic's **Agent** tab (Open Dental clinics):
 1. **Make the agent token.** It's random, kept encrypted in the dashboard's store (Supabase), and never shown. The
    route stays `cloud`, so nothing changes for the clinic yet.
 2. **Download agent.json.** Everything is filled in (server, clinic, token, both keys) except the read-only database
-   user, which `setup-database` adds. Each download is recorded in the Activity log.
+   user, which the agent makes by itself at its first start. Each download is recorded in the Activity log.
 3. Once the agent runs at the clinic, the tab shows **Online**, its computer and version.
 4. **Switch the route:** `agent` (only once it's online) or `agent_then_cloud` (the cloud while the agent is offline).
 
@@ -109,7 +118,7 @@ This makes `agent\dist\ProfoundAgent.exe` (Python is included in the file), plus
    ProfoundAgent.exe check
    ```
    Every line should say `OK`. A `FAIL` line says what to fix.
-4. **Read-only database user** (recommended): `ProfoundAgent.exe setup-database`, then `check` again, then
+4. **Read-only database user:** made by itself at the first start (see above); `setup-database` only if the log asks for it. Then `check` again, then
    `ProfoundAgent.exe compare`.
 5. **Look without sending.** Change an appointment in Open Dental, then:
    ```
@@ -138,25 +147,29 @@ netstat -ano | findstr ":30223"
   (then good for six hours). `check` waits and tries once more.
 - Use `127.0.0.1` rather than `localhost` in `agent.json`: some computers refuse localhost's IPv6 address.
 
-## Install at a clinic (as a Windows service)
+## Install at a clinic (one double-click)
 
-1. Make a folder `C:\ProgramData\ProfoundAgent`. Put `ProfoundAgent.exe`, `agent.json` and
-   `ProfoundAgentService.xml` in it.
-2. Download WinSW v2.12.0 (`WinSW-x64.exe`) from https://github.com/winsw/winsw/releases, put it in the same folder
-   and rename it `ProfoundAgentService.exe`.
-3. Let only administrators read the folder (it holds the clinic's key), in an administrator Command Prompt:
-   ```
-   icacls C:\ProgramData\ProfoundAgent /inheritance:r /grant:r Administrators:F SYSTEM:F
-   ```
-4. Install and start:
-   ```
-   cd C:\ProgramData\ProfoundAgent
-   ProfoundAgent.exe check
-   ProfoundAgentService.exe install
-   ProfoundAgentService.exe start
-   ```
-   It starts with Windows (after the API Service), restarts itself if it stops, and needs nobody signed in.
-5. On the dashboard's Agent tab it shows **Online**: switch the route there.
+1. On the dashboard's **Clinic computer** tab: **Start the setup**, then **Download the install file** (`agent.json`).
+2. On the clinic's Open Dental computer, put `ProfoundAgent.exe` and the install file in the same folder (for example
+   both in Downloads).
+3. Double-click `ProfoundAgent.exe` and say **Yes** when Windows asks for permission.
+
+It then, by itself:
+- copies the program and the install file to `C:\ProgramData\ProfoundAgent` (administrators only) and deletes the
+  install file from Downloads (it holds the clinic's keys)
+- fixes Open Dental's API Service when its settings file is missing
+- makes the read-only database user with Open Dental's own login. Only if Open Dental keeps its database password
+  scrambled, it asks for it once (hidden, used once, never saved or sent); Enter skips it
+- installs the Windows service **Profound Agent** (starts with Windows, after the API Service, restarts itself,
+  nobody needs to be signed in) and starts it
+- checks it reached Profound's server, and says in plain words what's done
+
+The tab then shows **Connected**. Double-clicking a newer `ProfoundAgent.exe` (or with a new install file) updates it
+and keeps the database user. To remove it, in an administrator Command Prompt:
+`C:\ProgramData\ProfoundAgent\ProfoundAgent.exe uninstall`.
+
+`build.cmd` downloads WinSW v2.12.0 (`WinSW-x64.exe`, which runs the agent as a service) once and packs it inside
+`ProfoundAgent.exe`.
 
 ## Logs
 
@@ -167,5 +180,5 @@ no patient names.
 
 - Sign `ProfoundAgent.exe` (Azure Artifact Signing, in Profound's name) so Windows SmartScreen and antivirus
   programs trust it.
-- Make an installer and add self-updating.
+- Add self-updating.
 - Store the keys encrypted by Windows instead of in `agent.json`.

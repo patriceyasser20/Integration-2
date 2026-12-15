@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.2.3"
+VERSION = "0.3.0"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -82,7 +82,22 @@ def load_config(path=None):
     if missing:
         raise SystemExit(f"agent.json is missing: {', '.join(missing)}")
     cfg["_path"] = path
+    if not str((cfg.get("database") or {}).get("user") or "").strip():
+        kept = _read_json(os.path.join(os.path.dirname(path), DB_FILE))   # a new agent.json from the dashboard:
+        if isinstance(kept, dict) and kept.get("user"):                    # the read-only user made before stays
+            cfg["database"] = dict(DEFAULTS["database"], **kept)
     return cfg
+
+
+DB_FILE = "agent_database.json"   # the read-only database user the agent made itself (kept when agent.json is replaced)
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def setup_logging(console=True):
@@ -629,15 +644,16 @@ def compare(agent):
 RO_USER = "profound_ro"
 
 
-def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save=True):
+def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save=True, quiet=False):
     """Makes the agent's READ-ONLY database user (SELECT on Open Dental's database, nothing else) and writes it into
     agent.json. Asks once for a database administrator's login (typed hidden, never saved). Returns True when done."""
     import getpass
     import secrets
     db = dict(DEFAULTS["database"], **(cfg.get("database") or {}))
     name = str(db.get("name") or "opendental")
+    say = (lambda m: log.info(m)) if quiet else print
     if not __import__("re").fullmatch(r"[A-Za-z0-9_]+", name):
-        print("The database name in agent.json looks wrong.")
+        say("The database name in agent.json looks wrong.")
         return False
     if admin_user is None:
         print("This makes a database user that can ONLY READ Open Dental's data, for the Profound Agent.")
@@ -657,7 +673,7 @@ def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save
         cur = con.cursor()
         cur.execute(f"SHOW TABLES FROM `{name}` LIKE 'appointment'")
         if not cur.fetchall():
-            print(f"There's no Open Dental database called '{name}' here: check 'database' > 'name' in agent.json.")
+            say(f"There's no Open Dental database called '{name}' here: check 'database' > 'name' in agent.json.")
             return False
         for host in ("localhost", "127.0.0.1"):
             cur.execute(f"DROP USER IF EXISTS '{RO_USER}'@'{host}'")
@@ -665,8 +681,9 @@ def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save
             cur.execute(f"GRANT SELECT ON `{name}`.* TO '{RO_USER}'@'{host}'")
         con.close()
     except Exception as e:
-        print(f"Couldn't make the user: {type(e).__name__}: {str(e)[:200]}")
-        print("Check the administrator login, and that MySQL/MariaDB runs on this computer.")
+        say(f"Couldn't make the read-only database user: {type(e).__name__}: {str(e)[:200]}")
+        if not quiet:
+            print("Check the administrator login, and that MySQL/MariaDB runs on this computer.")
         return False
     db.update(user=RO_USER, password=password)
     cfg["database"] = db
@@ -678,9 +695,70 @@ def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save
         data.setdefault("database_reads", "fallback")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
-    print(f"Done: the read-only user '{RO_USER}' is made and saved in agent.json (its password too; nobody needs to "
-          f"know it). Now run:  ProfoundAgent.exe check")
+        with open(os.path.join(os.path.dirname(path), DB_FILE), "w", encoding="utf-8") as f:
+            json.dump(db, f, indent=2)
+    if quiet:
+        log.info(f"The read-only database user '{RO_USER}' was made by itself: reads keep working when Open "
+                 f"Dental's API Service can't answer.")
+    else:
+        print(f"Done: the read-only user '{RO_USER}' is made and saved in agent.json (its password too; nobody needs "
+              f"to know it). Now run:  ProfoundAgent.exe check")
     return True
+
+
+# ── Dec 15: the database user made BY ITSELF at the first start (nobody types anything at the clinic) ──
+OD_DIRS = [r"C:\Program Files (x86)\Open Dental", r"C:\Program Files\Open Dental", r"C:\Open Dental"]
+OD_CONFIGS = [os.path.join(d, "FreeDentalConfig.xml") for d in OD_DIRS] + [
+    os.path.join(d, sub, "OpenDentalWebConfig.xml") for d in OD_DIRS
+    for sub in ("OpenDentalAPIService", "OpenDentalEConnector")]
+
+
+def open_dental_logins(paths=None):
+    """The database logins Open Dental itself uses on this computer, read from its own settings files (they stay on
+    this computer: never sent, never logged). Only plain ones: a password Open Dental keeps scrambled
+    (MySQLPassHash) can't be used. [{"host", "name", "user", "password"}], best first."""
+    import xml.etree.ElementTree as ET
+    found = []
+    for path in paths or OD_CONFIGS:
+        try:
+            root = ET.parse(path).getroot()
+        except (OSError, ET.ParseError):
+            continue
+        vals = {}
+        for el in root.iter():
+            tag = el.tag.split("}")[-1].lower()
+            if tag in ("computername", "database", "user", "password", "mysqlpasshash") and tag not in vals:
+                vals[tag] = (el.text or "").strip()
+        if not vals.get("user") or vals.get("mysqlpasshash") and not vals.get("password"):
+            continue
+        host = vals.get("computername") or "127.0.0.1"
+        if host.lower() in ("localhost", socket.gethostname().lower()):
+            host = "127.0.0.1"
+        login = {"host": host, "name": vals.get("database") or "opendental", "user": vals["user"],
+                 "password": vals.get("password") or ""}
+        if login not in found:
+            found.append(login)
+    return found
+
+
+def auto_setup_database(cfg, logins=None, connect_for=None):
+    """At the start: when there's no read-only database user yet, make it with Open Dental's own login. Returns
+    "ready" (one already set), "made", or "needs a hand" (the agent still works, through the API Service only)."""
+    if str((cfg.get("database") or {}).get("user") or "").strip():
+        return "ready"
+    for login in (open_dental_logins() if logins is None else logins):
+        db = dict(DEFAULTS["database"])
+        db.update(cfg.get("database") or {})
+        db.update(host=login["host"], name=login["name"])
+        trial = dict(cfg, database=db)
+        connect = connect_for(login) if connect_for else None
+        if setup_database(trial, login["user"], login["password"], connect=connect, save=True, quiet=True):
+            cfg["database"] = trial["database"]
+            return "made"
+    log.warning("The read-only database user couldn't be made by itself (Open Dental's database login isn't readable "
+                "here). The agent works through the API Service only. Profound can run:  ProfoundAgent.exe "
+                "setup-database")
+    return "needs a hand"
 
 
 def check(agent):
@@ -759,10 +837,40 @@ def check(agent):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ProfoundAgent", description="Profound Agent for Open Dental")
-    p.add_argument("command", nargs="?", default="run", choices=["run", "check", "once", "compare", "setup-database"])
+    p.add_argument("command", nargs="?", default=None,
+                   choices=["run", "check", "once", "compare", "setup-database", "install", "uninstall"])
     p.add_argument("--config", help="path to agent.json (default: next to the program)")
+    p.add_argument("--from", dest="src", help=argparse.SUPPRESS)       # the installer, restarted as administrator
     a = p.parse_args(argv)
+    if a.command is None:
+        # Dec 15: double-clicked where it was downloaded (not its installed folder): it installs itself
+        try:
+            import installer
+        except ImportError:
+            from agent import installer
+        frozen = getattr(sys, "frozen", False)
+        a.command = "install" if frozen and os.path.normcase(HERE) != os.path.normcase(installer.INSTALL_DIR) else "run"
+    if a.command in ("install", "uninstall"):
+        try:
+            import installer
+        except ImportError:
+            from agent import installer
+        try:
+            ok = (installer.install(a.src or HERE) if a.command == "install" else installer.uninstall())
+        except Exception as e:                 # never a window that closes on an error nobody could read
+            print(f"Something went wrong: {type(e).__name__}: {str(e)[:300]}")
+            print("Tell Profound what this says.")
+            ok = False
+        if ok == installer.ELEVATED:          # Dec 15: the first window had nothing to say; it just closes
+            return 0
+        if getattr(sys, "frozen", False):
+            input("\nPress Enter to close this window.")
+        return 0 if ok else 1
     cfg = load_config(a.config)
+    if a.command in ("run", "check"):
+        if a.command == "run":
+            setup_logging()
+        auto_setup_database(cfg)
     agent = Agent(cfg)
     if a.command == "check":
         return 0 if check(agent) else 1
@@ -776,7 +884,6 @@ def main(argv=None):
         agent.deleted_since()
         print(f"appointments from {cfg['days_back']} day(s) back to {cfg['days_ahead']} days ahead: {len(agent.known)}")
         return 0
-    setup_logging()
     signal.signal(signal.SIGINT, lambda *_: agent.stop.set())
     signal.signal(signal.SIGTERM, lambda *_: agent.stop.set())
     agent.run()

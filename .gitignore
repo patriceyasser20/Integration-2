@@ -50,5 +50,8 @@ ghl_auth.json
 # Profound Agent (clinic computer): its settings hold keys; the built program is made by agent\build.cmd
 agent/agent.json
 agent/agent_state.json
+agent/agent_database.json
+agent/dist/agent_database.json
 agent/dist/
 agent/build/
+agent/WinSW-x64.exe
