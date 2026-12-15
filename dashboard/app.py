@@ -2577,11 +2577,15 @@ def clinic_program():
                 raise ValueError("pick the file first")
             rel = agent_release.save(path, f.filename, f.stream, current_user()["email"])
             store.audit(current_user()["email"], "uploaded a new clinic computer program", rel["version"])
-            note = (f"Version {rel['version']} is ready. Every clinic's computer takes it by itself within an hour; "
-                    f"the list below shows each one as it does.")
+            flash(f"Version {rel['version']} is ready. Every clinic's computer takes it by itself within an hour; "
+                  f"the list below shows each one as it does.")
+            return redirect(url_for("dashboard.clinic_program"))   # a reload doesn't send the file again
         except ValueError as e:
             error = f"Not uploaded: {e}."
     rel = agent_release.info(path)
+    if rel:
+        rel = dict(rel, uploaded_local=clinics.local_time(rel.get("uploaded_ts") or 0) if rel.get("uploaded_ts")
+                   else rel.get("uploaded_at"))
     rows = []
     for c in clinics.all_clinics():
         if c.get("system_key") != "opendental":

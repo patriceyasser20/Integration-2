@@ -77,7 +77,7 @@ def save(path, filename, stream, who):
         raise ValueError("that file isn't the program (a Windows program file was expected)")
     os.replace(tmp, os.path.join(path, "ProfoundAgent.exe"))
     data = {"version": version, "sha256": digest.hexdigest(), "size": size,
-            "uploaded_at": time.strftime("%Y-%m-%d %H:%M:%S"), "uploaded_by": who}
+            "uploaded_at": time.strftime("%Y-%m-%d %H:%M:%S"), "uploaded_ts": time.time(), "uploaded_by": who}
     with open(os.path.join(path, "release.json.tmp"), "w", encoding="utf-8") as f:
         json.dump(data, f)
     os.replace(os.path.join(path, "release.json.tmp"), os.path.join(path, "release.json"))

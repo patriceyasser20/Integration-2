@@ -6,7 +6,7 @@
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 
 <div class="card"><h3 style="margin:0 0 8px">Version clinics get</h3>
-{% if rel %}<p style="margin:0">{{ rel.version }} <span class="small muted">· uploaded {{ rel.uploaded_at }} by {{ rel.uploaded_by }}</span></p>
+{% if rel %}<p style="margin:0">{{ rel.version }} <span class="small muted">· uploaded {{ rel.uploaded_local }} by {{ rel.uploaded_by }}</span></p>
 {% else %}<p style="margin:0" class="muted">None uploaded yet: clinic computers keep the version they were installed with.</p>{% endif %}
 </div>
 

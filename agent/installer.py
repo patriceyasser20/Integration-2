@@ -165,6 +165,8 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
 
     # 1. the install file
     src_file = find_install_file(src_dir)
+    if not src_file and os.path.exists(os.path.join(install_dir, "agent.json")):
+        src_file = os.path.join(install_dir, "agent.json")   # already installed here: just a newer program
     if not src_file:
         say("The install file isn't next to this program.")
         say("Download it from the Profound dashboard (Clinic computer tab), put it in the same folder as")

@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")

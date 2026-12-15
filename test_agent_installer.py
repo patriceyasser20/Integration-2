@@ -167,6 +167,12 @@ check("it starts at boot right away, not 'delayed' (Dec 15: a delayed start didn
       and "<startmode>Automatic</startmode>" in installer.SERVICE_XML
       and ["sc.exe", "config", installer.SERVICE, "start=", "auto"] in win.cmds)
 
+win.cmds.clear()
+ok, said, _ = run(win, tempfile.mkdtemp(), install_dir=target)    # a newer program alone, no install file next to it
+check("already installed: a newer program alone updates it, with the installed file (nothing to copy)",
+      ok and "Install file found" in said and os.path.exists(os.path.join(target, "agent.json"))
+      and win.cmds[-1][-1] == "start")
+
 print("--- 4. Open Dental keeps its database password scrambled: asked once, hidden")
 FakePA.db_result = "needs a hand"
 answers = iter(["wrong", "right-pw"])

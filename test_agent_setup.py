@@ -183,7 +183,9 @@ check("in the Admin menu, plain words, nothing uploaded yet", "Clinic program" i
 prog = b"MZ" + os.urandom(1_100_000)
 r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.9.0.exe")},
            content_type="multipart/form-data")
-page = r.get_data(as_text=True)
+check("after the upload the page is opened again (a reload doesn't send the file twice)",
+      r.status_code == 302 and r.headers["Location"].endswith(CP))
+page = a.get(CP).get_data(as_text=True)
 check("uploaded: ready, every clinic computer takes it by itself", "Version 0.9.0 is ready" in page
       and "within an hour" in page)
 beat("rend", {"route": "agent", "last_seen": time.time() - 5, "version": "0.4.0"})
