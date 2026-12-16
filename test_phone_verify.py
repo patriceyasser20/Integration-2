@@ -8,6 +8,7 @@ Dec 15, 1:49 PM (Patrice): only Demo Dental's forms (bk514768, od230196) until i
 true / false on a clinic overrides that. Off: no Verify, no texts, no note line: the form as before."""
 import json
 import os
+import time
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -96,7 +97,7 @@ while d.weekday() != 1:
 class GHL:
     def __init__(self):
         self.contacts = {"+14165550500": {"id": "MUM", "firstName": "Sara", "lastName": "Lewis"}}
-        self.sms, self.made, self.notes, self.tags, self.fail_sms = [], [], [], [], False
+        self.sms, self.made, self.notes, self.tags, self.fail_sms, self.renamed = [], [], [], [], False, []
 
     def get_calendar_events(self, *a, **k):
         return []
@@ -117,6 +118,12 @@ class GHL:
         if self.fail_sms:
             raise RuntimeError("400 no phone number on this sub-account")
         self.sms.append((contact_id, text))
+
+    def update_contact_name(self, cid, first, last):
+        self.renamed.append((cid, first, last))
+        for c in self.contacts.values():
+            if c["id"] == cid:
+                c["firstName"], c["lastName"] = first, last
 
     def add_contact_tags(self, cid, tags):
         self.tags.append((cid, tuple(tags)))
@@ -197,6 +204,96 @@ check("no proof (a page opened before the change): booked, not verified (nobody 
 
 check("...and no tags anywhere after the bookings either", ghl.tags == [])
 
+print("--- (Dec 15, 2:32 PM) the name changed after verifying: still ONE contact")
+r = c.post("/scheduler/verify/send", json={"phone": "12267714476", "first_name": "Pawlo", "last_name": "Jeffrey"})
+code = code_of(ghl.sms[-1][1])
+made = len(ghl.made)
+check("verify as 'Pawlo Jeffrey': a contact made for the text", made and ghl.made[-1][:3] == ("Pawlo", "Jeffrey", "+12267714476"))
+pid = ghl.contacts["+12267714476"]["id"]
+tk = c.post("/scheduler/verify/check", json={"phone": "12267714476", "code": code}).get_json()["token"]
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, first_name="Verify", last_name="Phonenumber",
+           phone="+12267714476", phone_token=tk, time="13:00", date=(d + timedelta(days=14)).isoformat())]})
+check("booked as 'Verify Phonenumber': no second contact", r.status_code == 200 and len(ghl.made) == made)
+check("...the contact made for the text is renamed to the booking's name and used",
+      (pid, "Verify", "Phonenumber") in ghl.renamed and ghl.notes[-1][0] == pid)
+check("...not flagged as someone else's number", "PLEASE CHECK" not in ghl.notes[-1][1]
+      and "Cell phone verified by text: Yes." in ghl.notes[-1][1])
+print("--- ...even if GHL still shows the old name for a moment (its save says: duplicate of that contact)")
+import requests as _rq  # noqa: E402
+class Stale(GHL):
+    def upsert_contact(self, first, last, phone, email, tags=None, extra=None):
+        c = self.contacts.get(phone)
+        if c and phone and (c.get("_old") or (c["firstName"], c["lastName"]) != (first, last)):
+            resp = _rq.Response(); resp.status_code = 400
+            resp._content = json.dumps({"message": "This location does not allow duplicated contacts.",
+                                        "meta": {"contactName": "Kim Old", "contactId": c["id"], "matchingField": "phone"}}).encode()
+            raise _rq.HTTPError("400 duplicate", response=resp)
+        return GHL.upsert_contact(self, first, last, phone, email, tags, extra)
+
+    def update_contact_name(self, cid, first, last):
+        self.renamed.append((cid, first, last))   # renamed, but GHL's lookups still say "Kim Old" for a moment
+        for c in self.contacts.values():
+            if c["id"] == cid:
+                c["_old"] = True
+stale = Stale()
+scheduler._clients = lambda: (None, stale)
+r = c.post("/scheduler/verify/send", json={"phone": "12267714000", "first_name": "Kim", "last_name": "Old"})
+sc = code_of(stale.sms[-1][1])
+st = c.post("/scheduler/verify/check", json={"phone": "12267714000", "code": sc}).get_json()["token"]
+kid = stale.contacts["+12267714000"]["id"]
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, first_name="Kim", last_name="New",
+           phone="+12267714000", phone_token=st, time="16:00", date=(d + timedelta(days=14)).isoformat())]})
+check("still one contact: the booking uses the contact taken over, not flagged",
+      r.status_code == 200 and len(stale.made) == 1 and stale.notes and stale.notes[-1][0] == kid
+      and "PLEASE CHECK" not in stale.notes[-1][1])
+scheduler._clients = lambda: (None, ghl)
+before = list(ghl.renamed)
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, first_name="Other", last_name="Person",
+           phone="+12267714476", time="14:00", date=(d + timedelta(days=14)).isoformat())]})
+check("only once: a later booking by someone else on that number doesn't rename it again",
+      ghl.renamed == before and "PLEASE CHECK" in ghl.notes[-1][1])
+pv._codes.pop("+14165550500", None)   # (asked for a code earlier in this test: no 30 s wait here)
+r = c.post("/scheduler/verify/send", json={"phone": "14165550500", "first_name": "Zed", "last_name": "Zee"})
+mum_code = code_of(ghl.sms[-1][1])
+mt = c.post("/scheduler/verify/check", json={"phone": "14165550500", "code": mum_code}).get_json()["token"]
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [dict(BODY, first_name="Adam", last_name="Lewis",
+           phone="+14165550500", phone_token=mt, time="15:00", date=(d + timedelta(days=14)).isoformat())]})
+check("a contact that existed before the code (mum's) is never renamed",
+      not any(x[0] == "MUM" for x in ghl.renamed) and ghl.contacts["+14165550500"]["firstName"] == "Sara")
+pv.remember("C-RESTART", "+14165550321")
+saved = json.load(open(pv.MADE_FILE))
+check("the contacts made for codes are kept on disk: only the contact id, the number and the time",
+      set(saved["C-RESTART"]) == {"phone", "at"} and saved["C-RESTART"]["phone"] == "+14165550321")
+pv._made.clear()
+check("...so a restart still knows them (and only for that number)",
+      pv.claim("C-RESTART", "+14165550999") is False and pv.claim("C-RESTART", "+14165550321") is True
+      and pv.claim("C-RESTART", "+14165550321") is False)
+pv.remember("C-OLD", "+14165550322", now=time.time() - 2 * 86400)
+check("...for a day only", pv.claim("C-OLD", "+14165550322") is False)
+
+print("--- (Dec 15, 2:45 PM) a family books together on one phone, verified under a name none of them books with")
+scheduler._hits.clear()
+fam = GHL()
+scheduler._clients = lambda: (None, fam)
+c.post("/scheduler/verify/send", json={"phone": "12267714111", "first_name": "Typed", "last_name": "First"})
+ft = c.post("/scheduler/verify/check", json={"phone": "12267714111", "code": code_of(fam.sms[-1][1])}).get_json()["token"]
+fid = fam.contacts["+12267714111"]["id"]
+day = (d + timedelta(days=21)).isoformat()
+r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [
+    dict(BODY, first_name="Maria", last_name="Gomez", email="maria@test.com", phone="+12267714111", phone_token=ft, time="14:00", date=day),
+    dict(BODY, first_name="Leo", last_name="Gomez", email="maria@test.com", phone="+12267714111", phone_token=ft, time="15:00", date=day)]})
+mine = [n for n in fam.notes if n[0] == fid]
+leo = [m for m in fam.made if m[0] == "Leo"]
+check("the first patient (Maria) takes over the contact made for the code: renamed, one contact for the phone",
+      r.status_code == 200 and (fid, "Maria", "Gomez") in fam.renamed and mine and "PLEASE CHECK" not in mine[-1][1])
+check("...the second (Leo) gets his own contact without the shared phone and email, as any family booking",
+      len(leo) == 1 and leo[0][2] == "" and leo[0][3] in ("", None) and "Shared contact details" in leo[0][4])
+check("...his note says he shares Maria's details (not 'someone else's number'), and he isn't the renamed one",
+      any("Booked in the same visit as Maria Gomez" in n[1] and "PLEASE CHECK" not in n[1] for n in fam.notes if n[0] != fid)
+      and len(fam.renamed) == 1)
+check("...both bookings say the cell was verified", sum("verified by text: Yes" in n[1] for n in fam.notes) == 2)
+scheduler._clients = lambda: (None, ghl)
+scheduler._hits.clear()   # (many test bookings from one address: the per-hour limit isn't what's tested here)
 print("--- only Demo Dental's forms (until it's proven)")
 check("Demo Dental (bk514768): on, the form is told so", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
 os.environ["CLINIC_ID"] = "od230196"

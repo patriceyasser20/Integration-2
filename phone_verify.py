@@ -7,9 +7,13 @@ restart just means "Resend code"), stored as a hash, never sent back to the brow
     check(phone, code)     -> "ok" | "wrong" | "expired" | "tries" | "none"   ("ok" only once per code)
     token(phone, verified) -> a signed proof for the booking: verified, or "the text couldn't be sent"
     read(token, phone)     -> True (verified) | False (couldn't be texted) | None (no / wrong / old proof)
+    remember(cid, phone)   -> (Dec 15) the server made this GHL contact only to text a code (GHL texts contacts)
+    claim(cid, phone)      -> True once, within a day: the booking for that number takes that contact over (renamed
+                              to the booking's name) instead of seeing "someone else's number" and making a second one
 """
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import threading
@@ -21,7 +25,11 @@ SENDS_PER_HOUR = 5         # and 5 an hour
 MAX_TRIES = 5              # wrong codes before a new one is needed
 TOKEN_SECONDS = 4 * 3600   # a proof is good for 4 hours (time to finish the booking)
 
+MADE_SECONDS = 86400      # a contact made for a code can be taken over by its booking for a day
+MADE_FILE = "verify_contacts.json"   # in the clinic's own folder: contact id -> {phone, at} (no names)
+
 _lock = threading.Lock()
+_made = {}
 _codes = {}   # phone -> {"hash", "exp", "tries", "sends": [times]}
 
 
@@ -113,3 +121,47 @@ def read(tok, phone, now=None):
     if v not in ("0", "1") or now > exp or not phone or not hmac.compare_digest(sig, _sig(phone, v, exp)):
         return None
     return v == "1"
+
+
+def _load_made():
+    if _made:
+        return
+    try:
+        with open(MADE_FILE, encoding="utf-8") as fh:
+            _made.update(json.load(fh) or {})
+    except (OSError, ValueError):
+        pass
+
+
+def _save_made(now):
+    for k in [k for k, v in _made.items() if now - float(v.get("at", 0)) > MADE_SECONDS]:
+        _made.pop(k, None)
+    try:
+        tmp = MADE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(_made, fh)
+        os.replace(tmp, MADE_FILE)
+    except OSError:
+        pass
+
+
+def remember(cid, phone, now=None):
+    now = time.time() if now is None else now
+    if not cid or not phone:
+        return
+    with _lock:
+        _load_made()
+        _made[str(cid)] = {"phone": phone, "at": now}
+        _save_made(time.time())
+
+
+def claim(cid, phone, now=None):
+    now = time.time() if now is None else now
+    with _lock:
+        _load_made()
+        e = _made.get(str(cid))
+        if not e or e.get("phone") != phone or now - float(e.get("at", 0)) > MADE_SECONDS:
+            return False
+        _made.pop(str(cid), None)
+        _save_made(now)
+        return True

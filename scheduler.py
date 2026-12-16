@@ -1077,6 +1077,8 @@ def _texting_contact(ghl, phone, first, last):
     cid = (res.get("contact") or {}).get("id") or res.get("id")
     if not cid:
         raise RuntimeError("no contact id")
+    import phone_verify
+    phone_verify.remember(cid, phone)   # (Dec 15) its booking takes it over, whatever name is booked
     return cid
 
 
@@ -1559,6 +1561,20 @@ def _upsert(ghl, f, phone, email, tags):
     raise RuntimeError("couldn't save the contact")
 
 
+def _made_for_code(ghl, cid, phone, f):
+    """(Dec 15) The contact was made by the server only to text this number a code (the name typed then; the patient
+    may change it before booking): it's renamed to the booking's name and used, once. False for any other contact."""
+    import phone_verify
+    if not phone_verify.claim(cid, phone):
+        return False
+    try:
+        ghl.update_contact_name(cid, f["first"], f["last"])
+        return True
+    except Exception as e:
+        log(f"Scheduler: couldn't rename the contact made for the code ({str(e)[:120]}).")
+        return False
+
+
 def _contact(ghl, f, shares=None, info=None):
     """The GHL contact id for this patient. A phone / email that already belongs to ANOTHER person (a family
     member) never overwrites that person's contact: the patient gets a contact of their own, without them."""
@@ -1578,12 +1594,14 @@ def _contact(ghl, f, shares=None, info=None):
     # Someone ELSE (a family member) must never be renamed or reused: that is how one patient's booking
     # ended up on another's chart.
     want = (f["first"].strip().lower(), f["last"].strip().lower())
-    same_id, others = None, {}
+    same_id, others, taken = None, {}, None
     for kind, val in (("email", email), ("phone", phone)):
         hit = _lookup_contact(ghl, **{kind: val}) if val else None
         if not hit:
             continue
         nm = (str(hit.get("firstName", "")).strip().lower(), str(hit.get("lastName", "")).strip().lower())
+        if kind == "phone" and nm != want and hit.get("id") and _made_for_code(ghl, hit["id"], val, f):
+            nm, taken = want, hit["id"]   # (Dec 15) made only to text this number a code: it's this patient's
         if nm == want:
             same_id = same_id or hit.get("id")
         else:
@@ -1606,6 +1624,9 @@ def _contact(ghl, f, shares=None, info=None):
         info["email_kept"], info["phone_kept"] = bool(email), bool(phone)
     except _Duplicate as d:
         name = str(d.meta.get("contactName", "")).strip().lower()
+        if taken and d.meta.get("contactId") == taken:   # (Dec 15) the contact made for the code, renamed just now
+            info["email_kept"] = info["phone_kept"] = True   # (GHL may still show its old name for a moment)
+            return taken
         if name == f"{f['first']} {f['last']}".strip().lower() and d.meta.get("contactId"):
             info["email_kept"] = info["phone_kept"] = True
             return d.meta["contactId"]   # the same person is already a contact: use it
