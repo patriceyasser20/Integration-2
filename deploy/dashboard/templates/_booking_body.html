@@ -124,6 +124,10 @@
 <label>How far ahead (days)<input type="number" name="window" min="1" max="365" value="{{ f.get('window') if f else v.window }}"></label>
 </div>
 <p class="small muted" style="margin:10px 0 0">Example: every 30 minutes offers 9:00, 9:30, 10:00…; a notice of 4 hours means nobody can book a time less than 4 hours away.</p>
+<input type="hidden" name="tz_shown" value="1">{% set tzv = f.get('tz') if f else v.tz %}
+<label class="small" style="display:block;margin-top:14px"><b>Time zone</b><br>
+<select name="tz">{% for z, label in tz_choices(v.tz) %}<option value="{{ z }}" {{ 'selected' if z == tzv }}>{{ label }}</option>{% endfor %}</select></label>
+<p class="small muted" style="margin:6px 0 0">The clinic's own time zone. The booking form's times are the clinic's clock times, so they keep their numbers{% if c.system_key != 'ghl_only' %}; this decides which moment they are in {{ 'Oryx' if c.system_key == 'oryx' else 'Open Dental' }} and GHL{% else %}; this decides which moment they are in GHL{% endif %}. Saving restarts only this clinic.</p>
 {% if c.system_key != 'ghl_only' %}<input type="hidden" name="double_shown" value="1">
 <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin-top:14px"><input type="checkbox" name="double" value="1" {{ 'checked' if (f.get('double') if f else v.double) }}>
 <span><b>Allow double booking</b><br><span class="muted">On: the booking form still offers a time when the chair is taken, and books it into that chair (two appointments at once){% if c.system_key != 'oryx' %}, and double bookings made in Open Dental are left as they are. Off: a taken time isn't offered, and a double booking made in Open Dental is moved to the Unscheduled List{% else %}. Off: a taken time isn't offered{% endif %}.</span></span></label>{% endif %}

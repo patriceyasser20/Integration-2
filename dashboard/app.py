@@ -244,6 +244,7 @@ def _ctx():
             "side_open": side_open,
             "first_tab": lambda cid: _booking_only_home(u, cid),
             "move_pending": _move_pending,
+            "tz_choices": booking.tz_choices,   # Dec 16: Booking rules' Time zone picker
             "clinic_running": lambda cid: _registry().running(cid),   # Dec 6: the Stop button in the clinic's tab row
             "systems": dict(clinics.SYSTEMS, unknown="Not recognised"), "csrf": session.get("csrf", "")}
 

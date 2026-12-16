@@ -33,7 +33,17 @@ CODE = re.compile(r"^[A-Za-z0-9.]{1,10}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
 NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
-         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS", "PREVENT_DOUBLE_BOOKING")
+         "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS", "PREVENT_DOUBLE_BOOKING",
+         "GHL_TIMEZONE")
+# (Dec 16) the clinic's time zone (GHL_TIMEZONE): the whole clinic's, not only the booking form's. Names follow daylight
+# saving on their own (never a fixed offset). The shared default is Eastern (config_defaults: America/Toronto).
+TIMEZONES = [("America/Toronto", "Eastern Time"), ("America/Chicago", "Central Time"),
+             ("America/Regina", "Central Time, no daylight saving (Saskatchewan)"),
+             ("America/Denver", "Mountain Time"), ("America/Phoenix", "Mountain Time, no daylight saving (Arizona)"),
+             ("America/Los_Angeles", "Pacific Time"), ("America/Halifax", "Atlantic Time"),
+             ("America/St_Johns", "Newfoundland Time"), ("America/Anchorage", "Alaska Time"),
+             ("Pacific/Honolulu", "Hawaii Time")]
+DEFAULT_TZ = "America/Toronto"
 
 
 def chairs(cid):
@@ -199,8 +209,28 @@ def current(c):
             "window": val("SCHEDULER_WINDOW_DAYS", 60),
             # Dec 14: the clinic's "Allow double booking" switch (PREVENT_DOUBLE_BOOKING, on = not allowed)
             "double": str(val("PREVENT_DOUBLE_BOOKING", True)).strip().lower() in ("false", "0", "no", "off"),
+            "tz": _tz_name(val("GHL_TIMEZONE", DEFAULT_TZ)),   # (Dec 16)
             "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
                          if isinstance(x, dict) and "op" in x and str(x.get("op")) != "*" and x.get("online") is not False]}
+
+
+def _tz_name(v):
+    """A saved zone as its plain name ('"America/Chicago"' as written by as_settings, or America/Chicago)."""
+    v = str(v or "").strip()
+    if v[:1] == '"':
+        try:
+            v = json.loads(v)
+        except ValueError:
+            v = v.strip('"')
+    return v or DEFAULT_TZ
+
+
+def tz_choices(current_tz):
+    """[(name, label)] for the picker: the US and Canada zones, plus the clinic's own if it uses another name."""
+    out = list(TIMEZONES)
+    if current_tz and current_tz not in dict(out):
+        out.append((current_tz, current_tz))
+    return out
 
 
 def _od_days(v):
@@ -355,6 +385,11 @@ def parse(form, cur, bookable, with_types=True, logo=None):
              "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
              "SCHEDULER_MIN_NOTICE_HOURS": _num(form, "notice", 0, 168, "Minimum notice"),
              "SCHEDULER_WINDOW_DAYS": _num(form, "window", 1, 365, "Days ahead")}
+    if form.get("tz_shown"):   # (Dec 16) the clinic's time zone; an older page without it leaves it as it was
+        tz = str(form.get("tz", "")).strip()
+        if tz not in dict(tz_choices(cur.get("tz"))):
+            raise ValueError("Pick the clinic's time zone from the list")
+        rules["GHL_TIMEZONE"] = tz
     if form.get("double_shown"):   # Dec 14: "Allow double booking" (Open Dental / Oryx clinics; the card shows it)
         rules["PREVENT_DOUBLE_BOOKING"] = not form.get("double")
     if not with_types:

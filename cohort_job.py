@@ -53,8 +53,8 @@ def log(msg):
 def now_local():
     try:
         from zoneinfo import ZoneInfo
-        return datetime.now(ZoneInfo(os.environ.get("GHL_TIMEZONE") or getattr(config, "GHL_TIMEZONE", "")
-                                     or "America/Toronto")).replace(tzinfo=None)
+        return datetime.now(ZoneInfo(getattr(config, "GHL_TIMEZONE", "") or os.environ.get("GHL_TIMEZONE")
+                                     or "America/Toronto")).replace(tzinfo=None)   # (Dec 16) the clinic's own zone first
     except Exception:
         return datetime.now()
 
