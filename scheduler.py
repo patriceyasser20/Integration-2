@@ -933,6 +933,47 @@ def _workflow_clinic():
         return False
 
 
+BOOKING_WORKFLOW = "Online Booking Email"   # (Dec 16) the clinic's booking-email workflow, found by this name
+_wf_cache = {}   # clinic -> (workflow id, when found)
+
+
+def _booking_workflow(ghl):
+    """(Dec 16) The id of the clinic's "Online Booking Email" workflow (its name, any case; a published one first),
+    remembered for an hour. None if there is none."""
+    try:
+        import ghl_auth
+        key = ghl_auth.clinic()
+    except Exception:
+        key = ""
+    hit = _wf_cache.get(key)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    named = [w for w in (ghl.list_workflows() or [])
+             if str(w.get("name") or "").strip().lower() == BOOKING_WORKFLOW.lower() and w.get("id")]
+    named.sort(key=lambda w: str(w.get("status") or "").lower() != "published")
+    wid = named[0]["id"] if named else None
+    if wid:
+        _wf_cache[key] = (wid, time.time())
+    return wid
+
+
+def _start_workflow(ghl, contact_id, name):
+    """(Dec 16, Patrice: "don't send email through the server, send all email through the workflow") A patient
+    whose own contact has no phone or email (they belong to someone else) sends no form to GHL, so the workflow's
+    trigger can't fire: the server puts their contact into the workflow instead (no tag). Called once their Booking
+    fields are written. Never raises; if it can't, the clinic isn't emailed about this booking (logged)."""
+    try:
+        wid = _booking_workflow(ghl)
+        if not wid:
+            raise RuntimeError(f'no workflow named "{BOOKING_WORKFLOW}" in this clinic\'s GHL')
+        ghl.add_to_workflow(contact_id, wid)
+        log(f'Scheduler: {name} put into the clinic\'s "{BOOKING_WORKFLOW}" workflow (their contact has no phone or '
+            f'email of its own, so no form went to GHL).')
+    except Exception as e:
+        log(f'Scheduler: couldn\'t put {name} into the clinic\'s "{BOOKING_WORKFLOW}" workflow ({str(e)[:150]}): '
+            f'the clinic wasn\'t emailed about this booking.')
+
+
 def _belongs(info):
     """(Dec 12, Patrice) Whose the patient's email / phone are when they belong to someone else:
     "Email belongs to: Jade Franklin", "Phone and email belong to: Jana Tadros", or ""."""
@@ -941,6 +982,28 @@ def _belongs(info):
     if e and p and e == p:
         return f"Phone and email belong to: {e}"
     return "; ".join(x for x in (f"Email belongs to: {e}" if e else "", f"Phone belongs to: {p}" if p else "") if x)
+
+
+def _contact_url(cid):
+    """(Dec 16) The contact's page in GHL (as the dashboard links it)."""
+    loc = getattr(config, "GHL_LOCATION_ID", "") or ""
+    return f"https://app.gohighlevel.com/v2/location/{loc}/contacts/detail/{cid}" if loc and cid else ""
+
+
+def _belongs_html(info):
+    """(Dec 16, Patrice) For the workflow's clinic email (Booking Belongs To): whose the typed phone / email are, each
+    owner's name linked to their contact in GHL. "" when they are the patient's own."""
+    import html as _h
+    names, ids = info.get("foreign_names") or {}, info.get("foreign_ids") or {}
+
+    def who(kind):
+        n, url = _h.escape(names[kind]), _contact_url(ids.get(kind))
+        return f'<a href="{_h.escape(url)}">{n}</a>' if url else n
+    e, p = names.get("email"), names.get("phone")
+    if e and p and e == p and ids.get("email", ids.get("phone")) == ids.get("phone", ids.get("email")):
+        return f"Phone and email belong to: {who('email')}"
+    return "<br>".join(x for x in (f"Email belongs to: {who('email')}" if e else "",
+                                   f"Phone belongs to: {who('phone')}" if p else "") if x)
 
 
 def _ghl_ids(f, info):
@@ -988,6 +1051,7 @@ def _typed_fields(f, info=None):
     for field, kind, val in (("Booking Email", "email", f.get("email") or ""),
                              ("Booking Phone", "phone", _show_phone(f.get("phone")))):
         out[field] = (f"{val} (belongs to {names[kind]})" if val and names.get(kind) else val) or "-"
+    out["Booking Belongs To"] = _belongs_html(info or {})   # (Dec 16) "" clears an earlier booking's
     return out
 
 
@@ -1215,8 +1279,9 @@ def scheduler_book():
     except Exception as e:
         log(f"Scheduler: couldn't send the clinic alert: {e}")
     if event_id:   # the calendar's BCC addresses get a hidden copy (booking_bcc.py, Dec 4)
+        if wf and not any(ids.values()):   # (Dec 16) the workflow, never the server
+            _start_workflow(ghl, contact_id, _display_name(f))
         _bcc_note(cal, _display_name(f), t["name"], _when(start), phone=f["phone"], email=f["email"],
-                  server=wf and not any(ids.values()),
                   new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "",
                   belongs=_belongs(info))
     if event_id:   # booked with someone else's email: that address gets the confirmation (Dec 4)
@@ -1272,6 +1337,7 @@ def scheduler_book_many():
     od, ghl = _clients()
     results, booked, family, owners = [], [], [], {}   # family / owners: the confirmation for a shared email (Dec 4)
     wf = _workflow_clinic()   # (Dec 11) the clinic's GHL workflow sends its booking emails
+    to_start = []   # (Dec 16) contacts the server puts into the booking-email workflow
     lead, groups, done = {}, {}, {}   # (Dec 11) who is in whose family email; each booked patient's contact
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
@@ -1293,6 +1359,12 @@ def scheduler_book_many():
                                and (e["first"].lower(), e["last"].lower()) != (f["first"].lower(), f["last"].lower())), None)
                 info = {}
                 contact_id = _contact(ghl, f, shares=shares, info=info)
+                if shares is not None:   # (Dec 16) the visit's patient whose details these are: their contact
+                    k_ = next((k for k in range(i) if parsed[k][1] is shares), None)
+                    owner_cid = (done.get(k_) or {}).get("contact")
+                    for kind in ("email", "phone"):
+                        if owner_cid and shares[kind] and shares[kind] == f[kind]:
+                            info.setdefault("foreign_ids", {}).setdefault(kind, owner_cid)
                 if info.get("email_kept"):   # (Dec 4) whose contact has each email given in this visit
                     owners.setdefault(f["email"], contact_id)
                 elif info.get("email_owner"):
@@ -1320,8 +1392,9 @@ def scheduler_book_many():
                 else:
                     groups[i] = [(f, t["name"], start)]
                 done[i] = {"contact": contact_id, "ids": row["ghl"], "kept": info.get("email_kept", True)}
+                if wf and not any(row["ghl"].values()) and j is None:   # (Dec 16) after the fields: below
+                    to_start.append((contact_id, _display_name(f)))
                 _bcc_note(cal, _display_name(f), t["name"], row["when"], phone=f["phone"], email=f["email"],
-                          server=wf and not any(row["ghl"].values()) and j is None,
                   new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "",
                   belongs=_belongs(info))
                 if _belongs(info) and (any(row["ghl"].values()) or j is None):
@@ -1369,6 +1442,8 @@ def scheduler_book_many():
         if len(items) > 1 and k in done:
             _write_fields(ghl, done[k]["contact"], _family_fields(items))
             results[k]["also"] = [_display_name(f) for f, _ty, _st in items[1:]]   # (Dec 12) in their GHL form
+    for cid_, name_ in to_start:   # (Dec 16) their Booking fields are written by now
+        _start_workflow(ghl, cid_, name_)
     for r in family:   # booked with an email another patient of the visit (or another contact) has: theirs gets it
         r["owner"] = r["owner"] or owners.get(r["email"])
     _family_in_background(family)
@@ -1436,7 +1511,7 @@ def _send_family_emails(rows):
     person's chart), so GHL's own "Appointment confirmed" email can't reach them: that address gets it from here,
     through the clinic's GHL (it shows in that contact's conversation). One email per contact for the visit; only
     for calendars whose own "Email the patient" is on in GHL. Best effort: any failure is logged, nothing else."""
-    try:
+    try:   # (Dec 16, Patrice) still sent at a workflow clinic: the workflow can only email the contact's own address
         _od, ghl = _clients()
         on, by_owner, wf = {}, {}, _workflow_clinic()
         for r in rows:
@@ -1606,6 +1681,8 @@ def _contact(ghl, f, shares=None, info=None):
             same_id = same_id or hit.get("id")
         else:
             others[kind] = hit
+            if hit.get("id"):   # (Dec 16) the owner's contact, linked in the workflow's clinic email
+                info.setdefault("foreign_ids", {})[kind] = hit["id"]
             info.setdefault("foreign_names", {})[kind] = (
                 f"{hit.get('firstName', '')} {hit.get('lastName', '')}".strip() or "another contact")
     info["foreign"] = set(others)   # (Dec 12) never handed to GHL's tracker as this patient's (_ghl_ids)
@@ -1634,6 +1711,8 @@ def _contact(ghl, f, shares=None, info=None):
         field = str(d.meta.get("matchingField", "")).lower()   # drop what clashed first, then both
         if field in ("email", "phone"):
             info.setdefault("foreign_names", {})[field] = info["dup_name"]
+            if d.meta.get("contactId"):
+                info.setdefault("foreign_ids", {})[field] = d.meta["contactId"]
         if field == "email" and d.meta.get("contactId"):
             info["email_owner"] = d.meta["contactId"]
         res = None

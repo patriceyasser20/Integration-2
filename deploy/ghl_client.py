@@ -812,6 +812,15 @@ class GHLClient:
         texting number on the sub-account (in the US also its A2P registration) and conversations/message.write."""
         return self._cal("POST", "/conversations/messages", json={"type": "SMS", "contactId": contact_id, "message": text})
 
+    def list_workflows(self):
+        """(Dec 16) The sub-account's workflows [{id, name, status}] (workflows.readonly)."""
+        data = self._cal("GET", "/workflows/", params={"locationId": config.GHL_LOCATION_ID})
+        return data.get("workflows") or []
+
+    def add_to_workflow(self, contact_id, workflow_id):
+        """(Dec 16) Starts a workflow for the contact, as if its trigger had fired (contacts.write)."""
+        return self._cal("POST", f"/contacts/{contact_id}/workflow/{workflow_id}", json={})
+
     def send_email(self, contact_id, subject, html):
         """An email to the contact from the clinic's GHL (it shows in their conversation). GHL needs the app's
         conversations/message.write permission (Dec 4: a clinic connected before then connects GHL again)."""

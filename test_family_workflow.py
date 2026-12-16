@@ -11,6 +11,14 @@ the patient.
   * The workflow's To: a custom value "Booking To - <calendar>" with the calendar's team member's email (Patrice:
     the team member set in the dashboard), used with To User Type "Custom Email".
 
+(Dec 16, Patrice) "don't send email through the server, send all email through the workflow": a patient whose own
+contact has no phone or email (they belong to someone else) is put into the clinic's "Online Booking Email" workflow
+by the server (GHL's Add Contact to Workflow; found by its name, no tag), after their Booking fields are written. The
+server sends no clinic email at a workflow clinic. 6:37 AM: the one exception, the patient's confirmation when their email
+is someone else's (Eric with his father's): the workflow can't email that address, so it goes from the clinic's GHL
+(that contact's conversation), as before. The workflow's Booking Phone / Booking
+Email show what was typed, with "(belongs to ...)" only when someone else has it (the appointment description's text).
+
     python test_family_workflow.py
 """
 import json
@@ -61,6 +69,22 @@ def _create(cal, contact, s_, e_, title, user_id=None, notify=True, description=
 ghl.create_calendar_appointment = _create
 fields = []
 ghl.set_contact_fields = lambda cid, v: fields.append((cid, dict(v)))
+started, wfs = [], {"list": [{"id": "WF-OTHER", "name": "Birthday", "status": "published"},
+                             {"id": "WF1", "name": "Online Booking Email", "status": "published"}], "fail": False}
+
+
+def _add_to_workflow(cid, wid):
+    if wfs["fail"]:
+        raise RuntimeError("400 workflow not found")
+    started.append((cid, wid, len(fields)))   # how many field writes had happened by then
+
+
+def _list_workflows():
+    return list(wfs["list"])
+
+
+ghl.add_to_workflow = _add_to_workflow
+ghl.list_workflows = _list_workflows
 scheduler._family_in_background = scheduler._send_family_emails   # inline here (a thread on the server)
 WF = {"on": True}
 scheduler._workflow_clinic = lambda: WF["on"]
@@ -75,6 +99,7 @@ config.SCHEDULER_ALERT_EMAILS = ["front@clinic.test"]
 real_bg = clinic_notify.send_in_background
 clinic_notify.send_in_background = clinic_notify.send   # inline
 D2 = (d + timedelta(days=9)).isoformat()
+config.GHL_LOCATION_ID = "LOC1"   # (Dec 16) for the owner's link in Booking Belongs To
 
 
 def many(*people):
@@ -111,6 +136,14 @@ fam = mine[-1] if mine else {}
 check("Sara's contact, last written: the whole family's appointments (the one email)",
       "Sara Lewis" in fam.get("Booking Treatment", "") and "Adam Lewis" in fam.get("Booking Treatment", "")
       and "Lina Lewis" in fam.get("Booking Treatment", "") and "11:00 AM" in fam.get("Booking Date and Time", ""))
+URL = f"https://app.gohighlevel.com/v2/location/{config.GHL_LOCATION_ID}/contacts/detail/"
+sara_id = f"C{nc + 1}"
+own = [v for cid_, v in fields if "Booking Belongs To" in v and "Sara" in v.get("Booking Appointments", "")[:40]]
+adam = [v for cid_, v in fields if "Booking Belongs To" in v and "Adam Lewis" in v.get("Booking Appointments", "")[:40]]
+check("(6:48 AM) Sara's own details: Booking Belongs To is empty (the email shows nothing extra)",
+      bool(own) and own[0]["Booking Belongs To"] == "")
+check("(6:48 AM) Adam's: whose they are, linked to Sara's contact in GHL",
+      bool(adam) and adam[0]["Booking Belongs To"] == f'Phone and email belong to: <a href="{URL}{sara_id}">Sara Lewis</a>')
 check("... New Patient for each, and only the messages written", fam.get("Booking New Patient") ==
       "Sara Lewis: No; Adam Lewis: Yes; Lina Lewis: Yes" and fam.get("Booking Message") == "Adam Lewis: Loose tooth")
 bl = fam.get("Booking Appointments", "").split("<br><br>")
@@ -119,6 +152,8 @@ check("(Dec 12) Booking Appointments: each patient one under the other", len(bl)
       and bl[1].startswith("<b>Adam Lewis</b> (new patient)<br>") and bl[1].endswith("<br>Message: Loose tooth")
       and bl[2].startswith("<b>Lina Lewis</b> (new patient)<br>") and bl[2].endswith(" at 11:00 AM"))
 check("no confirmation from the server (the family's workflow email reaches sara@t.com)", ghl.sent == [])
+check("(Dec 16) nobody put into the workflow by the server: Sara's form starts it, the kids are in her email",
+      started == [])
 check("no clinic email from the server (the workflow's one email has all three)",
       not [n for n in notes if n.get("server") == "1"] and len(notes) == 3)
 check("the old alert email (SCHEDULER_ALERT_EMAILS): not sent (the workflow emails the clinic)", alerts == [])
@@ -142,17 +177,20 @@ check("Adam is in Sara's email (whose details he shares), Omar isn't", "Adam Lew
 check("nothing from the server", ghl.sent == [] and not [n for n in notes if n.get("server") == "1"])
 fields.clear(); notes.clear()
 
-print("--- nobody to share with: the server emails")
+print("--- (Dec 16) nobody to share with: the server puts them into the workflow, emails nothing")
 real_contact = scheduler._contact
 scheduler._contact = lambda ghl_, f, shares=None, info=None: (info.update(email_kept=False, phone_kept=False,
                                                                          email_owner="OLDX"), "CX")[1]
 r = many({"time": "09:00", "first_name": "Kim", "last_name": "Nobody", "email": "x@t.com", "phone": "14165550700"})
 scheduler._contact = real_contact
-check("no form; the server's clinic email; the confirmation to the address's contact",
+check("no form; no clinic email from the server; the confirmation to the address's contact (through GHL)",
       (r.get_json() or {}).get("appointments", [{}])[0].get("ghl") == {"email": "", "phone": ""}
-      and [n["name"] for n in notes if n.get("server") == "1"] == ["Kim Nobody"]
-      and [x[0] for x in ghl.sent] == ["OLDX"])
-ghl.sent.clear(); notes.clear(); fields.clear()
+      and not [n for n in notes if n.get("server") == "1"] and [x[0] for x in ghl.sent] == ["OLDX"])
+check("...their contact is put into the clinic's \"Online Booking Email\" workflow, once, found by its name",
+      [(x[0], x[1]) for x in started] == [("CX", "WF1")])
+check("...only after their Booking fields are on it (the workflow's email reads them)",
+      bool(started) and started[0][2] >= 1 and any(cid_ == "CX" and v.get("Booking Phone") for cid_, v in fields[:started[0][2]]))
+ghl.sent.clear(); notes.clear(); fields.clear(); started.clear()
 
 print("--- the email belongs to someone else, the phone is the patient's own")
 ghl.owners = {"jade@t.com": ("OLDJ", "Jade", "Franklin")}
@@ -161,8 +199,8 @@ rows = (r.get_json() or {}).get("appointments") or []
 check("the form to GHL: the phone only (GHL finds this patient's contact by it, never Jade's)",
       rows and rows[0].get("ghl") == {"email": "", "phone": "+14165550500"})
 check("the workflow emails the clinic: no server email for it", not [n for n in notes if n.get("server") == "1"])
-check("the patient's confirmation: from the server to that address (the workflow can't: no email on the contact)",
-      len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDJ")
+check("the patient's confirmation: through GHL to that address (the workflow can't: no email on the contact)",
+      len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDJ" and started == [])
 check("(Dec 12) her form says whose the email is", rows and rows[0].get("belongs") == "Email belongs to: Jade Franklin"
       and not rows[0].get("name_only"))
 mine = {}
@@ -174,6 +212,8 @@ check("(Dec 12) the appointment's description says whose the email is", bool(des
 check("(Dec 12) the workflow's clinic email can show the email she typed: Booking Email / Booking Phone on her contact",
       mine.get("Booking Email") == "jade@t.com (belongs to Jade Franklin)"
       and mine.get("Booking Phone") == "(416) 555-0500")
+check("(6:48 AM) Booking Belongs To: whose the email is, linked to Jade's contact in GHL",
+      mine.get("Booking Belongs To") == f'Email belongs to: <a href="{URL}OLDJ">Jade Franklin</a>')
 ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
 
 print("--- (Dec 12) the email AND the phone belong to someone else (Nicolas Shawn's test)")
@@ -186,27 +226,59 @@ check("no form to GHL at all (the phone went before: GHL ran the workflow on Jan
       rows and rows[0].get("ok") and rows[0].get("ghl") == {"email": "", "phone": ""})
 check("Nicolas's own contact: neither Jana's email nor her phone", ghl.contacts[-1][2:4] == ("", ""))
 check("(Dec 12) no name-only form (D) unless the clinic is switched to test it", not rows[0].get("name_only"))
-mine = [n for n in notes if n.get("server") == "1"]
-check("the server's clinic email for it, with every detail", len(mine) == 1 and mine[0]["new"] == "Yes"
-      and mine[0]["message"] == "Broken crown" and mine[0]["email"] == "janat@t.com"
-      and mine[0]["phone"] == "+14165550800" and " at 12:30 PM" in mine[0]["when"] and mine[0]["name"] == "Nicolas Shawn")
-subj, text = booking_bcc.clinic_message(mine[0] if mine else {}, "Demo Dental")
-check("... worded like the workflow's clinic email", subj ==
-      "New Website Appointment Form Opportunity in CRM - Immediate Attention Required"
-      and text.startswith("Hi Demo Dental Team,\nThere is a new Appointment Form\n\nNew Patient? Yes\n")
-      and "Patient Name: Nicolas Shawn" in text and f"Patient Treatment: {mine[0]['type'] if mine else '?'}" in text
-      and "Message: Broken crown" in text)
-check("(Dec 12) ... and says whose the details are", mine and mine[0].get("belongs") ==
-      "Phone and email belong to: Jana Tadros" and "Phone and email belong to: Jana Tadros" in text)
+nid = ghl.contacts and f"C{len(ghl.contacts)}"
+check("(Dec 16) no clinic email from the server", not [n for n in notes if n.get("server") == "1"])
 sent = ghl.sent[0][2] if ghl.sent else ""
-check("the patient's confirmation: worded like the workflow's, no address or phone", len(ghl.sent) == 1
-      and ghl.sent[0][0] == "OLDN" and sent.startswith("<p>Hi Nicolas,</p>")
+check("(6:37 AM) the patient's confirmation to Jana's contact (the address he used): worded like the workflow's",
+      len(ghl.sent) == 1 and ghl.sent[0][0] == "OLDN" and sent.startswith("<p>Hi Nicolas,</p>")
       and "Here are the details of your appointment:" in sent and "<b>Nicolas Shawn</b> (new patient)" in sent
-      and "Message: Broken crown" in sent and "change or cancel" not in sent
-      and "Questions or changes" not in sent)
-check("(Dec 12) its subject: \"We received your Appointment - <clinic>\"",
-      bool(ghl.sent) and ghl.sent[0][1].startswith("We received your Appointment - "))
-ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
+      and "Message: Broken crown" in sent and ghl.sent[0][1].startswith("We received your Appointment - "))
+check("...the server puts Nicolas's own contact into the workflow", [(x[0], x[1]) for x in started] == [(nid, "WF1")])
+mine = {}
+for cid_, v in fields:
+    if cid_ == nid and v.get("Booking Phone"):
+        mine = v
+check("...whose email shows his typed phone and email with whose they are (the appointment description's text)",
+      mine.get("Booking Phone") == "(416) 555-0800 (belongs to Jana Tadros)"
+      and mine.get("Booking Email") == "janat@t.com (belongs to Jana Tadros)"
+      and descs[-1] == "Phone: +14165550800 (belongs to Jana Tadros)<br>\nEmail: janat@t.com (belongs to Jana Tadros)")
+check("(6:48 AM) ...and Booking Belongs To links Jana's contact (the details' owner) in GHL",
+      mine.get("Booking Belongs To") == f'Phone and email belong to: <a href="{URL}OLDN">Jana Tadros</a>')
+real_loc = config.GHL_LOCATION_ID
+config.GHL_LOCATION_ID = ""
+check("(6:48 AM) no location id known: the owner's name without a link", scheduler._belongs_html(
+      {"foreign_names": {"phone": "Jana Tadros", "email": "Jana Tadros"}, "foreign_ids": {"phone": "OLDN", "email": "OLDN"}})
+      == "Phone and email belong to: Jana Tadros")
+check("(6:48 AM) phone and email of two different people: two lines, each linked", (
+      setattr(config, "GHL_LOCATION_ID", "LOC1") or scheduler._belongs_html(
+          {"foreign_names": {"phone": "Ann <Lee>", "email": "Bo Lee"}, "foreign_ids": {"phone": "P1", "email": "E1"}}))
+      == f'Email belongs to: <a href="{URL}E1">Bo Lee</a><br>Phone belongs to: <a href="{URL}P1">Ann &lt;Lee&gt;</a>')
+config.GHL_LOCATION_ID = real_loc
+check("...with the rest of his booking", "Broken crown" in mine.get("Booking Message", "")
+      and mine.get("Booking New Patient") == "Yes" and "Nicolas Shawn" in mine.get("Booking Appointments", ""))
+ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}; started.clear()
+
+print("--- (Dec 16) the workflow can't be started (not found / GHL refuses): still booked, still no server email")
+log_lines = []
+real_log = scheduler.log
+scheduler.log = lambda m: log_lines.append(m)
+for case, setup in (("no workflow named \"Online Booking Email\"", lambda: wfs.update(list=[{"id": "X", "name": "Other"}])),
+                    ("GHL refuses to add the contact", lambda: wfs.update(fail=True))):
+    scheduler._wf_cache.clear()
+    setup()
+    ghl.owners = {"janat@t.com": ("OLDN", "Jana", "Tadros"), "+14165550800": ("OLDN", "Jana", "Tadros")}
+    scheduler._hits.clear()
+    r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=(d + timedelta(days=16)).isoformat(),
+               time="13:30" if "named" in case else "14:30", first_name="Pat", last_name="Kid", email="janat@t.com",
+               phone="14165550800")]})
+    rows = (r.get_json() or {}).get("appointments") or []
+    check(f"{case}: booked, no server clinic email, a log line that the clinic wasn't emailed",
+          rows and rows[0].get("ok") and not [n for n in notes if n.get("server") == "1"]
+          and any("Online Booking Email" in m and "Pat Kid" in m for m in log_lines))
+    wfs.update(list=[{"id": "WF1", "name": "Online Booking Email", "status": "published"}], fail=False)
+    log_lines.clear(); notes.clear(); fields.clear(); ghl.owners = {}; started.clear(); ghl.sent.clear()
+scheduler.log = real_log
+scheduler._wf_cache.clear()
 
 print("--- (Dec 12) the name-only form (D) is gone: the Demo Dental test made an empty second contact and a second,")
 print("    empty clinic email (the form started the workflow on it)")
@@ -222,7 +294,8 @@ clinic_registry.get = real_get
 check("no name-only form, whatever the clinic's old setting", rows and rows[0].get("ok")
       and rows[0].get("ghl") == {"email": "", "phone": ""} and "name_only" not in rows[0]
       and not hasattr(scheduler, "_name_only_forms"))
-ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}
+check("(Dec 16) ...put into the workflow by the server instead", len(started) == 1)
+ghl.sent.clear(); notes.clear(); fields.clear(); ghl.owners = {}; started.clear()
 
 print("--- one booking (/scheduler/book)")
 scheduler._hits.clear()
@@ -230,8 +303,19 @@ r = c.post("/scheduler/book", json=dict(BODY, date=D2, time="14:00", email="solo
 check("the answer says what goes to GHL", r.status_code == 200
       and (r.get_json() or {}).get("ghl") == {"email": "solo@t.com", "phone": "+14165550600"})
 check("no server email, no confirmation from us (the workflow sends both)",
-      not ghl.sent and not [n for n in notes if n.get("server") == "1"])
+      not ghl.sent and not [n for n in notes if n.get("server") == "1"] and not started)
 notes.clear()
+
+print("--- (Dec 16) one booking whose phone and email belong to someone else: into the workflow")
+ghl.owners = {"jo@t.com": ("OLDQ", "Jo", "Kay"), "+14165550900": ("OLDQ", "Jo", "Kay")}
+scheduler._hits.clear()
+r = c.post("/scheduler/book", json=dict(BODY, date=D2, time="12:00", first_name="Al", last_name="Kay",
+                                        email="jo@t.com", phone="14165550900"))
+check("booked; no form; put into the workflow; no server email",
+      r.status_code == 200 and (r.get_json() or {}).get("ghl") == {"email": "", "phone": ""}
+      and len(started) == 1 and started[0][1] == "WF1" and not [n for n in notes if n.get("server") == "1"])
+check("...the confirmation to Jo's contact (whose email he used), through GHL", [x[0] for x in ghl.sent] == ["OLDQ"])
+notes.clear(); fields.clear(); started.clear(); ghl.owners = {}; ghl.sent.clear()
 
 print("--- a clinic without the workflow (CFG_GHL_WORKFLOW_EMAIL \"0\"): as before")
 WF["on"] = False
@@ -240,6 +324,7 @@ r = many({"time": "13:00", "first_name": "Sara", "last_name": "Lewis", "email": 
          {"time": "13:00", "first_name": "Adam", "last_name": "Lewis", "email": "sara@t.com", "phone": "14165550400",
           "birth_date": "2015-02-03"})
 check("GHL's calendar email off: no confirmation from us (as before)", r.status_code == 200 and not ghl.sent)
+check("(Dec 16) never put into a workflow there", not started)
 check("no note marked for the server", not [n for n in notes if n.get("server") == "1"])
 check("the old alert email still goes", len(alerts) == 1)
 WF["on"] = True
@@ -353,6 +438,37 @@ if ns["sync_playwright"]:
             br.close()
 else:
     print("(Playwright isn't installed here: skipped)")
+
+print("--- (Dec 16) the two GHL calls")
+import ghl_client as _gc  # noqa: E402
+calls = []
+
+
+class _Resp:
+    status_code, content, text = 200, b"{}", "{}"
+
+    def __init__(self, data):
+        self._d = data
+
+    def json(self):
+        return self._d
+
+    def raise_for_status(self):
+        pass
+
+
+_real_req = _gc.requests.request
+_gc.requests.request = lambda m, url, **kw: (calls.append((m, url, kw.get("params"), kw.get("json"))),
+                                             _Resp({"workflows": [{"id": "W9", "name": "Online Booking Email"}]}))[1]
+gcl = object.__new__(_gc.GHLClient)
+gcl.base_url, gcl.headers = "https://services.leadconnectorhq.com", {"Authorization": "Bearer x"}
+got = gcl.list_workflows()
+gcl.add_to_workflow("CID7", "W9")
+_gc.requests.request = _real_req
+check("list: GET /workflows/ for this location", calls[0][:2] == ("GET", "https://services.leadconnectorhq.com/workflows/")
+      and calls[0][2] == {"locationId": config.GHL_LOCATION_ID} and got == [{"id": "W9", "name": "Online Booking Email"}])
+check("add: POST /contacts/<id>/workflow/<workflow id>",
+      calls[1][:2] == ("POST", "https://services.leadconnectorhq.com/contacts/CID7/workflow/W9") and calls[1][3] == {})
 
 print(f"\n{'ALL PASSED' if not failed else str(failed) + ' FAILED'}")
 sys.exit(1 if failed else 0)
