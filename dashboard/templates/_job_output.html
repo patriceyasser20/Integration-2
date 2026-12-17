@@ -12,13 +12,38 @@
 .ov-row.sub span::before{content:'';position:absolute;left:2px;top:.15em;width:8px;height:.6em;border-left:1.5px solid var(--line);border-bottom:1.5px solid var(--line);border-bottom-left-radius:3px}
 .ov-row.note{grid-template-columns:52px minmax(0,1fr);color:var(--muted);font-size:12px}.ov-row.note::before{content:''}
 .ov-row.warn,.ov-row.warn b{color:var(--amber)}
+.imode{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);vertical-align:middle;margin-left:6px}
+.im-head{font-size:15px;font-weight:600;margin:4px 0 14px;color:var(--ink)}.im-head.bad{color:var(--amber)}
+.im-step{margin:0 0 10px;color:var(--muted)}.im-prob{margin:-6px 0 12px;color:var(--amber);font-size:13px}
+.im-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:12px}
+.im-grp{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:12px}.im-grid .im-grp{margin:0}
+.im-grp h4{margin:0 0 8px;font-size:14px}.g-change{border-color:var(--accent)}.g-you{border-color:var(--amber)}.g-you h4{color:var(--amber)}
+.g-left h4,.g-skip h4{color:var(--muted)}
+.im-row{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;align-items:baseline;padding:7px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.4}
+.im-grp h4+.im-row{border-top:0}.im-row b{font-size:16px;text-align:right;font-variant-numeric:tabular-nums}
+.im-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.im-links a{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);text-decoration:none}
+.im-info{font-size:12.5px;color:var(--muted);margin:0 0 10px}.im-info p{margin:0 0 4px}.im-info b{color:var(--ink);font-weight:600}
 </style>
-<div class="card" id="output" data-fold="output"><h3 style="margin:0 0 6px">{{ 'Preview of the first start' if gl_job.kind == 'preview' else 'Import ' ~ (gl_job.args|join(' ')) }}</h3>
+<div class="card" id="output" data-fold="output"><h3 style="margin:0 0 6px">{% if gl_view.kind == 'import' %}{{ ov.title }} <span class="imode">{{ ov.mode }}</span>{% else %}Preview of the first start{% endif %}</h3>
 <p class="small" style="margin:0 0 12px">
 {% if gl_job.state == 'running' %}<span class="dot amber"></span>Working on it since {{ gl_job.at }} UTC (by {{ gl_job.by }}). This page refreshes every 15 seconds.
 {% elif gl_job.state == 'interrupted' %}<span class="dot red"></span>Interrupted (the server restarted while it ran). Run it again.
 {% else %}<span class="dot {{ 'green' if gl_job.code == 0 else 'red' }}"></span>{{ 'Finished' if gl_job.code == 0 else 'Stopped with an error' }} {{ gl_job.ended }} UTC.{% endif %}</p>
 {% if gl_job.state == 'running' %}<div class="jobbar" role="progressbar" aria-label="Working"></div>{% endif %}
+{% if gl_view.kind == 'import' %}
+{% if ov.step %}<p class="im-step">{{ ov.step }}</p>{% endif %}
+{% if ov.headline %}<p class="im-head{{ ' bad' if ov.problems }}">{{ ov.headline }}</p>{% endif %}
+{% for p in ov.problems %}<p class="im-prob">{{ p }}</p>{% endfor %}
+{% if ov.tested %}<div class="im-grp"><h4>The patients it was tried on</h4>{% for t in ov.tested %}<div class="im-row"><b>{{ loop.index }}</b><span>{{ t.text }}{% if t.link %} · <a href="{{ t.link }}" target="_blank" rel="noopener">Open in GHL</a>{% endif %}</span></div>{% endfor %}</div>{% endif %}
+{% if ov.done %}<div class="im-grp"><h4>What was done</h4>{% for n, t in ov.done %}<div class="im-row"><b>{{ n }}</b><span>{{ t }}</span></div>{% endfor %}</div>{% endif %}
+{% if ov.groups %}<div class="im-grid">{% for g in ov.groups %}<section class="im-grp g-{{ g.key }}"><h4>{{ g.title }}</h4>
+{% for i in g['items'] %}<div class="im-row"><b>{{ i.n }}</b><span>{{ 'patient' if i.n == 1 else 'patients' }} {{ i.text }}{% if i.links %}<span class="im-links">{% for l, u in i.links %}<a href="{{ u }}" target="_blank" rel="noopener">{{ l }}</a>{% endfor %}</span>{% endif %}</span></div>{% endfor %}
+</section>{% endfor %}</div>{% endif %}
+{% if ov.looked or ov.notes %}<div class="im-info">{% if ov.looked %}<p><b>Looked at:</b> {% for x in ov.looked %}{{ x.text }}{{ '; ' if not loop.last else '.' }}{% endfor %}</p>{% endif %}
+{% for x in ov.notes %}<p>{{ x.text }}</p>{% endfor %}</div>{% endif %}
+{% elif not gl_output %}<p class="small muted" style="margin:0">Nothing yet.</p>{% endif %}
+{% if gl_view.kind == 'import' %}{% if gl_output %}<details class="ov-raw"><summary>Show the full log</summary><pre>{{ gl_output }}</pre></details>{% endif %}
+{% else %}
 {% if ov.intro %}<div class="ov-intro">{% for x in ov.intro %}<span class="{{ 'warn' if x.warn }}">{{ x.text }}</span>{% endfor %}</div>{% endif %}
 {% if ov.sections %}<div class="ov-secs">{% for sec in ov.sections %}<section class="ov-sec"><h4>{{ sec.title }}</h4>
 {% for r in sec.rows %}{% if r.n is defined %}<div class="ov-row{{ ' sub' if r.sub }}{{ ' zero' if r.zero }}{{ ' warn' if r.warn }}"><b>{{ r.n }}</b><span>{{ r.label }}</span></div>
@@ -26,5 +51,6 @@
 </section>{% endfor %}</div>
 {% elif not gl_output %}<p class="small muted" style="margin:0">Nothing yet.</p>{% endif %}
 {% if gl_output %}<details class="ov-raw"{{ ' open' if not ov.sections }}><summary>Show the full log</summary><pre>{{ gl_output }}</pre></details>{% endif %}
+{% endif %}
 </div>
 {% endif %}

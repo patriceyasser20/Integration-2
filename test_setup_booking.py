@@ -37,8 +37,9 @@ check("the Online booking page still opens on its own (old links keep working)",
 page = a.get(SETUP).get_data(as_text=True)
 check("Setup shows its steps and the booking sections: Clinic details, Opening hours, Booking rules, Forms",
       all(x in page for x in ("1. Practice system", "Clinic details", "Opening hours", "Booking rules", 'id="forms"')))
-order = [page.find(f'id="{x}"') for x in ("setup-steps", "details", "hours", "rules", "forms")]
-check("in this order: steps, Clinic details, Opening hours, Booking rules, Forms", -1 not in order and order == sorted(order))
+order = [page.find(f'id="{x}"') for x in ("setup-steps", "details", "forms", "hours", "rules")]
+check("in this order: steps, Clinic details, Forms (Dec 17: under Clinic details), Opening hours, Booking rules",
+      -1 not in order and order == sorted(order))
 bar = page[page.index('<nav class="tabs"'):]
 bar = bar[:bar.index("</nav>")]
 drop = bar[bar.index('data-tab="setup"'):]

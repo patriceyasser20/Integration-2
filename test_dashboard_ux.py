@@ -212,6 +212,10 @@ def nesting(html):
 nest = nesting(page)
 check("(Dec 17 bug) every Setup booking card stays inside the page's form and its layout (no stray </div>)",
       all("bkform" in nest.get(x, []) for x in ("details", "hours", "closed", "rules", "forms", "alerts")))
+check("(Dec 17) Forms right under Clinic details, before Opening hours", page.index('id="details"') < page.index('id="forms"')
+      < page.index('id="hours"') < page.index('id="closed"') < page.index('id="rules"') < page.index('id="alerts"'))
+check("(Dec 17) the Profound team's card is titled for what it holds", ">Profound team copy</h3>" in page
+      and ">Booking emails</h3>" not in page)
 
 print("--- Setup: Chairs saved by the page's Save")
 dapp._calendar_card = lambda *x, **k: {"rows": [{"num": "3", "name": "New Patient", "online": True, "prov": "", "linked": True,
@@ -317,11 +321,14 @@ check("a warning: marked, its setting name in words", v["sections"][1]["rows"][3
       and "PREVENT_DOUBLE_BOOKING" not in json.dumps(v))
 check("nothing printed yet: empty", output_view.summarize("") == {"intro": [], "sections": []})
 from dashboard import golive  # noqa: E402
-golive.job = lambda cid: {"kind": "import", "state": "running", "at": "x", "by": "fadi", "args": ["--apply", "--limit", "3"]}
+golive.job = lambda cid: {"kind": "preview", "state": "done", "code": 0, "at": "x", "by": "fadi", "args": [],
+                          "ended": "y"}
 golive.output = lambda cid: OUT
 sp = a.get("/dashboard/clinics/od100001/setup").get_data(as_text=True)
-check("the Setup page: the summary, the full log under 'Show the full log'", 'class="ov-secs"' in sp
+check("the Setup page: the preview's summary, the full log under 'Show the full log'", 'class="ov-secs"' in sp
       and "Show the full log" in sp and "<pre>" in sp)
+golive.job = lambda cid: {"kind": "import", "state": "running", "at": "x", "by": "fadi", "args": ["--apply", "--limit", "3"]}
+sp = a.get("/dashboard/clinics/od100001/setup").get_data(as_text=True)
 check("a job running: 'Working on it…' with a moving line, naming the step", "Working on it…" in sp
       and 'class="jobbar"' in sp and "The test on 3 patients is running" in sp)
 golive.job = lambda cid: {"kind": "import", "state": "running", "at": "x", "by": "fadi", "args": []}

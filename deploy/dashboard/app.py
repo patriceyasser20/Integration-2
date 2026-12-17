@@ -604,7 +604,7 @@ def import_past(system, cid):
         note = "Started. This page refreshes by itself until it's done."
     return render_template("import_past.html", c=c, tab="import", note=note, error=error,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
-                           gl_view=output_view.summarize(golive.output(cid)),
+                           gl_view=output_view.view(golive.job(cid), golive.output(cid)),
                            today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
 
@@ -2197,7 +2197,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid), was_stopped=reg.stopped(cid),
                            location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
-                           gl_view=output_view.summarize(golive.output(cid)),
+                           gl_view=output_view.view(golive.job(cid), golive.output(cid)),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)),
                            **(login or {}), **_as_setup_part(booking))

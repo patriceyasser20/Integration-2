@@ -122,6 +122,31 @@
 </div>
 </div>
 
+{% if c.system_key != 'ghl_only' and not forms %}<div class="card" id="types" data-fold="types"><h3 style="margin:0 0 6px">Visit types</h3>
+<p class="small muted" style="margin:0 0 8px">What patients choose from on the booking form. Empty a name to remove a visit; fill an empty row to add one.{% if v.types_default %} These are the built-in visit types; saving makes them this clinic's own.{% endif %}</p>
+{% if c.system_key != 'ghl_only' %}{% if chairs_note %}<p class="small" style="color:var(--amber)">{{ chairs_note }} <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
+{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}{% endif %}
+<div class="scroll"><table>
+<tr><th>Name</th><th>Minutes</th>{% if c.system_key == 'oryx' %}<th>Preferred calendar</th>{% elif c.system_key != 'ghl_only' %}<th>Preferred chair</th><th>Procedure codes</th>{% endif %}<th>Icon</th></tr>
+{% for i in range(max_types) %}{% set t = v.types[i] if i < v.types|length else {} %}
+{% set op = (f.get('t_op_' ~ i) if f else (t.op|string if t.op is defined and t.op is not none else '')) %}
+<tr>
+<td><input type="hidden" name="t_id_{{ i }}" value="{{ t.id or '' }}"><input type="text" name="t_name_{{ i }}" maxlength="60" style="width:260px" value="{{ f.get('t_name_' ~ i) if f else (t.name or '') }}"></td>
+<td><input type="number" name="t_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('t_min_' ~ i) if f else (t.minutes or 30) }}"></td>
+{% if c.system_key != 'ghl_only' %}<td><select name="t_op_{{ i }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any free chair' }}</option>
+{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
+{% set codes_now = f.get('t_codes_' ~ i) if f else (t.codes or [])|join(', ') %}
+{% if c.system_key == 'oryx' %}<input type="hidden" name="t_codes_{{ i }}" value="{{ codes_now }}">{# Oryx is never written to: kept as they are #}
+{% else %}<td><input type="text" name="t_codes_{{ i }}" style="width:150px" placeholder="e.g. 01202" value="{{ codes_now }}"></td>{% endif %}{% endif %}
+{% set ic = (f.get('t_icon_' ~ i) if f else (t.icon or 'tooth')) %}
+<td><select name="t_icon_{{ i }}">{% for k, lbl in icons %}<option value="{{ k }}" {{ 'selected' if ic == k }}>{{ lbl }}</option>{% endfor %}</select></td>
+</tr>
+{% endfor %}
+</table></div>
+</div>
+
+{% else %}{% include "_forms_card.html" %}{% endif %}
+
 <div class="card" id="hours" data-fold="hours"><h3 style="margin:0 0 10px">Opening hours</h3>
 <div class="hrswrap"><table class="hrs">
 {% for d in range(7) %}{% set h = v.hours[d] %}
@@ -175,38 +200,14 @@
 <p class="small muted" style="margin:6px 0 0">The clinic's own time zone. The booking form's times are the clinic's clock times, so they keep their numbers{% if c.system_key != 'ghl_only' %}; this decides which moment they are in {{ 'Oryx' if c.system_key == 'oryx' else 'Open Dental' }} and GHL{% else %}; this decides which moment they are in GHL{% endif %}. Saving restarts only this clinic.</p>
 </div>
 
-{% if c.system_key != 'ghl_only' and not forms %}<div class="card" id="types" data-fold="types"><h3 style="margin:0 0 6px">Visit types</h3>
-<p class="small muted" style="margin:0 0 8px">What patients choose from on the booking form. Empty a name to remove a visit; fill an empty row to add one.{% if v.types_default %} These are the built-in visit types; saving makes them this clinic's own.{% endif %}</p>
-{% if c.system_key != 'ghl_only' %}{% if chairs_note %}<p class="small" style="color:var(--amber)">{{ chairs_note }} <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
-{% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}{% endif %}
-<div class="scroll"><table>
-<tr><th>Name</th><th>Minutes</th>{% if c.system_key == 'oryx' %}<th>Preferred calendar</th>{% elif c.system_key != 'ghl_only' %}<th>Preferred chair</th><th>Procedure codes</th>{% endif %}<th>Icon</th></tr>
-{% for i in range(max_types) %}{% set t = v.types[i] if i < v.types|length else {} %}
-{% set op = (f.get('t_op_' ~ i) if f else (t.op|string if t.op is defined and t.op is not none else '')) %}
-<tr>
-<td><input type="hidden" name="t_id_{{ i }}" value="{{ t.id or '' }}"><input type="text" name="t_name_{{ i }}" maxlength="60" style="width:260px" value="{{ f.get('t_name_' ~ i) if f else (t.name or '') }}"></td>
-<td><input type="number" name="t_min_{{ i }}" min="5" max="480" step="5" value="{{ f.get('t_min_' ~ i) if f else (t.minutes or 30) }}"></td>
-{% if c.system_key != 'ghl_only' %}<td><select name="t_op_{{ i }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any free chair' }}</option>
-{% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op == ch.num }}>{{ ch.name }}</option>{% endfor %}</select></td>
-{% set codes_now = f.get('t_codes_' ~ i) if f else (t.codes or [])|join(', ') %}
-{% if c.system_key == 'oryx' %}<input type="hidden" name="t_codes_{{ i }}" value="{{ codes_now }}">{# Oryx is never written to: kept as they are #}
-{% else %}<td><input type="text" name="t_codes_{{ i }}" style="width:150px" placeholder="e.g. 01202" value="{{ codes_now }}"></td>{% endif %}{% endif %}
-{% set ic = (f.get('t_icon_' ~ i) if f else (t.icon or 'tooth')) %}
-<td><select name="t_icon_{{ i }}">{% for k, lbl in icons %}<option value="{{ k }}" {{ 'selected' if ic == k }}>{{ lbl }}</option>{% endfor %}</select></td>
-</tr>
-{% endfor %}
-</table></div>
-</div>
-
-{% else %}{% include "_forms_card.html" %}{% endif %}
-{% if alert_cals %}<section class="card" id="alerts" data-fold="alerts"><h3 style="margin:0 0 4px">Booking emails</h3>
+{% if alert_cals %}<section class="card" id="alerts" data-fold="alerts"><h3 style="margin:0 0 4px">Profound team copy</h3>
 <style>
 .al{display:grid;grid-template-columns:minmax(150px,200px) 1fr;gap:10px 18px;align-items:start;padding:14px 0 0;border-top:1px solid var(--line)}
 .al .lbl{font-size:13px;font-weight:600;color:var(--ink);padding-top:9px}.al .lbl small{display:block;font-weight:400;color:var(--muted);margin-top:2px}
 .al .to{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--accent-soft);font-size:14px}
 @media (max-width:700px){.al{grid-template-columns:1fr}.al .lbl{padding-top:0}}
 </style>
-<p class="small muted" style="margin:0 0 12px">Who gets each booking's email (To, CC, BCC) is set on each form: <a href="#forms">Forms</a> › Edit › Booking emails. The Profound team gets a hidden copy at every clinic.</p>
+<p class="small muted" style="margin:0 0 12px">The Profound team gets a hidden copy (BCC) of every booking's email, at every clinic. Who else gets it (To, CC, BCC) is set on each form: <a href="#forms">Forms</a> › Edit › Booking emails.</p>
 <div class="al"><div class="lbl">Profound team<small>BCC, every clinic</small></div>
 <div><input type="hidden" name="profound_shown" value="1"><div style="display:flex;flex-wrap:wrap;gap:8px">{% for x in profound_bcc %}{% set off = x in (profound_skip or []) %}<span class="to" data-prof{{ ' hidden data-profrm' if off }}>BCC: {{ x }}<input type="hidden" name="profound_keep" value="{{ x }}"{{ ' disabled' if off }}><button type="button" class="ghost profx" data-rmprof aria-label="Remove {{ x }} for this clinic" title="Remove for this clinic">×</button></span>{% endfor %}</div>
 <button type="button" class="ghost" data-putback style="margin-top:8px"{{ ' hidden' if not profound_skip }}>Put back the Profound team</button>
