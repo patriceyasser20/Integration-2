@@ -159,15 +159,43 @@ def _write(db, clinic, name, value):
            (clinic, name, _seal(value), time.time()))
 
 
+def _page_reads():
+    """(Dec 17) The values already read while building this dashboard page / answering this request, or None outside
+    one. On the server each read opens its own database connection, and one Setup page read the same values dozens
+    of times: now each is read once per page (a write in between reads it again). Background work, the clinics' own
+    jobs and token refreshes (update) always go to the database."""
+    try:
+        from flask import g, has_request_context
+    except Exception:
+        return None
+    if not has_request_context():
+        return None
+    reads = getattr(g, "_vault_reads", None)
+    if reads is None:
+        reads = g._vault_reads = {}
+    return reads
+
+
+def _forget(clinic, name):
+    reads = _page_reads()
+    if reads is not None:
+        reads.pop((clinic, name), None)
+
+
 def get(clinic, name):
+    reads = _page_reads()
+    if reads is not None and (clinic, name) in reads:
+        return json.loads(reads[(clinic, name)])          # a copy: the caller may change what it gets
     db = _DB()
     try:
         v = _row(db, clinic, name)
         if db.pg:
             db.conn.commit()
-        return v
     finally:
         db.close()
+    if reads is not None:
+        reads[(clinic, name)] = json.dumps(v)
+    return v
 
 
 def put(clinic, name, value):
@@ -179,6 +207,14 @@ def put(clinic, name, value):
 def update(clinic, name, fn, read=True):
     """fn(old value or None) -> new value (None deletes it). Locked against every other copy of the program until
     it's saved, so a single-use token is never used twice. Returns the new value."""
+    _forget(clinic, name)
+    try:
+        return _update(clinic, name, fn, read)
+    finally:
+        _forget(clinic, name)
+
+
+def _update(clinic, name, fn, read=True):
     with _LOCK:
         db = _DB()
         try:

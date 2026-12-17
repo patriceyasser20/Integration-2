@@ -147,6 +147,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">Make a new webhook secret</button>
 <span class="small muted">(if the secret was seen by someone it shouldn't have been)</span></form>{% endif %}
 {% else %}
+{% if was_stopped %}<p class="small" style="margin:0 0 8px">Stopped from the dashboard. It stays stopped, also after a deploy, until you press Start.</p>{% endif %}
 {% if gl_not_yet %}<p class="small muted" style="margin:0 0 8px">Before starting: {{ gl_not_yet }}.</p>{% endif %}
 <form method="post" action="{{ url_for('dashboard.clinic_start', cid=cid) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if missing or gl_not_yet }}>Approve and start</button></form>

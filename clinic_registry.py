@@ -412,12 +412,36 @@ def running(cid):
     return bool(c and c.running())
 
 
+def stopped(cid):
+    """(Dec 17) Whether the clinic was stopped from the dashboard: a deploy (server start) leaves it stopped until
+    someone presses Start."""
+    try:
+        return bool((get(cid) or {}).get("stopped"))
+    except Exception:
+        return False
+
+
+def _mark_stopped(cid, on):
+    def put(reg):
+        reg = dict(reg or {})
+        if cid in reg:
+            entry = dict(reg[cid])
+            if on:
+                entry["stopped"] = True
+            else:
+                entry.pop("stopped", None)
+            reg[cid] = entry
+        return reg
+    vault.update(*REG, put)
+
+
 def stop(cid):
-    """Stops a clinic added from the dashboard (until the next deploy, which starts it again unless it was removed).
+    """Stops a clinic added from the dashboard. It stays stopped, also after a deploy, until Start (Dec 17).
     Returns "" or why it can't be stopped."""
     import launcher
     if not get(cid):
         return f"'{cid}' wasn't added from the dashboard"
+    _mark_stopped(cid, True)
     c = launcher.CLINICS.get(cid)
     if c is None:
         return ""
@@ -451,6 +475,7 @@ def start(cid):
     port = launcher.free_port()
     clinic = launcher.Clinic(cid, port, launcher.child_environment(cid, ids, os.environ, port, data_root))
     launcher.CLINICS[cid] = clinic
+    _mark_stopped(cid, False)
     clinic.start()
     for _ in range(100):                     # its program is started in the background: wait (up to 10 s) until it
         if clinic.running() or clinic.problem:   # runs, so the page right after shows it running

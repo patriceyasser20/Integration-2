@@ -1252,15 +1252,10 @@ def _booking_ctx(c, cid, me, cur, ch, chairs, registered, error=None, note=None,
                            forms=forms, made=request.args.get("made", ""), sent=request.args.get("sent", ""),
                            alert_cals=(_alert_calendars(c, cid, registered) if me["role"] == "profound_admin" else []),
                            alert_emails=(_alert_emails(cid) if me["role"] == "profound_admin" and registered else {}),
-                           patient_emails=(_patient_emails(cid) if me["role"] == "profound_admin" and registered else {}),
-                           bcc_emails=(_bcc_emails(cid) if me["role"] == "profound_admin" and registered else {}),
-                           alert_defaults=(_alert_defaults(_alert_calendars(c, cid, registered), cid)
-                                           if me["role"] == "profound_admin" and registered else {}),
+                           # (Dec 17) each calendar's emails, team member and custom values are on the forms' pages
+                           # now: not worked out here (up to 2 GHL calls per calendar made Setup slow)
                            profound_bcc=(booking_bcc.profound_list() if me["role"] == "profound_admin" and registered else []),
-                           ghl_workflow=(booking_bcc.workflow_sends(cid) if registered else False),
                            profound_skip=(booking_bcc.profound_skip(cid) if me["role"] == "profound_admin" and registered else []),
-                           booking_values=(_booking_values(cid) if me["role"] == "profound_admin" and registered else {}),
-                           alerts_saved=bool(request.args.get("alerts")),
                            hol=booking.holiday_view(cur, _holiday_region(cid, c)),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
@@ -2146,6 +2141,9 @@ def clinic_new():
     return render_template("clinic_new.html", ready=ready, ready_why=why, error=error, f=f, once=once)
 
 
+_PIPELINES = {}   # cid -> (time, the GHL sub-account's pipelines as Setup shows them)
+
+
 def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booking=None):
     reg = _registry()
     e = reg.get(cid)
@@ -2162,13 +2160,18 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
     ghl = _ghl_status(cid)
     pipelines, perr, location_name = [], None, None
     if ghl.get("connected"):
-        try:
-            data = _ghl_get(cid, "/opportunities/pipelines", {"locationId": ghl["location_id"]})
-            pipelines = [{"id": p.get("id"), "name": p.get("name"),
-                          "stages": sorted(p.get("stages") or [], key=lambda x: x.get("position", 0))}
-                         for p in data.get("pipelines") or []]
-        except Exception as ex:
-            perr = str(ex)[:200]
+        hit = _PIPELINES.get(cid)   # (Dec 17) kept 5 minutes: GHL was asked on every open of the Setup page
+        if hit and time.time() - hit[0] < 300 and not request.args.get("refresh"):
+            pipelines = hit[1]
+        else:
+            try:
+                data = _ghl_get(cid, "/opportunities/pipelines", {"locationId": ghl["location_id"]})
+                pipelines = [{"id": p.get("id"), "name": p.get("name"),
+                              "stages": sorted(p.get("stages") or [], key=lambda x: x.get("position", 0))}
+                             for p in data.get("pipelines") or []]
+                _PIPELINES[cid] = (time.time(), pipelines)
+            except Exception as ex:
+                perr = str(ex)[:200]
     guess = {}
     for key, word in STAGE_GUESS.items():
         guess[key] = next((st["id"] for p in pipelines if p["id"] == (s.get("CFG_GHL_PIPELINE_ID") or
@@ -2191,7 +2194,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
     return render_template("clinic_setup.html", tab="setup", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
-                           stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
+                           stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid), was_stopped=reg.stopped(cid),
                            location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_view=output_view.summarize(golive.output(cid)),
@@ -2549,8 +2552,8 @@ def clinic_stop(cid):
     why = reg.stop(cid)
     store.audit(current_user()["email"], "stopped clinic" if not why else "clinic didn't stop", f"{cid} {why}"[:200])
     return _setup_page(cid, error=f"Not stopped: {why}." if why else None,
-                       note=None if why else "Stopped: its sync is off until the next deploy, which starts it again "
-                                             "unless you remove it below.")
+                       note=None if why else "Stopped: its sync is off. It stays stopped, also after a deploy, until "
+                                             "you press Start on this page (or remove it below).")
 
 
 @bp.route("/clinics/<cid>/remove", methods=["POST"])

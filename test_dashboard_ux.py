@@ -185,6 +185,34 @@ check("an older page's text line still saves the days", json.loads(st()["CFG_SCH
       "2027-01-04", "2027-01-05"])
 check("Booking rules: no clinic-wide 'Allow double booking' any more", 'name="double"' not in page)
 
+
+def nesting(html):
+    """Each element's id -> the ids/classes of the elements around it, as a browser builds them (an extra </div> shows)."""
+    from html.parser import HTMLParser
+    void = {"input", "br", "img", "meta", "link", "hr", "source", "col", "area", "base", "wbr", "embed", "param", "track"}
+    stack, where = [], {}
+
+    class P(HTMLParser):
+        def handle_starttag(self, t, at):
+            at = dict(at)
+            if at.get("id"):
+                where[at["id"]] = [x for x in stack]
+            if t not in void:
+                stack.append((t, at.get("id") or (at.get("class") or "").split(" ")[0]))
+
+        def handle_endtag(self, t):
+            for i in range(len(stack) - 1, -1, -1):
+                if stack[i][0] == t:
+                    del stack[i:]
+                    break
+    P().feed(html)
+    return {k: [n for _t, n in v] for k, v in where.items()}
+
+
+nest = nesting(page)
+check("(Dec 17 bug) every Setup booking card stays inside the page's form and its layout (no stray </div>)",
+      all("bkform" in nest.get(x, []) for x in ("details", "hours", "closed", "rules", "forms", "alerts")))
+
 print("--- Setup: Chairs saved by the page's Save")
 dapp._calendar_card = lambda *x, **k: {"rows": [{"num": "3", "name": "New Patient", "online": True, "prov": "", "linked": True,
                                                  "ghl_name": "Operatory 1"},

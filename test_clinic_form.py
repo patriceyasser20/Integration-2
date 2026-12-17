@@ -381,6 +381,8 @@ assert "newsmile" in launcher.CLINICS
 r = a.post("/dashboard/clinics/newsmile/stop", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
 assert "Stopped" in r and "newsmile" not in launcher.CLINICS and proc.poll() is not None and "Remove this clinic" in r
 assert STOP_FORM not in r and STOP_FORM not in a.get("/dashboard/opendental/newsmile/pipeline").get_data(as_text=True)  # stopped: no Stop
+assert "Stopped from the dashboard. It stays stopped, also after a deploy, until you press Start." in a.get(
+    "/dashboard/clinics/newsmile/setup").get_data(as_text=True)   # (Dec 17) a deploy leaves it stopped
 assert "Clinic removed" in a.post("/dashboard/clinics/newsmile/remove", data={"csrf": tok, "confirm": "newsmile"}).get_data(as_text=True)
 assert ODSUBS_CALLS[-1] == "drop" and not any("/c/newsmile/" in u for _, u in OD_SUBS)   # its own addresses: gone
 assert ("Appointment", f"{B}/c/demo/opendental/appointments/") in OD_SUBS

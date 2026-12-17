@@ -461,13 +461,22 @@ def main(environ=None):
     except ValueError as e:
         log(f"STOPPED: {e}")
         sys.exit(1)
-    if not clinics:
+    held = []
+    try:   # (Dec 17) a clinic stopped from the dashboard stays stopped after a deploy, until Start
+        import clinic_registry
+        held = [cid for cid in clinics if clinic_registry.stopped(cid)]
+    except Exception as e:
+        log(f"WARNING: couldn't read which clinics were stopped from the dashboard ({e}); all start.")
+    for cid in held:
+        clinics.pop(cid)
+        log(f"[{cid}] stopped from the dashboard: not started. Press Start on its Setup page to run it again.")
+    if not clinics and not held:
         log("STOPPED: CLINICS is empty. Example:  CLINICS=demo,smile")
         sys.exit(1)
     CLINICS.update(clinics)
     ids = list(clinics)
-    default = (environ.get("DEFAULT_CLINIC") or ids[0]).strip().lower()
-    if default not in clinics:
+    default = (environ.get("DEFAULT_CLINIC") or (ids[0] if ids else "")).strip().lower()
+    if ids and default not in clinics:
         log(f"WARNING: DEFAULT_CLINIC '{default}' is not in CLINICS; using '{ids[0]}'.")
         default = ids[0]
     DEFAULT[0] = default
