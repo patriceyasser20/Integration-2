@@ -212,7 +212,7 @@ def nesting(html):
 nest = nesting(page)
 check("(Dec 17 bug) every Setup booking card stays inside the page's form and its layout (no stray </div>)",
       all("bkform" in nest.get(x, []) for x in ("details", "hours", "closed", "rules", "forms", "alerts")))
-check("(Dec 17) Forms right under Clinic details, before Opening hours", page.index('id="details"') < page.index('id="forms"')
+check("(Dec 17) Forms under Clinic details, before Opening hours", page.index('id="details"') < page.index('id="forms"')
       < page.index('id="hours"') < page.index('id="closed"') < page.index('id="rules"') < page.index('id="alerts"'))
 check("(Dec 17) the Profound team's card is titled for what it holds", ">Profound team copy</h3>" in page
       and ">Booking emails</h3>" not in page)
@@ -224,7 +224,10 @@ dapp._calendar_card = lambda *x, **k: {"rows": [{"num": "3", "name": "New Patien
                                                  "ghl_name": ""}],
                                        "providers": [], "users": [], "inherited": False, "blocked": "", "location_id": "LOC"}
 page = a.get(base).get_data(as_text=True)
-chairs = page[page.index('id="chairs"'):page.index('id="bkform"')]   # up to the page's own form
+chairs = page[page.index('id="chairs"'):page.index('id="forms"')]   # up to the Forms card after it
+check("(Dec 17) Chairs right under Clinic details, inside the page's form, then Forms",
+      page.index('id="details"') < page.index('id="chairs"') < page.index('id="forms"')
+      and "bkform" in nesting(page).get("chairs", []))
 check("no 'Save chairs' button; its boxes belong to the page's form", "Save chairs" not in chairs
       and 'name="online_3" value="1" form="bkform" checked' in chairs and 'name="chairs_shown" value="1" form="bkform"' in chairs
       and "<form" not in chairs.rsplit("<form", 1)[0] and 'data-fold="chairs"' in chairs)
