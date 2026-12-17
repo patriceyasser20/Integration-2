@@ -1,0 +1,39 @@
+"""Double booking, per chair (Dec 17, Patrice: "maybe clinics want only one chair to be double-booked").
+
+DOUBLE_BOOK_OPS: the chairs (Open Dental operatory numbers / Oryx calendar ids) where two appointments may share a time.
+On those chairs the booking form still offers a taken time, and a double booking made in Open Dental is left as it is.
+Every other chair: a taken time isn't offered, and a double booking made in Open Dental goes to the Unscheduled List.
+Not set at all (a clinic not saved since): the clinic's old one switch, PREVENT_DOUBLE_BOOKING (False = every chair).
+"""
+import json
+
+import config
+
+
+def allowed_ops():
+    """The chairs that allow double booking ({op as text}), or None when the clinic still uses its one switch."""
+    raw = getattr(config, "DOUBLE_BOOK_OPS", None)
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    return {str(x) for x in raw} if isinstance(raw, (list, tuple, set)) else None
+
+
+def double_ok(op):
+    """True when this chair may hold two appointments at once."""
+    ops = allowed_ops()
+    if ops is None:
+        return getattr(config, "PREVENT_DOUBLE_BOOKING", True) is False
+    return str(op) in ops
+
+
+def any_guarded():
+    """True when at least one chair keeps double bookings out (the Open Dental clean-up has work to do)."""
+    ops = allowed_ops()
+    if ops is None:
+        return getattr(config, "PREVENT_DOUBLE_BOOKING", True) is not False
+    return True   # (a chair not in the list is guarded; a list naming every chair still costs only a quick look)

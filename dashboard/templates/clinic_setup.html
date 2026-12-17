@@ -71,7 +71,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 </div>
 </div>
 {% if login %}{% include "_pms_login.html" %}{% endif %}
-<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT else 'red' }}"></span>3. Pipeline and columns</h3>
+<div class="card" id="pipeline" data-fold="pipeline"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if s.CFG_GHL_PIPELINE_ID and s.CFG_GHL_STAGE_ID_NEW_APPOINTMENT else 'red' }}"></span>3. Pipeline and columns</h3>
 {% if not ghl.connected %}<p class="small muted" style="margin:0">After step 2: the lists are read from the clinic's GHL.</p>
 {% elif pipelines_error %}<div class="err">Couldn't read the pipelines from GHL: {{ pipelines_error }}</div>
 {% else %}
@@ -110,7 +110,7 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 </div>
 
 {% set chk = gl.check or {} %}
-<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if chk.ok else 'red' }}"></span>4. Check the connection</h3>
+<div class="card" id="check" data-fold="check"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if chk.ok else 'red' }}"></span>4. Check the connection</h3>
 <p class="small muted" style="margin:0 0 8px">{% if booking_only %}Checks GHL (sub-account, contacts, pipeline, and the booking forms' calendars).{% else %}Reads one appointment from the practice system and checks GHL (sub-account, contacts, pipeline, calendars).{% endif %} Read-only: nothing is changed. Must be all green before the clinic can start.</p>
 {% if chk.get('items') %}<table>{% for it in chk.get('items') %}<tr><td style="width:30%"><span class="dot {{ 'green' if it.ok else 'red' }}"></span>{{ it.what }}</td><td class="small">{{ it.detail }}</td></tr>{% endfor %}</table>
 <p class="small muted">Checked {{ chk.at }} UTC by {{ chk.by }}.</p>{% endif %}
@@ -125,26 +125,19 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 {% if not booking_only and not is_running %}
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if pv.state == 'done' and pv.code == 0 else 'red' }}"></span>5. Preview the first start</h3>
 <p class="small muted" style="margin:0 0 8px">A dry run of exactly what the clinic's first start will do: contacts created or updated, cards moved, busy blocks, appointments written into the practice system, tags added. Counts and ids only; nothing is changed. Takes a few minutes. Read it before approving.</p>
+{% if gl_job and gl_job.state == 'running' and gl_job.kind == 'preview' %}<div class="runbox" role="status"><span class="small"><b>Working on it…</b> The preview is running (a few minutes). The page refreshes by itself.</span><div class="jobbar" aria-hidden="true"></div></div>{% endif %}
 {% if pv.state == 'done' %}<p class="small">{{ 'Finished' if pv.code == 0 else 'Stopped with an error' }} {{ pv.ended }} UTC (by {{ pv.by }}). The result is in "Output" below.</p>{% endif %}
 <form method="post" action="{{ url_for('dashboard.clinic_preview', cid=cid) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if not chk.ok or (gl_job and gl_job.state == 'running') }} class="{{ 'ghost' if pv.state == 'done' }}">{{ 'Preview again' if pv.state else 'Preview the first start' }}</button></form>
 </div>
 {% endif %}
-{% if not booking_only %}<div class="card"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
+{% if not booking_only %}<div class="card" id="import" data-fold="import"><h3 style="margin:0 0 6px">Import past appointments (optional)</h3>
 <p class="small muted" style="margin:0 0 4px">Brings the clinic's past patients and their visits into GHL, in three safe steps. <span class="info" tabindex="0" aria-label="How the import works">i<span class="tip">For each patient with a real appointment in the dates: their GHL contact (found, or created), and one card with the value of the visits they came to. Nothing is deleted and no card moves backwards; patients and appointments already in GHL are left as they are. The clinic keeps running while it imports.</span></span></p>
 {% set busy = gl_job and gl_job.state == 'running' %}{% set action = url_for('dashboard.clinic_import', cid=cid) %}{% set can_dry = chk.ok %}
 {% include "_import_steps.html" %}
 </div>{% endif %}
 </div>
-{% if gl_job %}
-<div class="card"><h3 style="margin:0 0 6px">Output: {{ 'preview of the first start' if gl_job.kind == 'preview' else 'import ' ~ (gl_job.args|join(' ')) }}</h3>
-<p class="small" style="margin:0 0 8px">
-{% if gl_job.state == 'running' %}<span class="dot amber"></span>Running since {{ gl_job.at }} UTC (by {{ gl_job.by }}). This page refreshes every 15 seconds.
-{% elif gl_job.state == 'interrupted' %}<span class="dot red"></span>Interrupted (the server restarted while it ran). Run it again.
-{% else %}<span class="dot {{ 'green' if gl_job.code == 0 else 'red' }}"></span>{{ 'Finished' if gl_job.code == 0 else 'Stopped with an error' }} {{ gl_job.ended }} UTC.{% endif %}</p>
-<pre style="max-height:420px;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:8px">{{ gl_output or '(nothing printed yet)' }}</pre>
-</div>
-{% endif %}
+{% include "_job_output.html" %}
 
 <div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'green' if is_running else 'red' }}"></span>{{ '5' if booking_only else '6' }}. Start</h3>
 {% if is_running %}

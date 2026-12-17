@@ -22,6 +22,11 @@ def card(pg):
     return pg[pg.index('id="alerts"'):].split("</section>")[0]
 
 
+def fcard():   # (Dec 17) each calendar's emails are on the form's page now ("Booking emails")
+    pg = a.get(base + "/forms/emergency").get_data(as_text=True)
+    return pg[pg.index('id="femails"'):].split("</section>")[0]
+
+
 def boxes(html, name):
     return re.findall(rf'<input type="text"[^>]*name="{re.escape(name)}"[^>]*value="([^"]*)"', html)
 
@@ -31,30 +36,29 @@ def post(path, pairs):
 
 
 print("--- the card")
-c0 = card(a.get(base).get_data(as_text=True))
-check("nothing saved: one empty box, and '+ Add email'", boxes(c0, "alerts_CAL-EM") == [""] and "+ Add email" in c0)
+c0 = fcard()
+check("nothing saved: one empty box, and '+ Add email'", boxes(c0, "fcc_CAL-EM") == [""] and "+ Add email" in c0)
 r = post(SAVE, [("alerts_CAL-EM", "Front@Clinic.com"), ("alerts_CAL-EM", ""), ("alerts_CAL-EM", "dr@clinic.com"),
                 ("patient_CAL-EM", "1")])
 check("several boxes saved as a list (empty ones ignored)", r.status_code == 302
       and applied == [("CAL-EM", ["front@clinic.com", "dr@clinic.com"], True)])
-c1 = card(a.get(base).get_data(as_text=True))
-check("shown one email per box", boxes(c1, "alerts_CAL-EM") == ["front@clinic.com", "dr@clinic.com"])
-rows = [x for x in re.findall(r'<div class="mailrow">(.*?)</div>', c1, re.S) if 'name="alerts_CAL-EM"' in x]
+c1 = fcard()
+check("shown one email per box", boxes(c1, "fcc_CAL-EM") == ["front@clinic.com", "dr@clinic.com"])
+rows = [x for x in re.findall(r'<div class="mailrow">(.*?)</div>', c1, re.S) if 'name="fcc_CAL-EM"' in x]
 check("each box with its own × (Remove this email)", len(rows) == 2 and all(
     'aria-label="Remove this email"' in x and 'type="button"' in x for x in rows))
 check("the Add button doesn't send the page", re.search(r'<button type="button"[^>]*data-addmail[^>]*>\+ Add email</button>',
                                                         c1) is not None)
 applied.clear()
 r = post(SAVE, [("alerts_CAL-EM", "ok@clinic.com"), ("alerts_CAL-EM", "not-an-email"), ("patient_CAL-EM", "1")])
-c2 = card(r.get_data(as_text=True))
-check("a wrong one: refused, each typed email kept in its own box", r.status_code == 200 and not applied
-      and boxes(c2, "alerts_CAL-EM") == ["ok@clinic.com", "not-an-email"] and "not-an-email" in r.get_data(as_text=True))
+check("a wrong one: refused, named on the page (Dec 17: the boxes are on the form's page)", r.status_code == 200
+      and not applied and "not-an-email" in r.get_data(as_text=True))
 r = post(SAVE, [("alerts_CAL-EM", "a@clinic.com, b@clinic.com"), ("patient_CAL-EM", "1")])
 check("several in one box (the old way) still work", applied[-1][1] == ["a@clinic.com", "b@clinic.com"])
 ten = [f"u{i}@clinic.com" for i in range(10)]
 post(SAVE, [("alerts_CAL-EM", x) for x in ten] + [("patient_CAL-EM", "1")])
-c3 = card(a.get(base).get_data(as_text=True))
-check("10 emails: 10 boxes, no Add button (the most there can be)", boxes(c3, "alerts_CAL-EM") == ten
+c3 = fcard()
+check("10 emails: 10 boxes, no Add button (the most there can be)", boxes(c3, "fcc_CAL-EM") == ten
       and re.search(r"<button[^>]*data-addmail[^>]*hidden", c3) is not None)
 
 print("--- Create new calendar in GHL")

@@ -492,6 +492,9 @@ def _candidates(day, minutes, earliest, busy=None):
     still checked by _free_calendar."""
     if day.isoformat() in _cfg("SCHEDULER_CLOSED_DATES", []):
         return []
+    import holidays   # (Dec 17) the holidays the clinic closes on (SCHEDULER_HOLIDAYS: its region and which ones)
+    if holidays.closed_on(day, _cfg("SCHEDULER_HOLIDAYS", None)):
+        return []
     step = max(5, int(_cfg("SCHEDULER_STEP_MINUTES", 30)))
     windows = _windows(day)
     out = []
@@ -717,8 +720,9 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
         usable.append(cal)
         if not any(start - gap < e and end + gap > s for s, e in busy.get(cal["ghl_calendar_id"], [])):
             return cal
-    if usable and chairs_form and _cfg("PREVENT_DOUBLE_BOOKING", True) is False:
-        return usable[0]   # the clinic allows double booking: two appointments at once in that chair
+    if usable and chairs_form:   # (Dec 17) per chair: the first chair it may use that allows two at once
+        import chair_rules
+        return next((cal for cal in usable if chair_rules.double_ok(cal.get("op"))), None)
     return None
 
 
@@ -1055,10 +1059,44 @@ def _typed_fields(f, info=None):
     return out
 
 
-def _write_booking_fields(ghl, contact_id, f, type_name, start, info=None):
+def _alert_fields(cal_ids):
+    """(Dec 17, Patrice: each form decides who gets its booking emails) "Booking CC" / "Booking BCC" for the workflow's
+    clinic email: the form's own lists for the calendars booked (form "alerts": {calendar id: {"cc", "bcc"}}), else
+    the calendar's lists (GHL_BOOKING_ALERTS / GHL_BOOKING_BCC); BCC also the Profound team. Comma-separated."""
+    form = _cur_form() or {}
+    own = form.get("alerts") if isinstance(form.get("alerts"), dict) else {}
+    cal_cc = _cfg("GHL_BOOKING_ALERTS", {}) or {}
+    cal_bcc = _cfg("GHL_BOOKING_BCC", {}) or {}
+    cc, bcc = [], []
+    for k in cal_ids:
+        mine = own.get(k) if isinstance(own.get(k), dict) else None
+        for x in ((mine or {}).get("cc") if mine is not None else (cal_cc.get(k) if isinstance(cal_cc, dict) else [])) or []:
+            cc.append(x)
+        for x in ((mine or {}).get("bcc") if mine is not None else (cal_bcc.get(k) if isinstance(cal_bcc, dict) else [])) or []:
+            bcc.append(x)
+    try:
+        import booking_bcc
+        import ghl_auth
+        bcc += booking_bcc.profound_for(ghl_auth.clinic())
+    except Exception:
+        pass
+    seen, out = set(), {}
+    for name, xs in (("Booking CC", cc), ("Booking BCC", bcc)):
+        keep = []
+        for x in xs:
+            x = str(x).strip()
+            if x and x.lower() not in seen:
+                seen.add(x.lower())
+                keep.append(x)
+        out[name] = ", ".join(keep)
+    return out
+
+
+def _write_booking_fields(ghl, contact_id, f, type_name, start, info=None, cal_id=None):
     """Writes them on the contact; never stops a booking."""
     try:
-        ghl.set_contact_fields(contact_id, dict(_booking_fields(f, type_name, start), **_typed_fields(f, info)))
+        ghl.set_contact_fields(contact_id, dict(_booking_fields(f, type_name, start), **_typed_fields(f, info),
+                                                **(_alert_fields([cal_id]) if cal_id else {})))
     except Exception as e:
         log(f"Scheduler: couldn't write the booking fields on the contact ({e.__class__.__name__}: {str(e)[:120]})")
 
@@ -1258,7 +1296,8 @@ def scheduler_book():
         ghl.add_contact_note(contact_id, note)
     except Exception as e:
         log(f"Scheduler: couldn't save the patient's note: {e}")
-    _write_booking_fields(ghl, contact_id, f, t["name"], start, info)   # (Dec 11) for the clinic's GHL workflow email
+    _write_booking_fields(ghl, contact_id, f, t["name"], start, info,   # (Dec 11) for the clinic's GHL workflow email
+                          cal_id=cal.get("ghl_calendar_id"))
     if info.get("dup_name"):
         log(f"Scheduler: {f['first']} {f['last']} gave contact details that belong to {info['dup_name']} -> booked as "
             f"their own contact and flagged for the front desk.")
@@ -1338,7 +1377,7 @@ def scheduler_book_many():
     results, booked, family, owners = [], [], [], {}   # family / owners: the confirmation for a shared email (Dec 4)
     wf = _workflow_clinic()   # (Dec 11) the clinic's GHL workflow sends its booking emails
     to_start = []   # (Dec 16) contacts the server puts into the booking-email workflow
-    lead, groups, done = {}, {}, {}   # (Dec 11) who is in whose family email; each booked patient's contact
+    lead, groups, done, gcals = {}, {}, {}, {}   # (Dec 11; Dec 17: each email's calendars) who is in whose family email; each booked patient's contact
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
                                               fresh=True).items()}
@@ -1389,8 +1428,10 @@ def scheduler_book_many():
                 if j is not None:
                     lead[i] = j
                     groups[j].append((f, t["name"], start))
+                    gcals[j].append(cal["ghl_calendar_id"])
                 else:
                     groups[i] = [(f, t["name"], start)]
+                    gcals[i] = [cal["ghl_calendar_id"]]
                 done[i] = {"contact": contact_id, "ids": row["ghl"], "kept": info.get("email_kept", True)}
                 if wf and not any(row["ghl"].values()) and j is None:   # (Dec 16) after the fields: below
                     to_start.append((contact_id, _display_name(f)))
@@ -1428,7 +1469,8 @@ def scheduler_book_many():
                     ghl.add_contact_note(contact_id, note)
                 except Exception as e:
                     log(f"Scheduler: couldn't save the patient's note: {e}")
-                _write_booking_fields(ghl, contact_id, f, t["name"], start, info)   # (Dec 11) for the GHL workflow email
+                _write_booking_fields(ghl, contact_id, f, t["name"], start, info,   # (Dec 11) for the GHL workflow email
+                                      cal_id=cal["ghl_calendar_id"])
                 if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
                 if event_id:
@@ -1440,7 +1482,7 @@ def scheduler_book_many():
         invalidate()
     for k, items in groups.items():   # the family's email: every appointment of it, on the one contact
         if len(items) > 1 and k in done:
-            _write_fields(ghl, done[k]["contact"], _family_fields(items))
+            _write_fields(ghl, done[k]["contact"], dict(_family_fields(items), **_alert_fields(gcals.get(k, []))))
             results[k]["also"] = [_display_name(f) for f, _ty, _st in items[1:]]   # (Dec 12) in their GHL form
     for cid_, name_ in to_start:   # (Dec 16) their Booking fields are written by now
         _start_workflow(ghl, cid_, name_)

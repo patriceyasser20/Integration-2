@@ -265,9 +265,32 @@ nav.side .tabmenu-list{display:block;position:static;min-width:0;margin:2px 0 4p
 nav.side .tabmenu-list a{padding:6px 12px;font-size:13px;font-weight:400;color:var(--muted)}
 nav.side .tabmenu-list a:hover{color:var(--ink)}
 nav.side nav.tabs a.tabextra{margin:4px 0 0;border:1px dashed var(--line);font-size:13px}
+/* Dec 17 (Patrice): a thin line at the top while a page loads or saves */
+#loadbar{position:fixed;top:0;left:0;height:3px;width:0;z-index:1000;background:var(--bar);opacity:0;pointer-events:none;box-shadow:0 0 8px var(--bar)}
+#loadbar.on{opacity:1;width:88%;transition:width 6s cubic-bezier(.08,.6,.2,1),opacity .2s}
+#loadbar.done{opacity:0;width:100%;transition:width .25s ease,opacity .4s .25s}
+@media (prefers-reduced-motion:reduce){ #loadbar.on{transition:opacity .2s;width:100%}}
+/* Dec 17: big sections fold away under their title (the arrow, or a click on the title) */
+.foldbtn{margin-left:auto;flex:none;width:34px;height:34px;border-radius:10px;border:1px solid var(--accent);background:var(--accent);color:var(--btn-ink);display:inline-grid;place-items:center;cursor:pointer;padding:0;box-shadow:none}
+.foldbtn:hover{filter:brightness(1.08)}
+.folded .foldbtn{background:var(--accent-soft);color:var(--accent)}.folded .foldbtn:hover{background:var(--accent);color:var(--btn-ink);filter:none}
+.foldbtn svg{transition:transform .18s ease}.folded .foldbtn svg{transform:rotate(-90deg)}
+.foldhead{display:flex!important;align-items:center;gap:10px;cursor:pointer}.shead.foldhead{flex-wrap:nowrap!important;align-items:flex-start}.shead.foldhead .foldbtn{margin-top:-2px}
+.card.folded>:not(.foldhead){display:none!important}.card.folded{padding-bottom:16px}.card.folded>.foldhead{margin-bottom:0!important}
+@media (prefers-reduced-motion:reduce){.foldbtn svg{transition:none}}
+/* Dec 17: a button that's working (sent, waiting for the server): a spinner in it, no second click */
+button.busy,.busy>.dangerbtn{position:relative;pointer-events:none;color:transparent!important}
+button.busy::after{content:'';position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid var(--btn-ink);border-right-color:transparent;animation:btnspin .7s linear infinite}
+button.ghost.busy::after{border-color:var(--accent);border-right-color:transparent}
+@keyframes btnspin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){button.busy::after{animation-duration:2s}}
+.jobbar{height:4px;border-radius:999px;background:var(--line);overflow:hidden;position:relative}
+.jobbar::after{content:'';position:absolute;top:0;bottom:0;width:35%;border-radius:999px;background:var(--bar);animation:jobmove 1.4s ease-in-out infinite}
+@keyframes jobmove{0%{left:-35%}100%{left:100%}}@media (prefers-reduced-motion:reduce){.jobbar::after{animation:none;width:100%;opacity:.5;left:0}}
+.runbox{display:flex;flex-direction:column;gap:8px;padding:10px 14px;margin:8px 0 12px;border-radius:12px;background:var(--accent-soft)}
 </style>
 </head>
 <body>
+<div id="loadbar" aria-hidden="true"></div>
 <div class="top">
   {% if user and nav is defined and nav %}<button class="burger" type="button" aria-label="Menu" aria-controls="sidenav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>{% endif %}
   <div class="brand"><img src="{{ url_for('dashboard.static', filename='profound-tile.png') }}" alt=""><span class="brand-name">Profound Connector</span><small>Dashboard</small></div>
@@ -325,5 +348,6 @@ nav.side nav.tabs a.tabextra{margin:4px 0 0;border:1px dashed var(--line);font-s
 {% endif %}
 <script src="{{ url_for('dashboard.static', filename='menus.js') }}"></script>
 <script src="{{ url_for('dashboard.static', filename='ui.js') }}"></script>
+<script src="{{ url_for('dashboard.static', filename='ux.js') }}"></script>
 </body>
 </html>

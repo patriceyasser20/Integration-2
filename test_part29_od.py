@@ -30,11 +30,14 @@ def card_of(pg):
 
 print("--- an Open Dental clinic")
 card = card_of(a.get(base).get_data(as_text=True))
-check("the Booking alerts card is there (before: booking-only clinics only)", "Booking alerts" in card)
-check("its chairs' calendars bookable online, named as in GHL", re.findall(r'name="alerts_([^"]+)"', card) == [
-    "CAL-3", "CAL-2"] and ">New Patient</h4>" in card and ">Emergency</h4>" in card)   # (Dec 7: each calendar a heading)
+fp = a.get(base + "/forms/main").get_data(as_text=True)   # (Dec 17) each form's page: its chairs and their emails
+fcard = fp[fp.index('id="femails"'):] if 'id="femails"' in fp else ""
+check("(Dec 17) the Booking emails card is there (on the form's page) and the Setup one points to it",
+      "Chairs and booking emails" in fcard and "set on each form" in card)
+check("its chairs' calendars bookable online, named as in GHL", re.findall(r'name="fcc_([^"]+)"', fcard) == [
+    "CAL-3", "CAL-2"] and "GHL: New Patient" in fcard and "GHL: Emergency" in fcard)
 check("not a chair switched off online, nor the full-schedule ('*') one", all(
-    x not in card for x in ("CAL-ALL", "CAL-5", "CAL-STAR")))
+    x not in fcard for x in ("CAL-ALL", "CAL-5", "CAL-STAR")))
 check("no 'Email the patient' switch (Dec 11: always emailed)", 'name="patient_' not in card)
 SAVE = "/dashboard/opendental/od100001/booking/alerts"
 r = a.post(SAVE, data={"csrf": csrf_of(a.get(base)), "alerts_CAL-3": "front@welland.ca", "patient_CAL-3": "1",
@@ -43,15 +46,15 @@ check("saved: set on each calendar in its GHL (extra emails, the patient's email
       and applied == [("od100001", "CAL-3", ["front@welland.ca"], True), ("od100001", "CAL-2", [], True)])
 check("kept", json.loads(st()["CFG_GHL_BOOKING_ALERTS"]) == {"CAL-3": ["front@welland.ca"], "CAL-2": []}
       and json.loads(st()["CFG_GHL_PATIENT_EMAIL"]) == {"CAL-3": True, "CAL-2": True})
-card = card_of(a.get(base).get_data(as_text=True))
-check("the card shows them", 'value="front@welland.ca"' in card)
+check("(Dec 17) the form's page shows them", 'value="front@welland.ca"' in a.get(base + "/forms/main").get_data(as_text=True))
 cmap = json.loads(st()["CFG_CALENDAR_MAP"])
 check("its chairs' calendars and forms untouched", cmap == CMAP + MORE)
 
 print("--- an Oryx clinic")
-card = card_of(a.get("/dashboard/oryx/ox100001/booking").get_data(as_text=True))
-check("its calendars too (named as in GHL, else as in its list)", re.findall(r'name="alerts_([^"]+)"', card) == [
-    "CAL-P13", "CAL-P14"] and ">Dr. Sam (GHL)</h4>" in card and ">Dr. Lee</h4>" in card)
+fp = a.get("/dashboard/oryx/ox100001/booking/forms/main").get_data(as_text=True)
+fcard = fp[fp.index('id="femails"'):] if 'id="femails"' in fp else ""
+check("(Dec 17, on the form's page) its calendars too (named as in its list, with GHL's name)", re.findall(
+    r'name="fcc_([^"]+)"', fcard) == ["CAL-P13", "CAL-P14"] and "GHL: Dr. Sam (GHL)" in fcard and "<b>Dr. Lee</b>" in fcard)
 
 print("--- a clinic not run from the dashboard (Aroma on Render)")
 check("no card (nothing to set it from)", 'id="alerts"' not in a.get("/dashboard/opendental/aroma/booking").get_data(as_text=True))

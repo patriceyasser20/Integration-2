@@ -169,6 +169,7 @@ SETTING_LABELS = {
     "SCHEDULER_CLINIC": "Booking form: clinic details", "SCHEDULER_ALERT_EMAILS": "Booking form: alert emails",
     "SCHEDULER_GAP_MINUTES": "Booking form: gap between appointments",
     "PREVENT_DOUBLE_BOOKING": "Double booking not allowed",
+    "DOUBLE_BOOK_OPS": "Chairs that allow double booking", "SCHEDULER_HOLIDAYS": "Holidays",
 }
 _PREFIXES = (("GHL_STAGE_ID_", "Column: "), ("GHL_CUSTOM_FIELD_", "Custom field: "), ("GHL_TAG_", "Tag: "),
              ("SCHEDULER_", "Booking form: "), ("OPENDENTAL_", "Open Dental: "), ("ORYX_", "Oryx: "), ("GHL_", "GHL: "))
@@ -218,7 +219,17 @@ def event_label(name):
     return words[:1].upper() + words[1:] if words else n
 
 
+def nice_date(iso):
+    """2026-12-24 -> "Thu, Dec 24, 2026" (Dec 17: the closed-day chips); anything else as it is."""
+    try:
+        from datetime import date
+        d = date.fromisoformat(str(iso))
+        return f"{d:%a}, {d:%b} {d.day}, {d.year}"
+    except ValueError:
+        return str(iso)
+
+
 def register(bp):
     for name, fn in (("ago", ago), ("money", money), ("num", num), ("label", setting_label), ("event", event_label),
-                     ("until", until)):
+                     ("until", until), ("nice_date", nice_date)):
         bp.add_app_template_filter(fn, name)

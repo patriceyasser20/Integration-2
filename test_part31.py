@@ -62,7 +62,7 @@ check("Save (or Enter) with an email typed in Booking alerts: set in GHL and kep
       "untouched, isn't)",
       r.status_code == 200 and applied == [("CAL-EM", ["me@clinic.com"], True)]
       and alerts()[0].get("CAL-EM") == ["me@clinic.com"] and alerts()[1].get("CAL-EM") is True)
-check("... the page shows it", 'value="me@clinic.com"' in a.get(base).get_data(as_text=True))
+check("(Dec 17) ... the form's page shows it", 'value="me@clinic.com"' in a.get(base + "/forms/emergency").get_data(as_text=True))
 applied.clear()
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "me@clinic.com",
                                                                     "patient_CAL-EM": "1"}))

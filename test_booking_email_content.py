@@ -92,7 +92,7 @@ check("an existing patient, no message: '-'", v["Booking New Patient"] == "No" a
 v = scheduler._booking_fields({"existing": "", "notes": ""}, "Cleaning", start)
 check("not answered (an older form): left empty", v["Booking New Patient"] == "")
 src = open(os.path.join(HERE, "scheduler.py"), encoding="utf-8").read()
-check("both booking paths write them (never stopping a booking)", src.count("_write_booking_fields(ghl, contact_id, f, t[\"name\"], start, info)") == 2)
+check("both booking paths write them (never stopping a booking)", src.count("_write_booking_fields(ghl, contact_id, f, t[\"name\"], start, info,") == 2)
 
 print("--- the form: GHL's tracker only after the booking worked")
 w = open(os.path.join(HERE, "scheduler_widget.js"), encoding="utf-8").read()

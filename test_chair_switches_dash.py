@@ -61,15 +61,18 @@ r = form_save(**{"new_name_0": "Whitening", "new_min_0": "30", "new_icon_0": "to
 w = next(x for x in types().values() if x["name"] == "Whitening")
 check("a new service: its switches saved too", w.get("op") == 3 and w.get("op_only") is False and w.get("op_else") == 2)
 
-print("--- Booking rules: Allow double booking (per clinic)")
+print("--- Allow double booking (Dec 17: per chair, on each form's page; an older page's clinic switch still saves)")
 page = a.get(base).get_data(as_text=True)
-check("the switch is there, off by default", re.search(r'name="double" value="1"(?![^>]*checked)', page) is not None
-      and 'name="double_shown" value="1"' in page and "Allow double booking" in page)
+fpage = a.get(base + "/forms/main").get_data(as_text=True)
+check("not on Booking rules any more; each chair has it on the form's page, off by default",
+      'name="double"' not in page and 'name="dbl_shown" value="1"' in fpage
+      and re.search(r'name="dbl_3" value="1"(?![^>]*checked)', fpage) is not None and "Allow double booking" in fpage)
 rules = dict(c_name="Welland", open_0="1", from_0="09:00", to_0="17:00", step="30", notice="4", window="60",
              double_shown="1")
 r = save(base, double="1", **rules)
 check("on: saved as PREVENT_DOUBLE_BOOKING false", r.status_code == 200 and st().get("CFG_PREVENT_DOUBLE_BOOKING") == "false")
-check("shown on", re.search(r'name="double" value="1"[^>]*checked', a.get(base).get_data(as_text=True)) is not None)
+check("shown on, for each chair (no chair of its own set yet: the clinic's switch)", re.search(
+    r'name="dbl_3" value="1"[^>]*checked', a.get(base + "/forms/main").get_data(as_text=True)) is not None)
 r = save(base, **rules)
 check("off: saved as true", st().get("CFG_PREVENT_DOUBLE_BOOKING") == "true")
 check("the activity log names it", "double booking" in __import__("dashboard.ui", fromlist=["x"]).setting_label(

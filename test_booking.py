@@ -90,7 +90,7 @@ def form_of(page):
     out = {}
     for m in re.finditer(r'<input type="(?:hidden|text|number|time)" name="([^"]+)"[^>]*?value="([^"]*)"', page):
         out[m.group(1)] = m.group(2).replace("&#39;", "'").replace("&amp;", "&")
-    for m in re.finditer(r'<input type="checkbox" name="([^"]+)" value="1" checked', page):
+    for m in re.finditer(r'<input type="checkbox" name="([^"]+)" value="1"[^>]*? checked', page):
         out[m.group(1)] = "1"
     for m in re.finditer(r'<select name="([^"]+)">(.*?)</select>', page, re.S):
         sel = re.search(r'<option value="([^"]*)" selected', m.group(2))
@@ -162,14 +162,14 @@ bad = dict(f, w1f_1="18:00", w1t_1="09:00", w2f_1="", w2t_1="", ex_from_1="", ex
 r = b.post(W, data=bad).get_data(as_text=True)
 assert "Tuesday: opening must be before closing" in r and 'value="Cleaning"' in r
 for change, msg in [({"t_min_0": "47"}, "steps of 5"), ({"t_op_0": "9"}, "isn't one the booking form"),
-                    ({"t_codes_0": "D0120; DROP"}, "isn't a procedure code"), ({"closed": "Dec 25"}, "must look like"),
+                    ({"t_codes_0": "D0120; DROP"}, "isn't a procedure code"), ({"closed_d": "Dec 25"}, "must look like"),
                     ({"step": "0"}, "between 5 and 120"), ({"t_name_0": ""}, "at least one visit type")]:
     assert msg in html.unescape(b.post(W, data=dict(f, **change)).get_data(as_text=True)), msg
 
 # ── a clinic admin on a Render clinic: sent to Profound, Profound sees it ──
 w = client("admin@welland.ca")
 f2 = form_of(w.get(W).get_data(as_text=True))
-f2.update(t_name_1="Emergency", t_min_1="30", t_icon_1="alert", t_codes_1="D0140, d9110", closed="2026-12-25 2026-12-26")
+f2.update(t_name_1="Emergency", t_min_1="30", t_icon_1="alert", t_codes_1="D0140, d9110", closed_d=["2026-12-26", "2026-12-25"])
 r = w.post(W, data=f2).get_data(as_text=True)
 assert "Sent to Profound" in r and "Settings to put on Render" not in r
 req = booking.load_request("welland")
@@ -183,12 +183,12 @@ assert "WELLAND__CFG_SCHEDULER_CLOSED_DATES" in b.get(W + "?use=request").get_da
 # ── chairs for online booking (GHL calendars): only for clinics added from the dashboard ──
 from dashboard import app as dash_app, calendars  # noqa: E402
 
-assert "Chairs: website form &amp; GHL calendars" not in b.get(W).get_data(as_text=True)          # Render clinics: as they are
+assert 'id="chairs"' not in b.get(W).get_data(as_text=True)          # Render clinics: as they are
 tok = csrf_of(b.get(W))
 assert b.post(W + "/chairs", data={"csrf": tok, "online_3": "1"}).status_code == 404
 n = client("admin@newsmile.ca")
 page = n.get(N).get_data(as_text=True)
-assert "Chairs: website form &amp; GHL calendars" in page and "Connect GHL first" in page
+assert 'id="chairs"' in page and "Connect GHL first" in page
 dash_app._ghl_status = lambda cid: {"connected": True, "location_id": "LOC-N"}
 made, fail_on = [], [None]
 
@@ -240,8 +240,8 @@ assert cmap == [{"op": 3, "name": "Hygiene 1", "ghl_calendar_id": "CAL-1", "ghl_
 assert os.environ["NEWSMILE__CFG_CALENDAR_MAP"] == clinic_registry.get("newsmile")["settings"]["CFG_CALENDAR_MAP"]
 dash_app._ghl_calendar_names = lambda cid: {"CAL-1": "Hygiene (GHL)"}     # its GHL calendars' own names
 page = n.get(N).get_data(as_text=True)
-assert 'dot green"></span>linked: Hygiene (GHL)' in page                         # the calendar it's linked to
-assert page.count('dot green"></span>linked<') == 1                             # a name GHL didn't give: just "linked"
+assert 'dot green"></span>Hygiene (GHL)' in page                                # the calendar it's linked to (Dec 17)
+assert page.count('dot green"></span>Linked<') == 1                             # a name GHL didn't give: just "Linked"
 ed = b.get(N + "/forms/main").get_data(as_text=True)          # (a dashboard clinic: services are on its forms)
 assert 'name="svc_op_' in ed and '<option value="5"' in ed.split('name="new_op___i__"')[1].split("</select>")[0]  # both chairs offered now
 # unticking keeps the calendar (online: false); saving again makes nothing new

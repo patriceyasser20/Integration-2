@@ -17,6 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 src = open(os.path.join(HERE, "test_ghl_only_dashboard.py"), encoding="utf-8").read()
 exec(src.split('puts.clear()\nr = a.post(base + "/booking", data=form)')[0])   # bk100001, a form on CAL-1, admin (a)
+from dashboard import calendars as _cals  # noqa: E402
+_cals.set_booking_alerts = lambda *x, **k: None   # (Dec 17) a Setup Save sets the calendars' GHL email once: no GHL here
+_cals.team_member_email = lambda *x, **k: ""
 failed = 0
 
 

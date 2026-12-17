@@ -96,10 +96,9 @@ finally:
 
 print("--- the form editor's wording")
 html = open(os.path.join(HERE, "dashboard", "templates", "booking_form.html"), encoding="utf-8").read()
-check("says each service books only into its preferred chair; Any chair = whichever is free",
-      "tries its preferred" not in html and "Each service books only into its preferred {{ 'calendar' if oryx else 'chair' }}"
-      " (Any {{ 'calendar' if oryx else 'chair' }}: whichever is free)." in html
-      and "to pick where its bookings move when that one is busy" in html)
+check("(Dec 17: shorter) says each service books into its chair, and moves only with 'Only this chair' off",
+      "tries its preferred" not in html and "Each service books into its {{ 'calendar' if oryx else 'chair' }}" in html
+      and "off, it moves to another when that one is busy." in html)
 
 print("--- Setup: the Save bar keeps a gap above the next box (Remove this clinic)")
 body = open(os.path.join(HERE, "dashboard", "templates", "_booking_body.html"), encoding="utf-8").read()

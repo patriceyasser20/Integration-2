@@ -270,8 +270,10 @@ def od_overlap_guard(apt_num, od, ghl):
     """An appointment was added or moved in Open Dental. If it lands on a slot that is already taken
     (same chair, or the SAME PATIENT in any chair) it is sent to the Unscheduled List so the slot
     stays single-booked, and the GHL side is tidied. Returns True if it did that.
-    Switch off with PREVENT_DOUBLE_BOOKING = False in config.py."""
-    if not getattr(config, "PREVENT_DOUBLE_BOOKING", True):
+    Switch off with PREVENT_DOUBLE_BOOKING = False in config.py. Dec 17: per chair (chair_rules, DOUBLE_BOOK_OPS):
+    an appointment in a chair that allows double booking is left as it is."""
+    import chair_rules
+    if not chair_rules.any_guarded():
         return False
     with handlers.LOCK:
         try:
@@ -284,6 +286,8 @@ def od_overlap_guard(apt_num, od, ghl):
             appt = appt[0] if appt else None
         if not appt or appt.get("AptStatus") != "Scheduled" or _undated(appt):
             return False
+        if chair_rules.double_ok(appt.get("Op")):
+            return False   # (Dec 17) its chair allows two appointments at once
         try:
             start, end = _od_span(appt)
         except (KeyError, ValueError):
@@ -359,8 +363,9 @@ def overlap_sweep(od, ghl, days=60):
     booking that was already there): look at every coming appointment and, where two share a slot (same
     chair, or the same patient in any chair), send the LATER-made one (higher number) to the Unscheduled
     List, exactly like a double booking made live. Runs at startup and on the light timer. Appointments
-    that are over, or whose patient has arrived, are never touched."""
-    if not getattr(config, "PREVENT_DOUBLE_BOOKING", True):
+    that are over, or whose patient has arrived, are never touched. Dec 17: chairs that allow double booking skipped."""
+    import chair_rules
+    if not chair_rules.any_guarded():
         return 0
     today = datetime.now().strftime("%Y-%m-%d")
     end = (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")

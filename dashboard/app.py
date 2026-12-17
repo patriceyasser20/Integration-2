@@ -24,7 +24,7 @@ from functools import wraps
 from flask import (Blueprint, Flask, Response, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
                    url_for)
 
-from . import booking, booking_forms, calendars, clinics, comments, contacts_scan, golive, keylinks, odkey, store
+from . import booking, booking_forms, calendars, output_view, clinics, comments, contacts_scan, golive, keylinks, odkey, store
 
 IDLE_MINUTES = int(os.environ.get("DASHBOARD_IDLE_MINUTES", "30"))
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard", template_folder="templates",
@@ -604,6 +604,7 @@ def import_past(system, cid):
         note = "Started. This page refreshes by itself until it's done."
     return render_template("import_past.html", c=c, tab="import", note=note, error=error,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
+                           gl_view=output_view.summarize(golive.output(cid)),
                            today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
 
@@ -945,6 +946,12 @@ def booking_page(system, cid):
             # (Dec 4) Booking alerts typed before this Save (or Enter) aren't lost: checked first, set below if changed
             alert_cals = _alert_calendars(c, cid, registered) if registered and me["role"] == "profound_admin" else []
             wanted, patient, why = _alert_inputs(alert_cals, request.form)
+            if alert_cals and not why and not any(f"alerts_{x['ghl_calendar_id']}" in request.form for x in alert_cals):
+                # (Dec 17) the alerts are set on each form's page now: the Setup Save keeps them as they are, and still
+                # sets each calendar's GHL email for who sends (the workflow) when that wasn't done yet
+                had = _alert_emails(cid)
+                wanted = {x["ghl_calendar_id"]: had.get(x["ghl_calendar_id"]) or [] for x in alert_cals}
+                patient = {k: True for k in wanted}
             bcc, why = (_bcc_inputs(alert_cals, request.form) if not why else ({}, why))
             team, why = (_profound_input(request.form) if not why and me["role"] == "profound_admin" else (None, why))
             if why:
@@ -982,6 +989,10 @@ def booking_page(system, cid):
                 reg.update_settings(cid, booking.as_settings(values))
                 clinics._cache.pop(cid, None)
                 store.audit(me["email"], "saved online booking settings", cid)
+                if "chairs_shown" in request.form:   # (Dec 17) the chairs are saved with the page's one Save
+                    cerr = _save_chairs(c, cid, me)
+                    if cerr:
+                        error = ((error + " ") if error else "") + cerr
                 if booking_only:   # the excluded hours are left out of the GHL calendars' hours too (Dec 2)
                     error = _ghl_calendar_hours(
                         cid, booking.minus_day_breaks(values["SCHEDULER_HOURS"], values.get("SCHEDULER_BREAKS")), me["email"])
@@ -1250,10 +1261,39 @@ def _booking_ctx(c, cid, me, cur, ch, chairs, registered, error=None, note=None,
                            profound_skip=(booking_bcc.profound_skip(cid) if me["role"] == "profound_admin" and registered else []),
                            booking_values=(_booking_values(cid) if me["role"] == "profound_admin" and registered else {}),
                            alerts_saved=bool(request.args.get("alerts")),
+                           hol=booking.holiday_view(cur, _holiday_region(cid, c)),
                            f=request.form if request.method == "POST" and error else {}, days=booking.DAYS,
                            icons=booking.ICONS, max_types=booking.MAX_TYPES, registered=registered, error=error,
                            note=note, paste=paste, req=req, session_role=me["role"],
                            cal=_calendar_card(cid, c, ch, registered), cal_note=cal_note, cal_error=cal_error)
+
+
+_REGION_CACHE = {}
+
+
+def _holiday_region(cid, c):
+    """(Dec 17) The clinic's holiday region from its GHL sub-account's address (country, state), remembered a day;
+    else from its time zone (Central/Eastern/... in Canada: Ontario; any US zone name: the US); else None."""
+    import holidays
+    hit = _REGION_CACHE.get(cid)
+    if hit and time.time() - hit[1] < 86400:
+        return hit[0]
+    region = None
+    try:
+        loc = _ghl_status(cid).get("location_id")
+        if loc:
+            data = _ghl_get(cid, f"/locations/{loc}", {}) or {}
+            place = data.get("location") or data
+            region = holidays.region_from(place.get("country"), place.get("state"))
+    except Exception:
+        region = None
+    if region is None:
+        tz = str(((c.get("settings") or {}).get("GHL_TIMEZONE") or {}).get("value") or "")
+        region = "US" if tz.strip('"') in ("America/Chicago", "America/Denver", "America/Phoenix",
+                                           "America/Los_Angeles", "America/New_York", "America/Anchorage",
+                                           "Pacific/Honolulu") else None
+    _REGION_CACHE[cid] = (region, time.time())
+    return region
 
 
 def _public_base():
@@ -1304,7 +1344,9 @@ def _form_editor(c, cid, form, settings, error=None, note=None, cal_error=None, 
     return render_template("booking_form.html", c=c, cid=cid, form=form, f=f, catalog=_catalog(settings),
                            calendars=cals, users=users, days=booking_forms.DAYS, icons=booking_forms.ICONS,
                            icon_svg=booking_forms.icon_svg, error=error or gerr, note=note, cal_error=cal_error,
-                           preview=_preview(c, cid, form), tab="booking")
+                           preview=_preview(c, cid, form), tab="booking",
+                           frows=_form_chairs(c, cid, form, False) if form else [],
+                           back=_booking_back(c.get("system_key"), cid, f"#form-{form['id']}" if form else "#forms"))
 
 
 @bp.route("/<system>/<cid>/booking/forms/new", methods=["GET", "POST"])
@@ -1333,6 +1375,11 @@ def booking_form_edit(system, cid, fid=None):
     rec, catalog, err = booking_forms.parse(data, _catalog(s), known, old, {x["id"] for x in forms if x is not old})
     if err:
         return _form_editor(c, cid, old, s, error=err)
+    rows = _form_chairs(c, cid, rec, False)   # (Dec 17) its calendars' booking emails, on this form
+    try:
+        rec["alerts"] = _form_alerts_input(rows, request.form, old)
+    except ValueError as ex:
+        return _form_editor(c, cid, old, s, error=str(ex))
     gone = {t["id"] for t in _catalog(s)} - {t["id"] for t in catalog}   # removed (trash icon): off every form
     if gone:
         others = []
@@ -1362,8 +1409,10 @@ def booking_form_edit(system, cid, fid=None):
     if isinstance(hours, dict) and hours:
         _ghl_calendar_hours(cid, hours, me["email"],
                             cals=[dict(x, breaks=rec.get("breaks")) for x in booking_forms.calendars_of(rec)])
+    aerr = _apply_form_alerts(c, cid, forms, {r["key"] for r in rows if r["key"]}, me)
     _apply(cid)
-    return redirect(_booking_back(system, cid, f"#form-{rec['id']}", made=rec["id"]))
+    return redirect(_booking_back(system, cid, f"#form-{rec['id']}", made=rec["id"],
+                                  **({"alerts_err": aerr[:300]} if aerr else {})))
 
 
 def _new_calendar(c, cid, old, s, loc, me):
@@ -1682,17 +1731,31 @@ def _od_form_edit(system, cid, fid, c, reg, s):
                                    f"first, or delete that form.")
                     others.append(x)
                 forms = others
+        rows = _form_chairs(c, cid, old, True, cur) if not err else []
+        dbl = None
+        if not err:   # (Dec 17) the form's booking emails and its chairs' double booking
+            try:
+                rec["alerts"] = _form_alerts_input(rows, request.form, old)
+                dbl = _form_dbl_input(c, rows, request.form, cur)
+            except ValueError as ex:
+                err = str(ex)
         if changed and not err and booking.overridden(cid, ("SCHEDULER_TYPES",)):
             err = ("The clinic's visit types are also set on Render, and that one wins, so a change to them here "
                    "wouldn't take effect. Remove them on Render first, or leave the services as they are.")
         if not err:
             forms = [rec if (old and x["id"] == old["id"]) else x for x in forms] if old else forms + [rec]
             reg.update_settings(cid, booking_forms.settings_for(forms, catalog if changed else [], chairs=True))
+            if dbl is not None and dbl != cur.get("dbl_ops"):
+                reg.update_settings(cid, {"CFG_DOUBLE_BOOK_OPS": json.dumps(dbl)})
+                store.audit(current_user()["email"], "chairs that allow double booking",
+                            f"{cid}: {', '.join(dbl) or 'none'}")
             clinics._cache.pop(cid, None)
             store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})"
                         + (" and its visit types" if changed else ""))
+            aerr = _apply_form_alerts(c, cid, forms, {r["key"] for r in rows if r["key"]}, current_user())
             _apply(cid)
-            return redirect(_booking_back(system, cid, f"#form-{rec['id']}", made=rec["id"]))
+            return redirect(_booking_back(system, cid, f"#form-{rec['id']}", made=rec["id"],
+                                          **({"alerts_err": aerr[:300]} if aerr else {})))
     else:
         err = None
     listed = _map_chairs(c) if c.get("system_key") == "oryx" else (booking.chairs_cached(cid).get("chairs") or [])
@@ -1702,10 +1765,103 @@ def _od_form_edit(system, cid, fid, c, reg, s):
               for o in cur["bookable"]]
     f = request.form if request.method == "POST" else None
     return render_template("booking_form.html", c=c, cid=cid, form=old, f=f, catalog=cur["types"], mode="chairs",
-                           chair_names=names,
+                           chair_names=names, frows=_form_chairs(c, cid, old, True, cur),
+                           back=_booking_back(system, cid, f"#form-{old['id']}" if old else "#forms"),
                            chairs=chairs, calendars=[], users=[], days=booking_forms.DAYS, icons=booking_forms.ICONS,
                            icon_svg=booking_forms.icon_svg, error=err, preview=_preview(c, cid, old),
                            tab="booking")
+
+
+def _form_chairs(c, cid, form, chairs_mode, cur=None, catalog=None):
+    """(Dec 17) The form page's "Chairs and booking emails" rows: [{"key" (GHL calendar id), "name", "op", "to",
+    "cc", "bcc", "dbl"}]. An Open Dental / Oryx form: every chair bookable online (the form books into any of them);
+    a booking-only form: the GHL calendars its services book into. cc / bcc: the form's own lists, else the
+    calendar's (as every form had them before Dec 17)."""
+    own = (form or {}).get("alerts") if isinstance((form or {}).get("alerts"), dict) else {}
+    cal_cc, cal_bcc = _alert_emails(cid), _bcc_emails(cid)
+    rows = []
+    if chairs_mode:
+        cur = cur or booking.current(c)
+        listed = _map_chairs(c) if c.get("system_key") == "oryx" else (booking.chairs_cached(cid).get("chairs") or [])
+        names = {x["num"]: x["name"] for x in listed}
+        ids, ghl_names = _chair_calendar_ids(c), _ghl_calendar_names(cid)
+        for op in cur["bookable"]:
+            k = ids.get(op) or ""
+            rows.append({"key": k, "op": op, "name": names.get(op, f"Chair {op}"), "ghl": ghl_names.get(k, ""),
+                         "dbl": booking.dbl_now(cur, op)})
+    else:
+        for cal in booking_forms.calendars_of(form or {}):
+            rows.append({"key": cal["ghl_calendar_id"], "op": None, "name": cal.get("name") or cal["ghl_calendar_id"],
+                         "ghl": "", "dbl": False, "user": cal.get("ghl_user_id")})
+    for r in rows:
+        mine = own.get(r["key"]) if isinstance(own.get(r["key"]), dict) else None
+        r["cc"] = list((mine or {}).get("cc") or []) if mine is not None else list(cal_cc.get(r["key"]) or [])
+        r["bcc"] = list((mine or {}).get("bcc") or []) if mine is not None else list(cal_bcc.get(r["key"]) or [])
+        r["to"] = calendars.team_member_email(cid, r["key"], r.get("user")) if r["key"] else ""
+    return rows
+
+
+def _form_alerts_input(rows, data, old):
+    """(Dec 17) {calendar id: {"cc", "bcc"}} typed on the form page (none on the page: the form's as they were), or
+    raises ValueError with the reason."""
+    alerts = dict((old or {}).get("alerts") or {}) if isinstance((old or {}).get("alerts"), dict) else {}
+    if "falerts_shown" not in data:
+        return alerts
+    for r in rows:
+        if not r["key"] or f"fcc_{r['key']}" not in data:
+            continue
+        cc, why = calendars.parse_emails(", ".join(data.getlist(f"fcc_{r['key']}")))
+        if why:
+            raise ValueError(f"Booking emails, {r['name']}, CC: {why}")
+        bcc, why = calendars.parse_emails(", ".join(data.getlist(f"fbcc_{r['key']}")))
+        if why:
+            raise ValueError(f"Booking emails, {r['name']}, BCC: {why}")
+        alerts[r["key"]] = {"cc": cc, "bcc": bcc}
+    return alerts
+
+
+def _form_dbl_input(c, rows, data, cur):
+    """(Dec 17) The chairs that allow double booking after this form page's switches (a list of ops), or None when
+    the page had none. Starts from the clinic's chairs as they are now (its old one switch: every chair or none)."""
+    if "dbl_shown" not in data or c.get("system_key") not in ("opendental", "oryx"):
+        return None
+    now = {op for op in cur["bookable"] if booking.dbl_now(cur, op)}
+    now |= set(cur.get("dbl_ops") or [])
+    for r in rows:
+        if r["op"] is None:
+            continue
+        if data.get(f"dbl_{r['op']}"):
+            now.add(r["op"])
+        else:
+            now.discard(r["op"])
+    return sorted(now, key=lambda x: (len(x), x))
+
+
+def _apply_form_alerts(c, cid, forms, keys, me):
+    """(Dec 17) Each calendar's GHL booking email as before (until the clinic's workflow reads the booking's own
+    Booking CC / BCC fields): its CC / BCC = every form's lists for that calendar together. "" or the problem."""
+    if not keys:
+        return ""
+    cc, bcc = {}, {}
+    for fm in forms:
+        for k, v in ((fm.get("alerts") or {}) if isinstance(fm.get("alerts"), dict) else {}).items():
+            if k in keys and isinstance(v, dict):
+                cc.setdefault(k, [])
+                bcc.setdefault(k, [])
+                cc[k] += [x for x in v.get("cc") or [] if x not in cc[k]]
+                bcc[k] += [x for x in v.get("bcc") or [] if x not in bcc[k]]
+    if not cc:
+        return ""
+    had_b = _bcc_emails(cid)
+    if any(bcc[k] != (had_b.get(k) or []) for k in bcc):
+        _save_bcc(cid, {k: v for k, v in bcc.items() if v != (had_b.get(k) or [])}, me["email"])
+    cals = [x for x in _alert_calendars(c, cid, True) if x["ghl_calendar_id"] in cc]
+    had = _alert_emails(cid)
+    changed = {k: v for k, v in cc.items() if v != (had.get(k) or [])}
+    bad = _apply_alerts(cid, cals, changed, {k: True for k in changed}, me["email"]) if changed and cals else []
+    err = ("GHL didn't set the booking emails of: " + "; ".join(bad)) if bad else ""
+    verr = _sync_booking_values(cid, cals, me["email"]) if cals else ""
+    return " ".join(x for x in (err, verr) if x)
 
 
 @bp.route("/<system>/<cid>/booking/forms/<fid>/delete", methods=["POST"])
@@ -1723,6 +1879,24 @@ def booking_form_delete(system, cid, fid):
     store.audit(current_user()["email"], "deleted booking form", f"{cid}: {gone['name']} ({fid})")
     _apply(cid)
     return redirect(_booking_back(system, cid, "#forms"))
+
+
+def _save_chairs(c, cid, me):
+    """(Dec 17) The Chairs card's ticks and providers, saved with the page's Save (no "Save chairs" button). "" when
+    done, else the problem for the page. Only an Open Dental clinic run from the dashboard has the card."""
+    if c.get("system_key") != "opendental":
+        return ""
+    ch = booking.chairs_cached(cid, fresh=True)
+    card = _calendar_card(cid, c, ch, True)
+    if "error" in ch:
+        return f"Couldn't read the chairs from Open Dental: {ch['error']}"
+    if card.get("blocked"):
+        return card["blocked"]
+    _map, made, err = calendars.save(cid, c, ch, request.form, card["location_id"], me["email"])
+    clinics._cache.pop(cid, None)
+    store.audit(me["email"], "saved chairs for online booking",
+                f"{cid}: {len(made)} GHL calendar(s) made" + (" (stopped: GHL error)" if err else ""))
+    return f"Chairs: {err}" if err else ""
 
 
 @bp.route("/<system>/<cid>/booking/chairs", methods=["POST"])
@@ -2020,6 +2194,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid),
                            location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
+                           gl_view=output_view.summarize(golive.output(cid)),
                            gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
                            year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)),
                            **(login or {}), **_as_setup_part(booking))

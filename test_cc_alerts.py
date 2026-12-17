@@ -102,7 +102,9 @@ check("the front door reads them: To and CC for each calendar",
       booking_bcc.to_lists("bk100001") == {"CAL-EM": "dr.amal@clinic.com"}
       and booking_bcc.cc_lists("bk100001").get("CAL-EM") == ["front@clinic.com"])
 pg = a.get(base).get_data(as_text=True)
-check("the card says the email comes from Profound with a real CC", "one email" in pg and "sees who else" in pg)
+check("(Dec 17) the Setup card points to each form, where a real CC is explained",
+      "set on each form" in pg and "sees who else got it" in open(os.path.join(HERE, "dashboard", "templates",
+                                                                         "booking_form.html"), encoding="utf-8").read())
 calendars.team_member_email = lambda cid, cal, user=None: ""
 got.clear()
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), to="alerts", **{"alerts_CAL-EM": "front@clinic.com", "patient_CAL-EM": "1"}))

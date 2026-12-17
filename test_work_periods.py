@@ -15,6 +15,9 @@ exec(src.split('puts.clear()\nr = a.post(base + "/booking", data=form)')[0])   #
 from werkzeug.datastructures import MultiDict  # noqa: E402
 
 from dashboard import booking_forms, work_periods as wp  # noqa: E402
+from dashboard import calendars as _cals  # noqa: E402
+_cals.set_booking_alerts = lambda *x, **k: None   # (Dec 17) a Setup Save sets the calendars' GHL email once: no GHL here
+_cals.team_member_email = lambda *x, **k: ""
 failed = 0
 
 

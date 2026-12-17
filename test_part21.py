@@ -142,9 +142,10 @@ print("--- the Booking alerts card")
 pg = a.get(base).get_data(as_text=True)
 card = pg[pg.index('id="alerts"'):] if 'id="alerts"' in pg else ""
 card = card[:card.index("</section>")] if "</section>" in card else card
-check("on the Online booking tab: each calendar the forms use, the team member, and its extra emails",
-      "Booking alerts" in card and "Emergencies" in card and 'name="alerts_CAL-EM"' in card
-      and "team member" in card)
+fp = a.get(base + "/forms/emergency").get_data(as_text=True)   # (Dec 17) each form's page has its calendars' emails
+check("(Dec 17) on the form's page: each calendar it books into, its team member, and the emails",
+      "Booking emails" in fp and "Emergencies" in fp and 'name="fcc_CAL-EM"' in fp and "team member" in fp
+      and 'name="alerts_CAL-EM"' not in card and "set on each form" in card)
 ca = login("admin@clinic.com")
 check("not for a clinic account", 'id="alerts"' not in ca.get(base).get_data(as_text=True))
 SAVE = "/dashboard/ghl_only/bk100001/booking/alerts"
@@ -156,9 +157,9 @@ r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-
 check("saved: set on GHL, kept, back on the card", r.status_code == 302 and r.headers["Location"].endswith("#alerts")
       and applied == [("CAL-EM", ["front@clinic.com", "b@clinic.com"])]
       and alerts().get("CAL-EM") == ["front@clinic.com", "b@clinic.com"])
-pg = a.get(base + "?alerts=1").get_data(as_text=True)
-check("the card shows them (one per box since Dec 4, part 32), and 'Saved'", re.findall(
-    r'name="alerts_CAL-EM"[^>]*value="([^"]*)"', pg) == ["front@clinic.com", "b@clinic.com"] and "Booking alerts saved" in pg)
+pg = a.get(base + "/forms/emergency").get_data(as_text=True)
+check("(Dec 17) the form's page shows them (one per box; the calendar's, until the form has its own)", re.findall(
+    r'name="fcc_CAL-EM"[^>]*value="([^"]*)"', pg) == ["front@clinic.com", "b@clinic.com"])
 applied.clear()
 before = alerts()
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "front@clinic, x"}))

@@ -6,6 +6,7 @@
   <span class="step {{ 'done' if three_ok else ('now' if dry_ok else '') }}"><span class="n">{{ '✓' if three_ok else '2' }}</span>Test on 3 patients</span>
   <span class="step {{ 'now' if three_ok else '' }}"><span class="n">3</span>Apply to everyone</span>
 </div>
+{% if busy and not (gl_job and gl_job.kind == 'preview') %}<div class="runbox" role="status"><span class="small"><b>Working on it…</b> {% set ga = (gl_job.args if gl_job else []) or [] %}{{ 'The dry run' if '--apply' not in ga else ('The test on 3 patients' if '--limit' in ga else 'Applying to everyone') }} is running. The page refreshes by itself.</span><div class="jobbar" aria-hidden="true"></div></div>{% endif %}
 <form method="post" action="{{ action }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="small">From <input type="date" name="from" value="{{ (dry.range or [year_ago])[0] or year_ago }}"></label>

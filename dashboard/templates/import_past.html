@@ -9,13 +9,5 @@
 {% set busy = gl_job and gl_job.state == 'running' %}{% set action = url_for('dashboard.import_past', system=c.system_key, cid=c.id) %}{% set can_dry = True %}
 {% include "_import_steps.html" %}
 </div>
-{% if gl_job %}
-<div class="card"><h3 style="margin:0 0 6px">Output: import {{ gl_job.args|join(' ') }}</h3>
-<p class="small" style="margin:0 0 8px">
-{% if gl_job.state == 'running' %}<span class="dot amber"></span>Running since {{ gl_job.at }} UTC (by {{ gl_job.by }}). This page refreshes every 15 seconds.
-{% elif gl_job.state == 'interrupted' %}<span class="dot red"></span>Interrupted (the server restarted while it ran). Run it again.
-{% else %}<span class="dot {{ 'green' if gl_job.code == 0 else 'red' }}"></span>{{ 'Finished' if gl_job.code == 0 else 'Stopped with an error' }} {{ gl_job.ended }} UTC.{% endif %}</p>
-<pre style="max-height:420px;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:8px">{{ gl_output or '(nothing printed yet)' }}</pre>
-</div>
-{% endif %}
+{% include "_job_output.html" %}
 {% endblock %}

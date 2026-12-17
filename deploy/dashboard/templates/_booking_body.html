@@ -28,6 +28,33 @@
 .bk a.btnlink.ghost{background:transparent;color:var(--accent);border-color:var(--accent);font-weight:500}
 .bk h3 .pill{margin-left:8px;vertical-align:middle}.bk .pill.ghl{background:var(--green-soft);color:var(--green)}
 .bk .two{margin:0 0 10px;padding-left:0;list-style:none}.bk .two li{margin:0 0 6px}.bk .two .pill{margin-right:6px}
+/* Dec 17: Chairs as rows (a switch, the provider, its GHL calendar), saved with the page's Save */
+.chlist{display:flex;flex-direction:column}.chrow{display:grid;grid-template-columns:minmax(170px,1.1fr) minmax(200px,1.2fr) 1fr;gap:10px 18px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.chrow.chhead{border-top:0;padding:0 0 6px}.chrow .sw{display:flex;align-items:center;gap:4px;cursor:pointer}.chrow .chlbl{display:none}
+.chrow select{max-width:100%}
+@media (max-width:700px){.chrow{grid-template-columns:1fr;gap:6px}.chrow.chhead{display:none}.chrow .chlbl{display:block;margin-bottom:2px}}
+/* Dec 17: Closed dates, compact: one row of picked holidays (the full list under "Choose holidays"), one of other days */
+.cdrow{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px 20px;padding:14px 0;border-top:1px solid var(--line)}
+.cdrow:first-of-type{border-top:0;padding-top:0}.cdlbl{display:flex;flex-direction:column;gap:2px;font-size:14px}
+.pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pill2{display:inline-flex;align-items:baseline;gap:6px;padding:5px 11px;border-radius:999px;background:var(--accent-soft);font-size:13px;font-weight:500}
+.pill2 em{font-style:normal;color:var(--muted);font-size:12px;font-weight:400}
+.holpick{margin-top:10px}.holpick>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--accent);font-weight:600;font-size:13px}
+.holpick>summary::-webkit-details-marker{display:none}.holpick>summary::after{content:'';width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translateY(-2px)}
+.holpick[open]>summary::after{transform:rotate(-135deg) translateY(-1px)}
+.holpanel{margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;gap:12px}
+.holreg{display:flex;align-items:center;gap:8px;color:var(--muted)}
+.holset[hidden]{display:none!important}.holset{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:2px 16px}
+.hchip{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:13px}
+.hchip:hover{background:var(--accent-soft)}.hchip b{font-weight:500;color:var(--muted)}.hchip em{font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap}
+.hchip .hbox{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--pill-line);display:grid;place-items:center}
+.hchip:has(input:checked) b{color:var(--ink)}.hchip:has(input:checked) .hbox{background:var(--accent);border-color:var(--accent)}
+.hchip:has(input:checked) .hbox::after{content:'';width:8px;height:4px;border:2px solid var(--panel);border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.hchip:has(input:focus-visible){outline:2px solid var(--accent)}
+.dchip{display:inline-flex;align-items:center;gap:4px;padding:4px 4px 4px 11px;border-radius:999px;background:var(--accent-soft);font-size:13px;font-weight:500}
+.dchip button{border:0;background:transparent;color:var(--muted);width:22px;height:22px;border-radius:50%;padding:0;font-size:15px;line-height:1;cursor:pointer;box-shadow:none}.dchip button:hover{background:var(--panel);color:var(--red)}
+.dadd{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}.bk .dadd input[type=date]{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink)}
+@media (max-width:640px){.cdrow{grid-template-columns:1fr}.cdlbl{flex-direction:row;gap:8px;align-items:baseline}}
 </style>
 <p class="sub">What patients can book on the clinic's website. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">When the clinic is open, which visits people can book and how long each takes. {% if registered %}Saving applies the changes right away.{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</span></span></p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
@@ -43,41 +70,40 @@
 <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, use='request') }}">Show the settings to put on Render</a></div>
 {% endif %}
 {% if cal %}
-<form method="post" action="{{ url_for('dashboard.booking_chairs', system=c.system_key, cid=c.id) }}" class="bk">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="card" id="chairs"><h3 style="margin:0 0 6px">Chairs: website form &amp; GHL calendars</h3>
-<p class="small muted" style="margin:0 0 8px">Tick a chair to let patients book it online; each ticked chair gets its own GHL calendar (nothing is ever deleted in GHL). An unticked chair's appointments still count as busy.</p>
+<div class="bk">
+<div class="card" id="chairs" data-fold="chairs"><h3 style="margin:0 0 6px">Chairs</h3>
+<p class="small muted" style="margin:0 0 8px">Switch on the chairs patients can book online. Each one gets its own GHL calendar (nothing is ever deleted in GHL). A chair that's off still counts as busy. Saved with the Save at the bottom.</p>
 {% if cal.inherited and not cal.blocked %}<p class="small" style="color:var(--amber)">This clinic has no calendar list of its own yet, so the sync still uses the built-in one (Demo Dental's calendars). Saving the chairs below gives it its own.</p>{% endif %}
 {% if cal_error %}<div class="err">{{ cal_error }}</div>{% endif %}
 {% if cal_note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif cal_note %}<div class="flash">{{ cal_note }}</div>{% endif %}
 {% if cal.blocked %}<p class="small" style="color:var(--amber)">{{ cal.blocked }}</p>
 {% elif not cal.rows %}<p class="small muted">No chairs could be read from Open Dental{% if chairs_error %} ({{ chairs_error }}){% endif %}. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>
 {% else %}
-<div class="scroll"><table>
-<tr><th>Bookable on the website form</th><th>Provider (in Open Dental)</th><th>Its calendar in GHL</th></tr>
+<input type="hidden" name="chairs_shown" value="1" form="bkform">
+<div class="chlist">
+<div class="chrow chhead small muted" aria-hidden="true"><span>Chair</span><span>Provider in Open Dental</span><span>GHL calendar</span></div>
 {% for r in cal.rows %}
-<tr><td><label><input type="checkbox" name="online_{{ r.num }}" value="1" {{ 'checked' if r.online }}> {{ r.name }}</label></td>
-<td>{% if cal.providers %}<select name="prov_{{ r.num }}"><option value="">The clinic's default provider</option>
+<div class="chrow"><label class="sw"><input type="checkbox" name="online_{{ r.num }}" value="1" form="bkform" {{ 'checked' if r.online }}><span class="tg" aria-hidden="true"></span><b>{{ r.name }}</b></label>
+<div><span class="chlbl small muted">Provider</span>{% if cal.providers %}<select name="prov_{{ r.num }}" form="bkform" aria-label="{{ r.name }}: provider"><option value="">The clinic's default provider</option>
 {% for p in cal.providers %}<option value="{{ p.num }}" {{ 'selected' if r.prov == p.num }}>{{ p.name }}</option>{% endfor %}</select>
-{% else %}<span class="small muted">The clinic's default provider</span>{% endif %}</td>
-<td class="small">{% if r.linked %}<span class="dot green"></span>linked{% if r.ghl_name %}: {{ r.ghl_name }}{% endif %}{% else %}<span class="muted">none yet: made when ticked and saved</span>{% endif %}</td></tr>
+{% else %}<span class="small muted">The clinic's default provider</span>{% endif %}</div>
+<div class="small">{% if r.linked %}<span class="dot green"></span>{{ r.ghl_name or 'Linked' }}{% else %}<span class="muted">Made when switched on and saved</span>{% endif %}</div></div>
 {% endfor %}
-</table></div>
+</div>
 {% if cal.rows|rejectattr('linked')|list %}
 <label class="small" style="display:block;margin-top:12px">New calendars belong to this GHL user (the person whose calendar the bookings appear in)<br>
-{% if cal.users %}<select name="ghl_user"><option value="">Pick a user…</option>{% for u in cal.users %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select>
+{% if cal.users %}<select name="ghl_user" form="bkform"><option value="">Pick a user…</option>{% for u in cal.users %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select>
 {% else %}<span style="color:var(--amber)">{{ cal.error or 'No users found in this GHL sub-account.' }}</span>{% endif %}</label>
 {% endif %}
-<p style="margin:14px 0 0"><button>Save chairs</button></p>
 {% endif %}
 </div>
-</form>
+</div>
 {% endif %}
 <form method="post" class="bk" id="bkform" enctype="multipart/form-data" action="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}">{% if has_booking is defined and has_booking %}<input type="hidden" name="from" value="setup">{% endif %}
 <button class="defsave" tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);border:0">Save</button>{# Enter in any box = Save (Dec 4: it was a form's Delete) #}
 <input type="hidden" name="csrf" value="{{ csrf }}">
 
-<div class="card cd" id="details"><h3 style="margin:0 0 4px">Clinic details</h3>
+<div class="card cd" id="details" data-fold="details"><h3 style="margin:0 0 4px">Clinic details</h3>
 <p class="small muted" style="margin:0 0 18px">Shown to patients on the booking form.</p>
 <div class="cdgrid">
 <div class="logobox">
@@ -96,7 +122,7 @@
 </div>
 </div>
 
-<div class="card" id="hours"><h3 style="margin:0 0 10px">Opening hours</h3>
+<div class="card" id="hours" data-fold="hours"><h3 style="margin:0 0 10px">Opening hours</h3>
 <div class="hrswrap"><table class="hrs">
 {% for d in range(7) %}{% set h = v.hours[d] %}
 {% set exf = f.get('ex_from_' ~ d, '') if f else (h.ex[0] if h.ex else '') %}{% set ext = f.get('ex_to_' ~ d, '') if f else (h.ex[1] if h.ex else '') %}
@@ -113,11 +139,31 @@
 {% endfor %}
 </table></div>
 <p class="small muted" style="margin:8px 0 0">Off = closed online that day. Each day: a work period, the time excluded (like a lunch break), then a second work period (both optional). Typing an Exclude splits the day; × joins it back.{% if c.system_key == 'ghl_only' %} Saving also sets these hours on the GHL booking calendar. A time already booked in GHL isn't offered again.{% endif %}</p>
-<label class="small" style="display:block;margin-top:12px">Closed dates (holidays), separated by commas, like 2026-12-25, 2026-12-26<br>
-<input type="text" name="closed" class="wide" value="{{ f.get('closed') if f else v.closed|join(', ') }}"></label>
 </div>
 
-<div class="card" id="rules"><h3 style="margin:0 0 10px">Booking rules</h3>
+<div class="card" id="closed" data-fold="closed"><h3 style="margin:0 0 4px">Closed dates</h3>
+<p class="small muted" style="margin:0 0 14px">Days patients can't book online. Holidays come back every year on their own.</p>
+<input type="hidden" name="hol_shown" value="1"><input type="hidden" name="closed_shown" value="1">
+{% set hreg = f.get('hol_region') if f else hol.region %}
+<div class="cdrow" data-hol><div class="cdlbl"><b>Holidays</b><span class="small muted" data-holcount></span></div>
+<div class="cdbody"><div class="pills" data-holpills>{% for code, label, rows in hol.regions if code == hreg %}{% for k, name, d, on in rows if (f.get('hol_' ~ code ~ '_' ~ k) if f else on) %}<span class="pill2">{{ name }}<em>{{ d.strftime('%b ') ~ d.day }}</em></span>{% endfor %}{% endfor %}</div>
+{% if not hol.saved %}<p class="small" style="color:var(--amber);margin:8px 0 0">Not saved yet: the usual holidays are picked. They apply once you Save.</p>{% endif %}
+<details class="holpick"><summary>Choose holidays</summary>
+<div class="holpanel">
+<label class="small holreg">Country / province <select name="hol_region" data-hol-region aria-label="The clinic's country / province, for its holidays">{% for code, label, _rows in hol.regions %}<option value="{{ code }}" {{ 'selected' if code == hreg }}>{{ label }}</option>{% endfor %}</select></label>
+{% for code, label, rows in hol.regions %}<div class="holset" data-holset="{{ code }}"{{ ' hidden' if code != hreg }}>
+{% for k, name, d, on in rows %}{% set fn = 'hol_' ~ code ~ '_' ~ k %}<label class="hchip"><input type="checkbox" class="vh" name="{{ fn }}" value="1" {{ 'checked' if (f.get(fn) if f else on) }}><span class="hbox" aria-hidden="true"></span><b>{{ name }}</b><em>{{ d.strftime('%a, %b ') ~ d.day }}</em></label>{% endfor %}
+</div>{% endfor %}
+</div></details></div></div>
+{% set cds = (f.getlist('closed_d') if f and 'closed_shown' in f else v.closed) %}
+<div class="cdrow" data-cdates><div class="cdlbl"><b>Other days</b><span class="small muted">a vacation, a training day</span></div>
+<div class="cdbody"><div class="pills" data-datelist>{% for d in cds %}<span class="dchip"><span>{{ d|nice_date }}</span><input type="hidden" name="closed_d" value="{{ d }}"><button type="button" data-rmdate aria-label="Remove {{ d }}">×</button></span>{% endfor %}<span class="small muted" data-noday{{ ' hidden' if cds }}>None</span></div>
+<div class="dadd"><input type="date" data-newdate aria-label="A day the clinic is closed"><button type="button" class="ghost" data-adddate>Add day</button></div>
+</div></div>
+</div>
+</div>
+
+<div class="card" id="rules" data-fold="rules"><h3 style="margin:0 0 10px">Booking rules</h3>
 <div class="rules">
 <label>Start times every (minutes)<input type="number" name="step" min="5" max="120" step="5" value="{{ f.get('step') if f else v.step }}"></label>
 <label>Minimum notice (hours)<input type="number" name="notice" min="0" max="168" value="{{ f.get('notice') if f else v.notice }}"></label>
@@ -128,12 +174,9 @@
 <label class="small" style="display:block;margin-top:14px"><b>Time zone</b><br>
 <select name="tz">{% for z, label in tz_choices(v.tz) %}<option value="{{ z }}" {{ 'selected' if z == tzv }}>{{ label }}</option>{% endfor %}</select></label>
 <p class="small muted" style="margin:6px 0 0">The clinic's own time zone. The booking form's times are the clinic's clock times, so they keep their numbers{% if c.system_key != 'ghl_only' %}; this decides which moment they are in {{ 'Oryx' if c.system_key == 'oryx' else 'Open Dental' }} and GHL{% else %}; this decides which moment they are in GHL{% endif %}. Saving restarts only this clinic.</p>
-{% if c.system_key != 'ghl_only' %}<input type="hidden" name="double_shown" value="1">
-<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin-top:14px"><input type="checkbox" name="double" value="1" {{ 'checked' if (f.get('double') if f else v.double) }}>
-<span><b>Allow double booking</b><br><span class="muted">On: the booking form still offers a time when the chair is taken, and books it into that chair (two appointments at once){% if c.system_key != 'oryx' %}, and double bookings made in Open Dental are left as they are. Off: a taken time isn't offered, and a double booking made in Open Dental is moved to the Unscheduled List{% else %}. Off: a taken time isn't offered{% endif %}.</span></span></label>{% endif %}
 </div>
 
-{% if c.system_key != 'ghl_only' and not forms %}<div class="card" id="types"><h3 style="margin:0 0 6px">Visit types</h3>
+{% if c.system_key != 'ghl_only' and not forms %}<div class="card" id="types" data-fold="types"><h3 style="margin:0 0 6px">Visit types</h3>
 <p class="small muted" style="margin:0 0 8px">What patients choose from on the booking form. Empty a name to remove a visit; fill an empty row to add one.{% if v.types_default %} These are the built-in visit types; saving makes them this clinic's own.{% endif %}</p>
 {% if c.system_key != 'ghl_only' %}{% if chairs_note %}<p class="small" style="color:var(--amber)">{{ chairs_note }} <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}{% if chairs_error %}<p class="small" style="color:var(--amber)">Couldn't read the chair names from Open Dental ({{ chairs_error }}); chairs show by number. <a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id, refresh=1) }}">Try again</a></p>{% endif %}
 {% if not chairs %}<p class="small muted">No chairs are set up for online booking yet, so every visit type uses any free chair.</p>{% endif %}{% endif %}
@@ -157,36 +200,21 @@
 </div>
 
 {% else %}{% include "_forms_card.html" %}{% endif %}
-{% if alert_cals %}<section class="card" id="alerts"><h3 style="margin:0 0 4px">Booking alerts</h3>
+{% if alert_cals %}<section class="card" id="alerts" data-fold="alerts"><h3 style="margin:0 0 4px">Booking emails</h3>
 <style>
-.al{display:grid;grid-template-columns:minmax(150px,200px) 1fr;gap:10px 18px;align-items:start;padding:14px 0;border-top:1px solid var(--line)}
+.al{display:grid;grid-template-columns:minmax(150px,200px) 1fr;gap:10px 18px;align-items:start;padding:14px 0 0;border-top:1px solid var(--line)}
 .al .lbl{font-size:13px;font-weight:600;color:var(--ink);padding-top:9px}.al .lbl small{display:block;font-weight:400;color:var(--muted);margin-top:2px}
 .al .to{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--accent-soft);font-size:14px}
-.al .to.none{background:transparent;border:1px dashed var(--line);color:var(--muted)}
-.alcal{margin:18px 0 0;font-size:15px}.alcal:first-of-type{margin-top:6px}
 @media (max-width:700px){.al{grid-template-columns:1fr}.al .lbl{padding-top:0}}
 </style>
-<p class="small muted" style="margin:0 0 6px">When someone books online, one email goes out with the patient's details. <b>To</b>: the calendar's team member in GHL. <b>CC</b>: others to tell (the front desk, a doctor): everyone on it sees who else got it. <b>BCC</b>: a hidden copy (nobody sees who's on it). The patient also gets an email with their appointment's details.</p>
-{% if alerts_saved %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Booking alerts saved</div>{% endif %}
-{% for cal in alert_cals %}{% set fid = 'alerts_' ~ cal.ghl_calendar_id %}{% set to = (alert_defaults or {}).get(cal.ghl_calendar_id) %}
-<h4 class="alcal">{{ cal.name }}</h4>
-<div class="al"><div class="lbl">To<small>its team member</small></div>
-<div>{% if to %}<span class="to">To: {{ to }}</span>{% else %}<span class="to none">To: its team member (the email couldn't be read from GHL)</span>{% endif %}</div>
-<div class="lbl">CC<small>others to tell</small></div>
-{{ email_boxes(fid, f.getlist(fid) if f and fid in f else (alert_emails.get(cal.ghl_calendar_id) or []), cal.name ~ ": an email to copy (CC)") }}
-<div class="lbl">BCC<small>a hidden copy</small></div>
-{% set bid = 'bcc_' ~ cal.ghl_calendar_id %}{{ email_boxes(bid, f.getlist(bid) if f and bid in f else (bcc_emails.get(cal.ghl_calendar_id) or []), cal.name ~ ": an email for a hidden copy (BCC)") }}
-
-</div>
-{% endfor %}
-<h4 class="alcal">Profound team</h4>
-<div class="al"><div class="lbl">BCC<small>every clinic</small></div>
+<p class="small muted" style="margin:0 0 12px">Who gets each booking's email (To, CC, BCC) is set on each form: <a href="#forms">Forms</a> › Edit › Booking emails. The Profound team gets a hidden copy at every clinic.</p>
+<div class="al"><div class="lbl">Profound team<small>BCC, every clinic</small></div>
 <div><input type="hidden" name="profound_shown" value="1"><div style="display:flex;flex-wrap:wrap;gap:8px">{% for x in profound_bcc %}{% set off = x in (profound_skip or []) %}<span class="to" data-prof{{ ' hidden data-profrm' if off }}>BCC: {{ x }}<input type="hidden" name="profound_keep" value="{{ x }}"{{ ' disabled' if off }}><button type="button" class="ghost profx" data-rmprof aria-label="Remove {{ x }} for this clinic" title="Remove for this clinic">×</button></span>{% endfor %}</div>
 <button type="button" class="ghost" data-putback style="margin-top:8px"{{ ' hidden' if not profound_skip }}>Put back the Profound team</button>
 <style>[data-prof][hidden]{display:none!important}.profx{border:0;background:transparent;padding:0 0 0 4px;font-size:16px;line-height:1;cursor:pointer;color:inherit;opacity:.7}.profx:hover{opacity:1}</style></div></div>
 </section>{% endif %}
 
 
-<div class="savebar"><button>{% if registered %}Save{% elif session_role == 'profound_admin' %}Make the settings to paste{% else %}Send to Profound{% endif %}</button><span class="small muted">{% if has_booking is defined and has_booking %}Saves everything on this page: the clinic's name, its pipeline, clinic details, opening hours, booking rules and booking alerts.{% else %}Saves everything on this page.{% endif %}</span></div>
+<div class="savebar"><button>{% if registered %}Save{% elif session_role == 'profound_admin' %}Make the settings to paste{% else %}Send to Profound{% endif %}</button><span class="small muted">Saves everything on this page.</span></div>
 <style>.savebar{position:sticky;bottom:16px;z-index:10;margin-bottom:18px;width:fit-content;max-width:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:var(--panel);border:1px solid var(--card-line,var(--line));border-radius:18px;box-shadow:0 10px 28px rgba(10,20,30,.18)}</style>
 </form>

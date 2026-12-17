@@ -101,8 +101,8 @@ card_of = (lambda pg: pg[pg.index('id="alerts"'):].split("</section>")[0])
 card = card_of(a.get(base).get_data(as_text=True))
 check("no switch 'Email the patient' (Dec 11, Patrice: the patient is always emailed)",
       'name="patient_CAL-EM"' not in card and "Email the patient when" not in card)
-check("the card says the patient gets an email with their appointment's details",
-      "The patient also gets an email with their appointment" in card)
+check("(Dec 17) the form's page says the patient gets an email with their appointment's details",
+      "The patient also gets an email with their appointment" in a.get(base + "/forms/emergency").get_data(as_text=True))
 SAVE = "/dashboard/ghl_only/bk100001/booking/alerts"
 applied.clear()
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": ""}))   # no switch sent
@@ -118,7 +118,7 @@ r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-
 check("a wrong email: nothing set, the switch not saved either", r.status_code == 200 and not applied
       and patient_saved().get("CAL-EM") is True)
 r = a.post(SAVE, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"alerts_CAL-EM": "x@"}))   # refused
-check("... the page keeps what was typed", 'value="x@"' in card_of(r.get_data(as_text=True)) and not applied)
+check("... the page says which one", "x@" in r.get_data(as_text=True) and not applied)
 ca = login("admin@clinic.com")
 check("not for a clinic account", 'name="patient_CAL-EM"' not in ca.get(base).get_data(as_text=True))
 

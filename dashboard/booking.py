@@ -34,7 +34,7 @@ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
 NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
          "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS", "PREVENT_DOUBLE_BOOKING",
-         "GHL_TIMEZONE")
+         "GHL_TIMEZONE", "SCHEDULER_HOLIDAYS", "DOUBLE_BOOK_OPS")
 # (Dec 16) the clinic's time zone (GHL_TIMEZONE): the whole clinic's, not only the booking form's. Names follow daylight
 # saving on their own (never a fixed offset). The shared default is Eastern (config_defaults: America/Toronto).
 TIMEZONES = [("America/Toronto", "Eastern Time"), ("America/Chicago", "Central Time"),
@@ -210,8 +210,40 @@ def current(c):
             # Dec 14: the clinic's "Allow double booking" switch (PREVENT_DOUBLE_BOOKING, on = not allowed)
             "double": str(val("PREVENT_DOUBLE_BOOKING", True)).strip().lower() in ("false", "0", "no", "off"),
             "tz": _tz_name(val("GHL_TIMEZONE", DEFAULT_TZ)),   # (Dec 16)
+            # (Dec 17) the holidays it closes on: None = never saved (the page offers its region's usual ones)
+            "holidays": val("SCHEDULER_HOLIDAYS", None) if isinstance(val("SCHEDULER_HOLIDAYS", None), dict) else None,
+            # (Dec 17) the chairs that allow double booking; None = the clinic's one old switch decides
+            "dbl_ops": _dbl_ops(val("DOUBLE_BOOK_OPS", None)),
             "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
                          if isinstance(x, dict) and "op" in x and str(x.get("op")) != "*" and x.get("online") is not False]}
+
+
+def _dbl_ops(v):
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return None
+    return [str(x) for x in v] if isinstance(v, list) else None
+
+
+def dbl_now(cur, op):
+    """Whether a chair allows double booking now (its own setting, or the clinic's one old switch)."""
+    return str(op) in cur["dbl_ops"] if cur.get("dbl_ops") is not None else bool(cur.get("double"))
+
+
+def holiday_view(cur, region_guess=None):
+    """What the Closed dates card shows: {"region" (picked), "saved", "regions": [(code, label, rows)]}, rows
+    [(key, name, date, on)] for the coming year. The picked region's rows are ticked as saved (never saved: its usual
+    ones); every other region's (shown when picked instead) as its usual ones."""
+    import holidays
+    saved = cur.get("holidays")
+    region = holidays.norm_region((saved or {}).get("region") or region_guess)
+    out = []
+    for code, label in holidays.REGIONS:
+        on = set(saved.get("on") or []) if (saved and code == region) else set(holidays.defaults(code))
+        out.append((code, label, [(k, n, d, k in on) for k, n, d, _o in holidays.upcoming(code)]))
+    return {"region": region, "saved": saved is not None, "regions": out}
 
 
 def _tz_name(v):
@@ -375,11 +407,16 @@ def parse(form, cur, bookable, with_types=True, logo=None):
     if not hours and not cur.get("od_days"):
         raise ValueError("at least one day must be open")
     closed = []
-    for part in re.split(r"[\s,;]+", form.get("closed", "")):
+    parts = form.getlist("closed_d") if hasattr(form, "getlist") and "closed_shown" in form else \
+        re.split(r"[\s,;]+", form.get("closed", ""))   # (Dec 17) one box per date; an older page: the text line
+    for part in parts:
+        part = str(part).strip()
         if part:
             if not DATE.match(part):
                 raise ValueError(f"closed date \"{part[:12]}\" must look like 2026-12-25")
-            closed.append(part)
+            if part not in closed:
+                closed.append(part)
+    closed.sort()
     rules = {"SCHEDULER_CLINIC": _clinic_details(form, cur, logo),
              "SCHEDULER_HOURS": hours, "SCHEDULER_CLOSED_DATES": closed, "SCHEDULER_BREAKS": _breaks(form, cur, hours),
              "SCHEDULER_STEP_MINUTES": _num(form, "step", 5, 120, "Start times every"),
@@ -390,6 +427,15 @@ def parse(form, cur, bookable, with_types=True, logo=None):
         if tz not in dict(tz_choices(cur.get("tz"))):
             raise ValueError("Pick the clinic's time zone from the list")
         rules["GHL_TIMEZONE"] = tz
+    if form.get("hol_shown") and form.get("hol_region") is not None:   # (Dec 17) the holidays it closes on, by
+        import holidays                                                     # region (none sent: left as they were)
+        region = str(form.get("hol_region", "")).strip().upper()
+        if region not in dict(holidays.REGIONS):
+            raise ValueError("Pick the clinic's country / province for its holidays")
+        keys = {k for k, _n, _d, _o in holidays.listing(region, 2026)} | \
+               {k for k, _n, _d, _o in holidays.listing(region, 2027)}
+        rules["SCHEDULER_HOLIDAYS"] = {"region": region,
+                                       "on": sorted(k for k in keys if form.get(f"hol_{region}_{k}"))}
     if form.get("double_shown"):   # Dec 14: "Allow double booking" (Open Dental / Oryx clinics; the card shows it)
         rules["PREVENT_DOUBLE_BOOKING"] = not form.get("double")
     if not with_types:

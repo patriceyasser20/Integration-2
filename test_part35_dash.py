@@ -26,6 +26,11 @@ def boxes(html, name):
     return re.findall(rf'<input type="text"[^>]*name="{re.escape(name)}"[^>]*value="([^"]*)"', html)
 
 
+def fcard():   # (Dec 17) each calendar's emails are on the form's page now ("Booking emails")
+    pg = a.get(base + "/forms/emergency").get_data(as_text=True)
+    return pg[pg.index('id="femails"'):].split("</section>")[0]
+
+
 def bcc():
     return json.loads(st().get("CFG_GHL_BOOKING_BCC") or "{}")
 
@@ -34,26 +39,24 @@ def post(path, pairs):
     return a.post(path, data=MultiDict([("csrf", csrf_of(a.get(base)))] + list(BASE_FORM.items()) + pairs))
 
 
-c0 = card(a.get(base).get_data(as_text=True))
+c0 = fcard()
 check("each calendar: a BCC list (one empty box, + Add email), said to be a hidden copy",
-      boxes(c0, "bcc_CAL-EM") == [""] and "BCC" in c0 and "hidden copy" in c0)
+      boxes(c0, "fbcc_CAL-EM") == [""] and "BCC" in c0 and "hidden copy" in c0)
 r = post(SAVE, [("alerts_CAL-EM", ""), ("patient_CAL-EM", "1"), ("bcc_CAL-EM", "Lina@Profound.test"),
                 ("bcc_CAL-EM", ""), ("bcc_CAL-EM", "fadi@profound.test")])
 check("Save booking alerts: the BCC list kept (empty boxes ignored); GHL gets only its own alert, never the BCC",
       r.status_code == 302 and bcc() == {"CAL-EM": ["lina@profound.test", "fadi@profound.test"]}
       and applied == [("CAL-EM", [], True)])
-c1 = card(a.get(base).get_data(as_text=True))
-check("shown one per box", boxes(c1, "bcc_CAL-EM") == ["lina@profound.test", "fadi@profound.test"])
+c1 = fcard()
+check("shown one per box", boxes(c1, "fbcc_CAL-EM") == ["lina@profound.test", "fadi@profound.test"])
 applied.clear()
 r = post(base, [("alerts_CAL-EM", ""), ("patient_CAL-EM", "1"), ("bcc_CAL-EM", "lina@profound.test")])
 check("the page's Save (or Enter): BCC changed, kept; nothing set in GHL (its alert didn't change)",
       r.status_code == 200 and bcc() == {"CAL-EM": ["lina@profound.test"]} and applied == [])
 before = dict(st())
 r = post(base, [("alerts_CAL-EM", ""), ("patient_CAL-EM", "1"), ("bcc_CAL-EM", "lina@profound")])
-c2 = card(r.get_data(as_text=True))
-check("a wrong BCC email: refused (named), nothing saved, the boxes keep what was typed",
-      r.status_code == 200 and dict(st()) == before and "lina@profound" in r.get_data(as_text=True)
-      and boxes(c2, "bcc_CAL-EM") == ["lina@profound"])
+check("a wrong BCC email: refused (named), nothing saved",
+      r.status_code == 200 and dict(st()) == before and "lina@profound" in r.get_data(as_text=True))
 r = post(SAVE, [("alerts_CAL-EM", ""), ("patient_CAL-EM", "1"), ("bcc_CAL-EM", "")])
 check("emptied: no BCC for that calendar", r.status_code == 302 and bcc() == {"CAL-EM": []})
 ca = login("admin@clinic.com")

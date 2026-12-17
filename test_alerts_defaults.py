@@ -80,8 +80,8 @@ calendars.team_member_email = lambda cid, cal, user=None: {"CAL-EM": "dr.amal@cl
 pg = a.get(base).get_data(as_text=True)
 card = pg[pg.index('id="alerts"'):]
 card = card[:card.index("</section>")]
-check("each calendar: 'To' its default email, read-only", re.search(r"To:.*?dr\.amal@clinic\.com", card, re.S) is not None
-      and 'name="default_CAL-EM"' not in card)
+check("(Dec 17) each calendar's To / CC / BCC moved to each form's page; this card points there",
+      "set on each form" in card and 'name="alerts_CAL-EM"' not in card and 'name="default_CAL-EM"' not in card)
 check("the Profound team's list: shown like the 'To' (Dec 11), not boxes to edit", '<span class="to" data-prof>BCC: ' in card
       and 'name="bcc_profound"' not in card and "Profound team" in card)
 r = a.post(base, data=dict(BASE_FORM, csrf=csrf_of(a.get(base)), **{"to": "alerts",
