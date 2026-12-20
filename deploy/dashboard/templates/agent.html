@@ -13,9 +13,23 @@
 <tr><td style="width:30%">The sync works through</td><td>{{ routes.get(a.route, a.route) }}</td></tr>
 <tr><td>Clinic computer</td><td>{% if st and st.online %}<span class="dot green"></span>Connected{% elif st and st.last_seen %}<span class="dot {{ 'red' if a.route != 'cloud' else 'amber' }}"></span>Not connected{% else %}<span class="dot {{ 'red' if a.route != 'cloud' else 'amber' }}"></span>Not installed yet{% endif %}</td></tr>
 <tr><td>Last contact</td><td>{{ ago(st.last_seen if st else None) }}{% if st and st.computer %} <span class="small muted">· {{ st.computer }}</span>{% endif %}</td></tr>
+{% if reason %}<tr><td>Why</td><td>{{ reason }}</td></tr>{% endif %}
 </table>
 {% endif %}
 </div>
+
+{% if checks %}
+<div class="card" id="agent-checks"><h3 style="margin:0 0 8px">Checks on the computer</h3>
+<table>{% for what, ok, text in checks %}<tr><td style="width:30%">{{ what }}</td><td><span class="dot {{ 'green' if ok else 'red' }}"></span>{{ text }}</td></tr>{% endfor %}</table>
+{% if st and not st.online %}<p class="small muted" style="margin:8px 0 0">As of its last contact.</p>{% endif %}
+</div>
+{% endif %}
+
+{% if events %}
+<div class="card" id="agent-events"><h3 style="margin:0 0 8px">What happened</h3>
+<ul class="small" style="margin:0;padding-left:18px">{% for when, text in events %}<li>{{ text }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
 
 {% if a %}
 {% if not a.has_token %}
@@ -47,5 +61,14 @@
 <button class="ghost" name="action" value="new_token">Replace it</button></form>
 </div>
 {% endif %}
+{% endif %}
+{% if a and a.has_token %}
+<div class="card" id="agent-details"><h3 style="margin:0 0 8px">Details for Profound</h3>
+<p class="small muted" style="margin:0 0 8px">If something isn't right, ask the clinic's computer for its details. They're for Profound's developer and hold no patient information or passwords.</p>
+<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="details" {{ 'disabled' if details_wanted }}>{{ 'Asked, waiting for the computer' if details_wanted else 'Send details to Profound' }}</button></form>
+{% if details %}
+<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="details_file">Download the details received {{ details_when }}</button></form>
+{% endif %}
+</div>
 {% endif %}
 {% endblock %}

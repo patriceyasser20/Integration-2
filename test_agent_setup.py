@@ -137,7 +137,7 @@ print("--- 5. the agent goes offline: Overview amber, an email")
 beat("od300001", {"route": "agent", "last_seen": time.time() - 20 * 60, "version": "0.2.2", "computer": "FRONTDESK-PC"})
 o = clinics.overview("od300001")
 check("Overview: 'Computer offline', and why it matters", o["health_label"] == "Computer offline"
-      and "online bookings wait" in o["health_note"])
+      and "Online bookings still go through" in o["health_note"])
 import server_alerts  # noqa: E402
 
 
@@ -150,15 +150,21 @@ class C:
 
 server_alerts._started[0] = time.time() - 3600
 out = server_alerts.check({"od300001": C()}, ROOT)
-check("the watchdog's alert 'its Profound Agent is offline' (no keys or patients in it)",
-      "agent:od300001" in out and token not in str(out["agent:od300001"]) and "LAKE-KEY" not in str(out))
+check("no email when the clinic's computer is off (Dec 20: shut down = the clinic is closed)",
+      not [k for k in out if k.startswith("agent:")])
+hb = json.load(open(os.path.join(ROOT, "od300001", "heartbeat.json")))
+hb["pms_down_since"] = time.time() - 60 * 60
+json.dump(hb, open(os.path.join(ROOT, "od300001", "heartbeat.json"), "w"))
+check("...nor 'Open Dental isn't answering' because of it", "pms:od300001" not in server_alerts.check({"od300001": C()}, ROOT))
+beat("od300001", {"route": "agent", "last_seen": time.time() - 30})
+hb = json.load(open(os.path.join(ROOT, "od300001", "heartbeat.json")))
+hb["pms_down_since"] = time.time() - 60 * 60
+json.dump(hb, open(os.path.join(ROOT, "od300001", "heartbeat.json"), "w"))
+check("...but with the computer on and Open Dental not answering: the email still goes",
+      "pms:od300001" in server_alerts.check({"od300001": C()}, ROOT))
 beat("od300001", {"route": "agent", "last_seen": time.time() - 60})
-check("...not while it's heard from", "agent:od300001" not in server_alerts.check({"od300001": C()}, ROOT)
-      and clinics.overview("od300001")["health_label"] == "Running")
-beat("od300001", {"route": "cloud", "last_seen": time.time() - 99 * 60})
-check("...nor when the route is Open Dental's cloud (nothing waits for it)",
-      "agent:od300001" not in server_alerts.check({"od300001": C()}, ROOT)
-      and clinics.overview("od300001")["health_label"] == "Running")
+check("...and the Overview no longer says offline while it's heard from",
+      clinics.overview("od300001")["health_label"] != "Computer offline")
 beat("od300001", None)
 check("a clinic without an agent: no agent line at all", clinics.agent_status("od300001") is None)
 
@@ -280,6 +286,64 @@ console.log(JSON.stringify({prevented: prevented, mid: mid, w: w, checking: chec
           and "not newer" in res.get("err", "") and res.get("btn") is False)
 check("never without the page's security code", a.post(CP, data={"program": (io.BytesIO(prog), "ProfoundAgent-1.0.0.exe")},
                                                        content_type="multipart/form-data").status_code in (400, 403))
+
+print("--- 10. Dec 20: what happened to the clinic's computer, and its checks, in plain words")
+now = time.time()
+folder = os.path.join(ROOT, "od300001")
+json.dump([{"kind": "installed", "at": now - 5 * 86400},
+           {"kind": "shutdown", "at": now - 3600, "from": now - 15 * 3600, "to": now - 3700},
+           {"kind": "power_lost", "at": now - 1800, "from": now - 2400, "to": now - 1900},
+           {"kind": "asleep", "at": now - 900, "from": now - 1500, "to": now - 1000},
+           {"kind": "no_internet", "at": now - 600, "from": now - 1200, "to": now - 700}],
+          open(os.path.join(folder, "agent_events.json"), "w"))
+hl = {"api_service": "STOPPED", "database": "ok", "disk_free_gb": 1.5, "disk_free_pct": 3.0, "memory_free_pct": 35.0,
+      "restart_pending": True, "clock_off": 30, "bad_since": {"api_service": now - 1200, "disk": now - 60}}
+beat("od300001", {"route": "agent", "last_seen": now - 20, "version": "0.5.0", "computer": "FRONT-PC", "health": hl})
+html_ = a.get(PAGE).get_data(as_text=True)
+check("'What happened', newest first, in plain sentences",
+      "No internet from" in html_ and "asleep from" in html_ and "Lost power or crashed at about" in html_
+      and "Shut down properly at" in html_ and html_.index("No internet") < html_.index("Shut down properly"))
+check("'Checks on the computer': Open Dental's connection stopped, disk almost full, a Windows restart waiting",
+      "Checks on the computer" in html_ and "Stopped" in html_ and "1.5 GB free (almost full)" in html_
+      and "Windows restart waiting" in html_)
+plain(html_, "with checks and what happened")
+json.dump(json.load(open(os.path.join(folder, "agent_events.json"))) + [{"kind": "stopping", "at": now - 200}],
+          open(os.path.join(folder, "agent_events.json"), "w"))
+beat("od300001", {"route": "agent", "last_seen": now - 400, "health": hl})
+o = clinics.overview("od300001")
+check("switched off at the end of the day: the Overview says it shut down properly (the clinic is probably closed)",
+      o["health_label"] == "Computer offline" and "Shut down properly at" in o["health_note"])
+check("...the tab says why too", "Shut down properly at" in a.get(PAGE).get_data(as_text=True))
+json.dump([{"kind": "installed", "at": now - 86400}], open(os.path.join(folder, "agent_events.json"), "w"))
+check("silent without a goodbye: it may have lost power or its internet, or be asleep",
+      "without a proper shutdown" in clinics.overview("od300001")["health_note"])
+plain(a.get(PAGE).get_data(as_text=True), "offline")
+
+print("--- 11. daytime alerts only (never for a normal shutdown)")
+beat("od300001", {"route": "agent", "last_seen": time.time() - 20, "health": dict(hl, clock_off=900)})
+out = server_alerts.check({"od300001": C()}, ROOT)
+check("Open Dental's API Service stopped 20 minutes: an email", "computer:od300001:api_service" in out)
+check("...disk almost full only 1 minute ago: not yet (10 minutes)", "computer:od300001:disk" not in out)
+check("...the clock 15 minutes off: an email", "computer:od300001:clock" in out)
+beat("od300001", {"route": "agent", "last_seen": time.time() - 3600, "health": hl})
+check("the computer off: no computer emails at all", not [k for k in server_alerts.check({"od300001": C()}, ROOT)
+                                                      if k.startswith("computer:")])
+
+print("--- 12. 'Send details to Profound'")
+beat("od300001", {"route": "agent", "last_seen": time.time() - 20, "health": hl})
+r = post(a, PAGE, action="details")
+check("asked: the computer is told at its next report", os.path.exists(os.path.join(folder, "agent_details_wanted"))
+      and "within a minute" in html.unescape(r.get_data(as_text=True)))
+check("...the button says it's waiting", "Asked, waiting for the computer" in a.get(PAGE).get_data(as_text=True))
+json.dump({"at": time.time(), "computer": "FRONT-PC", "settings": {"version": "0.5.0"}, "log": ["10:00 INFO started"]},
+          open(os.path.join(folder, "agent_details.json"), "w"))
+os.remove(os.path.join(folder, "agent_details_wanted"))
+r = post(a, PAGE, action="details_file")
+check("received: downloads as a text file (not shown on the page)", r.status_code == 200
+      and "Clinic computer details" in r.get_data(as_text=True) and "10:00 INFO started" in r.get_data(as_text=True)
+      and "attachment" in r.headers.get("Content-Disposition", ""))
+plain(a.get(PAGE).get_data(as_text=True), "with details received")
+check("Profound staff can't ask for them", s.post(PAGE, data={"action": "details"}).status_code in (400, 403))
 
 print("--- 8. the clinic's heartbeat carries the agent (only with a token)")
 import webhook_server as ws  # noqa: E402

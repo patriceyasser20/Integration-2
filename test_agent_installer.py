@@ -69,6 +69,30 @@ class FakeWindows:
     def sleep(self, s):
         pass
 
+    db_on = ""                      # Dec 20: where Open Dental's settings say the data is ("" = here / unknown)
+
+    def database_computer(self):
+        return self.db_on
+
+    def this_computer(self):
+        return {"localhost", "127.0.0.1", "front-pc", "192.168.1.20"}
+
+    files = None
+
+    def copy_to(self, src, dest):
+        self.files = self.files or {}
+        self.files[dest] = src
+
+    def write_text(self, path, text):
+        self.files = self.files or {}
+        self.files[path] = text
+
+    def read_text(self, path):
+        return (self.files or {}).get(path) if path.endswith("result.json") else None
+
+    def remove_tree(self, path):
+        pass
+
 
 class FakePA:
     """profound_agent, with the database and the server stood in."""
@@ -208,6 +232,83 @@ ok, said, target = run(win, downloads())
 check("no API Service on the computer: installed, a plain note, no dependency on it",
       ok and "API Service isn't installed" in said
       and "<depend>" not in open(os.path.join(target, "ProfoundAgentService.xml")).read())
+
+print("--- 5b. Dec 20: only on the computer holding Open Dental's data")
+win = FakeWindows()
+win.db_on = "localhost"
+ok, said, _ = run(win, downloads())
+check("the data is on this computer: installs as usual", ok and "Done." in said)
+win = FakeWindows()
+win.db_on = "192.168.1.20"
+ok, said, _ = run(win, downloads())
+check("...also when Open Dental names this computer by its address", ok)
+win = FakeWindows()
+win.db_on = "FRONT-SERVER"
+src = downloads()
+ok, said, target = run(win, src, ask=lambda q: "n")
+check("the data is on another computer: NOT installed here", not ok and installer.SERVICE not in win.services
+      and not os.path.exists(os.path.join(target, "agent.json")))
+check("...it names that computer, in plain words", "Open Dental's data is on the computer named FRONT-SERVER" in said)
+check("...and says how to do it by hand (copy the folder, double-click there, delete the copies)",
+      "Copy this whole folder" in said and "On FRONT-SERVER" in said and "delete the folder" in said)
+check("...the install file stays in the folder, for copying", os.path.exists(os.path.join(src, "agent.json")))
+
+print("--- 5c. 'Install it there for me'")
+real_frozen = getattr(sys, "frozen", None)
+sys.frozen = True
+
+
+class Network(FakeWindows):
+    def __init__(self, allow=True, finished=True, ok=True):
+        super().__init__()
+        self.db_on, self.allow, self.finished, self.ok = "FRONT-SERVER", allow, finished, ok
+
+    def run(self, cmd, cwd=None):
+        self.cmds.append(cmd)
+        if cmd[:2] == ["net", "use"] and "/delete" not in cmd:
+            return (0, "") if self.allow else (2, "System error 5. Access is denied.")
+        if cmd[0] == "sc.exe" and cmd[2] == "start" and self.finished:
+            self.files[r"\\FRONT-SERVER\C$\ProgramData\ProfoundAgentSetup\result.json"] = json.dumps(
+                {"ok": self.ok, "lines": ["Install file found for clinic OD230196.", "Done. ..."] if self.ok
+                 else ["The install file looks damaged."]})
+        return 0, ""
+
+
+answers = iter(["y", "itadmin"])
+net = Network()
+src = downloads()
+ok, said, target = run(net, src, ask=lambda q: next(answers), ask_secret=lambda q: "Pa55word!")
+check("an administrator login for that computer is asked (user and hidden password)",
+      any(c[:2] == ["net", "use"] and "/user:FRONT-SERVER\\itadmin" in c for c in net.cmds))
+check("the program, the install file and the setup helper are copied there",
+      "\\\\FRONT-SERVER\\C$\\ProgramData\\ProfoundAgentSetup\\ProfoundAgent.exe" in net.files
+      and "\\\\FRONT-SERVER\\C$\\ProgramData\\ProfoundAgentSetup\\agent.json" in net.files
+      and any(k.endswith("ProfoundSetup.xml") and "--unattended" in v for k, v in net.files.items()))
+check("...Windows there runs the installer once (a one-time setup service), which is removed after",
+      [c[2] for c in net.cmds if c[0] == "sc.exe"] == ["delete", "create", "start", "delete"]
+      and all(c[1] == "\\\\FRONT-SERVER" for c in net.cmds if c[0] == "sc.exe"))
+check("...it reports what happened there, and Done", ok and "FRONT-SERVER: Install file found" in said
+      and "Done. The Profound program is installed on FRONT-SERVER" in said)
+check("...nothing installed on this computer, and the install file here deleted",
+      installer.SERVICE not in net.services and not os.path.exists(os.path.join(src, "agent.json")))
+check("...the network connection closed, the password nowhere in what's kept",
+      ["net", "use", "\\\\FRONT-SERVER\\C$", "/delete", "/y"] in net.cmds and "Pa55word!" not in json.dumps(net.files))
+answers = iter(["", ""])
+net = Network(allow=False)
+src = downloads()
+ok, said, _ = run(net, src, ask=lambda q: next(answers), ask_secret=lambda q: "x")
+check("Windows refuses (a small office network): it says so plainly, then the steps by hand",
+      not ok and "didn't accept that login" in said and "Copy this whole folder" in said
+      and os.path.exists(os.path.join(src, "agent.json")))
+answers = iter(["", ""])
+net = Network(finished=False)
+ok, said, _ = run(net, downloads(), ask=lambda q: next(answers), ask_secret=lambda q: "x")
+check("...or it doesn't finish in time there: said, with the steps by hand",
+      not ok and "didn't finish in time" in said and "Copy this whole folder" in said)
+if real_frozen is None:
+    del sys.frozen
+check("installed there, it runs with no questions (unattended) and is told it IS the right computer",
+      "--unattended" in installer.SETUP_XML and "install --from" in installer.SETUP_XML)
 
 print("--- 6. uninstall")
 win, out = FakeWindows(), []

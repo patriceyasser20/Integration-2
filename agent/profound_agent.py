@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.4.3"
+VERSION = "0.5.0"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -193,6 +193,8 @@ class Agent:
         self.db_mode = str(cfg.get("database_reads") or "fallback").lower() if self.reader else "off"
         self.api_down_until = 0.0     # the API Service failed a read: the database answers reads until then
         self.exit_code = 0            # 3 after an update: the Windows service starts the new program
+        self.api_ok_at, self.api_error = None, ""   # the API Service's last good answer / last trouble (health)
+        self.health = None            # health.Health while running (Dec 20)
 
     # ── Open Dental (the API Service on this computer) ──
 
@@ -231,6 +233,10 @@ class Agent:
                 kw["json"] = job["json"]
             r = self.http.request(method, self.od + path, **kw)
             said = _short(r.text) if r.status_code >= 400 else ""
+            if r.status_code < 400 or r.status_code == 404:   # for the health report (Dec 20)
+                self.api_ok_at = time.time()
+            else:
+                self.api_error = f"{r.status_code}: {said}"
             if reads and self.db_mode == "fallback" and (r.status_code in (400, 401, 403) or r.status_code >= 500):
                 # The API Service answered, but couldn't serve the read: most likely its key check with Open
                 # Dental's servers failed (Dec 15: after a restart with Open Dental's servers out of reach it answers
@@ -245,6 +251,7 @@ class Agent:
             log.info(f"{label} -> {r.status_code}" + (f" ({said})" if said else ""))
             return {"id": jid, "status": r.status_code, "text": r.text, "headers": keep}
         except requests.RequestException as e:
+            self.api_error = f"didn't answer ({type(e).__name__})"
             if reads and self.db_mode == "fallback":
                 res = self.from_database(jid, method, path, job, label,
                                          why=f"the API Service didn't answer ({type(e).__name__})")
@@ -300,10 +307,14 @@ class Agent:
             try:
                 self.jobs_once()
                 delay = 2
+                if self.health:
+                    self.health.net_ok()
             except PermissionError as e:
                 log.error(str(e))
                 self.stop.wait(60)
             except (requests.RequestException, ValueError) as e:
+                if self.health:
+                    self.health.net_failed()
                 log.warning(f"server not reachable for jobs ({type(e).__name__}); again in {delay} s")
                 self.stop.wait(delay)
                 delay = min(delay * 2, 60)
@@ -521,8 +532,16 @@ class Agent:
 
     def run(self):
         log.info(f"Profound Agent {VERSION} starting for clinic '{self.cfg['clinic']}' -> {self.cfg['server']}")
+        try:
+            import health as _health
+        except ImportError:
+            from agent import health as _health
+        self.health = _health.Health(self, version=VERSION, folder=HERE)   # next to the program (not a temp folder)
+        handler = _HealthErrors(self.health)
+        log.addHandler(handler)
         threads = [threading.Thread(target=self.jobs_loop, name="jobs", daemon=True),
-                   threading.Thread(target=self.watch_loop, name="watch", daemon=True)]
+                   threading.Thread(target=self.watch_loop, name="watch", daemon=True),
+                   threading.Thread(target=self.health.loop, args=(self.stop,), name="health", daemon=True)]
         if self.installed():
             _remove_quietly(os.path.join(HERE, "ProfoundAgent.old.exe"))   # left by the last update
             threads.append(threading.Thread(target=self.update_loop, name="update", daemon=True))
@@ -532,6 +551,24 @@ class Agent:
             self.stop.wait(1)
         self.pool.shutdown(wait=False)
         log.info("Profound Agent stopped")
+        try:
+            self.health.goodbye()    # Dec 20: "stopped properly at ..." (Windows shutting down, an update, a stop)
+        except Exception:
+            pass
+        log.removeHandler(handler)
+
+
+class _HealthErrors(logging.Handler):
+    """The program's own warnings and errors go into the health report (cut short, no patient details)."""
+    def __init__(self, health):
+        super().__init__(level=logging.WARNING)
+        self.health = health
+
+    def emit(self, record):
+        try:
+            self.health.error(record.getMessage())
+        except Exception:
+            pass
 
 
 def _port(url):
@@ -943,6 +980,8 @@ def main(argv=None):
                    choices=["run", "check", "once", "compare", "setup-database", "install", "uninstall"])
     p.add_argument("--config", help="path to agent.json (default: next to the program)")
     p.add_argument("--from", dest="src", help=argparse.SUPPRESS)       # the installer, restarted as administrator
+    p.add_argument("--here", action="store_true", help=argparse.SUPPRESS)        # install even if the data is elsewhere
+    p.add_argument("--unattended", action="store_true", help=argparse.SUPPRESS)  # run by another computer's installer
     a = p.parse_args(argv)
     if a.command is None:
         # Dec 15: double-clicked where it was downloaded (not its installed folder): it installs itself
@@ -958,7 +997,14 @@ def main(argv=None):
         except ImportError:
             from agent import installer
         try:
-            ok = (installer.install(a.src or HERE) if a.command == "install" else installer.uninstall())
+            if a.command == "install" and a.unattended:
+                lines = []
+                ok = installer.install(a.src or HERE, say=lines.append, here=True, unattended=True)
+                with open(os.path.join(a.src or HERE, "result.json"), "w", encoding="utf-8") as f:
+                    json.dump({"ok": bool(ok), "lines": [x for x in lines if x.strip()]}, f)
+                return 0 if ok else 1
+            ok = (installer.install(a.src or HERE, here=a.here) if a.command == "install"
+                  else installer.uninstall())
         except Exception as e:                 # never a window that closes on an error nobody could read
             print(f"Something went wrong: {type(e).__name__}: {str(e)[:300]}")
             print("Tell Profound what this says.")

@@ -548,11 +548,10 @@ def overview(cid, start=None):
     agent = agent_status(cid, hb)
     if agent and agent["route"] != "cloud" and not agent["online"] and health == "green":
         health, health_label = "amber", "Computer offline"
-        health_note = (f"The clinic's Open Dental computer hasn't been in touch "
-                       f"{'yet' if not agent['last_seen'] else 'since ' + local_time(agent['last_seen'])}"
-                       + (". Open Dental's online service is used meanwhile."
+        health_note = (offline_reason(cid, agent) + " "
+                       + ("Open Dental's online service is used meanwhile."
                           if agent["route"] == "agent_then_cloud" else
-                          ": new online bookings wait and are added when it's back. It may be turned off.")
+                          "Online bookings still go through and are added to Open Dental when it's back.")
                        + " See the clinic's Clinic computer tab.")
     done = resolved(cid)                 # the same open problems the Problems tab lists (not the ones marked resolved)
     probs = [e for k, e in _load(cid, "problems.json").items()
@@ -603,7 +602,105 @@ def agent_status(cid, hb=None):
     beat_fresh = isinstance(hb.get("at"), (int, float)) and time.time() - hb["at"] < 10 * 60
     return {"route": a.get("route") or "cloud", "last_seen": seen, "version": a.get("version") or "",
             "computer": a.get("computer") or "",
-            "online": bool(seen and beat_fresh and time.time() - seen < AGENT_OFFLINE_SECONDS)}
+            "online": bool(seen and beat_fresh and time.time() - seen < AGENT_OFFLINE_SECONDS),
+            "health": a.get("health") if isinstance(a.get("health"), dict) else None}
+
+
+# ── Dec 20: what happened to the clinic's computer, in plain words ──────────────────────────────────────────────────
+def _clock(ts):
+    """'6:04 PM', or 'Dec 18, 6:04 PM' when it isn't today (clinic time)."""
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(os.environ.get("DASHBOARD_TIMEZONE") or os.environ.get("GHL_TIMEZONE") or "America/Toronto")
+        t, today = datetime.fromtimestamp(ts, tz), datetime.now(tz).date()
+    except Exception:
+        t, today = datetime.fromtimestamp(ts), datetime.now().date()
+    hm = t.strftime("%I:%M %p").lstrip("0")
+    return hm if t.date() == today else f"{t.strftime('%b')} {t.day}, {hm}"
+
+
+def _span(e):
+    a, b = e.get("from"), e.get("to")
+    return (_clock(a) if isinstance(a, (int, float)) else "?"), (_clock(b) if isinstance(b, (int, float)) else "?")
+
+
+def _sentence(e):
+    k = e.get("kind")
+    a, b = _span(e)
+    return {
+        "shutdown": f"Shut down properly at {a}; back on at {b}.",
+        "program_stopped": f"The program was stopped at {a} (an update, or someone stopped it); running again at {b}.",
+        "power_lost": f"Lost power or crashed at about {a} (no proper shutdown); back on at {b}.",
+        "restart_unclean": f"Restarted without a proper shutdown at about {a}; back on at {b}.",
+        "program_crashed": f"The program stopped by itself at about {a}; it started again at {b}.",
+        "asleep": f"The computer was asleep from {a} to {b}.",
+        "no_internet": f"No internet from {a} to {b}.",
+        "installed": f"Installed at {_clock(e.get('at') or 0)}.",
+        "stopping": f"Shutting down at {_clock(e.get('at') or 0)}.",
+    }.get(k)
+
+
+def agent_events(cid, n=12):
+    """[(when, sentence)] newest first. 'Shutting down' is left out once the start after it says how it went."""
+    try:
+        with open(os.path.join(data_dir(cid), "agent_events.json")) as f:
+            items = json.load(f)
+    except (OSError, ValueError):
+        return []
+    items = [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
+    out = []
+    for i, e in enumerate(items):
+        if e.get("kind") == "stopping" and any(x.get("kind") != "stopping" for x in items[i + 1:]):
+            continue
+        text = _sentence(e)
+        if text:
+            out.append((e.get("at") or 0, text))
+    return sorted(out, key=lambda x: -x[0])[:n]
+
+
+def offline_reason(cid, st):
+    """Why the clinic's computer isn't connected, in plain words: it said goodbye (shut down properly) or not."""
+    try:
+        with open(os.path.join(data_dir(cid), "agent_events.json")) as f:
+            items = json.load(f)
+    except (OSError, ValueError):
+        items = []
+    last = items[-1] if isinstance(items, list) and items and isinstance(items[-1], dict) else {}
+    seen = (st or {}).get("last_seen")
+    if last.get("kind") == "stopping" and isinstance(last.get("at"), (int, float)) and (
+            not seen or last["at"] >= seen - 120):
+        return f"Shut down properly at {_clock(last['at'])} (the clinic is probably closed)."
+    if seen:
+        return (f"Not heard from since {_clock(seen)}, without a proper shutdown: it may have lost power or its "
+                f"internet, or be asleep.")
+    return "Not connected yet."
+
+
+def agent_checks(st):
+    """The computer's checks in plain words: [(what, ok, text)]."""
+    h = (st or {}).get("health") or {}
+    if not h:
+        return []
+    rows = []
+    api = h.get("api_service")
+    if api and api != "MISSING":
+        rows.append(("Open Dental's connection", api == "RUNNING", "Working" if api == "RUNNING" else "Stopped"))
+    db = h.get("database")
+    if db in ("ok", "failed"):
+        rows.append(("Reading Open Dental's data", db == "ok", "Working" if db == "ok" else "Not working"))
+    gb, pct = h.get("disk_free_gb"), h.get("disk_free_pct")
+    if isinstance(gb, (int, float)):
+        low = gb < 2 or (isinstance(pct, (int, float)) and pct < 5)
+        rows.append(("Disk space", not low, f"{gb:g} GB free" + (" (almost full)" if low else "")))
+    mem = h.get("memory_free_pct")
+    if isinstance(mem, (int, float)):
+        rows.append(("Memory", mem >= 10, f"{mem:.0f}% free"))
+    if h.get("restart_pending") is not None:
+        rows.append(("Windows restart waiting", not h["restart_pending"], "Yes" if h["restart_pending"] else "No"))
+    off = h.get("clock_off")
+    if isinstance(off, (int, float)):
+        rows.append(("Clock", abs(off) < 300, "Right" if abs(off) < 120 else f"{abs(off) / 60:.0f} minutes off"))
+    return rows
 
 
 def contacts(cid, scan, names=False):

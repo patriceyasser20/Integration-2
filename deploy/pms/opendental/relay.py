@@ -63,7 +63,13 @@ def status():
     seen = _state["last_seen"]
     return {"route": route(), "online": agent_online(), "last_seen": seen or None,
             "seconds_ago": int(time.time() - seen) if seen else None,
-            "version": _state["version"], "computer": _state["host"], "waiting_jobs": len(_queue)}
+            "version": _state["version"], "computer": _state["host"], "waiting_jobs": len(_queue),
+            "health": _state.get("health")}
+
+
+def health(snapshot):
+    """Dec 20: the computer's latest health snapshot (agent/health.py)."""
+    _state["health"] = snapshot
 
 
 # ── The client side: what pms/opendental/client.py calls instead of requests.get / post / put / delete ──

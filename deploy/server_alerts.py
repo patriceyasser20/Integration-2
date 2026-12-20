@@ -5,7 +5,6 @@ and at the server itself, and emails ALERT_EMAIL_TO:
   - a clinic not started (a setting missing), crashing again and again, or silent (no heartbeat) for 30+ minutes
   - a clinic's GHL sign-in not working (the sync can't reach GHL)
   - its practice system (Open Dental / Oryx) not answering for 15+ minutes
-  - its Profound Agent (the program on the clinic's computer) offline for 10+ minutes
   - errors: a crash (HTTP 500) in a clinic or in the dashboard; 3+ changes failing to sync within an hour
   - something unusual: 10+ wrong dashboard passwords in 15 minutes, the disk 90% full, a clinic's queue stuck above 200
   - 5+ events from Profound's GHL app refused in an hour for their signature (e.g. GHL switched its key)
@@ -39,8 +38,8 @@ PMS_DOWN_MIN = 15      # its practice system not answering for this long
 CRASHES = 3            # restarts within CRASH_WINDOW_MIN
 CRASH_WINDOW_MIN = 15
 FAILED_PER_HOUR = 3    # "A change failed after every retry" in the last hour
+COMPUTER_BAD_MIN = 10  # Dec 20: a check failing this long on the clinic's computer (while it's on)
 WAITING_MIN = 30       # an online booking waiting this long for the practice system to be written
-AGENT_OFFLINE_MIN = 10  # the clinic's Profound Agent not heard from this long (its route uses the agent)
 SIGNIN_FAILS = 10      # wrong dashboard passwords within 15 minutes
 DISK_FULL = 0.90
 QUEUE_STUCK = 200
@@ -244,25 +243,34 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
                                     f"{'a long time' if at is None else str(int((now - at) // 60)) + ' minutes'} "
                                     f"(last: {_since(at)}). It may be stuck.")
         down = beat.get("pms_down_since")
+        agent = beat.get("agent") if isinstance(beat.get("agent"), dict) else None
+        if agent and str(agent.get("route") or "cloud") == "agent" and (
+                not isinstance(agent.get("last_seen"), (int, float)) or now - agent["last_seen"] >= 180):
+            down = None   # Dec 20: the clinic's computer is off (the clinic is closed): not an Open Dental problem
         if isinstance(down, (int, float)) and now - down >= PMS_DOWN_MIN * 60:
             pms = beat.get("pms") or "The practice system"
             out[f"pms:{cid}"] = (f"{cid}: {pms} isn't answering",
                                  f"{pms} hasn't answered the clinic '{cid}' since {_since(down)} "
                                  f"({int((now - down) // 60)} minutes). Appointments aren't syncing. For Open Dental "
                                  f"the office computer running the eConnector may be off.")
-        agent = beat.get("agent") if isinstance(beat.get("agent"), dict) else None
-        if (agent and running and at is not None and now - at < SILENT_MIN * 60
-                and str(agent.get("route") or "cloud") != "cloud" and up_for >= AGENT_OFFLINE_MIN * 60):
-            seen = agent.get("last_seen") if isinstance(agent.get("last_seen"), (int, float)) else None
-            if seen is None or now - seen >= AGENT_OFFLINE_MIN * 60:
-                meanwhile = ("Open Dental's cloud is used meanwhile." if agent.get("route") == "agent_then_cloud"
-                             else "Nothing is written into Open Dental meanwhile: online bookings wait and are added "
-                                  "when it's back.")
-                out[f"agent:{cid}"] = (f"{cid}: its Profound Agent is offline",
-                                       f"The Profound Agent on the clinic's computer at '{cid}' hasn't been heard "
-                                       f"from {'since it was set up' if seen is None else 'since ' + _since(seen)}. "
-                                       f"{meanwhile} The computer may be off, asleep or offline, or the agent "
-                                       f"stopped. The dashboard's Agent tab shows its last contact.")
+        h = agent.get("health") if agent and isinstance(agent.get("health"), dict) else None
+        if h and isinstance(agent.get("last_seen"), (int, float)) and now - agent["last_seen"] < 180:
+            # Dec 20: problems on the clinic's computer while it's on (never for a normal shutdown)
+            what = {"api_service": "Open Dental's API Service on the clinic's computer is stopped, so nothing can be "
+                                   "written into Open Dental (online bookings wait).",
+                    "database": "Open Dental's data on the clinic's computer can't be read by the Profound program.",
+                    "disk": f"The clinic's computer is almost out of disk space ({h.get('disk_free_gb')} GB free)."}
+            for name, since in (h.get("bad_since") or {}).items():
+                if name in what and isinstance(since, (int, float)) and now - since >= COMPUTER_BAD_MIN * 60:
+                    out[f"computer:{cid}:{name}"] = (f"{cid}: a problem on the clinic's computer",
+                                                     f"{what[name]} Since {_since(since)}. The dashboard's Clinic "
+                                                     f"computer tab shows its checks.")
+            off = h.get("clock_off")
+            if isinstance(off, (int, float)) and abs(off) >= 300:
+                out[f"computer:{cid}:clock"] = (f"{cid}: the clinic computer's clock is wrong",
+                                                f"The clinic's computer is {abs(off) / 60:.0f} minutes "
+                                                f"{'ahead' if off > 0 else 'behind'}. Appointment times can be "
+                                                f"affected; set Windows to set the time automatically.")
         queued = beat.get("queued")
         if isinstance(queued, int) and queued > QUEUE_STUCK:
             out[f"queue:{cid}"] = (f"{cid}: work is piling up",

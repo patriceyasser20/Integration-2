@@ -56,3 +56,5 @@ agent/dist/agent_database.json
 agent/dist/
 agent/build/
 agent/WinSW-x64.exe
+last_schedule.json
+last_schedule.json.tmp

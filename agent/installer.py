@@ -15,6 +15,7 @@ Every Windows action goes through `System`, so tests run it on any computer with
 """
 import glob
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -106,6 +107,54 @@ class System:
     def sleep(self, s):
         time.sleep(s)
 
+    def database_computer(self):
+        """The computer Open Dental's database is on, as Open Dental's own settings on this computer say it
+        (FreeDentalConfig.xml, else the API Service's / eConnector's OpenDentalWebConfig.xml). "" when unknown."""
+        import xml.etree.ElementTree as ET
+        for d in OD_DIRS:
+            for path in (os.path.join(d, "FreeDentalConfig.xml"),
+                         os.path.join(d, "OpenDentalAPIService", "OpenDentalWebConfig.xml"),
+                         os.path.join(d, "OpenDentalEConnector", "OpenDentalWebConfig.xml")):
+                try:
+                    root = ET.parse(path).getroot()
+                except (OSError, ET.ParseError):
+                    continue
+                for el in root.iter():
+                    if el.tag.split("}")[-1].lower() == "computername" and (el.text or "").strip():
+                        return el.text.strip()
+        return ""
+
+    def this_computer(self):
+        """Every name and address this computer answers to, lower case."""
+        import socket
+        names = {"localhost", "127.0.0.1", "::1", "."}
+        try:
+            host = socket.gethostname()
+            names |= {host.lower(), socket.getfqdn().lower()}
+            names |= {ip for ip in socket.gethostbyname_ex(host)[2]}
+        except OSError:
+            pass
+        return names
+
+    def copy_to(self, src, dest):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(src, dest)
+
+    def write_text(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def read_text(self, path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def remove_tree(self, path):
+        shutil.rmtree(path, ignore_errors=True)
+
 
 def find_install_file(folder):
     """The install file next to the program: agent.json, or the newest agent*.json (a browser renames a second
@@ -148,15 +197,17 @@ def fix_api_service(system, say, api_dir=None, econnector_dir=None):
 
 
 def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None, install_dir=INSTALL_DIR,
-            wait_seconds=60):
+            wait_seconds=60, here=False, unattended=False):
     """Returns True when the agent is installed, running and reached Profound's server."""
     import getpass
     system = system or System()
     ask_secret = ask_secret or getpass.getpass
     if pa is None:
         import profound_agent as pa
+    if unattended:                               # run on the database's computer by another computer's installer
+        ask, ask_secret = (lambda q: ""), (lambda q: "")
     if not system.is_admin():
-        if system.elevate(["install", "--from", src_dir]):
+        if system.elevate(["install", "--from", src_dir] + (["--here"] if here else [])):
             return ELEVATED                      # the window with administrator rights does the rest
         say("Windows didn't give administrator rights. Right-click ProfoundAgent.exe > Run as administrator.")
         return False
@@ -182,6 +233,12 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
         say("The install file looks damaged. Download it again from the Profound dashboard.")
         return False
     say(f"  Install file found for clinic {str(data['clinic']).upper()}.")
+
+    # Dec 20: only on the computer holding Open Dental's data (the one that's on whenever Open Dental works)
+    where = system.database_computer()
+    if where and not here and where.strip().lower() not in system.this_computer() \
+            and where.split(".")[0].lower() not in {n.split(".")[0] for n in system.this_computer()}:
+        return elsewhere(where, src_file, data, system, say, ask, ask_secret)
 
     # 2. stop an older copy, then put the program and the file in place
     winsw = os.path.join(install_dir, WINSW)
@@ -291,6 +348,115 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
         say("Installed, but it hasn't reached Profound's server yet. Check this computer's internet connection;")
         say("it keeps trying by itself. If the dashboard doesn't show Connected in a few minutes, tell Profound.")
     return reached
+
+
+# ── Dec 20: the program belongs on the computer holding Open Dental's data ────────────────────────────────────────────
+SETUP_DIR = r"C:\ProgramData\ProfoundAgentSetup"   # on the other computer, only while it installs
+SETUP_SERVICE = "ProfoundAgentSetup"
+SETUP_XML = """<service>
+  <id>ProfoundAgentSetup</id>
+  <name>Profound Agent setup</name>
+  <description>Installs the Profound program on this computer (started from another computer, then removed).</description>
+  <executable>%BASE%\\ProfoundAgent.exe</executable>
+  <arguments>install --from "%BASE%" --unattended</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <startmode>Manual</startmode>
+</service>
+"""
+
+
+def _yes(answer):
+    return str(answer or "").strip().lower() in ("", "y", "yes")
+
+
+def elsewhere(where, src_file, data, system, say, ask, ask_secret):
+    """This isn't the computer with Open Dental's data. Offers to install it there from here; else plain steps."""
+    say("")
+    say(f"Open Dental's data is on the computer named {where}.")
+    say("The Profound program has to be installed on that computer: it's the one that's on whenever Open Dental")
+    say("works, so the program never misses a change.")
+    say("")
+    if _yes(ask(f"Install it on {where} for you, from here? (Y/N) [Y]: ")):
+        if install_remote(where, src_file, system, say, ask, ask_secret):
+            return True
+        say("")
+        say(f"It wasn't installed on {where} from here.")
+    folder = os.path.dirname(os.path.abspath(src_file))
+    say("")
+    say("To install it yourself:")
+    say(f"  1. Copy this whole folder ({os.path.basename(folder)}) to {where}, with a USB stick or a shared folder.")
+    say(f"  2. On {where}, open the copied folder and double-click the Profound program.")
+    say("  3. Then delete the folder from this computer and from the USB stick: it holds the clinic's connection")
+    say("     details.")
+    return False
+
+
+def install_remote(where, src_file, system, say, ask, ask_secret, waits=36):
+    """Copies the program and the install file to `where` over the office network and has Windows there install it
+    (a one-time service that runs the installer, then is removed). Needs an administrator login for `where`, asked
+    here, used for this only and never saved. False (plainly said) when Windows doesn't allow it."""
+    exe = sys.executable if getattr(sys, "frozen", False) else ""
+    winsw = system.bundled("WinSW-x64.exe")
+    if not exe or not winsw:
+        say("  This copy of the program can't install on another computer.")
+        return False
+    say(f"An administrator login for {where} is needed once. It's used only for this and never saved.")
+    user = (ask(f"User name on {where} [Administrator]: ") or "Administrator").strip()
+    if "\\" not in user and "@" not in user:
+        user = f"{where}\\{user}"
+    password = ask_secret("Password (the letters don't show): ")
+    share = f"\\\\{where}\\C$"
+    remote = share + SETUP_DIR[2:]
+    code, _out = system.run(["net", "use", share, password, f"/user:{user}"])
+    password = None
+    if code != 0:
+        say(f"  {where} didn't accept that login, or it doesn't allow this from the network.")
+        return False
+    try:
+        say(f"  Copying the program to {where} ...")
+        system.remove_tree(remote)
+        system.copy_to(exe, ntpath.join(remote, "ProfoundAgent.exe"))
+        system.copy_to(src_file, ntpath.join(remote, "agent.json"))
+        system.copy_to(winsw, ntpath.join(remote, "ProfoundSetup.exe"))
+        system.write_text(ntpath.join(remote, "ProfoundSetup.xml"), SETUP_XML)
+        target = f"\\\\{where}"
+        system.run(["sc.exe", target, "delete", SETUP_SERVICE])
+        code, _out = system.run(["sc.exe", target, "create", SETUP_SERVICE, "binPath=",
+                                 SETUP_DIR + "\\ProfoundSetup.exe", "start=", "demand"])
+        if code != 0:
+            return False
+        say(f"  Installing on {where} (this takes up to 3 minutes) ...")
+        system.run(["sc.exe", target, "start", SETUP_SERVICE])
+        result = None
+        for _ in range(waits):
+            text = system.read_text(ntpath.join(remote, "result.json"))
+            if text:
+                try:
+                    result = json.loads(text)
+                except ValueError:
+                    result = None
+                break
+            system.sleep(5)
+        system.run(["sc.exe", target, "delete", SETUP_SERVICE])
+        if not result:
+            say(f"  {where} didn't finish in time. Check there in a few minutes, or install it yourself (below).")
+            return False
+        for line in result.get("lines") or []:
+            say(f"  {where}: {line.strip()}")
+        if result.get("ok"):
+            try:
+                os.remove(src_file)          # the copy here holds the clinic's keys: not left behind
+            except OSError:
+                pass
+            say("")
+            say(f"Done. The Profound program is installed on {where} and starts by itself with Windows.")
+            say("Nothing else is needed on this computer.")
+        return bool(result.get("ok"))
+    except OSError:
+        return False
+    finally:
+        system.remove_tree(remote)
+        system.run(["net", "use", share, "/delete", "/y"])
 
 
 def uninstall(system=None, say=print, install_dir=INSTALL_DIR):

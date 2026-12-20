@@ -875,6 +875,24 @@ def agent_page(system, cid):
                 more = _agent_used(cid)
                 note = ("Replaced. Download the new install files for the clinic's computer: it stops working until "
                         "it gets them." + ((" " + more) if more else ""))
+            elif action == "details":   # Dec 20: the computer sends its log lines and settings at its next report
+                with open(os.path.join(clinics.data_dir(cid), "agent_details_wanted"), "w") as f:
+                    f.write(str(time.time()))
+                store.audit(who, "asked the clinic computer for its details", cid)
+                note = "Asked. The clinic's computer sends them within a minute, if it's on; then reload this page."
+            elif action == "details_file":
+                try:
+                    with open(os.path.join(clinics.data_dir(cid), "agent_details.json")) as f:
+                        d = json.load(f)
+                except (OSError, ValueError):
+                    raise ValueError("No details have been received yet.")
+                text = "\n".join([f"Clinic computer details, {clinics.local_time(d.get('at') or 0)} ({d.get('computer')})",
+                                   ""] + [f"{k}: {v}" for k, v in (d.get("settings") or {}).items()]
+                                  + ["", "Last lines of the program's log:"] + list(d.get("log") or []))
+                store.audit(who, "downloaded the clinic computer's details", cid)
+                return Response(text, mimetype="text/plain", headers={
+                    "Content-Disposition": f"attachment; filename=Clinic computer details {cid.upper()}.txt",
+                    "Cache-Control": "no-store"})
             elif action == "download":
                 if not reg.agent_token(cid):
                     raise ValueError("Start the setup first.")
@@ -906,9 +924,20 @@ def agent_page(system, cid):
         settings = reg.agent_settings(cid)
     except Exception as e:
         settings, error = None, error or "This page couldn't be loaded right now. Try again, or tell Profound's developer."
-    return render_template("agent.html", c=c, tab="agent", st=clinics.agent_status(cid), a=settings,
+    st = clinics.agent_status(cid)
+    details = None
+    try:
+        with open(os.path.join(clinics.data_dir(cid), "agent_details.json")) as f:
+            details = json.load(f)
+    except (OSError, ValueError):
+        pass
+    return render_template("agent.html", c=c, tab="agent", st=st, a=settings,
                            routes=reg.AGENT_ROUTES, prefix=reg._prefix(cid), note=note, error=error,
-                           ago=_ago_seconds)
+                           ago=_ago_seconds, events=clinics.agent_events(cid), checks=clinics.agent_checks(st),
+                           reason=(clinics.offline_reason(cid, st) if st and not st["online"] and st["last_seen"]
+                                   else ""), details=details,
+                           details_when=clinics._clock(details["at"]) if details and details.get("at") else "",
+                           details_wanted=os.path.exists(os.path.join(clinics.data_dir(cid), "agent_details_wanted")))
 
 
 def _ago_seconds(ts):

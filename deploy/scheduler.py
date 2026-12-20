@@ -51,6 +51,7 @@ All settings are optional and live in config.py (defaults are used when missing)
     SCHEDULER_WATCH_SECONDS    5       how often the server checks Open Dental while a form is open
 """
 
+import json
 import os
 import re
 import threading
@@ -251,6 +252,101 @@ def _hm(text):
 
 _od_sched = {"at": 0.0, "days": {}, "failed_at": 0.0}
 
+# ── Dec 20: the clinic's computer is off (shut down = the clinic is closed) ──────────────────────────────────────────
+# Nothing new is booked in Open Dental while it's off, so the last schedule read is still right: the form keeps
+# offering times from it (GHL's own calendars are still read fresh, so an online booking made tonight blocks its time
+# at once), and bookings wait in GHL until the computer is back. Kept on disk, so a server restart overnight doesn't
+# lose it; only what's needed to know which times are taken (no patient details).
+LAST_FILE = "last_schedule.json"
+_KEEP = ("AptNum", "AptDateTime", "Pattern", "Op", "AptStatus", "Providers")
+_last = {"loaded": False, "days": {}, "hours": {}}
+_last_lock = threading.Lock()
+
+
+def _computer_off():
+    """True when Open Dental is reached only through the clinic's computer and that computer isn't connected."""
+    try:
+        if not _caps().has_pms or _oryx():
+            return False
+        from pms.opendental import relay
+        return relay.route() == "agent" and bool(relay.token()) and not relay.agent_online()
+    except Exception:
+        return False
+
+
+def _last_load():
+    if _last["loaded"]:
+        return
+    _last["loaded"] = True
+    try:
+        with open(LAST_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            _last["days"] = data.get("days") if isinstance(data.get("days"), dict) else {}
+            _last["hours"] = data.get("hours") if isinstance(data.get("hours"), dict) else {}
+    except (OSError, ValueError):
+        pass
+
+
+def _last_save():
+    try:
+        with open(LAST_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"days": _last["days"], "hours": _last["hours"], "at": time.time()}, f)
+        os.replace(LAST_FILE + ".tmp", LAST_FILE)
+    except OSError as e:
+        log(f"Scheduler: couldn't keep the last schedule ({e}).")
+
+
+def _remember_apts(first, last, apts):
+    """The appointments just read for first..last replace what was known for those days."""
+    with _last_lock:
+        _last_load()
+        days = {}
+        d = first
+        while d <= last:
+            days[d.isoformat()] = []
+            d += timedelta(days=1)
+        seen = set()
+        for a in apts:
+            day = str(a.get("AptDateTime") or "")[:10]
+            num = a.get("AptNum")
+            if day in days and (num is None or num not in seen):   # read chair by chair: each visit kept once
+                seen.add(num)
+                days[day].append({k: a.get(k) for k in _KEEP if k in a})
+        _last["days"].update(days)
+        today = _now().date().isoformat()
+        _last["days"] = {k: v for k, v in _last["days"].items() if k >= today}
+        _last_save()
+
+
+def _known_apts(first, last):
+    """(appointments known for first..last, [days never read]) from the last schedule."""
+    with _last_lock:
+        _last_load()
+        apts, unknown = [], []
+        d = first
+        while d <= last:
+            key = d.isoformat()
+            if key in _last["days"]:
+                apts += _last["days"][key]
+            else:
+                unknown.append(d)
+            d += timedelta(days=1)
+        return apts, unknown
+
+
+def _remember_hours(days):
+    with _last_lock:
+        _last_load()
+        _last["hours"] = {k: [list(x) for x in v] for k, v in days.items()}
+        _last_save()
+
+
+def _known_hours():
+    with _last_lock:
+        _last_load()
+        return {k: [tuple(x) for x in v] for k, v in _last["hours"].items()}
+
 
 def _od_schedule_days():
     """The weekdays whose hours come from the Open Dental schedule (SCHEDULER_OD_SCHEDULE_DAYS): a set of 0-6."""
@@ -338,6 +434,7 @@ def _refresh_od_schedules():
     try:
         days = _read_od_schedules(dates)
         _od_sched["days"], _od_sched["at"] = days, time.time()
+        _remember_hours(days)
     except Exception as e:
         _od_sched["failed_at"] = time.time()
         log(f"Scheduler: couldn't read the Open Dental schedule ({str(e)[:150]}); those days are closed online "
@@ -384,8 +481,12 @@ def _od_windows(day):
     """Opening hours of `day` from the Open Dental schedule, as [(open, close)] minutes (merged). Read for the whole
     booking window at once and kept 10 minutes; after that the known hours are still shown at once while the new
     ones are read in the background (only the very first read is waited for). If Open Dental can't be read, the day
-    is closed (never a time that isn't really open) and it is tried again after 2 minutes."""
-    if _od_due():
+    is closed (never a time that isn't really open) and it is tried again after 2 minutes. While the clinic's computer
+    is off, the hours known last are used and nothing is read (Dec 20)."""
+    if _computer_off():
+        if not _od_sched["days"]:
+            _od_sched["days"] = _known_hours()
+    elif _od_due():
         if _od_sched["at"]:
             _refresh_in_background()
         else:
@@ -602,10 +703,17 @@ def _read_busy(first, last):
             log(f"Scheduler: couldn't read the GHL calendar {cid}: {e}")
         return spans
 
-    with ThreadPoolExecutor(max_workers=min(8, len(ops) + len(cals))) as pool:
-        od_jobs = [pool.submit(od_read, op) for op in ops]
+    closed = bool(ops) and _computer_off()   # Dec 20: the clinic's computer is off: the last schedule, not a read
+    unknown = []
+    with ThreadPoolExecutor(max_workers=max(1, min(8, (0 if closed else len(ops)) + len(cals)))) as pool:
+        od_jobs = [] if closed else [pool.submit(od_read, op) for op in ops]
         ghl_jobs = {cid: pool.submit(ghl_read, cid) for cid in cals}
-        od_apts = [a for job in od_jobs for a in job.result()]   # Open Dental unreadable: the whole read fails, as before
+        if closed:
+            od_apts, unknown = _known_apts(first, last)
+        else:
+            od_apts = [a for job in od_jobs for a in job.result()]   # Open Dental unreadable: the whole read fails
+            if ops:
+                _remember_apts(first, last, od_apts)
         from_ghl = {cid: job.result() for cid, job in ghl_jobs.items()}
     busy = {}
     for cal in config.CALENDAR_MAP:
@@ -628,6 +736,10 @@ def _read_busy(first, last):
                 pass
     for cid in cals:
         busy.setdefault(cid, []).extend(from_ghl[cid])   # (a form's calendar may be missing from CALENDAR_MAP)
+    for d in unknown:   # a day the clinic's computer never sent: no times offered that day (never a taken one)
+        whole = (datetime.combine(d, datetime.min.time()), datetime.combine(d + timedelta(days=1), datetime.min.time()))
+        for cid in list(busy) or [c["ghl_calendar_id"] for c in config.CALENDAR_MAP]:
+            busy.setdefault(cid, []).append(whole)
     return busy
 
 

@@ -38,6 +38,7 @@ RUN
 """
 
 import hmac
+import json
 import os
 import queue
 import threading
@@ -345,7 +346,8 @@ def first_of(*values):
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
                             "/scheduler/config", "/scheduler/widget.js", "/scheduler/version",
-                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update"):  # polled often: keep the log readable
+                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update", "/agent/health",
+                            "/agent/details"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
 
@@ -554,6 +556,61 @@ def agent_hello():
                    route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
 
 
+AGENT_EVENTS = "agent_events.json"            # Dec 20: what happened to the clinic's computer (newest last)
+AGENT_DETAILS = "agent_details.json"          # its log lines and settings, asked from the dashboard
+AGENT_DETAILS_WANTED = "agent_details_wanted"  # the dashboard's "Send details to Profound" (a flag file)
+MAX_AGENT_EVENTS = 300
+
+
+@app.post("/agent/health")
+def agent_health():
+    """Dec 20: the computer's health snapshot and what happened (shut down, lost power, asleep, no internet ...).
+    The answer asks for the details when someone pressed "Send details to Profound" on the dashboard."""
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    body = request.get_json(silent=True) or {}
+    snap = body.get("snapshot")
+    if isinstance(snap, dict):
+        clock = snap.get("clock")
+        snap = dict(snap, received=time.time(),
+                    clock_off=(clock - time.time()) if isinstance(clock, (int, float)) else None)
+        relay.health(snap)
+    events = [e for e in (body.get("events") or []) if isinstance(e, dict) and e.get("kind")][:MAX_AGENT_EVENTS]
+    if events:
+        try:
+            with open(AGENT_EVENTS, encoding="utf-8") as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = []
+        old = old if isinstance(old, list) else []
+        for e in events:
+            old.append(dict(e, received=time.time(), computer=request.headers.get("X-Agent-Computer", "")[:80]))
+        with open(AGENT_EVENTS + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(old[-MAX_AGENT_EVENTS:], f)
+        os.replace(AGENT_EVENTS + ".tmp", AGENT_EVENTS)
+    return jsonify(ok=True, send_details=os.path.exists(AGENT_DETAILS_WANTED))
+
+
+@app.post("/agent/details")
+def agent_details():
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    body = request.get_json(silent=True) or {}
+    data = {"at": time.time(), "computer": request.headers.get("X-Agent-Computer", "")[:80],
+            "settings": body.get("settings") if isinstance(body.get("settings"), dict) else {},
+            "log": [str(x)[:300] for x in (body.get("log") or [])][-300:]}
+    with open(AGENT_DETAILS + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(AGENT_DETAILS + ".tmp", AGENT_DETAILS)
+    try:
+        os.remove(AGENT_DETAILS_WANTED)
+    except OSError:
+        pass
+    return jsonify(ok=True)
+
+
 @app.get("/agent/jobs")
 def agent_jobs():
     """Long poll: the agent waits here for Open Dental requests to run at the clinic."""
@@ -738,7 +795,14 @@ def _agent_beat():
         if not PMS.has_pms or not relay.token():
             return None
         st = relay.status()
-        return {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs")}
+        beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs")}
+        h = st.get("health")
+        if isinstance(h, dict):   # Dec 20: the computer's checks, for the dashboard and the daytime alerts
+            beat["health"] = {k: h.get(k) for k in ("api_service", "database", "disk_free_gb", "disk_free_pct",
+                                                     "memory_free_pct", "restart_pending", "clock_off", "boot",
+                                                     "received", "bad_since", "api_error", "api_ok_at", "errors",
+                                                     "windows")}
+        return beat
     except Exception:
         return None
 

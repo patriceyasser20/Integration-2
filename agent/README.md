@@ -171,6 +171,36 @@ and keeps the database user. To remove it, in an administrator Command Prompt:
 `build.cmd` downloads WinSW v2.12.0 (`WinSW-x64.exe`, which runs the agent as a service) once and packs it inside
 `ProfoundAgent.exe`.
 
+## The right computer (Dec 20)
+
+The program belongs on the computer holding Open Dental's data (it's on whenever Open Dental works). The installer
+reads Open Dental's own settings on the computer it runs on (`FreeDentalConfig.xml`, else the API Service's /
+eConnector's `OpenDentalWebConfig.xml`, `<ComputerName>`). If that's another computer, it says so by name and asks:
+
+- **Install it there for me (Y):** an administrator login for that computer is asked (used once, never saved). The
+  program and the install file are copied to `\\<computer>\C$\ProgramData\ProfoundAgentSetup` and Windows there
+  runs the installer once through a one-time service (`ProfoundAgentSetup`, WinSW), which is removed after. The
+  result is shown here. Windows often refuses this on small office networks (no domain), with file sharing off, or
+  antivirus: then it says so.
+- **Otherwise (N, or refused):** plain steps: copy the extracted folder to that computer (USB stick or a shared
+  folder), double-click the program there, delete the copies.
+
+`ProfoundAgent.exe install --here` installs on this computer anyway (Profound only).
+
+## Computer health (Dec 20)
+
+Every minute the program reports (agent/health.py, `POST /agent/health`): Open Dental's API Service running, Open
+Dental's data readable, disk and memory, a Windows restart waiting, its clock. What happened while it was off is
+worked out at the next start: shut down properly, the program stopped (an update), lost power or crashed (Windows
+events 41 / 6008), restarted without a proper shutdown, the program stopped by itself, asleep, no internet. Events
+wait in `health_outbox.json` until the server has them.
+
+On the dashboard's Clinic computer tab: "Checks on the computer", "What happened", and **Send details to Profound**
+(the computer sends its last log lines and settings, no keys, passwords or patient details, downloadable as a text
+file). The Overview's "Computer offline" says why (shut down properly, or no goodbye). Emails only for problems while
+the computer is on, after 10 minutes (API Service stopped, data unreadable, disk almost full) and a clock 5+ minutes
+off. Never for a normal shutdown.
+
 ## Updates (by itself)
 
 The installed program looks for a newer version 2 minutes after it starts and then every hour.
