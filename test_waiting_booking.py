@@ -172,6 +172,27 @@ except requests.ConnectionError:
 check("a retry doesn't add a second entry", list(waiting()) == ["waiting:W1"] and
       waiting()["waiting:W1"]["count"] == 2)
 
+print("--- 1b. Dec 20: the clinic's computer is off, so even reading Open Dental fails: still the booking's own entry")
+
+
+class OffOD(DownOD):
+    def get_appointments(self, *a, **k):
+        raise requests.ConnectionError("Open Dental (through the clinic's agent): the agent didn't pick up the request")
+
+
+off = OffOD()
+ghl.contacts["CL"] = {"firstName": "Lena", "lastName": "Lewis", "email": "l@x.com", "phone": "4165550122"}
+ghl.events["W9"] = ev("CL", "CAL1", "2027-02-02T10:00:00+03:00", "2027-02-02T11:00:00+03:00")
+try:
+    cs.ghl_appointment_event("W9", ghl, off)
+except requests.ConnectionError:
+    pass
+w9 = waiting().get("waiting:W9") or {}
+check("the Problems entry has the patient's name, phone and email (not the general 'a change made in GHL')",
+      (w9.get("patient") or {}).get("name") == "Lena Lewis" and "4165550122" in w9["patient"]["detail"]
+      and "l@x.com" in w9["patient"]["detail"])
+problems.resolve("waiting:W9")
+
 print("--- 2. the watchdog emails Profound when a booking waits more than 30 minutes (no patient details)")
 folder = os.path.join(tmp, "clinics", "demo")
 os.makedirs(folder, exist_ok=True)

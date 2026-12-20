@@ -906,8 +906,15 @@ def ghl_appointment_event(event_id, ghl, od):
         contact = ghl.get_contact(contact_id)
         first, last = contact.get("firstName", ""), contact.get("lastName", "")
         ids_all = handlers.get_field_ids(ghl)
-        overlaps = _active_overlaps(od, start, end)
-        pat_known = _known_patient(od, contact_id, contact)
+        try:
+            overlaps = _active_overlaps(od, start, end)
+            pat_known = _known_patient(od, contact_id, contact)
+        except Exception as e:
+            # Dec 20: the clinic's computer is off, so even this first read fails: the booking still gets its own
+            # Problems entry with the patient's name, phone and email (not the general "a change made in GHL").
+            if _od_cannot_write(e):
+                _waiting(event_id, first, last, span[0][:16], contact)
+            raise
         linked = {str(v.get("apt_num")) for v in st["ghl"].values()}
         twin = next((a for a in overlaps
                      if pat_known and str(a.get("PatNum")) == str(pat_known)
