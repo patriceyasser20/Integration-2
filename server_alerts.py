@@ -390,6 +390,11 @@ def look(clinics, data_root):
         tick(clinics, data_root, audit=_audit(), disk=_disk(data_root))
     except Exception as e:
         log(f"the watchdog's look failed ({e.__class__.__name__}: {str(e)[:150]})")
+    try:   # Dec 20: a clinic whose computer has connected uses it only (no choice on the dashboard any more)
+        import clinic_registry
+        clinic_registry.use_connected_computers(list(clinics), data_root)
+    except Exception as e:
+        log(f"switching clinics to their computer failed ({e.__class__.__name__}: {str(e)[:150]})")
     try:
         import booking_bcc
         booking_bcc.send_pending(clinics, data_root)

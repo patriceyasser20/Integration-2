@@ -1,74 +1,247 @@
 {% extends "dash_base.html" %}{% block title %}{{ c.name }} · Clinic computer{% endblock %}
+{% block head %}
+<style>
+/* Dec 20: the Clinic computer tab. One clear answer at the top (is the clinic's computer working?), the checks and
+   its history side by side, then the things done once in a while, quieter, at the bottom. */
+.cc-hero{display:grid;grid-template-columns:auto 1fr auto;gap:22px;align-items:center;background:var(--panel);
+  border:1px solid var(--card-line);border-radius:26px;padding:26px 28px;margin-bottom:18px}
+.cc-pc{width:84px;height:72px;flex:none}
+.cc-pc .frame{fill:none;stroke:var(--ink);stroke-width:3;stroke-linejoin:round;opacity:.85}
+.cc-pc .screen{fill:var(--grey);opacity:.25}
+.cc-hero.ok .cc-pc .screen{fill:var(--green);opacity:.9}
+.cc-hero.off .cc-pc .screen{fill:var(--red);opacity:.85}
+.cc-hero.wait .cc-pc .screen{fill:var(--amber);opacity:.85}
+.cc-hero.closed .cc-pc .screen{fill:var(--grey);opacity:.5}
+.cc-state{font-size:32px;font-weight:500;letter-spacing:-.015em;line-height:1.15;margin:0}
+.cc-name{color:var(--muted);margin:4px 0 0;font-size:15px}
+.cc-why{margin:10px 0 0;max-width:62ch}
+.cc-hero.off .cc-why{color:var(--red)}
+.cc-facts{text-align:right;font-size:14px;color:var(--muted);line-height:1.4}
+.cc-facts b{display:block;color:var(--ink);font-weight:500;font-size:17px}
+.cc-facts div+div{margin-top:12px}
+.cc-hero .cc-act{grid-column:2 / -1;margin-top:2px}
+.cc-hero ol{margin:12px 0 0;padding-left:20px;max-width:70ch}.cc-hero ol li{margin:3px 0}
+
+.cc-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-bottom:18px}
+.cc-two>.card{margin:0}
+.card h2{font-size:18px;font-weight:500;margin:0 0 4px;letter-spacing:-.005em}
+.card .lead{color:var(--muted);font-size:13.5px;margin:0 0 16px}
+
+.cc-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cc-check{border-radius:16px;padding:12px 14px 12px 16px;background:var(--bg);position:relative;overflow:hidden}
+.cc-check::before{content:'';position:absolute;left:0;top:10px;bottom:10px;width:4px;border-radius:0 4px 4px 0;background:var(--green)}
+.cc-check.bad{background:var(--red-soft)}.cc-check.bad::before{background:var(--red)}
+.cc-check .k{font-size:13px;color:var(--muted)}
+.cc-check .v{font-size:17px;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+.cc-check.bad .v{color:var(--red)}
+.cc-stale{font-size:13px;color:var(--muted);margin:12px 0 0}
+
+.cc-line{list-style:none;margin:0;padding:0}
+.cc-line li{display:grid;grid-template-columns:118px 18px 1fr;column-gap:10px;padding-bottom:16px;position:relative}
+.cc-line li:last-child{padding-bottom:0}
+.cc-line .t{font-size:13px;color:var(--muted);text-align:right;padding-top:1px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cc-line .m{position:relative}
+.cc-line .m::before{content:'';position:absolute;left:8px;top:0;bottom:-16px;width:2px;background:var(--line)}
+.cc-line li:last-child .m::before{bottom:auto;height:12px}
+.cc-line li:first-child .m::before{top:8px}
+.cc-line .m i{position:absolute;left:3px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--grey);
+  box-shadow:0 0 0 3px var(--panel)}
+.cc-line .good .m i{background:var(--accent)}.cc-line .warn .m i{background:var(--amber)}.cc-line .bad .m i{background:var(--red)}
+.cc-line .w b{font-weight:500;display:block}
+.cc-line .w span{font-size:13px;color:var(--muted)}
+.cc-empty{color:var(--muted);font-size:14px;margin:0}
+
+.cc-details{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.cc-details .grow{flex:1 1 320px;min-width:0}
+.cc-track{height:8px;background:var(--line);border-radius:999px;overflow:hidden;margin:10px 0 8px;max-width:520px}
+.cc-track span{display:block;height:100%;width:0;background:var(--bar);border-radius:999px;transition:width .8s linear}
+.cc-track.done span{background:var(--green)}
+.cc-msg{font-size:13.5px;color:var(--muted);margin:0}
+.cc-msg.late{color:var(--amber)}
+
+.cc-settings{padding:6px 22px}
+.cc-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:start;padding:18px 0;border-top:1px solid var(--line)}
+.cc-row:first-child{border-top:0}
+.cc-row h3{font-size:16px;font-weight:500;margin:0 0 3px}
+.cc-row p{margin:0;font-size:13.5px;color:var(--muted);max-width:68ch}
+.cc-row ol{margin:8px 0 0;padding-left:20px;font-size:13.5px;max-width:70ch}
+.cc-row .full{grid-column:1 / -1}
+.cc-danger button.ghost{color:var(--red);border-color:var(--red)}
+.cc-danger input{width:150px}
+
+@media (max-width:900px){.cc-two{grid-template-columns:1fr}@media (max-width:640px){.cc-hero{grid-template-columns:1fr;text-align:left}.cc-facts{text-align:left;display:flex;gap:28px}
+  .cc-facts div+div{margin-top:0}.cc-hero .cc-act{grid-column:1}.cc-pc{width:64px;height:56px}.cc-state{font-size:26px}
+  .cc-checks{grid-template-columns:1fr}.cc-row{grid-template-columns:1fr}.cc-line li{grid-template-columns:84px 18px 1fr}.cc-line .t{white-space:normal}}
+@media (prefers-reduced-motion:reduce){.cc-track span{transition:none}}
+</style>
+{% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
 <p class="sub">A small Profound program on the clinic's Open Dental computer lets the sync work with Open Dental directly, without depending on Open Dental's online service.</p>
 {% if note %}<div class="flash">{{ note }}</div>{% endif %}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 
-<div class="card" id="agent-status"><h3 style="margin:0 0 8px">Status</h3>
-{% if not a or not a.has_token %}
-<p style="margin:0"><span class="dot"></span>Not set up. The sync uses Open Dental's online service, as before.</p>
-{% else %}
-<table>
-<tr><td style="width:30%">The sync works through</td><td>{{ routes.get(a.route, a.route) }}</td></tr>
-<tr><td>Clinic computer</td><td>{% if st and st.online %}<span class="dot green"></span>Connected{% elif st and st.last_seen %}<span class="dot {{ 'red' if a.route != 'cloud' else 'amber' }}"></span>Not connected{% else %}<span class="dot {{ 'red' if a.route != 'cloud' else 'amber' }}"></span>Not installed yet{% endif %}</td></tr>
-<tr><td>Last contact</td><td>{{ ago(st.last_seen if st else None) }}{% if st and st.computer %} <span class="small muted">· {{ st.computer }}</span>{% endif %}</td></tr>
-{% if reason %}<tr><td>Why</td><td>{{ reason }}</td></tr>{% endif %}
-</table>
-{% endif %}
-</div>
+{% set has = a and a.has_token %}
+{% set online = st and st.online %}
+{% set seen = st and st.last_seen %}
+{% if not has %}{% set kind, state = 'closed', 'Not set up' %}
+{% elif online %}{% set kind, state = 'ok', 'Connected' %}
+{% elif seen %}{% set kind, state = ('closed' if 'properly' in reason else 'off'), 'Not connected' %}
+{% else %}{% set kind, state = 'wait', 'Not installed yet' %}{% endif %}
 
-{% if checks %}
-<div class="card" id="agent-checks"><h3 style="margin:0 0 8px">Checks on the computer</h3>
-<table>{% for what, ok, text in checks %}<tr><td style="width:30%">{{ what }}</td><td><span class="dot {{ 'green' if ok else 'red' }}"></span>{{ text }}</td></tr>{% endfor %}</table>
-{% if st and not st.online %}<p class="small muted" style="margin:8px 0 0">As of its last contact.</p>{% endif %}
+<section class="cc-hero {{ kind }}" id="agent-status" aria-label="The clinic's computer">
+  <svg class="cc-pc" viewBox="0 0 84 72" aria-hidden="true">
+    <rect class="screen" x="9" y="9" width="66" height="40" rx="5"/>
+    <rect class="frame" x="4" y="4" width="76" height="50" rx="9"/>
+    <path class="frame" d="M34 54 L31 66 M50 54 L53 66 M24 67 H60"/>
+  </svg>
+  <div>
+    <p class="cc-state">{{ state }}</p>
+    {% if not has %}
+    <p class="cc-name">The sync uses Open Dental's online service until the program is installed on the clinic's computer.</p>
+    {% else %}
+    <p class="cc-name">{{ st.computer if st and st.computer else "The clinic's Open Dental computer" }}</p>
+    {% if reason %}<p class="cc-why">{{ reason }}</p>
+    {% elif not seen %}<p class="cc-why">Download the install files and open them on the clinic's Open Dental computer. Once it connects, the sync works through it by itself.</p>{% endif %}
+    {% endif %}
+  </div>
+  {% if has %}
+  <div class="cc-facts">
+    <div>Last contact<b>{{ ago(st.last_seen if st else None) }}</b></div>
+    <div>The sync works through<b>{{ routes.get(a.route, a.route) }}</b></div>
+  </div>
+  {% endif %}
+  {% if not has and a %}
+  <div class="cc-act">
+    <p class="small muted" style="margin:0 0 10px">Nothing changes for the clinic until the program is installed and connects.</p>
+    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="prepare">Start the setup</button></form>
+  </div>
+  {% elif has and not seen %}
+  <div class="cc-act">
+    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download">Download the install files</button></form>
+    <ol>
+      <li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
+      <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
+      <li>Wait for <b>Done</b>. This page then shows the computer as Connected.</li>
+    </ol>
+  </div>
+  {% endif %}
+</section>
+
+{% if has and seen %}
+<div class="cc-two">
+  <section class="card" id="agent-checks">
+    <h2>Checks on the computer</h2>
+    <p class="lead">{{ 'Checked every minute.' if online else 'As of its last contact.' }}</p>
+    {% if checks %}
+    <div class="cc-checks">{% for what, ok, text in checks %}
+      <div class="cc-check {{ '' if ok else 'bad' }}"><div class="k">{{ what }}</div><div class="v">{{ text }}</div></div>{% endfor %}
+    </div>
+    {% else %}
+    <p class="cc-empty">{{ 'The first checks arrive within a minute or two.' if online else 'No checks received yet.' }}</p>
+    {% endif %}
+  </section>
+
+  <section class="card" id="agent-events">
+    <h2>What happened</h2>
+    <p class="lead">Newest first.</p>
+    {% if events %}
+    <ol class="cc-line">{% for e in events %}
+      <li class="{{ e.tone }}"><span class="t">{{ e.time }}</span><span class="m"><i></i></span><span class="w"><b>{{ e.title }}</b>{% if e.detail %}<span>{{ e.detail }}</span>{% endif %}</span></li>{% endfor %}
+    </ol>
+    {% else %}
+    <p class="cc-empty">Nothing yet. Shutdowns, power cuts and lost internet show up here.</p>
+    {% endif %}
+  </section>
 </div>
 {% endif %}
 
-{% if events %}
-<div class="card" id="agent-events"><h3 style="margin:0 0 8px">What happened</h3>
-<ul class="small" style="margin:0;padding-left:18px">{% for when, text in events %}<li>{{ text }}</li>{% endfor %}</ul>
-</div>
+{% if has %}
+<section class="card" id="agent-details">
+  <h2>Details for Profound</h2>
+  <div class="cc-details">
+    <div class="grow">
+      <p class="lead" style="margin:0">If something isn't right, ask the clinic's computer for its details. They're for Profound's developer and hold no patient information or passwords.</p>
+      {% if details_wanted %}
+      <div class="cc-track" id="dt-track" role="progressbar" aria-label="Waiting for the clinic's computer" aria-valuemin="0" aria-valuemax="100"
+           data-asked="{{ asked_at }}" data-now="{{ now }}" data-online="{{ 1 if online else 0 }}"><span id="dt-bar"></span></div>
+      <p class="cc-msg" id="dt-msg" aria-live="polite">{{ "Waiting for the clinic's computer. It usually answers within a minute." if online else "The computer is off right now. It sends them as soon as it's back on." }}</p>
+      {% elif details %}
+      <p class="cc-msg" style="margin-top:8px">Received {{ details_when }}.</p>
+      {% endif %}
+    </div>
+    <div>
+      {% if details and not details_wanted %}
+      <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="details_file">Download the details received {{ details_when }}</button></form>
+      {% endif %}
+      <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="details" {{ 'disabled' if details_wanted }}>{{ 'Asked, waiting for the computer' if details_wanted else ('Ask again' if details else 'Send details to Profound') }}</button></form>
+    </div>
+  </div>
+</section>
+
+<section class="card cc-settings" id="agent-setup" aria-label="Settings">
+  {% if seen %}
+  <div class="cc-row">
+    <div>
+      <h3>Install on the clinic's computer</h3>
+      <p>Only needed again for a new computer. New versions reach the computer by themselves.</p>
+      <ol>
+        <li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
+        <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
+        <li>Wait for <b>Done</b>.</li>
+      </ol>
+    </div>
+    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="download">Download the install files</button></form>
+  </div>
+  {% endif %}
+
+  <div class="cc-row cc-danger" id="agent-token">
+    <div>
+      <h3>Replace the install files</h3>
+      <p>Only if the install files were sent to the wrong person, or the clinic got a new computer. The program at the clinic stops working until it gets new ones. Type the clinic's code to confirm.</p>
+    </div>
+    <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="{{ c.id|upper }}" autocomplete="off" aria-label="Type {{ c.id|upper }} to confirm">
+      <button class="ghost" name="action" value="new_token">Replace it</button></form>
+  </div>
+</section>
 {% endif %}
 
-{% if a %}
-{% if not a.has_token %}
-<div class="card" id="agent-setup"><h3 style="margin:0 0 8px">Set it up</h3>
-<p class="small muted" style="margin:0 0 8px">Nothing changes for the clinic until the program is installed and you choose to use it.</p>
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="prepare">Start the setup</button></form>
-</div>
-{% else %}
-<div class="card" id="agent-setup"><h3 style="margin:0 0 8px">Install on the clinic's computer</h3>
-<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download">Download the install files</button></form>
-<ol class="small" style="margin:10px 0 0;padding-left:18px">
-<li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
-<li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
-<li>Wait for <b>Done</b>. This page then shows the computer as Connected.</li>
-</ol>
-<p class="small muted" style="margin:8px 0 0">Give the files only to the person installing it: they hold the clinic's private connection details. Each download is recorded.</p>
-</div>
-
-<div class="card" id="agent-route"><h3 style="margin:0 0 8px">How the sync works with Open Dental</h3>
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="route">
-{% for key, label in routes.items() %}<label style="display:block;margin:4px 0"><input type="radio" name="route" value="{{ key }}" {{ 'checked' if a.route == key }}> {{ label }}</label>{% endfor %}
-<p class="small muted" style="margin:6px 0 8px">"The clinic's computer" can be chosen once the computer shows Connected.</p>
-<button>Save</button></form>
-</div>
-
-<div class="card" id="agent-token"><h3 style="margin:0 0 8px">Replace the install files</h3>
-<p class="small muted" style="margin:0 0 8px">Only if the install files were sent to the wrong person, or the clinic got a new computer. The program at the clinic stops working until it gets new ones. Type the clinic's code to confirm.</p>
-<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="{{ c.id|upper }}" autocomplete="off" aria-label="Type {{ c.id|upper }} to confirm">
-<button class="ghost" name="action" value="new_token">Replace it</button></form>
-</div>
-{% endif %}
-{% endif %}
-{% if a and a.has_token %}
-<div class="card" id="agent-details"><h3 style="margin:0 0 8px">Details for Profound</h3>
-<p class="small muted" style="margin:0 0 8px">If something isn't right, ask the clinic's computer for its details. They're for Profound's developer and hold no patient information or passwords.</p>
-<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="details" {{ 'disabled' if details_wanted }}>{{ 'Asked, waiting for the computer' if details_wanted else 'Send details to Profound' }}</button></form>
-{% if details %}
-<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="details_file">Download the details received {{ details_when }}</button></form>
-{% endif %}
-</div>
+{% if details_wanted %}
+<script>
+(function () {
+  var track = document.getElementById('dt-track'), bar = document.getElementById('dt-bar'), msg = document.getElementById('dt-msg');
+  if (!track) return;
+  var asked = parseFloat(track.dataset.asked), skew = Date.now() / 1000 - parseFloat(track.dataset.now);
+  var online = track.dataset.online === '1', finished = false;
+  function elapsed() { return Date.now() / 1000 - skew - asked; }
+  function paint() {
+    if (finished) return;
+    var s = elapsed(), pct = Math.min(92, s / 60 * 92);   // a minute to the usual answer, never full until it's in
+    bar.style.width = pct + '%';
+    track.setAttribute('aria-valuenow', Math.round(pct));
+    if (online && s > 120) { msg.className = 'cc-msg late'; msg.textContent = "No answer yet. The computer may be asleep or offline; it sends them as soon as it can."; }
+  }
+  function ask() {
+    fetch(location.pathname + '?details=status', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        if (!d.waiting && d.received_at && d.received_at >= asked - 5) {
+          finished = true; track.className = 'cc-track done'; bar.style.width = '100%'; track.setAttribute('aria-valuenow', 100);
+          msg.className = 'cc-msg'; msg.textContent = 'Received. You can download them now.';
+          setTimeout(function () { location.href = location.pathname; }, 900);
+          return;
+        }
+        if (d.online !== online) {
+          online = d.online;
+          msg.className = 'cc-msg';
+          msg.textContent = online ? "Waiting for the clinic's computer. It usually answers within a minute."
+                                   : "The computer is off right now. It sends them as soon as it's back on.";
+        }
+      }).catch(function () {});
+  }
+  paint(); setInterval(paint, 1000); setInterval(ask, 4000);
+})();
+</script>
 {% endif %}
 {% endblock %}

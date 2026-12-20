@@ -578,3 +578,40 @@ def set_agent_route(cid, route, who):
         raise ValueError(f"the route is set on Render ({src}), which wins: remove it there first")
     _save_agent(cid, {"OPENDENTAL_ROUTE": route})
     log(f"[{cid}] Open Dental route set to '{route}' by {who}.")
+
+
+_route_noted = set()
+
+
+def use_connected_computers(cids, data_root, now=None):
+    """Dec 20 (Patrice: "we are fully depending on the clinic's computer"): there's no choice on the dashboard any
+    more. Once a clinic's computer has connected, its Open Dental requests go through it ("agent"), never Open
+    Dental's online service; a dashboard clinic restarts once to use it. Returns the clinics switched. Never raises."""
+    now = now or time.time()
+    switched = []
+    for cid in cids:
+        try:
+            with open(os.path.join(data_root, cid, "heartbeat.json")) as f:
+                beat = json.load(f)
+            agent = beat.get("agent") if isinstance(beat, dict) else None
+            seen = agent.get("last_seen") if isinstance(agent, dict) else None
+            if not isinstance(seen, (int, float)) or now - seen > 180:
+                continue                                    # never connected, or off right now: nothing changes
+            st = agent_settings(cid)
+            if not st["has_token"] or st["route"] == "agent":
+                continue
+            if st["route_from"] != "dashboard":
+                if cid not in _route_noted:
+                    _route_noted.add(cid)
+                    log(f"[{cid}] the clinic's computer is connected, but the Open Dental route is set on Render "
+                        f"({st['route_from']}): remove it there so the clinic uses its computer only.")
+                continue
+            set_agent_route(cid, "agent", "Profound (the clinic's computer connected)")
+            if get(cid):
+                done, why = apply(cid)
+                if not done and why:
+                    log(f"[{cid}] couldn't restart to use the clinic's computer: {why}")
+            switched.append(cid)
+        except Exception as e:
+            log(f"[{cid}] switching to the clinic's computer failed ({e.__class__.__name__}: {str(e)[:150]})")
+    return switched

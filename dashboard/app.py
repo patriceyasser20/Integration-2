@@ -879,7 +879,7 @@ def agent_page(system, cid):
                 with open(os.path.join(clinics.data_dir(cid), "agent_details_wanted"), "w") as f:
                     f.write(str(time.time()))
                 store.audit(who, "asked the clinic computer for its details", cid)
-                note = "Asked. The clinic's computer sends them within a minute, if it's on; then reload this page."
+                note = "Asked. The clinic's computer sends them within a minute, if it's on."
             elif action == "details_file":
                 try:
                     with open(os.path.join(clinics.data_dir(cid), "agent_details.json")) as f:
@@ -931,13 +931,22 @@ def agent_page(system, cid):
             details = json.load(f)
     except (OSError, ValueError):
         pass
+    asked_at = None                         # Dec 20: when "Send details to Profound" was pressed (for the progress line)
+    try:
+        with open(os.path.join(clinics.data_dir(cid), "agent_details_wanted")) as f:
+            asked_at = float(f.read().strip() or 0) or time.time()
+    except (OSError, ValueError):
+        pass
+    if request.method == "GET" and request.args.get("details") == "status":   # the page asks while it waits
+        return jsonify(waiting=asked_at is not None, asked_at=asked_at,
+                       received_at=(details or {}).get("at"), online=bool(st and st["online"]))
     return render_template("agent.html", c=c, tab="agent", st=st, a=settings,
                            routes=reg.AGENT_ROUTES, prefix=reg._prefix(cid), note=note, error=error,
                            ago=_ago_seconds, events=clinics.agent_events(cid), checks=clinics.agent_checks(st),
                            reason=(clinics.offline_reason(cid, st) if st and not st["online"] and st["last_seen"]
                                    else ""), details=details,
                            details_when=clinics._clock(details["at"]) if details and details.get("at") else "",
-                           details_wanted=os.path.exists(os.path.join(clinics.data_dir(cid), "agent_details_wanted")))
+                           details_wanted=asked_at is not None, asked_at=asked_at, now=time.time())
 
 
 def _ago_seconds(ts):

@@ -168,6 +168,17 @@ h10, _f, _c = fresh(folder9, Probe(), clock9)                     # no restart, 
 h10.on_start()
 check("no proper stop and no restart: 'the program stopped by itself'", h10.events[-1]["kind"] == "program_crashed")
 
+h11, folder11, clock11 = fresh()
+open(os.path.join(folder11, "ProfoundAgent.old.exe"), "w").write("x")
+h11.on_start()
+check("a computer that had the program before these reports: 'updated', not 'installed'", kinds(h11) == ["updated"])
+clock11.t += 60
+h11.goodbye()
+clock11.t += 15
+h12 = health.Health(Agent(), Probe(), folder11, "0.5.1", clock11)
+h12.on_start()
+check("a stop and a start on a newer program, no restart: 'updated'", h12.events[-1]["kind"] == "updated")
+
 print("--- 2. asleep, no internet")
 h, folder, clock = fresh()
 h.on_start()

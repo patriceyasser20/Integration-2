@@ -13,12 +13,14 @@ memory, a Windows restart waiting, its clock) and anything that happened since t
   no_internet      Profound's server couldn't be reached for a while
   stopping         sent while stopping, so the dashboard can say "shut down properly at ..." at once
   installed        the first start
+  updated          the newest program took over
 
 What happened while it was off is worked out at the next start, from what it wrote to disk just before (a clean stop
 or not) and when Windows started. Events wait in a small file until the server has them, so nothing is lost while
 there's no internet. Nothing here holds patient details: error lines are cut short and emails / long numbers removed.
 """
 import json
+import logging
 import os
 import re
 import shutil
@@ -42,6 +44,9 @@ def scrub(text, n=160):
     t = re.sub(r"(?<![\w/])\(?\+?\d[\d\s().-]{6,}\d", "[number]", t)
     t = re.sub(r"([?&](?:Email|Phone|WirelessPhone|HmPhone|LName|FName)=)[^&\s]*", r"\1[hidden]", t, flags=re.I)
     return " ".join(t.split())[:n]
+
+
+log = logging.getLogger("health")
 
 
 class Probe:
@@ -173,11 +178,16 @@ class Health:
         now, prev = self.now(), self.state
         boot = self.probe.boot_time()
         if not prev:
-            self.event("installed")
+            # a computer that had the program before these reports (its last self-update left the old copy)
+            old = any(n.lower().endswith(".old.exe") for n in os.listdir(self.folder)) if os.path.isdir(
+                self.folder) else False
+            self.event("updated" if old else "installed")
         elif prev.get("clean"):
             stop = prev.get("stopped_at") or prev.get("last_alive")
             if boot and stop and boot > stop:
                 self.event("shutdown", **{"from": stop, "to": boot})
+            elif prev.get("version") and self.version and prev["version"] != self.version:
+                self.event("updated", **{"from": stop, "to": now})
             else:
                 self.event("program_stopped", **{"from": stop, "to": now})
         else:
@@ -187,7 +197,7 @@ class Health:
                 self.event(kind, **{"from": last, "to": boot})
             else:
                 self.event("program_crashed", **{"from": last, "to": now})
-        self.state = {"clean": False, "last_alive": now, "boot": boot}
+        self.state = {"clean": False, "last_alive": now, "boot": boot, "version": self.version}
         self._write(STATE_FILE, self.state)
         self.last_tick = now
 
@@ -307,6 +317,8 @@ class Health:
                 try:
                     self.send()
                     last_sent = self.now()
-                except Exception:
+                except Exception as e:
                     last_sent = self.now() - SNAPSHOT_SECONDS + 15   # try again soon
+                    if not self.net_down_since:
+                        log.info("Health report not sent (tries again shortly): %s: %s", type(e).__name__, e)
             stop.wait(TICK_SECONDS)

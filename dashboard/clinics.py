@@ -619,29 +619,49 @@ def _clock(ts):
     return hm if t.date() == today else f"{t.strftime('%b')} {t.day}, {hm}"
 
 
-def _span(e):
-    a, b = e.get("from"), e.get("to")
-    return (_clock(a) if isinstance(a, (int, float)) else "?"), (_clock(b) if isinstance(b, (int, float)) else "?")
+def _took(a, b):
+    """'25 min', '3 h 10 min', '2 days': how long something lasted."""
+    s = max(0, int(b - a))
+    if s < 3600:
+        return f"{max(1, s // 60)} min"
+    if s < 48 * 3600:
+        h, m = s // 3600, (s % 3600) // 60
+        return f"{h} h" + (f" {m} min" if m and h < 10 else "")
+    return f"{s // 86400} days"
 
 
-def _sentence(e):
+# kind -> (what happened, how it reads: good / quiet / warn / bad)
+_EVENT = {"installed": ("Installed", "good"), "updated": ("Updated to the newest program", "good"),
+          "shutdown": ("Shut down properly", "quiet"), "program_stopped": ("The program restarted", "quiet"),
+          "asleep": ("The computer was asleep", "quiet"), "no_internet": ("No internet", "warn"),
+          "restart_unclean": ("Restarted without a proper shutdown", "warn"),
+          "power_lost": ("Lost power or crashed", "bad"), "program_crashed": ("The program stopped by itself", "bad"),
+          "stopping": ("Shutting down", "quiet")}
+
+
+def _event(e):
+    """One line of the computer's history: {"at", "time", "title", "detail", "tone"}, or None."""
     k = e.get("kind")
-    a, b = _span(e)
-    return {
-        "shutdown": f"Shut down properly at {a}; back on at {b}.",
-        "program_stopped": f"The program was stopped at {a} (an update, or someone stopped it); running again at {b}.",
-        "power_lost": f"Lost power or crashed at about {a} (no proper shutdown); back on at {b}.",
-        "restart_unclean": f"Restarted without a proper shutdown at about {a}; back on at {b}.",
-        "program_crashed": f"The program stopped by itself at about {a}; it started again at {b}.",
-        "asleep": f"The computer was asleep from {a} to {b}.",
-        "no_internet": f"No internet from {a} to {b}.",
-        "installed": f"Installed at {_clock(e.get('at') or 0)}.",
-        "stopping": f"Shutting down at {_clock(e.get('at') or 0)}.",
-    }.get(k)
+    if k not in _EVENT:
+        return None
+    title, tone = _EVENT[k]
+    a, b = e.get("from"), e.get("to")
+    start = a if isinstance(a, (int, float)) else (e.get("at") or 0)
+    detail = ""
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        back = {"shutdown": "Back on", "program_stopped": "Running again", "asleep": "Awake",
+                "no_internet": "Back online", "power_lost": "Back on", "restart_unclean": "Back on",
+                "program_crashed": "Running again"}.get(k, "Back")
+        detail = f"{back} at {_clock(b)}, after {_took(a, b)}."
+        if k == "program_stopped":
+            detail = f"For an update, or someone stopped it. {detail}"
+        elif k in ("power_lost", "restart_unclean"):
+            detail = f"About this time, with no proper shutdown. {detail}"
+    return {"at": e.get("at") or start, "time": _clock(start), "title": title, "detail": detail, "tone": tone}
 
 
 def agent_events(cid, n=12):
-    """[(when, sentence)] newest first. 'Shutting down' is left out once the start after it says how it went."""
+    """The computer's history, newest first. 'Shutting down' is left out once the start after it says how it went."""
     try:
         with open(os.path.join(data_dir(cid), "agent_events.json")) as f:
             items = json.load(f)
@@ -652,10 +672,10 @@ def agent_events(cid, n=12):
     for i, e in enumerate(items):
         if e.get("kind") == "stopping" and any(x.get("kind") != "stopping" for x in items[i + 1:]):
             continue
-        text = _sentence(e)
-        if text:
-            out.append((e.get("at") or 0, text))
-    return sorted(out, key=lambda x: -x[0])[:n]
+        row = _event(e)
+        if row:
+            out.append(row)
+    return sorted(out, key=lambda x: -x["at"])[:n]
 
 
 def offline_reason(cid, st):

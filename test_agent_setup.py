@@ -300,9 +300,10 @@ hl = {"api_service": "STOPPED", "database": "ok", "disk_free_gb": 1.5, "disk_fre
       "restart_pending": True, "clock_off": 30, "bad_since": {"api_service": now - 1200, "disk": now - 60}}
 beat("od300001", {"route": "agent", "last_seen": now - 20, "version": "0.5.0", "computer": "FRONT-PC", "health": hl})
 html_ = a.get(PAGE).get_data(as_text=True)
-check("'What happened', newest first, in plain sentences",
-      "No internet from" in html_ and "asleep from" in html_ and "Lost power or crashed at about" in html_
-      and "Shut down properly at" in html_ and html_.index("No internet") < html_.index("Shut down properly"))
+check("'What happened', newest first, in plain words, with how long each lasted",
+      "No internet" in html_ and "The computer was asleep" in html_ and "Lost power or crashed" in html_
+      and "Shut down properly" in html_ and "after 13 h" in html_ and "Back online at" in html_
+      and html_.index("No internet") < html_.index("Shut down properly"))
 check("'Checks on the computer': Open Dental's connection stopped, disk almost full, a Windows restart waiting",
       "Checks on the computer" in html_ and "Stopped" in html_ and "1.5 GB free (almost full)" in html_
       and "Windows restart waiting" in html_)
@@ -334,16 +335,37 @@ beat("od300001", {"route": "agent", "last_seen": time.time() - 20, "health": hl}
 r = post(a, PAGE, action="details")
 check("asked: the computer is told at its next report", os.path.exists(os.path.join(folder, "agent_details_wanted"))
       and "within a minute" in html.unescape(r.get_data(as_text=True)))
-check("...the button says it's waiting", "Asked, waiting for the computer" in a.get(PAGE).get_data(as_text=True))
+check("...the button says it's waiting, with a progress line", "Asked, waiting for the computer" in a.get(PAGE).get_data(
+    as_text=True) and 'id="dt-track"' in a.get(PAGE).get_data(as_text=True))
+stat = a.get(PAGE + "?details=status").get_json()
+check("...the page can ask whether they arrived", stat["waiting"] is True and stat["asked_at"] > 0)
 json.dump({"at": time.time(), "computer": "FRONT-PC", "settings": {"version": "0.5.0"}, "log": ["10:00 INFO started"]},
           open(os.path.join(folder, "agent_details.json"), "w"))
 os.remove(os.path.join(folder, "agent_details_wanted"))
+stat = a.get(PAGE + "?details=status").get_json()
+check("...arrived: the page sees it", stat["waiting"] is False and stat["received_at"] > 0)
 r = post(a, PAGE, action="details_file")
 check("received: downloads as a text file (not shown on the page)", r.status_code == 200
       and "Clinic computer details" in r.get_data(as_text=True) and "10:00 INFO started" in r.get_data(as_text=True)
       and "attachment" in r.headers.get("Content-Disposition", ""))
 plain(a.get(PAGE).get_data(as_text=True), "with details received")
 check("Profound staff can't ask for them", s.post(PAGE, data={"action": "details"}).status_code in (400, 403))
+
+print("--- 13. Dec 20: no choice on the page; once the computer connects, the sync uses it only")
+import clinic_registry  # noqa: E402
+page = a.get(PAGE).get_data(as_text=True)
+check("the page has no choice of how the sync works", 'name="route"' not in page and "can be chosen" not in page)
+reg_before = clinic_registry.agent_settings("od300001")["route"]
+clinic_registry.set_agent_route("od300001", "agent_then_cloud", "test")
+beat("od300001", {"route": "agent_then_cloud", "last_seen": time.time() - 3600})
+check("the computer off: nothing changes", clinic_registry.use_connected_computers(["od300001"], ROOT) == []
+      and clinic_registry.agent_settings("od300001")["route"] == "agent_then_cloud")
+beat("od300001", {"route": "agent_then_cloud", "last_seen": time.time() - 20})
+check("connected: switched to the clinic's computer only",
+      clinic_registry.use_connected_computers(["od300001"], ROOT) == ["od300001"]
+      and clinic_registry.agent_settings("od300001")["route"] == "agent")
+check("...once", clinic_registry.use_connected_computers(["od300001"], ROOT) == [])
+check("the watchdog does it every minute", "use_connected_computers" in open(os.path.join(HERE, "server_alerts.py")).read())
 
 print("--- 8. the clinic's heartbeat carries the agent (only with a token)")
 import webhook_server as ws  # noqa: E402
