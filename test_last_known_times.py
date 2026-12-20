@@ -134,6 +134,24 @@ reads[0] = 0
 back = times()
 check("read from Open Dental again", reads[0] > 0 and back[DAY] != [])
 
+print("--- 6. nobody opened the form before the computer was switched off (Patrice, Dec 20: 'no online times')")
+os.remove(scheduler.LAST_FILE)
+fresh_server()
+od.appts[3] = {"AptNum": 3, "AptDateTime": f"{DAY} 11:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+od.appts[4] = {"AptNum": 4, "AptDateTime": f"{DAY} 11:00:00", "Op": 2, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+relay.seen("0.4.3", "FRONT-PC")
+check("the computer is on: the whole booking window is kept, with no form opened", scheduler.remember_ahead()
+      and DAY in json.load(open(scheduler.LAST_FILE))["days"]
+      and (date.today() + timedelta(days=30)).isoformat() in json.load(open(scheduler.LAST_FILE))["days"])
+relay._state["last_seen"] = time.time() - 3600
+fresh_server()
+check("...nothing is read while it's off", scheduler.remember_ahead() is False)
+offd = times()
+check("...switched off: the form shows times, and 11:00 (taken before closing) isn't one",
+      offd[DAY] != [] and "11:00" not in offd[DAY] and "11:30" in offd[DAY])
+check("the server keeps it every 10 minutes by itself", "_remember_loop" in open(os.path.join(
+    os.path.dirname(os.path.abspath(scheduler.__file__)), "scheduler.py")).read())
+
 print(f"\n{'LAST KNOWN TIMES TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402
 sys.exit(1 if failed else 0)

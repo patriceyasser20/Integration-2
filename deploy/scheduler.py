@@ -229,6 +229,7 @@ def init(app, enqueue=None):
         _watch_started[0] = True
         threading.Thread(target=_watch_loop, name="scheduler-watch", daemon=True).start()
         threading.Thread(target=_safe_warm_up, name="scheduler-warm-up", daemon=True).start()
+        threading.Thread(target=_remember_loop, name="scheduler-remember", daemon=True).start()
     try:   # an out-of-date ghl_client.py is the usual reason a booking fails: say so at startup
         import inspect
         from ghl_client import GHLClient
@@ -272,6 +273,49 @@ def _computer_off():
         return relay.route() == "agent" and bool(relay.token()) and not relay.agent_online()
     except Exception:
         return False
+
+
+def remember_ahead():
+    """Dec 20: while the clinic's computer is on, the schedule for the whole booking window is read and kept every
+    10 minutes, even when nobody opens a booking form, so the form has times to show once the computer is off.
+    Returns True when it was read."""
+    try:
+        if not _caps().has_pms or _oryx():
+            return False
+        from pms.opendental import relay
+        if relay.route() != "agent" or not relay.token() or not relay.agent_online():
+            return False
+    except Exception:
+        return False
+    if _od_schedule_days():
+        with _od_lock:
+            _refresh_od_schedules()
+    od, _ghl = _clients()
+    first = _now().date()
+    last = first + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)))
+    apts = []
+    for op in (_booking_ops() or [None]):
+        apts += cs._all_appointments(od, first.isoformat(), last.isoformat(), **({} if op is None else {"op": op}))
+    _remember_apts(first, last, apts)
+    return True
+
+
+def _remember_loop(every=600):
+    """remember_ahead every 10 minutes, and as soon as the computer is back after being off."""
+    time.sleep(30)
+    was_on, done_at = False, 0.0
+    while True:
+        try:
+            from pms.opendental import relay
+            on = relay.agent_online()
+            if on and (not was_on or time.time() - done_at >= every):
+                if remember_ahead():
+                    done_at = time.time()
+            was_on = on
+        except Exception as e:
+            log(f"Scheduler: couldn't keep the schedule for when the clinic's computer is off ({str(e)[:150]}).")
+            done_at = time.time()      # tried: again in 10 minutes, not every 30 seconds
+        time.sleep(30)
 
 
 def _last_load():
