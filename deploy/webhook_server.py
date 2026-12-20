@@ -346,7 +346,7 @@ def first_of(*values):
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
                             "/scheduler/config", "/scheduler/widget.js", "/scheduler/version",
-                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update", "/agent/health",
+                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update", "/agent/update/progress", "/agent/health",
                             "/agent/details"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
@@ -552,6 +552,7 @@ def agent_hello():
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
     relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    _update_finished(request.headers.get("X-Agent-Version", ""))
     return jsonify(ok=True, clinic=os.environ.get("CLINIC_ID", "") or "main", pms=PMS.label,
                    route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
 
@@ -571,6 +572,7 @@ def agent_health():
         return jsonify(error="unauthorized"), 401
     relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
     body = request.get_json(silent=True) or {}
+    _update_finished(request.headers.get("X-Agent-Version", ""))
     snap = body.get("snapshot")
     if isinstance(snap, dict):
         clock = snap.get("clock")
@@ -590,7 +592,60 @@ def agent_health():
         with open(AGENT_EVENTS + ".tmp", "w", encoding="utf-8") as f:
             json.dump(old[-MAX_AGENT_EVENTS:], f)
         os.replace(AGENT_EVENTS + ".tmp", AGENT_EVENTS)
-    return jsonify(ok=True, send_details=os.path.exists(AGENT_DETAILS_WANTED))
+    return jsonify(ok=True, send_details=os.path.exists(AGENT_DETAILS_WANTED),
+                   update=_newer_program_waiting(request.headers.get("X-Agent-Version", "")))
+
+
+def _newer_program_waiting(version):
+    """Dec 20: a newer program is on the server than the computer runs (it then takes it right away)."""
+    try:
+        import agent_release
+        rel = agent_release.info(agent_release.for_clinic())
+        return bool(rel and version and agent_release.version_tuple(rel["version"]) > agent_release.version_tuple(version))
+    except Exception:
+        return False
+
+
+@app.post("/agent/update/progress")
+def agent_update_progress():
+    """Dec 20: the computer's update, step by step (downloading 40%, checking the file, restarting, or why it failed)."""
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    body = request.get_json(silent=True) or {}
+    stage = str(body.get("stage") or "")
+    if stage not in ("downloading", "checking", "restarting", "failed"):
+        return jsonify(error="unknown step"), 400
+    pct = body.get("percent")
+    progress = {"stage": stage, "percent": max(0, min(100, int(pct))) if isinstance(pct, (int, float)) else None,
+                "version": str(body.get("version") or "")[:20], "reason": str(body.get("reason") or "")[:120],
+                "from": request.headers.get("X-Agent-Version", "")[:20], "at": time.time()}
+    relay.update_progress(progress)
+    _save_update(progress)        # a file, so the dashboard's progress line moves at once (the heartbeat is per minute)
+    return jsonify(ok=True)
+
+
+AGENT_UPDATE = "agent_update.json"
+
+
+def _save_update(progress):
+    try:
+        with open(AGENT_UPDATE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(progress, f)
+        os.replace(AGENT_UPDATE + ".tmp", AGENT_UPDATE)
+    except OSError:
+        pass
+
+
+def _update_finished(version):
+    """The new program said hello: the update is done (the progress line fills)."""
+    try:
+        with open(AGENT_UPDATE, encoding="utf-8") as f:
+            p = json.load(f)
+    except (OSError, ValueError):
+        return
+    if isinstance(p, dict) and p.get("stage") != "done" and version and p.get("version") == version:
+        _save_update(dict(p, stage="done", percent=100, at=time.time()))
 
 
 @app.post("/agent/details")
@@ -795,7 +850,7 @@ def _agent_beat():
         if not PMS.has_pms or not relay.token():
             return None
         st = relay.status()
-        beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs")}
+        beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs", "update")}
         h = st.get("health")
         if isinstance(h, dict):   # Dec 20: the computer's checks, for the dashboard and the daytime alerts
             beat["health"] = {k: h.get(k) for k in ("api_service", "database", "disk_free_gb", "disk_free_pct",

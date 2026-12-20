@@ -220,7 +220,30 @@ check("uploaded: ready, every clinic computer takes it by itself", "Version 0.9.
 beat("rend", {"route": "agent", "last_seen": time.time() - 5, "version": "0.4.0"})
 page = a.get(CP).get_data(as_text=True)
 check("...each clinic computer listed with its version, 'Updating within the hour'",
-      "<td>0.4.0</td>" in page and "Updating within the hour" in page)
+      "0.4.0" in page and "Waiting for the computer to start" in page and 'class="cp-track waiting"' in page)
+def up_row():
+    return [x for x in a.get(CP + "?status=1").get_json()["rows"] if x["id"] == "rend"][0]
+
+
+uf = os.path.join(ROOT, "rend", "agent_update.json")
+json.dump({"stage": "downloading", "percent": 50, "version": "0.9.0", "at": time.time()}, open(uf, "w"))
+r1 = up_row()
+json.dump({"stage": "checking", "version": "0.9.0", "at": time.time()}, open(uf, "w"))
+r2 = up_row()
+json.dump({"stage": "restarting", "version": "0.9.0", "at": time.time()}, open(uf, "w"))
+r3 = up_row()
+check("Dec 20: the progress line follows the computer: downloading 50%, checking, starting the new version",
+      r1["state"] == "downloading" and "50%" in r1["text"] and r1["pct"] == 45 and r2["state"] == "checking"
+      and r3["state"] == "restarting" and r1["pct"] < r2["pct"] < r3["pct"])
+json.dump({"stage": "failed", "reason": "the download was damaged", "version": "0.9.0", "at": time.time()}, open(uf, "w"))
+check("...or why it didn't update", up_row()["state"] == "failed" and "damaged" in up_row()["text"])
+json.dump({"stage": "restarting", "version": "0.9.0", "at": time.time() - 600}, open(uf, "w"))
+beat("rend", {"route": "agent", "last_seen": time.time() - 600, "version": "0.4.0"})
+check("...the new version never came back: someone needs to check the computer", up_row()["state"] == "stuck")
+beat("rend", {"route": "agent", "last_seen": time.time() - 5, "version": "0.9.0"})
+check("...back on the new version: up to date", up_row()["state"] == "done" and up_row()["pct"] == 100)
+os.remove(uf)
+beat("rend", {"route": "agent", "last_seen": time.time() - 5, "version": "0.4.0"})
 check("...recorded in the Activity log", "uploaded a new clinic computer program" in
       open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
 r = a.post(CP, data={"csrf": csrf_of(a.get(CP)), "program": (io.BytesIO(prog), "ProfoundAgent-0.8.0.exe")},
@@ -304,9 +327,10 @@ check("'What happened', newest first, in plain words, with how long each lasted"
       "No internet" in html_ and "The computer was asleep" in html_ and "Lost power or crashed" in html_
       and "Shut down properly" in html_ and "after 13 h" in html_ and "Back online at" in html_
       and html_.index("No internet") < html_.index("Shut down properly"))
-check("'Checks on the computer': Open Dental's connection stopped, disk almost full, a Windows restart waiting",
-      "Checks on the computer" in html_ and "Stopped" in html_ and "1.5 GB free (almost full)" in html_
-      and "Windows restart waiting" in html_)
+check("'How the sync is doing': writing into Open Dental stopped, the computer's own trouble only when wrong",
+      "How the sync is doing" in html_ and "Writing into Open Dental" in html_ and "Stopped" in html_ and "1.5 GB free (almost full)" in html_
+      and "Windows restart waiting" in html_ and "Memory" not in html_ and "Last change synced" in html_
+      and "Online bookings waiting" in html_)
 plain(html_, "with checks and what happened")
 json.dump(json.load(open(os.path.join(folder, "agent_events.json"))) + [{"kind": "stopping", "at": now - 200}],
           open(os.path.join(folder, "agent_events.json"), "w"))
@@ -337,6 +361,10 @@ check("asked: the computer is told at its next report", os.path.exists(os.path.j
       and "within a minute" in html.unescape(r.get_data(as_text=True)))
 check("...the button says it's waiting, with a progress line", "Asked, waiting for the computer" in a.get(PAGE).get_data(
     as_text=True) and 'id="dt-track"' in a.get(PAGE).get_data(as_text=True))
+check("...its script is a file (the dashboard blocks scripts written inside a page)",
+      "<script>" not in a.get(PAGE).get_data(as_text=True) and "progress.js" in a.get(PAGE).get_data(as_text=True)
+      and "<script>" not in a.get(CP).get_data(as_text=True)
+      and "dt-track" in open(os.path.join(HERE, "dashboard", "static", "progress.js")).read())
 stat = a.get(PAGE + "?details=status").get_json()
 check("...the page can ask whether they arrived", stat["waiting"] is True and stat["asked_at"] > 0)
 json.dump({"at": time.time(), "computer": "FRONT-PC", "settings": {"version": "0.5.0"}, "log": ["10:00 INFO started"]},

@@ -1,7 +1,7 @@
 {% extends "dash_base.html" %}{% block title %}Clinic program{% endblock %}
 {% block body %}
 <h1>Clinic program</h1>
-<p class="sub">The Profound program on each clinic's Open Dental computer. Upload a new version here and every clinic's computer takes it by itself, within an hour, with nothing to do at the clinic.</p>
+<p class="sub">The Profound program on each clinic's Open Dental computer. Upload a new version here and every clinic's computer takes it by itself, usually within a few minutes, with nothing to do at the clinic.</p>
 {% if note %}<div class="flash">{{ note }}</div>{% endif %}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 
@@ -24,8 +24,24 @@
 
 {% if rows %}
 <div class="card"><h3 style="margin:0 0 8px">Clinic computers</h3>
-<table><tr><th>Clinic</th><th>Version</th><th></th></tr>
-{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.version or '?' }}</td><td>{% if not rel %}{% if r.online %}<span class="dot green"></span>Connected{% else %}<span class="dot amber"></span>Not connected{% endif %}{% elif r.current %}<span class="dot green"></span>Up to date{% elif not r.online %}<span class="dot amber"></span>Not connected: updates when it's back{% else %}<span class="dot amber"></span>Updating within the hour{% endif %}</td></tr>{% endfor %}
+<table class="cp-rows"><tr><th>Clinic</th><th>Version</th><th>Update</th></tr>
+{% for r in rows %}<tr data-row="{{ r.id }}" data-state="{{ r.up.state }}"><td>{{ r.name }}</td><td class="cp-v">{{ r.version or '?' }}</td>
+<td>{% if not rel %}{% if r.online %}<span class="dot green"></span>Connected{% else %}<span class="dot amber"></span>Not connected{% endif %}
+{% else %}<div class="cp-track {{ r.up.state }}" role="progressbar" aria-label="{{ r.name }} update" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ r.up.pct }}"><span style="width:{{ r.up.pct }}%"></span></div>
+<p class="cp-text" aria-live="polite">{{ r.up.text }}</p>{% endif %}</td></tr>{% endfor %}
 </table></div>
+<style>
+.cp-rows td:nth-child(3){width:46%}
+.cp-track{height:8px;background:var(--line);border-radius:999px;overflow:hidden;margin:6px 0 4px;max-width:360px}
+.cp-track span{display:block;height:100%;background:var(--bar);border-radius:999px;transition:width .6s ease}
+.cp-track.done span{background:var(--green)}.cp-track.failed span,.cp-track.stuck span{background:var(--red)}
+.cp-track.waiting span,.cp-track.off span{background:var(--amber)}
+.cp-track.waiting span{animation:cp-pulse 1.6s ease-in-out infinite}
+@keyframes cp-pulse{50%{opacity:.35}}
+.cp-text{margin:0;font-size:13px;color:var(--muted)}
+tr[data-state=failed] .cp-text,tr[data-state=stuck] .cp-text{color:var(--red)}
+@media (prefers-reduced-motion:reduce){.cp-track span{transition:none;animation:none}}
+</style>
+<script src="{{ url_for('dashboard.static', filename='progress.js') }}"></script>
 {% endif %}
 {% endblock %}

@@ -34,6 +34,7 @@
 .cc-check .k{font-size:13px;color:var(--muted)}
 .cc-check .v{font-size:17px;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
 .cc-check.bad .v{color:var(--red)}
+.cc-check.warn{background:var(--amber-soft)}.cc-check.warn::before{background:var(--amber)}.cc-check.warn .v{color:var(--amber)}
 .cc-stale{font-size:13px;color:var(--muted);margin:12px 0 0}
 
 .cc-line{list-style:none;margin:0;padding:0}
@@ -131,11 +132,11 @@
 {% if has and seen %}
 <div class="cc-two">
   <section class="card" id="agent-checks">
-    <h2>Checks on the computer</h2>
+    <h2>How the sync is doing</h2>
     <p class="lead">{{ 'Checked every minute.' if online else 'As of its last contact.' }}</p>
     {% if checks %}
-    <div class="cc-checks">{% for what, ok, text in checks %}
-      <div class="cc-check {{ '' if ok else 'bad' }}"><div class="k">{{ what }}</div><div class="v">{{ text }}</div></div>{% endfor %}
+    <div class="cc-checks">{% for what, tone, text in checks %}
+      <div class="cc-check {{ tone }}"><div class="k">{{ what }}</div><div class="v">{{ text }}</div></div>{% endfor %}
     </div>
     {% else %}
     <p class="cc-empty">{{ 'The first checks arrive within a minute or two.' if online else 'No checks received yet.' }}</p>
@@ -206,42 +207,5 @@
 </section>
 {% endif %}
 
-{% if details_wanted %}
-<script>
-(function () {
-  var track = document.getElementById('dt-track'), bar = document.getElementById('dt-bar'), msg = document.getElementById('dt-msg');
-  if (!track) return;
-  var asked = parseFloat(track.dataset.asked), skew = Date.now() / 1000 - parseFloat(track.dataset.now);
-  var online = track.dataset.online === '1', finished = false;
-  function elapsed() { return Date.now() / 1000 - skew - asked; }
-  function paint() {
-    if (finished) return;
-    var s = elapsed(), pct = Math.min(92, s / 60 * 92);   // a minute to the usual answer, never full until it's in
-    bar.style.width = pct + '%';
-    track.setAttribute('aria-valuenow', Math.round(pct));
-    if (online && s > 120) { msg.className = 'cc-msg late'; msg.textContent = "No answer yet. The computer may be asleep or offline; it sends them as soon as it can."; }
-  }
-  function ask() {
-    fetch(location.pathname + '?details=status', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (!d) return;
-        if (!d.waiting && d.received_at && d.received_at >= asked - 5) {
-          finished = true; track.className = 'cc-track done'; bar.style.width = '100%'; track.setAttribute('aria-valuenow', 100);
-          msg.className = 'cc-msg'; msg.textContent = 'Received. You can download them now.';
-          setTimeout(function () { location.href = location.pathname; }, 900);
-          return;
-        }
-        if (d.online !== online) {
-          online = d.online;
-          msg.className = 'cc-msg';
-          msg.textContent = online ? "Waiting for the clinic's computer. It usually answers within a minute."
-                                   : "The computer is off right now. It sends them as soon as it's back on.";
-        }
-      }).catch(function () {});
-  }
-  paint(); setInterval(paint, 1000); setInterval(ask, 4000);
-})();
-</script>
-{% endif %}
+<script src="{{ url_for('dashboard.static', filename='progress.js') }}"></script>
 {% endblock %}

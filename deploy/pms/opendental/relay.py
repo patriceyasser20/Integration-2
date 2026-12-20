@@ -64,12 +64,17 @@ def status():
     return {"route": route(), "online": agent_online(), "last_seen": seen or None,
             "seconds_ago": int(time.time() - seen) if seen else None,
             "version": _state["version"], "computer": _state["host"], "waiting_jobs": len(_queue),
-            "health": _state.get("health")}
+            "health": _state.get("health"), "update": _state.get("update")}
 
 
 def health(snapshot):
     """Dec 20: the computer's latest health snapshot (agent/health.py)."""
     _state["health"] = snapshot
+
+
+def update_progress(progress):
+    """Dec 20: how the computer's update to a newer program is going (the dashboard's progress line)."""
+    _state["update"] = progress
 
 
 # ── The client side: what pms/opendental/client.py calls instead of requests.get / post / put / delete ──

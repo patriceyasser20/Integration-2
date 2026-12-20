@@ -283,9 +283,12 @@ class Health:
             self.events = self.events[len(events):]
             self._write(OUTBOX_FILE, self.events)
         try:
-            wanted = bool((r.json() or {}).get("send_details"))
+            answer = r.json() or {}
         except ValueError:
-            wanted = False
+            answer = {}
+        wanted = bool(answer.get("send_details"))
+        if answer.get("update") and getattr(self.agent, "update_now", None) is not None:
+            self.agent.update_now.set()      # Dec 20: a newer program is waiting: take it now, not within the hour
         if wanted:
             self.send_details()
         return True

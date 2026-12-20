@@ -242,6 +242,15 @@ check("...no keys or passwords", not any(x in text for x in ("TOKEN-SECRET", "CU
       and det["settings"]["database"]["password_set"] is True)
 check("...no emails or phone numbers from the log", "jane.doe" not in text and "4165550199" not in text
       and "555-0199" not in text)
+import threading  # noqa: E402
+h.agent.update_now = threading.Event()
+h.agent.http.want_details = False
+orig = h.agent.http.post
+h.agent.http.post = lambda url, json=None, headers=None, timeout=None: R(200, {"ok": True, "update": True})
+h.send()
+h.agent.http.post = orig
+check("the server says a newer program is waiting: the program takes it now, not within the hour",
+      h.agent.update_now.is_set())
 check("scrub keeps the rest readable", health.scrub("Lead check failed for (416) 555-0199 x@y.com: 400")
       == "Lead check failed for [number] [email]: 400")
 
@@ -268,6 +277,25 @@ check("the dashboard asked for details: the answer says so", c.post("/agent/heal
 c.post("/agent/details", headers=H, json={"settings": {"version": "0.5.0"}, "log": ["a line"]})
 check("...the details are kept and the request cleared", json.load(open(ws.AGENT_DETAILS))["log"] == ["a line"]
       and not os.path.exists(ws.AGENT_DETAILS_WANTED))
+
+release = tempfile.mkdtemp()
+import agent_release  # noqa: E402
+agent_release.for_clinic = lambda: release
+open(os.path.join(release, "ProfoundAgent.exe"), "wb").write(b"MZ" + b"x" * 100)
+json.dump({"version": "0.6.0", "sha256": "ab", "size": 102}, open(os.path.join(release, "release.json"), "w"))
+if agent_release.info(release):
+    check("the health answer says a newer program is waiting (computer on 0.5.0, server has 0.6.0)",
+          c.post("/agent/health", headers=H, json={}).get_json()["update"] is True)
+    check("...not when it's already on it", c.post("/agent/health", headers=dict(H, **{"X-Agent-Version": "0.6.0"}),
+                                                  json={}).get_json()["update"] is False)
+r = c.post("/agent/update/progress", headers=dict(H, **{"X-Agent-Version": "0.5.0"}),
+           json={"stage": "downloading", "percent": 40, "version": "0.6.0"})
+check("the computer's update steps are kept for the dashboard", r.status_code == 200
+      and json.load(open(ws.AGENT_UPDATE))["percent"] == 40)
+check("...an unknown step refused", c.post("/agent/update/progress", headers=H, json={"stage": "x"}).status_code == 400)
+c.post("/agent/update/progress", headers=H, json={"stage": "restarting", "version": "0.6.0"})
+c.post("/agent/health", headers=dict(H, **{"X-Agent-Version": "0.6.0"}), json={})
+check("...the new version's first report finishes it", json.load(open(ws.AGENT_UPDATE))["stage"] == "done")
 
 print(f"\n{'AGENT HEALTH TESTS PASSED' if not failed else f'{failed} FAILED'}")
 sys.exit(1 if failed else 0)

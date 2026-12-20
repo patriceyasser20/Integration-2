@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -195,6 +195,8 @@ class Agent:
         self.exit_code = 0            # 3 after an update: the Windows service starts the new program
         self.api_ok_at, self.api_error = None, ""   # the API Service's last good answer / last trouble (health)
         self.health = None            # health.Health while running (Dec 20)
+        self._updating_to = ""            # the version being downloaded (update progress)
+        self.update_now = threading.Event()   # set when the server says a newer program is waiting (Dec 20)
 
     # ── Open Dental (the API Service on this computer) ──
 
@@ -479,18 +481,30 @@ class Agent:
         part = os.path.join(folder, "ProfoundAgent.new.exe")
         import hashlib
         digest, size = hashlib.sha256(), 0
+        total = int(rel.get("size") or 0)
+        self._updating_to = new
+        self.update_progress("downloading", 0)
         with self.http.get(self.server + "/agent/update/file", headers=self.agent_headers, timeout=300,
                            stream=True) as d:
             if d.status_code != 200:
+                self.update_progress("failed", reason="the server didn't send the file")
                 return False
+            total = total or int(d.headers.get("content-length") or 0)
+            sent_pct, sent_at = 0, time.time()
             with open(part, "wb") as f:
-                for chunk in d.iter_content(1 << 20):
+                for chunk in d.iter_content(256 << 10):
                     digest.update(chunk)
                     size += len(chunk)
                     f.write(chunk)
+                    pct = int(100 * size / total) if total else 0
+                    if pct >= sent_pct + 5 or time.time() - sent_at >= 2:   # a few reports, not one per chunk
+                        sent_pct, sent_at = pct, time.time()
+                        self.update_progress("downloading", min(pct, 100))
+        self.update_progress("checking")
         if digest.hexdigest() != str(rel["sha256"]).lower() or (rel.get("size") and size != int(rel["size"])):
             os.remove(part)
             log.warning(f"Update to {new} not used: the download didn't match (it's tried again later).")
+            self.update_progress("failed", reason="the download was damaged")
             return False
         old = os.path.join(folder, "ProfoundAgent.old.exe")
         try:
@@ -501,12 +515,30 @@ class Agent:
         os.replace(exe, old)              # Windows lets a running program be renamed, not overwritten
         os.replace(part, exe)
         log.info(f"Updated from {VERSION} to {new}: restarting with the new version.")
+        self.update_progress("restarting")
         return True
 
+    def update_progress(self, stage, percent=None, reason=None):
+        """Dec 20: tells the dashboard how the update is going (its progress line). Never stops the update."""
+        try:
+            self.http.post(self.server + "/agent/update/progress", headers=self.agent_headers, timeout=5,
+                           json={"stage": stage, "percent": percent, "reason": reason,
+                                 "version": getattr(self, "_updating_to", "") or ""})
+        except Exception:
+            pass
+
+    def _nap(self, seconds):
+        """Waits `seconds`, or less when the server says a newer program is waiting, or the program stops."""
+        end = time.time() + seconds
+        while not self.stop.is_set() and time.time() < end:
+            if self.update_now.wait(min(5.0, max(0.05, end - time.time()))):
+                self.update_now.clear()
+                return
+
     def update_loop(self):
-        if self.stop.wait(UPDATE_FIRST_SECONDS):
-            return
+        self._nap(UPDATE_FIRST_SECONDS)
         while not self.stop.is_set():
+            self._updating_to = ""
             try:
                 if self.update_once():
                     self.exit_code = 3       # not 0: the Windows service restarts the program (the new one)
@@ -514,7 +546,9 @@ class Agent:
                     return
             except Exception as e:
                 log.warning(f"update check failed: {type(e).__name__}: {str(e)[:150]}")
-            self.stop.wait(UPDATE_EVERY_SECONDS)
+                if self._updating_to:        # it failed during the download, not just the check
+                    self.update_progress("failed", reason="the download stopped")
+            self._nap(UPDATE_EVERY_SECONDS)
 
     # ── Start / check ──
 

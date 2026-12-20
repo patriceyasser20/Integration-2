@@ -1018,3 +1018,89 @@ def config_groups(c):
         if rows:
             out.append({"title": title, "rows": rows})
     return out
+
+
+def update_state(cid, st, rel_version):
+    """Dec 20: the Clinic program page's progress line for one clinic's computer:
+    {"state": done / waiting / off / downloading / checking / restarting / stuck / failed, "pct", "text"}."""
+    import agent_release
+    v = (st or {}).get("version") or ""
+    vt = agent_release.version_tuple
+    if not rel_version or (v and vt(v) >= vt(rel_version)):
+        return {"state": "done", "pct": 100, "text": "Up to date"}
+    try:
+        with open(os.path.join(data_dir(cid), "agent_update.json")) as f:
+            p = json.load(f)
+    except (OSError, ValueError):
+        p = {}
+    p = p if isinstance(p, dict) and p.get("version") == rel_version and isinstance(p.get("at"), (int, float)) else {}
+    age = time.time() - p["at"] if p else None
+    online = bool((st or {}).get("online"))
+    stage = p.get("stage")
+    if stage == "done":
+        return {"state": "restarting", "pct": 97, "text": "Starting the new version"}
+    if stage == "restarting":
+        if age > 180 and not online:
+            return {"state": "stuck", "pct": 95, "text": "The new version didn't start. Someone needs to check the "
+                                                         "clinic's computer; tell Profound's developer."}
+        return {"state": "restarting", "pct": 95, "text": "Starting the new version"}
+    if stage == "checking" and age < 120:
+        return {"state": "checking", "pct": 88, "text": "Checking the file"}
+    if stage == "downloading" and age < 120:
+        pct = p.get("percent") or 0
+        return {"state": "downloading", "pct": 5 + int(pct * 0.8), "text": f"Downloading, {pct}%"}
+    if stage == "failed" and age < 3600:
+        return {"state": "failed", "pct": 0, "text": f"Didn't update: {p.get('reason') or 'something went wrong'}. "
+                                                     f"It tries again within the hour."}
+    if not online:
+        return {"state": "off", "pct": 0, "text": "Not connected: updates when it's back"}
+    return {"state": "waiting", "pct": 3, "text": "Waiting for the computer to start (usually a minute or two)"}
+
+
+def _since(ts):
+    s = max(0, int(time.time() - ts))
+    if s < 90:
+        return "Just now"
+    if s < 90 * 60:
+        return f"{s // 60} min ago"
+    if s < 36 * 3600:
+        return f"{s // 3600} h ago"
+    return _clock(ts)
+
+
+def sync_checks(cid, st):
+    """Dec 20 (Patrice: "something related to the integration, not computer specs"): the Clinic computer tab's tiles,
+    [(what, tone, text)], tone ok / warn / bad. The computer's own checks (disk, memory, a Windows restart, the clock)
+    only appear when something is wrong with them."""
+    rows = []
+    h = (st or {}).get("health") or {}
+    api = h.get("api_service")
+    if api and api != "MISSING":
+        rows.append(("Writing into Open Dental", "ok" if api == "RUNNING" else "bad",
+                     "Working" if api == "RUNNING" else "Stopped"))
+    db = h.get("database")
+    if db in ("ok", "failed"):
+        rows.append(("Reading Open Dental", "ok" if db == "ok" else "bad", "Working" if db == "ok" else "Not working"))
+    last = 0.0
+    for name in ("contact_map.json", "apt_map.json", "sync_state.json"):
+        try:
+            last = max(last, os.path.getmtime(os.path.join(data_dir(cid), name)))
+        except OSError:
+            pass
+    rows.append(("Last change synced", "ok", _since(last) if last else "None yet"))
+    done = resolved(cid)
+    probs = [e for k, e in _load(cid, "problems.json").items()
+             if isinstance(e, dict) and not (k in done and done[k] == e.get("last"))]
+    waiting = sum(1 for e in probs if e.get("kind") == "waiting")
+    rows.append(("Online bookings waiting", "warn" if waiting else "ok",
+                 f"{waiting} (see Problems)" if waiting else "None"))
+    day_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 86400))
+    failed = sum(1 for e in probs if e.get("kind") == "failed" and str(e.get("last") or "") >= day_ago)
+    rows.append(("Changes that failed today", "bad" if failed else "ok", f"{failed} (see Problems)" if failed else "None"))
+    queued = _load(cid, "heartbeat.json").get("queued")
+    if isinstance(queued, int):
+        rows.append(("Changes in line", "warn" if queued > 20 else "ok", "None" if not queued else str(queued)))
+    for what, ok, text in agent_checks(st):              # the computer itself: only when something is wrong
+        if not ok and what not in ("Open Dental's connection", "Reading Open Dental's data"):
+            rows.append((what, "bad", text))
+    return rows

@@ -942,7 +942,7 @@ def agent_page(system, cid):
                        received_at=(details or {}).get("at"), online=bool(st and st["online"]))
     return render_template("agent.html", c=c, tab="agent", st=st, a=settings,
                            routes=reg.AGENT_ROUTES, prefix=reg._prefix(cid), note=note, error=error,
-                           ago=_ago_seconds, events=clinics.agent_events(cid), checks=clinics.agent_checks(st),
+                           ago=_ago_seconds, events=clinics.agent_events(cid), checks=clinics.sync_checks(cid, st) if st and st.get("health") else [],
                            reason=(clinics.offline_reason(cid, st) if st and not st["online"] and st["last_seen"]
                                    else ""), details=details,
                            details_when=clinics._clock(details["at"]) if details and details.get("at") else "",
@@ -2809,8 +2809,8 @@ def clinic_program():
                 raise ValueError("pick the file first")
             rel = agent_release.save(path, f.filename, f.stream, current_user()["email"])
             store.audit(current_user()["email"], "uploaded a new clinic computer program", rel["version"])
-            flash(f"Version {rel['version']} is ready. Every clinic's computer takes it by itself within an hour; "
-                  f"the list below shows each one as it does.")
+            flash(f"Version {rel['version']} is ready. Every clinic's computer takes it by itself, usually within a "
+                  f"few minutes and always within an hour; the list below shows each one's progress.")
             if request.headers.get("X-Requested-With") == "fetch":   # sent by the page's progress bar (ui.js)
                 return jsonify(ok=True)
             return redirect(url_for("dashboard.clinic_program"))   # a reload doesn't send the file again
@@ -2830,8 +2830,11 @@ def clinic_program():
         if not st:
             continue
         v = st.get("version") or ""
-        rows.append({"name": c["name"], "version": v, "online": st["online"],
-                     "current": bool(rel) and agent_release.version_tuple(v) >= agent_release.version_tuple(rel["version"])})
+        rows.append({"id": c["id"], "name": c["name"], "version": v, "online": st["online"],
+                     "current": bool(rel) and agent_release.version_tuple(v) >= agent_release.version_tuple(rel["version"]),
+                     "up": clinics.update_state(c["id"], st, rel["version"] if rel else "")})
+    if request.args.get("status"):            # Dec 20: the page's progress lines ask every few seconds
+        return jsonify(rows=[{"id": r["id"], "version": r["version"] or "?", **r["up"]} for r in rows])
     return render_template("clinic_program.html", rel=rel, rows=rows, note=note, error=error)
 
 
