@@ -149,6 +149,76 @@ def _connect():
             time.sleep(WORKER_RETRY_SECONDS)
 
 
+WAITING_WRITES = "waiting_writes.json"   # Dec 20: GHL changes waiting for the clinic's computer (kind, key)
+_waiting_writes = set()
+_waiting_lock = threading.Lock()
+_back_at = [0.0]
+
+
+def _waiting_save():
+    try:
+        with open(WAITING_WRITES + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(sorted([list(x) for x in _waiting_writes]), f)
+        os.replace(WAITING_WRITES + ".tmp", WAITING_WRITES)
+    except OSError:
+        pass
+
+
+def _waiting_load():
+    try:
+        with open(WAITING_WRITES, encoding="utf-8") as f:
+            for kind, key in json.load(f):
+                if kind in GHL_WRITES:
+                    _waiting_writes.add((kind, str(key)))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def _waits(kind, key, waiting):
+    with _waiting_lock:
+        item = (kind, str(key))
+        if waiting and item not in _waiting_writes:
+            _waiting_writes.add(item)
+            _waiting_save()
+        elif not waiting and item in _waiting_writes:
+            _waiting_writes.discard(item)
+            _waiting_save()
+
+
+def _computer_off():
+    """The clinic's Open Dental is reached only through its computer, and that computer is off."""
+    try:
+        from pms.opendental import relay
+        return relay.route() == "agent" and bool(relay.token()) and not relay.agent_online()
+    except Exception:
+        return False
+
+
+def computer_back(why=""):
+    """Dec 20 (Patrice: "when a computer comes back online, put the appointments instantly"): everything that waited
+    for Open Dental is written now, and what changed in Open Dental while it was off is caught up. Not on a timer."""
+    with _waiting_lock:
+        if time.time() - _back_at[0] < 20:
+            return 0                     # the program's "back" and its first request: once
+        _back_at[0] = time.time()
+        items = sorted(_waiting_writes)
+    log(f"The clinic's computer is back ({why or 'heard from again'}): writing {len(items)} waiting change(s) into "
+        f"Open Dental now and catching up.")
+    pms_health.ok()                      # no "Open Dental isn't answering" left over from while it was off
+    try:
+        import od_outage
+        od_outage._od_back("the clinic's computer is back")
+    except Exception:
+        pass
+    for kind, key in items:
+        enqueue(kind, key, BACK_TRY)
+    enqueue("catchup", "back")           # Open Dental's own changes meanwhile, and GHL bookings still missing there
+    return len(items)
+
+
+BACK_TRY = -1        # a write tried because the computer is back: on failure it keeps waiting, no new timer
+
+
 def _change_waiting(kind, key):
     """A change made in GHL that Open Dental can't take right now, on the Problems screen. A new online booking already
     has its own entry (calendar_sync: the patient's name and phone): kept as it is."""
@@ -203,6 +273,10 @@ def worker(q):
                 handlers.catch_up(od, ghl)
                 calendar_sync.catch_up(od, ghl)
             elif kind == "payments":
+                if _computer_off():
+                    # Dec 20: the clinic's computer is off (closed): nothing to check, no "isn't answering" email.
+                    # Everything waits for its "back" message (computer_back).
+                    continue
                 state = handlers.od_outage_check(od)   # one small read: is the office's Open Dental answering?
                 if state == "back":                    # it was asleep / off: catch up on what changed meanwhile
                     enqueue("catchup", "back")         # its own job (own retries); same key as the webhook's: once
@@ -214,13 +288,23 @@ def worker(q):
                         calendar_sync.overlap_sweep(od, ghl)  # two appointments in one slot: the later one yields
                     except Exception as e2:
                         log(f"Overlap sweep failed: {e2}")
-            if kind in GHL_WRITES and attempt > 1:
+            if kind in GHL_WRITES and (attempt > 1 or attempt == BACK_TRY):
                 problems.resolve(f"waiting:{key}")       # it waited for Open Dental: written now
+            if kind in GHL_WRITES:
+                _waits(kind, key, False)
         except Exception as e:
             if od_unavailable(e):
                 if kind in GHL_WRITES and attempt == 1:
                     _change_waiting(kind, key)
-                if attempt <= len(OD_OUTAGE_DELAYS):
+                if kind in GHL_WRITES:
+                    _waits(kind, key, True)
+                if attempt == BACK_TRY:
+                    log(f"{kind} {key} still can't be written into Open Dental: it keeps waiting.")
+                elif kind in GHL_WRITES and _computer_off():
+                    # The clinic's computer is off: no timed retries. It's written the moment the computer says it's
+                    # back (computer_back), or by the catch-up.
+                    log(f"{kind} {key} waits for the clinic's computer: written the moment it's back on.")
+                elif attempt <= len(OD_OUTAGE_DELAYS):
                     wait = OD_OUTAGE_DELAYS[attempt - 1]
                     log(f"Open Dental isn't answering for {kind} {key} ({str(e)[:120]}) -- trying again in "
                         f"{wait // 60} min (try {attempt}/{len(OD_OUTAGE_DELAYS)}).")
@@ -346,7 +430,7 @@ def first_of(*values):
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
                             "/scheduler/config", "/scheduler/widget.js", "/scheduler/version",
-                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update", "/agent/update/progress", "/agent/health",
+                            "/agent/jobs", "/agent/results", "/agent/relay", "/agent/update", "/agent/update/progress", "/agent/health", "/agent/back",
                             "/agent/details"):  # polled often: keep the log readable
         log(f"Incoming {request.method} {request.path}")
 
@@ -555,6 +639,18 @@ def agent_hello():
     _update_finished(request.headers.get("X-Agent-Version", ""))
     return jsonify(ok=True, clinic=os.environ.get("CLINIC_ID", "") or "main", pms=PMS.label,
                    route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
+
+
+@app.post("/agent/back")
+def agent_back():
+    """Dec 20: the clinic's computer says it's back (it started, or reached the server again after it couldn't)."""
+    from pms.opendental import relay
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    why = str((request.get_json(silent=True) or {}).get("why") or "")[:80]
+    n = computer_back(why)
+    return jsonify(ok=True, writing=n)
 
 
 AGENT_EVENTS = "agent_events.json"            # Dec 20: what happened to the clinic's computer (newest last)
@@ -931,6 +1027,13 @@ def main():
         except Exception as e:       # never stops the sync
             log(f"WARNING: the cohort count didn't start ({str(e)[:150]}).")
 # Two workers: a slow background job (catch-up, timer) never holds up a live change.
+    _waiting_load()                    # Dec 20: GHL changes still waiting for the clinic's computer
+    try:   # the computer heard from again after being off (woke up, internet back): the same as its "back" message
+        from pms.opendental import relay as _relay
+        _relay.on_back = lambda: threading.Thread(target=computer_back, args=("heard from again",),
+                                                  name="computer-back", daemon=True).start()
+    except Exception:
+        pass
     threading.Thread(target=worker, args=(work,), daemon=True).start()
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
     if TWO_WAY:

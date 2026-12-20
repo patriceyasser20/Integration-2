@@ -58,3 +58,4 @@ agent/build/
 agent/WinSW-x64.exe
 last_schedule.json
 last_schedule.json.tmp
+waiting_writes.json

@@ -248,8 +248,17 @@ def _through_agent(method, url, path, kw, cloud_if_untaken):
 
 # ── The agent side: what webhook_server.py's /agent addresses call ──
 
+on_back = None      # Dec 20: called when the computer is heard from after being off (webhook_server.computer_back)
+
+
 def seen(version="", host=""):
+    was_off = bool(_state["last_seen"]) and time.time() - _state["last_seen"] >= OFFLINE_AFTER_SECONDS
     _state["last_seen"] = time.time()
+    if was_off and on_back:
+        try:
+            on_back()
+        except Exception:
+            pass
     if version:
         _state["version"] = str(version)[:40]
     if host:

@@ -4,6 +4,7 @@ and never shown as "Sync failed" on the dashboard. Real errors keep the normal r
 Found Nov 29 2026: appointment 224116 (Welland, Nov 24) gave up after 3 tries in 1 minute while Open Dental answered
 400 "An unexpected error occurred while processing your request." for about 2 minutes; its next change synced fine.
 """
+import json
 import os
 import queue
 import sys
@@ -13,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import requests  # noqa: E402
 import webhook_server as ws  # noqa: E402
+import tempfile  # noqa: E402
+os.chdir(tempfile.mkdtemp())      # its files (waiting_writes.json) go in a scratch folder
 
 failed = 0
 
@@ -159,6 +162,67 @@ run_ghl(None, 7)
 check("Open Dental takes it: the waiting entry goes away", resolved == ["waiting:EV1"])
 run_ghl(None, 1)
 check("a change that never waited touches nothing", resolved == [])
+
+print("--- 7. Dec 20: the clinic's computer is off: no timed retries; written the moment it's back")
+off = {"v": True}
+ws._waiting_writes.clear()
+ws._computer_off = lambda: off["v"]
+from pms.opendental import relay as _rl  # noqa: E402
+OFF = _rl._fail("GET", "https://api.opendental.com/api/v1/appointments", "the agent didn't pick up the request")
+saved.clear()
+run_ghl(OFF, 1)
+check("a booking / move made while the computer is off: waiting on Problems, and NO timer",
+      timers == [] and recorded and recorded[0][0] == "waiting" and ("ghl_appt", "EV1") in ws._waiting_writes)
+check("...kept on disk (a server restart doesn't lose it)", ["ghl_appt", "EV1"] in json.load(open(ws.WAITING_WRITES)))
+put = []
+real_enqueue = ws.enqueue
+ws.enqueue = lambda kind, key, attempt=1: put.append((kind, key, attempt))
+ws._back_at[0] = 0
+n = ws.computer_back("started")
+check("the computer says it's back: the waiting change is written at once, and the catch-up runs",
+      n == 1 and ("ghl_appt", "EV1", ws.BACK_TRY) in put and ("catchup", "back", 1) in put)
+put.clear()
+check("...said twice (its message and its first request): done once", ws.computer_back("again") == 0 and put == [])
+ws.enqueue = real_enqueue
+off["v"] = False
+run_ghl(None, ws.BACK_TRY)
+check("written: the waiting entry goes away, and it's no longer kept", resolved == ["waiting:EV1"]
+      and ("ghl_appt", "EV1") not in ws._waiting_writes and json.load(open(ws.WAITING_WRITES)) == [])
+off["v"] = True
+run_ghl(OFF, ws.BACK_TRY)
+check("...if it still can't be written, it keeps waiting (no timer, no error)", timers == [] and recorded == []
+      and ("ghl_appt", "EV1") in ws._waiting_writes)
+ws._waiting_writes.clear()
+ws._waiting_load()
+check("after a server restart the waiting changes are known again", ("ghl_appt", "EV1") in ws._waiting_writes)
+off["v"] = False
+from pms.opendental import relay  # noqa: E402
+calls = []
+relay.on_back = lambda: calls.append(1)
+relay._state["last_seen"] = __import__("time").time() - 600
+relay.seen("0.5.4", "PC")
+relay.seen("0.5.4", "PC")
+check("the computer heard from again after being off (woke up, internet back): the same, once", calls == [1])
+checked = []
+ws.handlers.od_outage_check = lambda od: checked.append(1) or "down"
+off["v"] = True
+q.put(("payments", "timer", 1)); q.join()
+check("the 15-minute check while the computer is off: skipped (no 'Open Dental isn't answering' email)", checked == [])
+ws.pms_health.failed()
+ws._back_at[0] = 0
+ws.enqueue = lambda kind, key, attempt=1: None
+ws.computer_back("started")
+ws.enqueue = real_enqueue
+check("...and the computer back clears any 'isn't answering' left over", ws.pms_health.down_since() is None)
+off["v"] = False
+c = ws.app.test_client()
+ws.config.AGENT_TOKEN = "T"
+check("the program's 'back' message needs its key", c.post("/agent/back", json={}).status_code == 401)
+ws._back_at[0] = 0
+ws.enqueue = lambda kind, key, attempt=1: put.append((kind, key, attempt))
+r = c.post("/agent/back", json={"why": "started"}, headers={"X-Agent-Token": "T"})
+ws.enqueue = real_enqueue
+check("...with it: the waiting changes are written", r.status_code == 200 and r.get_json()["writing"] == 1)
 
 if failed:
     print(f"{failed} failed")

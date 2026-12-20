@@ -43,7 +43,7 @@ try:
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
 
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -303,10 +303,23 @@ class Agent:
             self.pool.submit(lambda j=job: self.post_result(self.run_job(j)))
         return len(jobs)
 
+    def say_back(self, why):
+        """Dec 20: tells the server this computer is back (started, or the server reachable again), so it writes
+        what waited for Open Dental at once. Raises when the server can't be reached (said again on the next try)."""
+        r = self.http.post(self.server + "/agent/back", json={"why": why}, headers=self.agent_headers, timeout=10)
+        if r.status_code == 404:
+            return                             # an older server: it notices by itself
+        r.raise_for_status()
+        log.info(f"Told the server this computer is back ({why}).")
+
     def jobs_loop(self):
         delay = 2
+        back = "started"                       # said once the server answers: at the start, and after it couldn't
         while not self.stop.is_set():
             try:
+                if back:
+                    self.say_back(back)
+                    back = ""
                 self.jobs_once()
                 delay = 2
                 if self.health:
@@ -317,6 +330,7 @@ class Agent:
             except (requests.RequestException, ValueError) as e:
                 if self.health:
                     self.health.net_failed()
+                back = back or "the server is reachable again"
                 log.warning(f"server not reachable for jobs ({type(e).__name__}); again in {delay} s")
                 self.stop.wait(delay)
                 delay = min(delay * 2, 60)
