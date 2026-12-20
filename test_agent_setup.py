@@ -339,6 +339,11 @@ o = clinics.overview("od300001")
 check("switched off at the end of the day: the Overview says it shut down properly (the clinic is probably closed)",
       o["health_label"] == "Computer offline" and "Shut down properly at" in o["health_note"])
 check("...the tab says why too", "Shut down properly at" in a.get(PAGE).get_data(as_text=True))
+json.dump(hl, open(os.path.join(folder, "agent_health.json"), "w"))
+beat("od300001", {"route": "agent", "last_seen": now - 400})        # a server restart: nothing in its memory
+check("a server restart while the computer is off: the last checks are still shown",
+      "Writing into Open Dental" in a.get(PAGE).get_data(as_text=True))
+os.remove(os.path.join(folder, "agent_health.json"))
 json.dump([{"kind": "installed", "at": now - 86400}], open(os.path.join(folder, "agent_events.json"), "w"))
 check("silent without a goodbye: it may have lost power or its internet, or be asleep",
       "without a proper shutdown" in clinics.overview("od300001")["health_note"])

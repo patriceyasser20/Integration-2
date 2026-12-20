@@ -271,6 +271,8 @@ check("a report: kept, the events in the clinic's folder", r.status_code == 200
 check("...the snapshot goes into the heartbeat (with the clock compared to the server's)",
       ws._agent_beat()["health"]["api_service"] == "RUNNING" and 590 < ws._agent_beat()["health"]["clock_off"] < 610)
 check("...the computer counts as heard from", relay.agent_online())
+check("...and the checks are kept on disk (shown after a server restart)",
+      json.load(open("agent_health.json"))["api_service"] == "RUNNING")
 open(ws.AGENT_DETAILS_WANTED, "w").write("1")
 check("the dashboard asked for details: the answer says so", c.post("/agent/health", headers=H, json={}).get_json()
       ["send_details"] is True)

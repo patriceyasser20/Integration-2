@@ -579,6 +579,12 @@ def agent_health():
         snap = dict(snap, received=time.time(),
                     clock_off=(clock - time.time()) if isinstance(clock, (int, float)) else None)
         relay.health(snap)
+        try:   # also on disk: the dashboard still shows the last checks after a server restart while the computer is off
+            with open("agent_health.json.tmp", "w", encoding="utf-8") as f:
+                json.dump(snap, f)
+            os.replace("agent_health.json.tmp", "agent_health.json")
+        except OSError:
+            pass
     events = [e for e in (body.get("events") or []) if isinstance(e, dict) and e.get("kind")][:MAX_AGENT_EVENTS]
     if events:
         try:

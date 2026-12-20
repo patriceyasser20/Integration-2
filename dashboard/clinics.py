@@ -603,7 +603,7 @@ def agent_status(cid, hb=None):
     return {"route": a.get("route") or "cloud", "last_seen": seen, "version": a.get("version") or "",
             "computer": a.get("computer") or "",
             "online": bool(seen and beat_fresh and time.time() - seen < AGENT_OFFLINE_SECONDS),
-            "health": a.get("health") if isinstance(a.get("health"), dict) else None}
+            "health": a.get("health") if isinstance(a.get("health"), dict) else (_load(cid, "agent_health.json") or None)}
 
 
 # ── Dec 20: what happened to the clinic's computer, in plain words ──────────────────────────────────────────────────
