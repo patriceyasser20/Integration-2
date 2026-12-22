@@ -111,7 +111,7 @@ srv = Server({}, PROGRAM)
 check("nothing uploaded yet: nothing happens", not pa.Agent(dict(CFG), http=srv).update_once(exe=exe))
 
 d, exe = installed_copy()
-tampered = PROGRAM[:-1] + b"!"
+tampered = PROGRAM[:-1] + bytes([PROGRAM[-1] ^ 1])   # always another byte (PROGRAM is random: "!" could already be its last)
 check("a download that doesn't match its SHA-256: NOT used, the program untouched",
       not pa.Agent(dict(CFG), http=Server(good, tampered)).update_once(exe=exe)
       and open(exe, "rb").read() == b"MZ old program" and not os.path.exists(os.path.join(d, "ProfoundAgent.new.exe")))

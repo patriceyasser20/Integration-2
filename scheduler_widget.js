@@ -403,25 +403,27 @@
       '<div class="bar"><button type="button" class="btn alt" data-act="back1">Previous</button><span class="sp"></span><button type="submit" class="btn">Continue ' + SVG.next + '</button></div></form>';
   }
 
-  function apCard(p, i, many, res) {
+  function apCard(p, i, many, res, gone) {
     var prov = S.cfg.provider || "", bad = res && !res.ok;
-    return '<div class="ap' + (bad ? " bad" : "") + '"><div class="apn">' + esc(res ? res.name : (p.f.first_name + " " + p.f.last_name).trim()) + '</div><div class="apb">' +
+    return '<div class="ap' + (bad || gone ? " bad" : "") + '"><div class="apn">' + esc(res ? res.name : (p.f.first_name + " " + p.f.last_name).trim()) + '</div><div class="apb">' +
       '<div class="apt" title="' + esc(res ? res.type : p.type.name) + '">' + esc(res ? res.type : p.type.name) + '</div>' +
       (bad ? '<div class="apx">' + esc(res.error || "Not booked. Please call us.") + '</div>' :
-        '<div class="apd">' + (res ? esc(res.when).replace(/\b([A-Z][a-z]{2})[a-z]+\b/g, "$1").replace(" at ", "<br>") : esc(shortDate(p.date)) + '<br>' + t12(p.time)) + '</div>') +
+        '<div class="apd"' + (gone ? ' style="text-decoration:line-through;color:var(--mut)"' : '') + '>' + (res ? esc(res.when).replace(/\b([A-Z][a-z]{2})[a-z]+\b/g, "$1").replace(" at ", "<br>") : esc(shortDate(p.date)) + '<br>' + t12(p.time)) + '</div>') +
       (prov && !bad ? '<div class="apw">with ' + esc(prov) + '</div>' : '') +
       '</div>' + (!res ? '<button type="button" class="x" data-rm="' + i + '" aria-label="Remove this appointment" title="Remove this appointment">\u00d7</button>' : '') + '</div>';
   }
 
   function stepReview() {
-    var all = people();
-    return '<div class="body"><div class="q">Confirm your appointment</div>' +
-      '<div class="note">Please check the details below, then press \'Reserve appointment\'. If your time needs to change, our team will contact you.</div>' +
+    var all = people(), tk = S.taken;   // tk (Dec 22): this one's time was booked by someone else meanwhile
+    return '<div class="body"><div class="q">' + (tk ? "Please choose another time" : "Confirm your appointment") + '</div>' +
+      (tk ? '<div class="err" role="alert" style="margin:0 0 22px">' + esc(tk.msg) + '</div>' : '<div class="note">Please check the details below, then press \'Reserve appointment\'. If your time needs to change, our team will contact you.</div>') +
       '<div class="rule"><span></span><b><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="16" cy="16" r="1"/></svg> Appointment(s)</b><span></span></div>' +
-      '<div class="aps">' + all.map(function (p, i) { return apCard(p, i, all.length > 1); }).join("") + '</div>' +
-      (all.length < MAX_PATIENTS ? '<div class="addp"><button type="button" class="btn alt" data-act="addp"><span aria-hidden="true">+</span> Add another patient</button></div>' : '') +
+      '<div class="aps">' + all.map(function (p, i) { return apCard(p, i, all.length > 1, null, tk && tk.i === i); }).join("") + '</div>' +
+      (all.length < MAX_PATIENTS && !tk ? '<div class="addp"><button type="button" class="btn alt" data-act="addp"><span aria-hidden="true">+</span> Add another patient</button></div>' : '') +
       (S.error ? '<div class="err" role="alert">' + esc(S.error) + '</div>' : '') + '</div>' +
-      '<div class="bar"><button class="btn alt" data-act="back2">Previous</button><span class="sp"></span><button class="btn" data-act="book"' + (S.busy ? " disabled" : "") + '>' + (S.busy ? "Reserving\u2026" : "Reserve appointment") + '</button></div>';
+      '<div class="bar"><button class="btn alt" data-act="back2">Previous</button><span class="sp"></span>' +
+      (tk ? '<button class="btn" data-act="repick" style="white-space:nowrap;padding-left:22px;padding-right:22px">Choose another time</button>' :
+        '<button class="btn" data-act="book"' + (S.busy ? " disabled" : "") + '>' + (S.busy ? "Reserving\u2026" : "Reserve appointment") + '</button>') + '</div>';
   }
 
   function shortDate(d) { var x = parse(d); return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x.getDay()] + ", " + MONTHS[x.getMonth()].slice(0, 3) + " " + x.getDate() + ", " + x.getFullYear(); }
@@ -480,7 +482,9 @@
     root.querySelectorAll("[data-rm]").forEach(function (b) {
       b.onclick = function () {
         var all = people();
-        all.splice(+b.getAttribute("data-rm"), 1);
+        var gone = +b.getAttribute("data-rm");
+        all.splice(gone, 1);
+        if (S.taken) S.taken = gone === S.taken.i ? null : { i: S.taken.i - (gone < S.taken.i ? 1 : 0), msg: S.taken.msg };
         if (all.length) { restore(all.pop()); S.list = all; }
         else {   // the only appointment was removed: start over
           S.list = []; S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.monthOpen = false; S.f = blankF(); S.step = 0;
@@ -661,6 +665,7 @@
     else if (a === "back1") { S.step = 0; S.error = ""; }
     else if (a === "back2") { S.step = 1; S.error = ""; }
     else if (a === "book") return book();
+    else if (a === "repick") return repick();
     else if (a === "addp") {
       var prev = snap(); S.list.push(prev);
       S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.monthOpen = false;
@@ -670,6 +675,19 @@
     else if (a === "backrev") { restore(S.list.pop()); S.step = 2; S.error = ""; }
     render();
     if (a === "next0" || a === "back1" || a === "back2" || a === "addp" || a === "backrev") host.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  /* (Dec 22) "Choose another time" on the last page: that patient goes back to the first page with fresh times, on the
+     day they had when it still has some. Their details and the other patients' appointments stay. */
+  function repick() {
+    var all = people(), p = all.splice(S.taken.i, 1)[0], day = p.date;
+    S.list = all; restore(p);
+    S.taken = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.notice = ""; S.ver = null; S.monthOpen = false;
+    S.step = 0; S.loading = true; render();
+    host.scrollIntoView({ behavior: "smooth", block: "start" });
+    load().then(function () {
+      if (S.step === 0 && S.type === p.type && !S.time && has(day)) { S.date = day; S.weekStart = sundayOf(parse(day)); S.month = parse(day); render(); }
+    });
   }
 
   function pickType(id) {
@@ -762,8 +780,8 @@
           S.done = { items: x.j.appointments }; S.step = 3; S.list = []; render(); startRedirect();
         } else if (x.ok) { mirrorBooked(all, null); S.done = { items: all.map(function (p) { return { ok: true, name: (p.f.first_name + " " + p.f.last_name).trim(), type: p.type.name, when: longDate(p.date) + " at " + t12(p.time) }; }) }; S.step = 3; S.list = []; render(); startRedirect(); }
         else if (x.j && x.j.taken && x.j.index != null) {   // someone else got that slot: that patient picks another time
-          var p = all.splice(x.j.index, 1)[0]; p.time = null; S.list = all; restore(p);
-          S.step = 0; S.loading = true; S.error = ""; render(); load().then(function () { S.error = x.j.error; render(); });
+          S.taken = { i: +x.j.index, msg: x.j.error }; render();   // (Dec 22) said here, on the last page; the button there goes back
+          var er = root.querySelector(".err"); if (er) er.scrollIntoView({ behavior: "smooth", block: "center" });
         } else if (x.j && x.j.index != null) {   // a detail of one patient is wrong: send them to fix it
           var q = all.splice(x.j.index, 1)[0]; S.list = all; restore(q); S.step = 1; S.error = x.j.error; render();
         } else { S.error = (x.j && x.j.error) || "Something went wrong. Please try again."; render(); }
