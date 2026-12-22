@@ -2,9 +2,6 @@
   "server": "https://profound-connector.onrender.com",
   "clinic": "od230196",
   "agent_token": "the clinic's AGENT_TOKEN (same text as on Render)",
-  "developer_key": "Profound's Open Dental developer key",
-  "customer_key": "this clinic's Open Dental customer key",
-  "opendental": "http://127.0.0.1:30223/api/v1",
   "database": {
     "host": "127.0.0.1",
     "port": 3306,
@@ -12,7 +9,6 @@
     "user": "",
     "password": ""
   },
-  "database_reads": "fallback",
   "watch_seconds": 5,
   "full_scan_seconds": 60,
   "days_back": 1,

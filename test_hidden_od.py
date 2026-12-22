@@ -122,6 +122,11 @@ class Windows(installer.System):
     def __init__(self):
         self.src, self.kept, self.cmds = program(tempfile.mkdtemp()), {}, []
 
+    def run(self, cmd, cwd=None):
+        return (0, json.dumps(self.user) + "\r\n") if cmd[-1] == "kept-user" and self.user else (1, "")
+
+    user = ""
+
     def bundled(self, name):
         return self.src if name == hidden_od.EXE else ""
 
@@ -162,47 +167,85 @@ check("its database user gets Open Dental's rights on Open Dental's database onl
 check("a strange database name is refused", real_make({"database": {"name": "x`; DROP"}}, "root", "x", connect=Con) == "")
 pa.make_open_dental_db_user = lambda cfg, user, pw, connect=None: "dbpw" if (user, pw) == ("root", "right") else ""
 
+USERS = [("Admin", False), ("Front", True)]
+pa.open_dental_users = lambda cfg: USERS
 said = []
+
+
+def text(ask, secret):
+    return installer.TextFront(said.append, ask, secret)
+
+
 w, folder = Windows(), tempfile.mkdtemp()
-got = installer.setup_open_dental(w, said.append, asking("Front", ""), asking("secret pw", "wrong", "right"), pa, cfg, folder)
-check("both kept: the clinic's own user, and the database one", got and got.enabled()
+got = installer.setup_open_dental(w, said.append, text(asking("", "", "front"), asking("wrong", "right", "secret pw")), pa, cfg, folder)
+check("both kept: the clinic's own user (as Open Dental writes it), and the database one", got and got.enabled()
       and w.kept == {"opendental": ("Front", "secret pw"), "database": ("profound_od", "dbpw")})
 check("no password on a command line or on the screen", "secret pw" not in str(w.cmds) + str(said) and "right" not in str(w.cmds))
 w2 = Windows()
-got = installer.setup_open_dental(w2, said.append, asking("n"), asking(), pa, cfg, folder)
+got = installer.setup_open_dental(w2, said.append, text(asking(""), asking()), pa, cfg, folder)
 check("already set up: kept as it is", got and got.enabled() and w2.kept == {})
+w2 = Windows()
+installer.setup_open_dental(w2, said.append, text(asking("Front"), asking("newer")), pa, cfg, folder, refused=True)
+check("the one given before was refused: asked at once", w2.kept == {"opendental": ("Front", "newer")})
+w2 = Windows()
+w2.user = "localhost"
+said.clear()
+installer.setup_open_dental(w2, said.append, text(asking("Front"), asking("pw")), pa, cfg, folder)
+check("a kept name that isn't an Open Dental user isn't offered (Patrice, Dec 22): asked at once, and said why",
+      w2.kept == {"opendental": ("Front", "pw")} and any('"localhost", given before' in x for x in said))
+w2 = Windows()
+w2.user = "Front"
+said.clear()
+installer.setup_open_dental(w2, said.append, text(asking(""), asking()), pa, cfg, folder)
+check("the kept user is named", w2.kept == {} and any("signs in to Open Dental as Front" in x for x in said))
 w3, folder3 = Windows(), tempfile.mkdtemp()
-check("Enter skips it: everything as before", installer.setup_open_dental(w3, said.append, asking(""), asking(), pa, cfg, folder3) is None
+got = installer.setup_open_dental(w3, said.append, text(asking(""), asking("right")), pa, cfg, folder3)
+check("no Open Dental user given: not set up (there's no other way, Patrice, Dec 22)", got is None
       and not hidden_od.HiddenOD(os.path.join(folder3, "od")).enabled())
-got = installer.setup_open_dental(w3, said.append, asking("Front"), asking("pw", ""), pa, cfg, folder3)
-check("no database password: not half set up", got is None
-      and not any(os.path.exists(os.path.join(folder3, "od", n)) for n in hidden_od.SIGN_INS))
+
+w4, hid4 = Windows(), hidden_od.HiddenOD(os.path.join(folder3, "od"))
+said.clear()
+check("the MySQL user \"root\" (Patrice, Dec 22): never tried in Open Dental, asked again",
+      installer.ask_open_dental(w4, text(asking("root", "localhost", "Front"), asking("a", "b", "c")), hid4, USERS)
+      and w4.kept == {"opendental": ("Front", "c")} and any('"root" isn\'t one of Open Dental\'s users' in x for x in said))
+w4 = Windows()
+check("a user with a password can't be used without it; one without a password can",
+      installer.ask_open_dental(w4, text(asking("Front", "Admin"), asking("", "")), hid4, USERS) and w4.kept == {"opendental": ("Admin", "")})
 
 hid = hidden_od.HiddenOD(os.path.join(folder, "od"))
 problem, ready = os.path.join(hid.folder, "odbridge_serve.problem"), os.path.join(hid.folder, "odbridge_serve.txt")
 open(problem, "w").write("signin")
+sleeps = []
 
 
-def second(q):
-    os.remove(problem)
-    open(ready, "w").write("1 1")
-    return "Front"
+def later(s):              # Open Dental needs a while to open with the new sign-in; nothing is known until then
+    sleeps.append(os.path.exists(problem))
+    if len(sleeps) == 40:
+        open(ready, "w").write("1 1")
 
 
 w.kept.clear()
-check("Open Dental refuses the sign-in: asked again, then ready",
-      installer.wait_open_dental(w, said.append, second, asking("better"), hid, time.time() - 5) and w.kept["opendental"][1] == "better")
+w.sleep = later
+check("refused, then a right one: the old answer isn't taken for the new one's (Patrice, Dec 22)",
+      installer.wait_open_dental(w, said.append, text(asking("Front"), asking("better")), hid, USERS, time.time() - 5)
+      and w.kept["opendental"][1] == "better" and not any(sleeps))
 os.remove(ready)
-open(problem, "w").write("signin")
 asked = []
-installer.wait_open_dental(w, said.append, lambda q: asked.append(q) or "Front", asking("a", "b", "c"), hid, time.time())
-check("asked again once only: Open Dental would lock the clinic's account", len(asked) == 1)
+
+
+def refuses(s):
+    open(problem, "w").write("signin")
+
+
+w.sleep = refuses
+installer.wait_open_dental(w, said.append, text(lambda q: asked.append(q) or "Front", lambda q: "x"), hid, USERS, time.time())
+check("asked twice more at most: Open Dental would lock the clinic's account", len(asked) == 2)
 
 print("--- 6. what the dashboard shows")
 
 
 class A:
-    reader, http, server, agent_headers, cfg, api_ok_at, api_error = None, None, "", {}, {}, None, ""
+    reader, http, server, agent_headers, cfg = None, None, "", {}, {}
 
 
 class Hid:
@@ -210,27 +253,19 @@ class Hid:
     def state(self): return self.now
 
 
-class Probe(health.Probe):
-    def service_state(self, name): return "STOPPED"
-
-
 a = A()
-a.writes_itself, a.hidden = True, Hid()
-he = health.Health(a, probe=Probe(), folder=tempfile.mkdtemp())
+a.hidden = Hid()
+he = health.Health(a, folder=tempfile.mkdtemp())
 s = he.snapshot()
-check("Open Dental writes itself: its stopped API Service is no problem", s["opendental"] == "ready"
-      and s["bad_since"]["api_service"] is None and s["bad_since"]["opendental"] is None)
+check("Open Dental ready; its API Service isn't looked at", s["opendental"] == "ready" and "api_service" not in s
+      and s["bad_since"]["opendental"] is None)
 a.hidden.now = "signin"
-check("a refused sign-in is one", he.snapshot()["bad_since"]["opendental"] is not None)
-a.writes_itself = False
-s = he.snapshot()
-check("a clinic on the API Service: as before", s["opendental"] is None and s["bad_since"]["api_service"] is not None)
+check("a refused sign-in is a problem", he.snapshot()["bad_since"]["opendental"] is not None)
 os.environ.update(DATA_ROOT=tempfile.mkdtemp(), DASHBOARD_DIR=tempfile.mkdtemp(), DASHBOARD_SECRET_KEY="x" * 40)
 from dashboard import clinics  # noqa: E402
 tile = lambda st: next((r for r in clinics.sync_checks("demo", {"health": st}) if r[0] == "Writing into Open Dental"), None)
-check("tiles in plain words", tile({"opendental": "ready", "api_service": "STOPPED"})[1:] == ("ok", "Working")
-      and tile({"opendental": "signin"})[1:] == ("bad", "Open Dental's sign-in needs attention")
-      and tile({"api_service": "STOPPED"})[1:] == ("bad", "Stopped"))
+check("tiles in plain words", tile({"opendental": "ready"})[1:] == ("ok", "Working")
+      and tile({"opendental": "signin"})[1:] == ("bad", "Open Dental's sign-in needs attention"))
 from dashboard import events  # noqa: E402
 ev = {"type": "ContactUpdate", "id": "C1", "tags": []}
 check("a changed contact without the sync tag is passed on only for its phone / email, only for such clinics",

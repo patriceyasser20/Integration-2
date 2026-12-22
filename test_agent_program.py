@@ -1,5 +1,5 @@
 """The Profound Agent program (agent/profound_agent.py), the part installed on the clinic's computer.
-A stand-in Open Dental API Service and a stand-in Profound server (no network).   Run: python test_agent_program.py
+A stand-in Open Dental database and a stand-in Profound server (no network).   Run: python test_agent_program.py
 """
 import json
 import os
@@ -105,28 +105,62 @@ class World:
         return self.request("POST", url, **kw)
 
 
+class FromWorld:
+    """The database reader (od_db.Reader), answered by the stand-in Open Dental above."""
+    def __init__(self, world):
+        self.w = world
+
+    def answer(self, method, path, params=None, body=None):
+        r = self.w.request(method, "http://127.0.0.1:30223/api/v1" + path, params=params or {}, json=body, headers={"Authorization": "ODFHIR DEV/CUST"})
+        return r.status_code, r.json()
+
+    def now(self):
+        return pa.stamp(datetime.now())
+
+    def _all(self, **params):
+        rows, page = [], [1]
+        while page:
+            page = self.answer("GET", "/appointments", dict(params, Offset=len(rows)))[1]
+            rows += page
+        return rows
+
+    def changed_since(self, since):
+        return [(r["AptNum"], r["DateTStamp"]) for r in self._all(DateTStamp=since)], self.now()
+
+    def window(self, a, b):
+        return {r["AptNum"] for r in self._all(dateStart=a, dateEnd=b)}
+
+    def exists(self, n):
+        return self.answer("GET", f"/appointments/{n}")[0] == 200
+
+    def operatories(self, p):
+        return self.answer("GET", "/operatories")[1]
+
+    def grants(self):
+        return ["GRANT SELECT ON `opendental`.* TO `profound_ro`@`localhost`"]
+
+
 CFG = dict(pa.DEFAULTS, server="https://srv.test", clinic="demo", agent_token="TOK", developer_key="DEV",
            customer_key="CUST", _path="test")
 
 
 def new():
     w = World()
-    return w, pa.Agent(dict(CFG), http=w)
+    a = pa.Agent(dict(CFG), http=w)
+    a.reader = FromWorld(w)
+    a.hidden.enabled = lambda: True
+    return w, a
 
 
-print("--- 1. running the server's requests on Open Dental's API Service here")
+print("--- 1. the server's reads, from Open Dental's database here")
 w, a = new()
-res = a.run_job({"id": "1", "method": "POST", "path": "/appointments", "params": {},
-                 "json": {"PatNum": 4, "Op": 2}, "timeout": 30})
-check("a booking reaches the local API Service with the clinic's keys",
-      res["status"] == 201 and json.loads(res["text"])["PatNum"] == 4 and
-      w.calls[-1][1] == "http://127.0.0.1:30223/api/v1/appointments" and
-      w.calls[-1][4]["Authorization"] == "ODFHIR DEV/CUST")
+res = a.run_job({"id": "1", "method": "POST", "path": "/appointments", "params": {}, "json": {"PatNum": 4, "Op": 2}, "timeout": 30})
+check("a single write is refused: nothing goes to any Open Dental API", "whole jobs" in res.get("error", "") and w.calls == [])
 res = a.run_job({"id": "2", "method": "GET", "path": "/appointments/55", "params": {}, "json": None, "timeout": 30})
 check("Open Dental's 404 is handed back as a 404 (not an error)", res["status"] == 404 and "error" not in res)
 w.od_down = True
 res = a.run_job({"id": "3", "method": "GET", "path": "/operatories", "params": {}, "json": None, "timeout": 30})
-check("API Service not running -> a plain error for the server (no crash)", "API Service" in res.get("error", ""))
+check("the database can't be read -> a plain error for the server (no crash)", "couldn't be read" in res.get("error", ""))
 w.od_down = False
 
 print("--- 2. taking jobs from the server and answering")
@@ -164,7 +198,7 @@ a.flush()
 path, headers, body = w.events[-1]
 check("sent to the server's Open Dental address like Open Dental's events",
       path == "/opendental" and body == [{"AptNum": 2}, {"AptNum": 3}] and
-      headers["Authorization"] == "ODFHIR DEV/CUST" and headers["Event-Type"] == "AppointmentUpdated")
+      headers["Authorization"] == "ODFHIR CUST" and headers["Event-Type"] == "AppointmentUpdated")
 check("delivered -> nothing left to send", not a.pending_changed)
 
 print("--- 4. many changes at once: every page of Open Dental's answer is read")
@@ -212,81 +246,31 @@ buf = io.StringIO()
 with redirect_stdout(buf):
     ok = pa.check(a)
 out = buf.getvalue()
-check("everything working -> OK lines and True", ok and "OK    Open Dental's API Service (port 30223) answers here (2 operatories)"
-      in out and "the server knows this agent" in out)
+check("everything working -> OK lines and True", ok and "OK    Open Dental's database can be read (2 operatories)"
+      in out and "sign-in is kept" in out and "the server knows this agent" in out)
 w.od_down = True
 buf = io.StringIO()
 with redirect_stdout(buf):
     ok = pa.check(a)
-check("API Service down -> says where to look", not ok and "Service Manager" in buf.getvalue())
+check("the database down -> FAIL, said plainly", not ok and "FAIL  Open Dental's database can't be read" in buf.getvalue())
 check("the check never prints the keys", "DEV" not in buf.getvalue() + out and "CUST" not in buf.getvalue() + out
       and "TOK" not in buf.getvalue() + out)
-
-print("--- 7b. the check: a slow first answer, and what to look at when nothing answers")
-w, a = new()
-slow = {"n": 0}
-real_request = w.request
-
-
-def first_slow(method, url, **kw):
-    if url.endswith("/operatories") and slow["n"] == 0:
-        slow["n"] += 1
-        raise requests.ReadTimeout("slow")
-    return real_request(method, url, **kw)
-w.request = first_slow
-buf = io.StringIO()
-with redirect_stdout(buf):
-    ok = pa.check(a)
-out = buf.getvalue()
-check("a slow first answer is tried once more, not a FAIL",
-      ok and "slow to answer" in out and "OK    Open Dental's API Service (port 30223) answers here" in out)
-w, a = new()
-w.od_down = True
-tmp_dir = os.path.join(HERE, "test_agent_tmp_service")
-os.makedirs(tmp_dir, exist_ok=True)
-saved = (pa.IS_WINDOWS, pa.API_SERVICE_DIR)
-pa.IS_WINDOWS, pa.API_SERVICE_DIR = True, tmp_dir
-buf = io.StringIO()
-with redirect_stdout(buf):
-    pa.check(a)
-out = buf.getvalue()
-check("API Service folder without OpenDentalWebConfig.xml -> says it's the cause and how to fix it",
-      "FOUND THE CAUSE" in out and "Copy-Item" in out and "Restart-Service OpenDentalAPIService" in out)
-open(os.path.join(tmp_dir, "OpenDentalWebConfig.xml"), "w").close()
-buf = io.StringIO()
-with redirect_stdout(buf):
-    pa.check(a)
-check("with the file there -> points to the service's log instead", "FOUND THE CAUSE" not in buf.getvalue()
-      and "Logger" in buf.getvalue())
-pa.IS_WINDOWS, pa.API_SERVICE_DIR = saved
-import shutil  # noqa: E402
-shutil.rmtree(tmp_dir, ignore_errors=True)
-cfg = dict(CFG, opendental="http://localhost:30222/api/v1")
-w = World()
-w.request = lambda method, url, **kw: (_ for _ in ()).throw(requests.ConnectionError("refused"))
-a = pa.Agent(cfg, http=w)
-buf = io.StringIO()
-with redirect_stdout(buf):
-    pa.check(a)
-out = buf.getvalue()
-check("on the Local API (30222) -> says it needs Open Dental open, suggests 30223 and 127.0.0.1",
-      "only while Open Dental is open" in out and "30223" in out and "127.0.0.1 instead of localhost" in out)
 
 print("--- 8. settings")
 tmp = os.path.join(HERE, "test_agent_tmp.json")
 with open(tmp, "w") as f:
-    json.dump({"server": "https://x", "clinic": "demo", "agent_token": "T", "developer_key": "D"}, f)
+    json.dump({"server": "https://x", "clinic": "demo", "developer_key": "D"}, f)
 try:
     pa.load_config(tmp)
     check("a missing key is named", False)
 except SystemExit as e:
-    check("a missing key is named", "customer_key" in str(e))
+    check("a missing key is named", "agent_token" in str(e))
 with open(tmp, "w") as f:
     json.dump({"server": "https://x/", "clinic": "demo", "agent_token": "T", "developer_key": "D",
                "customer_key": "C", "watch_seconds": 10}, f)
 cfg = pa.load_config(tmp)
 os.remove(tmp)
-check("defaults filled in, own values kept", cfg["opendental"] == "http://127.0.0.1:30223/api/v1" and
+check("defaults filled in, own values kept", "opendental" not in cfg and cfg["workers"] == 4 and
       cfg["watch_seconds"] == 10 and pa.Agent(cfg, http=World()).server == "https://x/c/demo")
 
 print(f"\n{'AGENT PROGRAM TESTS PASSED' if not failed else f'{failed} FAILED'}")

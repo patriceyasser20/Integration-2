@@ -9,7 +9,8 @@ restart just means "Resend code"), stored as a hash, never sent back to the brow
     read(token, phone)     -> True (verified) | False (couldn't be texted) | None (no / wrong / old proof)
     remember(cid, phone)   -> (Dec 15) the server made this GHL contact only to text a code (GHL texts contacts)
     claim(cid, phone)      -> True once, within a day: the booking for that number takes that contact over (renamed
-                              to the booking's name) instead of seeing "someone else's number" and making a second one
+                              to the booking's name) instead of seeing "someone else's number" and making a second one.
+                              Also used up by a booking under the name it already has, so nobody else takes it later
 """
 import hashlib
 import hmac

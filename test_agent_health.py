@@ -1,6 +1,6 @@
 """The clinic computer's health (Dec 20: "if something happened to the computer, we can identify it from our side"):
 what happened while it was off (shut down properly, lost power, crashed, asleep, no internet), the checks (Open
-Dental's API Service, its data, disk, memory, a Windows restart waiting, the clock), the server keeping them, and the
+Dental ready, its data, disk, memory, a Windows restart waiting, the clock), the server keeping them, and the
 "Send details to Profound" details without passwords or patient details.
     python test_agent_health.py"""
 import json
@@ -91,10 +91,10 @@ class Agent:
         self.http, self.server, self.reader = Http(), "https://srv.test/c/od1", Reader()
         self.agent_headers = {"X-Agent-Token": "TOKEN-SECRET", "X-Agent-Computer": "FRONT-PC"}
         self.cfg = {"clinic": "od1", "server": "https://srv.test", "agent_token": "TOKEN-SECRET",
-                    "customer_key": "CUST-KEY", "developer_key": "DEV-KEY", "opendental": "http://127.0.0.1:30223",
+                    "customer_key": "CUST-KEY", "developer_key": "DEV-KEY",
                     "database": {"host": "127.0.0.1", "name": "opendental", "user": "profound_ro",
                                  "password": "DB-PASS"}}
-        self.api_ok_at, self.api_error = None, ""
+        self.hidden = type("Hidden", (), {"now": "ready", "state": lambda me: me.now})()
 
 
 def fresh(folder=None, probe=None, clock=None):
@@ -214,19 +214,19 @@ check("...and go to the server once it answers, then the file is emptied",
 
 print("--- 4. the checks")
 snap = sent["snapshot"]
-check("Open Dental's API Service, its data, disk, memory, a Windows restart waiting, the clock",
-      snap["api_service"] == "RUNNING" and snap["database"] == "ok" and snap["disk_free_gb"] == 120.0
+check("Open Dental ready, its data, disk, memory, a Windows restart waiting, the clock",
+      snap["opendental"] == "ready" and snap["database"] == "ok" and snap["disk_free_gb"] == 120.0
       and snap["memory_free_pct"] == 40.0 and snap["restart_pending"] is False and snap["clock"] == clock.t)
-h.probe.api, h.agent.reader.ok, h.probe.free = "STOPPED", False, (1.2, 0.8)
+h.agent.hidden.now, h.agent.reader.ok, h.probe.free = "signin", False, (1.2, 0.8)
 t0 = clock.t
 s1 = h.snapshot()
 clock.t += 900
 s2 = h.snapshot()
 check("a check going wrong keeps the time it started (so the server alerts after 10 minutes, not at once)",
-      s1["bad_since"]["api_service"] == t0 and s2["bad_since"]["api_service"] == t0
+      s1["bad_since"]["opendental"] == t0 and s2["bad_since"]["opendental"] == t0
       and s2["bad_since"]["database"] == t0 and s2["bad_since"]["disk"] == t0)
-h.probe.api = "RUNNING"
-check("...and forgets it once it's right again", h.snapshot()["bad_since"]["api_service"] is None)
+h.agent.hidden.now = "ready"
+check("...and forgets it once it's right again", h.snapshot()["bad_since"]["opendental"] is None)
 check("the database trouble is noted, cut short", any("couldn't be read" in e["text"] for e in s2["errors"]))
 
 print("--- 5. 'Send details to Profound': the log and settings, without keys, passwords or patient details")
@@ -269,10 +269,10 @@ r = c.post("/agent/health", headers=H, json={"snapshot": dict(snap, clock=__impo
 check("a report: kept, the events in the clinic's folder", r.status_code == 200
       and json.load(open(ws.AGENT_EVENTS))[-1]["kind"] == "shutdown")
 check("...the snapshot goes into the heartbeat (with the clock compared to the server's)",
-      ws._agent_beat()["health"]["api_service"] == "RUNNING" and 590 < ws._agent_beat()["health"]["clock_off"] < 610)
+      ws._agent_beat()["health"]["opendental"] == "ready" and 590 < ws._agent_beat()["health"]["clock_off"] < 610)
 check("...the computer counts as heard from", relay.agent_online())
 check("...and the checks are kept on disk (shown after a server restart)",
-      json.load(open("agent_health.json"))["api_service"] == "RUNNING")
+      json.load(open("agent_health.json"))["opendental"] == "ready")
 open(ws.AGENT_DETAILS_WANTED, "w").write("1")
 check("the dashboard asked for details: the answer says so", c.post("/agent/health", headers=H, json={}).get_json()
       ["send_details"] is True)

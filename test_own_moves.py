@@ -95,6 +95,41 @@ class World:
         return sum(1 for p, nums in self.events if n in nums and p.endswith("deleted") == deleted)
 
 
+class FromWorld:
+    """The database reader (od_db.Reader), answered by the stand-in Open Dental above."""
+    def __init__(self, world):
+        self.w = world
+
+    def answer(self, method, path, params=None, body=None):
+        r = self.w.request(method, "http://127.0.0.1:30223/api/v1" + path, params=params or {}, json=body, headers={"Authorization": "ODFHIR DEV/CUST"})
+        return r.status_code, r.json()
+
+    def now(self):
+        return pa.stamp(datetime.now())
+
+    def _all(self, **params):
+        rows, page = [], [1]
+        while page:
+            page = self.answer("GET", "/appointments", dict(params, Offset=len(rows)))[1]
+            rows += page
+        return rows
+
+    def changed_since(self, since):
+        return [(r["AptNum"], r["DateTStamp"]) for r in self._all(DateTStamp=since)], self.now()
+
+    def window(self, a, b):
+        return {r["AptNum"] for r in self._all(dateStart=a, dateEnd=b)}
+
+    def exists(self, n):
+        return self.answer("GET", f"/appointments/{n}")[0] == 200
+
+    def operatories(self, p):
+        return self.answer("GET", "/operatories")[1]
+
+    def grants(self):
+        return ["GRANT SELECT ON `opendental`.* TO `profound_ro`@`localhost`"]
+
+
 CFG = dict(pa.DEFAULTS, server="https://srv.test", clinic="demo", agent_token="TOK", developer_key="DEV",
            customer_key="CUST", _path="test")
 count = [0]
@@ -104,6 +139,7 @@ def new(w=None, path=None):
     count[0] += 1
     w = w or World()
     a = pa.Agent(dict(CFG), http=w)
+    a.reader = FromWorld(w)
     a.moves = own_moves.OwnMoves(path or os.path.join(TMP, f"m{count[0]}.json"))
     a.changed_since()                         # what was there at the start isn't news
     return w, a

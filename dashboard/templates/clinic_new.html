@@ -21,7 +21,7 @@ form.addclinic:has(select[name=pms] option[value=ghl_only]:checked) #fs-oryx { d
 <option value="oryx" {{ 'selected' if f.pms == 'oryx' }}>Oryx</option>
 <option value="ghl_only" {{ 'selected' if f.pms == 'ghl_only' }}>No practice system (booking only: bookings stay in GHL)</option></select></label>
 <fieldset class="card" id="fs-opendental" style="max-width:480px"><legend><b>Open Dental</b></legend>
-<label class="field"><span>Customer key</span><div class="pw"><input name="OPENDENTAL_CUSTOMER_KEY" type="password" autocomplete="new-password"><button type="button" class="show" data-show>Show</button></div></label>
+<p class="small muted" style="margin:0">Nothing to type here. Next, you download the Profound program for the clinic's Open Dental computer.</p>
 </fieldset>
 <fieldset class="card" id="fs-oryx" style="max-width:480px"><legend><b>Oryx</b></legend>
 <label class="field"><span>Office</span><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}"></label>

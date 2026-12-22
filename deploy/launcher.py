@@ -37,7 +37,7 @@ SETTINGS PER CLINIC
   The things that tie a clinic to ITS accounts must be given per clinic (with the prefix), never shared, so one
   clinic can't end up writing into another clinic's GoHighLevel or Open Dental:
       GHL_PRIVATE_TOKEN, GHL_LOCATION_ID, GHL_PIPELINE_ID, GHL_STAGE_ID_NEW_APPOINTMENT, WEBHOOK_SECRET,
-      OPENDENTAL_CUSTOMER_KEY (not for Oryx clinics)
+      OPENDENTAL_CUSTOMER_KEY (not for Oryx clinics, nor with an AGENT_TOKEN: the clinic's own computer, no key)
   A clinic that is missing one of them is NOT started (the log says which one), the others carry on.
 
 OTHER VARIABLES
@@ -188,7 +188,8 @@ def missing_settings(own):
     if kind not in pms.REQUIRED_SETTINGS:
         return miss + [f"PMS (unknown practice system '{kind}'; known: {', '.join(sorted(pms.REQUIRED_SETTINGS))})"]
     # each clinic logs in to ITS OWN practice system (Open Dental key, or the Oryx API user its office made for us)
-    miss += [n for n in pms.REQUIRED_SETTINGS[kind] if not has(n)]
+    if not has(pms.ENOUGH.get(kind, "-")):
+        miss += [n for n in pms.REQUIRED_SETTINGS[kind] if not has(n)]
     return miss
 
 
@@ -269,6 +270,8 @@ class Clinic:
             began = time.time()
             try:
                 self._spawn()
+                if self.stopping:              # stopped in the very moment it was being started
+                    self.proc.terminate()
                 code = self.proc.wait()
             except Exception as e:
                 code = f"could not start ({e})"
@@ -332,6 +335,8 @@ def build_clinics(environ, data_root=None, base_port=INTERNAL_BASE_PORT):
 
 app = Flask(__name__)
 CLINICS = {}
+CONNECTING = {}          # Dec 22: clinics not started yet, whose computer may already connect (clinic_registry.connect)
+SERVING = [False]        # this process is the server (main ran), not a test or a script importing it
 DEFAULT = [""]
 ALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 
@@ -358,6 +363,8 @@ def _unavailable(code, message):
 
 def forward(cid, path):
     clinic = CLINICS.get(cid)
+    if (clinic is None or clinic.problem) and cid in CONNECTING:
+        clinic = CONNECTING[cid]           # only its computer gets an answer there (webhook_server, CONNECT_ONLY)
     if clinic is None:
         return _unavailable(404, f"no clinic called '{cid}'")
     if clinic.problem:
@@ -445,7 +452,7 @@ def start_keepalive(environ):
 # ── Start ───────────────────────────────────────────────────────────
 
 def stop_all():
-    for c in CLINICS.values():
+    for c in list(CLINICS.values()) + list(CONNECTING.values()):
         c.stop()
 
 
@@ -474,6 +481,7 @@ def main(environ=None):
         log("STOPPED: CLINICS is empty. Example:  CLINICS=demo,smile")
         sys.exit(1)
     CLINICS.update(clinics)
+    SERVING[0] = True
     ids = list(clinics)
     default = (environ.get("DEFAULT_CLINIC") or (ids[0] if ids else "")).strip().lower()
     if ids and default not in clinics:
@@ -485,6 +493,11 @@ def main(environ=None):
     for cid in ids:
         log(f"  {cid}: Open Dental -> {base}/c/{cid}/opendental     GHL -> {base}/c/{cid}/ghl?secret=<its WEBHOOK_SECRET>")
         clinics[cid].start()
+    try:   # Dec 22: clinics still being set up: their computer can connect already
+        import clinic_registry
+        clinic_registry.connect_all()
+    except Exception as e:
+        log(f"WARNING: the computers of clinics being set up can't connect yet ({e}); the clinics are not affected.")
     atexit.register(stop_all)
     try:
         signal.signal(signal.SIGTERM, lambda *a: (stop_all(), sys.exit(0)))

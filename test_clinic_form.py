@@ -131,8 +131,7 @@ except ValueError as e:
 clinic_registry.make_id = lambda name, pms: {"New Smile Dentistry": "newsmile", "Trial": "trial", "New Smile": "newsmile"}[name]
 tok = csrf_of(a.get("/dashboard/clinics/new"))
 form = {"csrf": tok, "cid": "IGNORED", "name": "New Smile Dentistry", "pms": "opendental"}
-r = a.post("/dashboard/clinics/new", data=dict(form, OPENDENTAL_CUSTOMER_KEY=""))
-assert r.status_code == 200 and "OPENDENTAL_CUSTOMER_KEY is needed" in r.get_data(as_text=True)
+assert "Customer key" not in page and "OPENDENTAL_CUSTOMER_KEY" not in page       # Dec 22: no Open Dental key to type
 assert "type the clinic" in html.unescape(a.post("/dashboard/clinics/new", data=dict(form, name=" ", OPENDENTAL_CUSTOMER_KEY="K")).get_data(as_text=True))
 r = a.post("/dashboard/clinics/new", data=dict(form, OPENDENTAL_CUSTOMER_KEY="K-SECRET-1"))
 assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard/clinics/newsmile/setup"), r.status_code

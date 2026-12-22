@@ -1,7 +1,7 @@
 """The computer's health, reported to Profound (Dec 20): "if something happened to the computer, we can identify it
 from our side".
 
-Every minute the agent sends a short snapshot (Open Dental's API Service running, Open Dental's data readable, disk and
+Every minute the agent sends a short snapshot (the hidden Open Dental ready, Open Dental's data readable, disk and
 memory, a Windows restart waiting, its clock) and anything that happened since the last one:
 
   shutdown         stopped properly, then the computer was off (shut down or restarted) until it came back
@@ -51,19 +51,6 @@ log = logging.getLogger("health")
 
 class Probe:
     """The real checks on Windows. Every one answers None when it can't tell (or off Windows)."""
-
-    def service_state(self, name):
-        try:
-            r = subprocess.run(["sc", "query", name], capture_output=True, text=True, timeout=20,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if r.returncode != 0:
-            return "MISSING"
-        for word in ("RUNNING", "STOPPED", "START_PENDING", "STOP_PENDING", "PAUSED"):
-            if word in r.stdout:
-                return word
-        return None
 
     def disk(self, path="C:\\"):
         try:
@@ -245,8 +232,7 @@ class Health:
 
     def snapshot(self):
         p, a = self.probe, self.agent
-        api = p.service_state("OpenDentalAPIService")
-        writes = a.hidden.state() if getattr(a, "writes_itself", False) else None    # Open Dental itself does the writes
+        writes = a.hidden.state()                        # the hidden Open Dental that does the writes
         db = "off"
         if getattr(a, "reader", None):
             try:
@@ -256,14 +242,12 @@ class Health:
                 db = "failed"
                 self.error(f"Open Dental's data couldn't be read: {type(e).__name__}: {e}")
         free_gb, free_pct = p.disk()
-        snap = {"api_service": api, "opendental": writes, "database": db, "disk_free_gb": free_gb, "disk_free_pct": free_pct,
+        snap = {"opendental": writes, "database": db, "disk_free_gb": free_gb, "disk_free_pct": free_pct,
                 "memory_free_pct": p.memory_free_pct(), "restart_pending": p.restart_pending(),
                 "clock": self.now(), "boot": self.state.get("boot"), "windows": p.windows(),
-                "api_ok_at": getattr(a, "api_ok_at", None), "api_error": scrub(getattr(a, "api_error", "") or ""),
                 "errors": list(self.errors), "version": self.version}
         snap["bad_since"] = {
-            "api_service": self._flag("api_service", not writes and api not in (None, "RUNNING", "MISSING")),
-            "opendental": self._flag("opendental", writes not in (None, "ready")),
+            "opendental": self._flag("opendental", writes != "ready"),
             "database": self._flag("database", db == "failed"),
             "disk": self._flag("disk", free_gb is not None and (free_gb < 2 or (free_pct or 100) < 5)),
         }
@@ -306,7 +290,7 @@ class Health:
         cfg = getattr(self.agent, "cfg", {}) or {}
         db = cfg.get("database") or {}
         settings = {"version": self.version, "clinic": cfg.get("clinic"), "server": cfg.get("server"),
-                    "opendental": cfg.get("opendental"), "database_reads": cfg.get("database_reads"),
+                    "open_dental_ready": self.agent.hidden.state(),
                     "database": {"host": db.get("host"), "name": db.get("name"), "user": db.get("user"),
                                  "password_set": bool(db.get("password"))},
                     "windows": self.probe.windows(), "computer": self.agent.agent_headers.get("X-Agent-Computer")}

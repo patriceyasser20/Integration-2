@@ -112,7 +112,7 @@ class OpenDentalClient:
             relay.program_job(dict(want, do="details", pat=pat_num))
         return sorted(want)
     def __init__(self):
-        if not config.OPENDENTAL_DEVELOPER_KEY or not config.OPENDENTAL_CUSTOMER_KEY:
+        if relay.route() == "cloud" and not (config.OPENDENTAL_DEVELOPER_KEY and config.OPENDENTAL_CUSTOMER_KEY):
             raise ValueError(
                 "Missing Open Dental API keys. Set OPENDENTAL_DEVELOPER_KEY "
                 "and OPENDENTAL_CUSTOMER_KEY as environment variables."

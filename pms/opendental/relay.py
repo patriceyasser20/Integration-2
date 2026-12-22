@@ -20,10 +20,10 @@ HOW A REQUEST TRAVELS (the clinic needs no open port: the agent always calls us)
        and posts Open Dental's answer to POST /agent/results.
     3. The caller gets that answer as if Open Dental had answered it directly: same status, text and headers.
 
-WHOLE JOBS (Dec 22): on a computer where the clinic gave its own Open Dental sign-in, Open Dental itself does the
-writes (agent/hidden_od.py) and the agent says so (X-Agent-Writes: program). Then the client sends a whole job (book
-= patient, time, chair and procedures in one) with program_job() instead of single API changes. It never goes to
-Open Dental's cloud, whatever the route.
+WHOLE JOBS (Dec 22): with an agent, Open Dental itself does the writes on the clinic's computer (agent/hidden_od.py), and
+reads come from its database: no Open Dental API there at all. The client then sends a whole job (book = patient, time,
+chair and procedures in one) with program_job() instead of single API changes. It never goes to Open Dental's cloud,
+whatever the route. Clinics on the "cloud" route keep using Open Dental's API as always.
 
 A job the agent never took (offline) is sent to the cloud only with agent_then_cloud. A job the agent TOOK is never
 sent anywhere else: the agent may already have done it (a booking made twice would be a double booking).
@@ -47,7 +47,7 @@ _lock = threading.Condition()
 _queue = []                  # jobs waiting for the agent (oldest first)
 _jobs = {}                   # id -> _Job, until answered or given up
 _ids = itertools.count(1)
-_state = {"last_seen": 0.0, "version": "", "host": "", "program": False}
+_state = {"last_seen": 0.0, "version": "", "host": ""}
 PROGRAM_PATH = "/profound/job"
 PROGRAM_TIMEOUT = 320        # a job in Open Dental: usually 5 to 20 seconds; it may have to wait for Open Dental to start
 
@@ -86,7 +86,7 @@ def update_progress(progress):
 
 def program_writes():
     """Open Dental itself does this clinic's writes on its computer: whole jobs, not single API changes."""
-    return route() != "cloud" and bool(_state["program"])
+    return route() != "cloud"
 
 
 def program_job(fields):
@@ -287,7 +287,7 @@ def _through_agent(method, url, path, kw, cloud_if_untaken):
 on_back = None      # Dec 20: called when the computer is heard from after being off (webhook_server.computer_back)
 
 
-def seen(version="", host="", program=None):
+def seen(version="", host=""):
     was_off = bool(_state["last_seen"]) and time.time() - _state["last_seen"] >= OFFLINE_AFTER_SECONDS
     _state["last_seen"] = time.time()
     if was_off and on_back:
@@ -299,8 +299,6 @@ def seen(version="", host="", program=None):
         _state["version"] = str(version)[:40]
     if host:
         _state["host"] = str(host)[:80]
-    if program is not None:
-        _state["program"] = str(program) == "program"
 
 
 def take_jobs(wait=LONG_POLL_SECONDS):
@@ -353,4 +351,4 @@ def _reset_for_tests():
     with _lock:
         _queue.clear()
         _jobs.clear()
-        _state.update(last_seen=0.0, version="", host="", program=False)
+        _state.update(last_seen=0.0, version="", host="")

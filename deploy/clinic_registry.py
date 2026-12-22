@@ -9,6 +9,9 @@ always wins (so a clinic can still be fixed from Render). start(cid) starts a ne
 
 Names are the usual setting names: CFG_<NAME> for config.<NAME> (CFG_PMS, CFG_GHL_LOCATION_ID, ...), plus
 WEBHOOK_SECRET and the practice system's keys, which the program reads under their own names.
+
+A new Open Dental clinic needs no Open Dental key (Dec 22): add() makes the token of its own computer (AGENT_TOKEN), and
+connect(cid) lets that computer connect before the clinic starts, for the connection check and the preview.
 """
 import json
 import os
@@ -95,8 +98,8 @@ def add(cid, name, pms, plain, secret, who):
         raise ValueError(f"there is already a clinic '{cid}'")
     launcher.clinic_ids({"CLINICS": ",".join(sorted(existing | {cid}))})   # checks the settings prefixes don't clash
     for k in PMS_SECRETS[pms]:
-        if not str(secret.get(k) or "").strip():
-            raise ValueError(f"{k} is needed for {'Oryx' if pms == 'oryx' else 'Open Dental'}")
+        if pms != "opendental" and not str(secret.get(k) or "").strip():
+            raise ValueError(f"{k} is needed for Oryx")
     for k in PMS_PLAIN[pms]:
         if not str(plain.get(k) or "").strip():
             raise ValueError(f"{k} is needed for Oryx")
@@ -107,6 +110,11 @@ def add(cid, name, pms, plain, secret, who):
                 "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d"),
                 "CFG_SCHEDULER_CLINIC": json.dumps({"name": str(name or "").strip()[:80]})}
     settings.update({k: str(v).strip() for k, v in plain.items() if str(v or "").strip()})
+    if pms == "opendental" and not str(secret.get("OPENDENTAL_CUSTOMER_KEY") or "").strip():
+        # Dec 22: no Open Dental key at all. The Profound program on the clinic's computer does everything; this token,
+        # made here and put in its install file, is how the server knows it.
+        secret = dict(secret, AGENT_TOKEN=secrets.token_urlsafe(32))
+        settings["CFG_OPENDENTAL_ROUTE"] = "agent"
     vault.put(cid, SECRET, dict({k: str(v).strip() for k, v in secret.items() if str(v or "").strip()},
                                 WEBHOOK_SECRET=secrets.token_urlsafe(32)))
 
@@ -155,6 +163,7 @@ def remove(cid):
     connection. Its saved files (DATA_DIR/<id>/) are kept. Returns "" or why it can't be removed."""
     if running(cid):
         return "it's running: it can only be removed after it was stopped (a restart without it)"
+    disconnect(cid)
     removed = []
 
     def take(reg):
@@ -435,7 +444,67 @@ def _mark_stopped(cid, on):
     vault.update(*REG, put)
 
 
-def stop(cid):
+# ── a clinic being set up: its computer connects BEFORE it starts (Dec 22) ───────────────────────────────────────────
+# The connection check and the preview read Open Dental through the clinic's computer, and the clinic only starts after
+# them. So until then a small copy of its program runs that answers its computer and nothing else (CONNECT_ONLY): no
+# sync, no booking form, no GHL.
+
+_CONNECT_LOCK = threading.RLock()
+
+
+def connect(cid):
+    """Lets the computer of a clinic that isn't started connect (again, with its current token). True when it can."""
+    import launcher
+    with _CONNECT_LOCK:
+        return _connect(cid, launcher)
+
+
+def _connect(cid, launcher):
+    disconnect(cid)
+    c = launcher.CLINICS.get(cid)
+    if not launcher.SERVING[0] or (c is not None and not c.problem):
+        return False
+    e = get(cid)
+    if not e or e.get("pms") != "opendental" or not agent_token(cid):
+        return False
+    merge_into(os.environ)
+    data_root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or os.path.abspath("clinic_data")
+    port = launcher.free_port()
+    env = launcher.child_environment(cid, launcher.clinic_ids(os.environ), os.environ, port, data_root)
+    clinic = launcher.Clinic(cid, port, dict(env, CONNECT_ONLY="1"))
+    launcher.CONNECTING[cid] = clinic
+    clinic.start()
+    log(f"[{cid}] being set up: its computer can connect.")
+    return True
+
+
+def disconnect(cid):
+    import launcher
+    with _CONNECT_LOCK:
+        c = launcher.CONNECTING.pop(cid, None)
+    if c is not None:
+        c.stop()
+        for _ in range(50):                    # it writes in the clinic's folder: ended before the clinic itself starts
+            if c.proc is None or c.proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        else:
+            c.proc.kill()
+
+
+def connect_all():
+    """After a deploy: every clinic added here that didn't start (still being set up, or stopped)."""
+    import launcher
+    for cid in clinics():
+        c = launcher.CLINICS.get(cid)
+        if c is None or c.problem:
+            try:
+                connect(cid)
+            except Exception as e:
+                log(f"WARNING: [{cid}] its computer can't connect yet ({str(e)[:150]}).")
+
+
+def stop(cid, reconnect=True):
     """Stops a clinic added from the dashboard. It stays stopped, also after a deploy, until Start (Dec 17).
     Returns "" or why it can't be stopped."""
     import launcher
@@ -457,6 +526,8 @@ def stop(cid):
             pass
     launcher.CLINICS.pop(cid, None)
     log(f"[{cid}] stopped from the dashboard.")
+    if reconnect:
+        connect(cid)                           # the check and the preview before a new Start read through its computer
     return ""
 
 
@@ -471,6 +542,7 @@ def start(cid):
     miss = launcher.missing_settings(own)
     if miss:
         return "still missing: " + ", ".join(miss)
+    disconnect(cid)
     data_root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or os.path.abspath("clinic_data")
     port = launcher.free_port()
     clinic = launcher.Clinic(cid, port, launcher.child_environment(cid, ids, os.environ, port, data_root))
@@ -493,7 +565,7 @@ def apply(cid):
     with _APPLY_LOCK:
         if cid not in launcher.CLINICS or not get(cid):
             return False, ""
-        why = stop(cid)
+        why = stop(cid, reconnect=False)
         if why:
             return False, why
         why = start(cid)
@@ -536,6 +608,16 @@ def _save_agent(cid, values):
     else:                                           # a clinic set up on Render: the encrypted store, like its keys
         vault.update(cid, KEYS, lambda old: dict(old or {}, **values))
     merge_into(os.environ)
+    if get(cid) and not running(cid):
+        connect(cid)                                # with the new token
+
+
+def needs_key(cid):
+    """This Open Dental clinic uses an Open Dental customer key (added before Dec 22, or on Render)."""
+    try:
+        return bool(str(effective(cid, "OPENDENTAL_CUSTOMER_KEY") or "").strip())
+    except Exception:
+        return False
 
 
 def prepare_agent(cid, who):

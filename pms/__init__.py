@@ -16,10 +16,14 @@ ADAPTERS = {"opendental": "pms.opendental", "oryx": "pms.oryx", "ghl_only": "pms
 # Settings a clinic must give ITSELF (never shared with other clinics) for its PMS. Kept here, as plain names, so the
 # multi-clinic front door can check them without loading any PMS code.
 REQUIRED_SETTINGS = {
-    "opendental": ["OPENDENTAL_CUSTOMER_KEY"],
+    "opendental": ["OPENDENTAL_CUSTOMER_KEY"],     # or AGENT_TOKEN: the clinic's computer, no Open Dental key (ENOUGH)
     "oryx": ["ORYX_OFFICE", "ORYX_USERNAME", "ORYX_PASSWORD"],
     "ghl_only": [],                       # no practice system: no keys
 }
+
+# With this one of its own, a clinic needs none of the above (Dec 22): its computer runs the Profound program
+# (pms/opendental/relay.py), which reads and writes Open Dental there without any Open Dental key.
+ENOUGH = {"opendental": "AGENT_TOKEN"}
 
 
 # Other ways people write the same system (case, spaces, "_" and "-" are ignored).

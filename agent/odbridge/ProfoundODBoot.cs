@@ -118,11 +118,23 @@ namespace Profound
                 if (user == "" || user.IndexOf('"') >= 0 || pw.IndexOf('"') >= 0) { Console.WriteLine("The user name is empty, or one of them has a \" in it"); return 3; }
                 string f = Path.Combine(Place.Here, which == "database" ? "odbridge_login.dat" : "odbridge_user.dat");
                 File.WriteAllBytes(f + ".tmp", ProtectedData.Protect(Encoding.UTF8.GetBytes(user + "\n" + pw), null, DataProtectionScope.LocalMachine));
-                if (File.Exists(f)) File.Delete(f);
-                File.Move(f + ".tmp", f);
+                if (File.Exists(f)) File.Replace(f + ".tmp", f, null);      // never a moment without one: serve may be reading it
+                else File.Move(f + ".tmp", f);
             }
             Console.WriteLine("Kept");
             return 0;
+        }
+
+        // kept-user: the Open Dental user name kept next to this program (never the password), as one JSON string
+        public static int KeptUser()
+        {
+            try
+            {
+                byte[] plain = ProtectedData.Unprotect(File.ReadAllBytes(Path.Combine(Place.Here, "odbridge_user.dat")), null, DataProtectionScope.LocalMachine);
+                Console.WriteLine(HiddenDesktop.Json(Encoding.UTF8.GetString(plain).Split('\n')[0]));
+                return 0;
+            }
+            catch (Exception) { return 1; }
         }
 
         static bool IsAdmin()

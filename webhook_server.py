@@ -16,8 +16,8 @@ Every incoming request is logged ("Incoming POST /ghl ..."), so you can
 see at a glance whether Open Dental / GHL are reaching this server.
 
 SECURITY
-  /opendental  Open Dental puts the clinic's Customer Key in the
-               Authorization header; we check it matches ours.
+  /opendental  the program on the clinic's computer sends its own token (X-Agent-Token, AGENT_TOKEN here); a clinic
+               still on Open Dental's online service sends its Customer Key in the Authorization header.
   /ghl         requires WEBHOOK_SECRET (env var or config.py) sent either
                as an "X-Webhook-Secret" header or a "?secret=" query string.
   Set both before exposing the server to the internet, and always
@@ -198,6 +198,8 @@ def _computer_off():
 def computer_back(why=""):
     """Dec 20 (Patrice: "when a computer comes back online, put the appointments instantly"): everything that waited
     for Open Dental is written now, and what changed in Open Dental while it was off is caught up. Not on a timer."""
+    if CONNECT_ONLY:
+        return 0
     with _waiting_lock:
         if time.time() - _back_at[0] < 20:
             return 0                     # the program's "back" and its first request: once
@@ -430,6 +432,19 @@ def first_of(*values):
 
 # ── Request logging ─────────────────────────────────────────────────
 
+CONNECT_ONLY = os.environ.get("CONNECT_ONLY") == "1"   # Dec 22: a clinic being set up (clinic_registry.connect)
+
+
+@app.before_request
+def only_its_computer():
+    """A clinic that isn't started yet: its computer is answered, nothing else is."""
+    if not CONNECT_ONLY or request.path == "/health" or request.path.startswith("/agent/"):
+        return None
+    if request.path.startswith("/opendental") and agent_auth_ok():
+        return jsonify(ok=True), 200        # a change in Open Dental: nothing is synced yet (the start reads everything)
+    return jsonify(error="this clinic isn't started yet"), 503
+
+
 @app.before_request
 def log_incoming():
     if request.path not in ("/", "/health", "/calendar-version", "/scheduler/availability",
@@ -518,8 +533,8 @@ def calendar_version():
 def opendental_webhook(extra=""):
     if not PMS.has_pms:
         return jsonify(error="this clinic has no practice system"), 404
-    if not od_auth_ok():
-        log("  Rejected: Open Dental's Authorization header didn't match our Customer Key.")
+    if not (agent_auth_ok() or od_auth_ok()):    # the clinic's own computer (its token), or Open Dental's cloud (the key)
+        log("  Rejected: neither the clinic's computer (its token) nor Open Dental's Customer Key.")
         return jsonify(error="unauthorized"), 401
 
     event_type = request.headers.get("Event-Type", "")
@@ -643,8 +658,7 @@ def agent_hello():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
-               request.headers.get("X-Agent-Writes", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
     _update_finished(request.headers.get("X-Agent-Version", ""))
     return jsonify(ok=True, clinic=os.environ.get("CLINIC_ID", "") or "main", pms=PMS.label,
                    route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
@@ -656,8 +670,7 @@ def agent_back():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
-               request.headers.get("X-Agent-Writes", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
     why = str((request.get_json(silent=True) or {}).get("why") or "")[:80]
     if why == "started":
         relay.program_started()
@@ -678,8 +691,7 @@ def agent_health():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
-               request.headers.get("X-Agent-Writes", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
     body = request.get_json(silent=True) or {}
     _update_finished(request.headers.get("X-Agent-Version", ""))
     snap = body.get("snapshot")
@@ -816,8 +828,7 @@ def agent_jobs():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
-               request.headers.get("X-Agent-Writes", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
     try:
         wait = float(request.args.get("wait", relay.LONG_POLL_SECONDS))
     except ValueError:
@@ -998,7 +1009,7 @@ def _agent_beat():
         beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs", "update")}
         h = st.get("health")
         if isinstance(h, dict):   # Dec 20: the computer's checks, for the dashboard and the daytime alerts
-            beat["health"] = {k: h.get(k) for k in ("api_service", "opendental", "database", "disk_free_gb", "disk_free_pct",
+            beat["health"] = {k: h.get(k) for k in ("opendental", "database", "disk_free_gb", "disk_free_pct",
                                                      "memory_free_pct", "restart_pending", "clock_off", "boot",
                                                      "received", "bad_since", "api_error", "api_ok_at", "errors",
                                                      "windows")}
@@ -1017,6 +1028,8 @@ def start_heartbeat():
             try:
                 beat = {"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize(),
                         "pms_down_since": pms_health.down_since()}   # Dec 4: for the alert email
+                if CONNECT_ONLY:
+                    beat["setup"] = True    # not started yet: the dashboard doesn't call it running
                 agent = _agent_beat()
                 if agent:
                     beat["agent"] = agent   # Dec 15: the dashboard's "Agent online / last seen" and its alert
@@ -1051,6 +1064,9 @@ def main():
                 f"there? Using the TEMPORARY folder {fallback} instead: saved files are lost at every deploy until "
                 f"this is fixed.")
     start_heartbeat()   # after the chdir: heartbeat.json goes in the clinic's own folder
+    if CONNECT_ONLY:
+        log("This clinic isn't started yet: only its computer can connect.")
+        return _serve(int(os.environ.get("PORT", "8080")))
     snapshots.watch(GHLClient)   # every card the sync creates / moves / changes triggers a pipeline count
     snapshots.start(GHLClient)   # the dashboard's Pipeline count: at start, after each change, and each night
     if PMS.has_pms:   # both read the practice system: a booking-only clinic has none
@@ -1100,6 +1116,10 @@ def main():
     if not WEBHOOK_SECRET:
         log("WARNING: WEBHOOK_SECRET is not set -- /ghl will refuse all requests.")
     log(f"Listening on port {port}. Waiting for changes...")
+    _serve(port)
+
+
+def _serve(port):
     try:
         from waitress import serve
         serve(app, host="0.0.0.0", port=port, threads=16)   # Dec 4: was waitress's 4 (the booking form's bursts)

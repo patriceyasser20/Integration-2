@@ -485,6 +485,7 @@ namespace Profound
                 return OwnLogin.Setup();
             }
             if (command == "keep-login") return Boot.KeepLogin(args);
+            if (command == "kept-user") return Boot.KeptUser();
             // ready: may Open Dental be started now? 0 yes, 4 its database doesn't answer (yet), 5 it's being updated.
             // A short program of its own, so serve never holds a file of Open Dental's folder open.
             if (command == "ready")

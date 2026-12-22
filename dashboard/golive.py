@@ -235,7 +235,17 @@ def run_odsubs(cid, action, base):
 ODSUBS = run_odsubs        # tests replace this
 
 
+def has_key(cid):
+    try:
+        import clinic_registry
+        return clinic_registry.needs_key(cid)
+    except Exception:
+        return True
+
+
 def od_events(cid, action, base, who=None):
+    if not has_key(cid):                    # Dec 22: its own computer tells the server; nothing to set in Open Dental
+        return {"ok": True, "own_computer": True}
     res = ODSUBS(cid, action, base)
     _save(cid, od_events=dict(res, at=_now(), action=action))
     return res

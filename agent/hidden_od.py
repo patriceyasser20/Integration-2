@@ -1,6 +1,5 @@
 """The clinic's Open Dental, worked by ProfoundOD.exe on a desktop nobody sees (Dec 22): no Open Dental API needed for
-writing. Used only on a computer where the installer was given the clinic's own Open Dental sign-in; everywhere else
-nothing here runs and writes go to Open Dental's API Service as before.
+writing. The setup gives it the clinic's own Open Dental sign-in; until then the server's changes wait.
 
   - keeps one hidden Open Dental running from the moment Windows starts (ProfoundOD.exe serve), and starts it again if it ends
   - runs the server's jobs in it, one at a time (ProfoundOD.exe job): book, new_patient, move, confirm, break, details,
@@ -54,8 +53,13 @@ class HiddenOD:
                 return why
         except OSError:
             pass
+        if not self.enabled():
+            return "signin"
         running = self.proc is not None and self.proc.poll() is None
         return "ready" if running and os.path.exists(self._file("odbridge_serve.txt")) else "starting"
+
+    def forget_problem(self):
+        _remove(self._file("odbridge_serve.problem"))
 
     def _keeper_alive(self):
         """A "serve" (this program's or one left by the program before it) holds its lock file open."""

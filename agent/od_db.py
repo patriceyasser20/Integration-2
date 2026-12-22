@@ -1,16 +1,13 @@
 """
-Reading Open Dental's database directly, with a READ-ONLY user, so the Profound Agent keeps working when Open
-Dental's API Service can't (its key check needs Open Dental's servers every six hours).
+Reading Open Dental's database directly, with a READ-ONLY user: every read the server makes (no Open Dental API needed).
 
 Open Dental allows any third party to read its database ("as long as no writes are involved"). Writes are never done
-here: bookings, moves and the like always go through the API Service.
+here: Open Dental itself does them (hidden_od.py).
 
 Each supported read answers in the same shape as Open Dental's API (same field names; statuses as words like
-"Scheduled"; dates as "yyyy-MM-dd HH:mm:ss"; true/false as "true"/"false"), so the server can't tell the difference.
-A read this module doesn't know answers None, and the agent asks the API Service as before.
-
-`ProfoundAgent.exe compare` puts both answers side by side on the clinic's real Open Dental and lists any field that
-differs (names only, never patient data), so a difference is found before it matters.
+"Scheduled"; dates as "yyyy-MM-dd HH:mm:ss"; true/false as "true"/"false"), so the server treats a clinic on the cloud API
+and one on this program alike. Compared field by field with the real API on Dec 14: everything matched.
+A read this module doesn't know raises Unsupported.
 """
 import datetime as _dt
 import decimal
@@ -66,7 +63,7 @@ SECRET_COLUMNS = {"SSN", "Password", "PasswordHash", "WebPassword", "OnlinePassw
 
 
 class Unsupported(Exception):
-    """This read isn't answered from the database: ask the API Service."""
+    """A read the server never makes: not answered."""
 
 
 class NotFound(Exception):
@@ -247,7 +244,7 @@ class Reader:
     # ── patients ──
 
     def patients(self, p):
-        """GET /patients?Email= / ?Phone= (what the server asks). Other searches: the API Service."""
+        """GET /patients?Email= / ?Phone= (what the server asks). No other searches."""
         allowed = {"Email", "Phone", "LName", "FName", "Offset"}
         if set(k for k, v in p.items() if v not in (None, "")) - allowed:
             raise Unsupported("patient search")

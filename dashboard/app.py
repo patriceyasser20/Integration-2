@@ -240,7 +240,7 @@ def _ctx():
     ids = [c["id"] for cs in nav.values() for c in cs]   # (Dec 4) the clinics open in the side menu, with their sections:
     here = (request.view_args or {}).get("cid")            # the one you're on, or the only one; in clinic accounts only
     side_open = {x for x in ids if x == here or len(ids) == 1} if u and u["role"] not in store.PROFOUND else set()
-    return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here,
+    return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here, "has_login": _has_login,
             "side_open": side_open,
             "first_tab": lambda cid: _booking_only_home(u, cid),
             "move_pending": _move_pending,
@@ -814,15 +814,13 @@ def _agent_used(cid):
 
 
 def agent_file(cid, base):
-    """The agent.json for the clinic's computer: everything filled in but the read-only database user, which
-    'ProfoundAgent.exe setup-database' adds there. Holds the clinic's keys: only for a Profound admin, recorded."""
+    """The agent.json for the clinic's computer: everything filled in but the read-only database user, which the setup
+    makes there. It holds the clinic's token (its computer's password here) and no Open Dental key (Dec 22): only for a
+    Profound admin, recorded."""
     reg = _registry()
-    customer = _customer_key(cid) if reg.get(cid) else reg.effective(cid, "OPENDENTAL_CUSTOMER_KEY")
     return {"server": base, "clinic": cid, "agent_token": reg.agent_token(cid),
-            "developer_key": _developer_key(cid), "customer_key": customer or "",
-            "opendental": "http://127.0.0.1:30223/api/v1",
             "database": {"host": "127.0.0.1", "port": 3306, "name": "opendental", "user": "", "password": ""},
-            "database_reads": "fallback", "watch_seconds": 5, "full_scan_seconds": 60, "days_back": 1,
+            "watch_seconds": 5, "full_scan_seconds": 60, "days_back": 1,
             "days_ahead": 120, "workers": 4}
 
 
@@ -2170,6 +2168,10 @@ def clinic_new():
                     while len(_ADD_ONCE) > 200:
                         _ADD_ONCE.pop(next(iter(_ADD_ONCE)))
                 store.audit(current_user()["email"], "added clinic", f"{cid} ({pms})")
+                try:
+                    reg.connect(cid)          # its computer can connect right away (Dec 22)
+                except Exception as ex:
+                    print(f"WARNING: [{cid}] its computer can't connect yet ({str(ex)[:150]})", flush=True)
                 clinics._cache.pop(cid, None)
                 return redirect(url_for("dashboard.clinic_setup", cid=cid))
     if not f:   # the top bar's "Add a clinic" menu picks the kind (?pms=)
@@ -2187,7 +2189,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
     e = reg.get(cid)
     if not e:
         abort(404)
-    if login is None and e.get("pms") in LOGIN_SYSTEM:   # Dec 7: the practice system's login, each value editable
+    if login is None and _has_login(cid, e.get("pms")):   # Dec 7: the practice system's login, each value editable
         login = _login_ctx(cid, e["pms"])
     if booking is None:
         booking = _setup_booking(cid)
@@ -2224,12 +2226,15 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
     if not ghl.get("connected") and "Connect GHL" not in missing:
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     is_od = e.get("pms") == "opendental"
+    if is_od and not reg.needs_key(cid) and not (clinics.agent_status(cid) or {}).get("online"):
+        missing = missing + ["Connect the clinic's computer"]
     booking_only = e.get("pms") == "ghl_only"   # (its calendars are picked on its booking forms, not here)
     try:   # the clinic's tabs stay on its Setup page: a normal tab (Dec 1; every clinic since Dec 2)
         c = clinics.info(cid)
     except Exception:
         c = None
     return render_template("clinic_setup.html", tab="setup", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
+                           computer=clinics.agent_status(cid) if is_od and not _registry().needs_key(cid) else None,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid), was_stopped=reg.stopped(cid),
@@ -2428,14 +2433,16 @@ def clinic_start(cid):
     ev = ""
     if not why and (reg.get(cid).get("settings") or {}).get("CFG_PMS", "opendental") == "opendental":
         res = golive.od_events_auto(cid, golive.public_base(request))   # Open Dental -> this clinic, automatic
-        ev = (" Open Dental now sends its appointment changes here." + (
+        ev = " Its computer sends Open Dental's changes here." if res.get("own_computer") else (
+              " Open Dental now sends its appointment changes here." + (
                   "" if res.get("workstation") else
                   " Its eConnector computer isn't known yet, so for now every computer with Open Dental open sends a "
                   "copy of each change (the sync ignores the copies). It's set by itself once Open Dental names it "
                   "(checked after each deploy and every night).") if res.get("ok") else
               " Open Dental's instant updates couldn't be set up yet: changes still arrive, a few minutes later. "
               "It's tried again automatically after the next deploy and every night.")
-        store.audit(current_user()["email"], "set Open Dental events", f"{cid}: {'ok' if res.get('ok') else 'failed'}")
+        if not res.get("own_computer"):
+            store.audit(current_user()["email"], "set Open Dental events", f"{cid}: {'ok' if res.get('ok') else 'failed'}")
     return _setup_page(cid, error=f"Not started: {why}." if why else None,
                        note=None if why else "Started." + ev + " Next: Online booking (clinic details, chairs, "
                                              "hours), then a test booking.")
@@ -2507,6 +2514,12 @@ def clinic_rename(cid):
 
 
 LOGIN_SYSTEM = {"opendental": "Open Dental", "oryx": "Oryx"}
+
+
+def _has_login(cid, pms):
+    """The clinic signs in to its practice system with something kept here: Oryx's login, or an Open Dental customer key.
+    (An Open Dental clinic added since Dec 22 has none: its own computer does everything.)"""
+    return pms == "oryx" or (pms == "opendental" and (not _added_here(cid) or _registry().needs_key(cid)))
 
 
 def _login_pms(cid):
@@ -2604,7 +2617,8 @@ def clinic_remove(cid):
     if (reg.get(cid).get("settings") or {}).get("CFG_PMS", "opendental") == "opendental":
         # Open Dental stops sending this clinic's appointment changes to the server (its own addresses only)
         res = golive.od_events(cid, "drop", golive.public_base(request))
-        store.audit(current_user()["email"], "removed Open Dental events", f"{cid}: {'ok' if not res.get('error') else 'failed'}")
+        if not res.get("own_computer"):
+            store.audit(current_user()["email"], "removed Open Dental events", f"{cid}: {'ok' if not res.get('error') else 'failed'}")
     why = reg.remove(cid)
     if why:
         return _setup_page(cid, error=f"Not removed: {why}.")

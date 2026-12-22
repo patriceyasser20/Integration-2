@@ -1,5 +1,5 @@
-"""The Profound Agent reading Open Dental's database (agent/od_db.py), read-only, so reads keep working when Open
-Dental's API Service can't answer. A stand-in Open Dental database (SQLite, no server needed).
+"""The Profound Agent reading Open Dental's database (agent/od_db.py), read-only: every read the server makes, without any Open
+Dental API. A stand-in Open Dental database (SQLite, no server needed).
 Run: python test_agent_database.py            (MYSQL=1 runs the same checks on a local MariaDB/MySQL instead)
 """
 import io
@@ -297,14 +297,14 @@ for method, path, body in (("POST", "/appointments", {"PatNum": 1}), ("PUT", "/a
                            ("PUT", "/queries/ShortQuery", {"SqlCommand": "SELECT 1; DROP TABLE patient"})):
     try:
         R.answer(method, path, {}, body)
-        check(f"{method} {path} {str(body)[:30]} -> the API Service", False)
+        check(f"{method} {path} {str(body)[:30]} -> not answered", False)
     except od_db.Unsupported:
-        check(f"{method} {path} {str(body)[:30]} -> the API Service", True)
+        check(f"{method} {path} {str(body)[:30]} -> not answered", True)
 try:
     R.answer("GET", "/patients", {"Birthdate": "1990-04-02"})
-    check("a patient search the server never makes -> the API Service", False)
+    check("a patient search the server never makes -> not answered", False)
 except od_db.Unsupported:
-    check("a patient search the server never makes -> the API Service", True)
+    check("a patient search the server never makes -> not answered", True)
 
 print("--- 5. the server's own Open Dental client, fed by the database (through the relay)")
 import config  # noqa: E402
@@ -355,31 +355,19 @@ rows = scheduler._schedule_rows(od, {"dateStart": str(TODAY), "dateEnd": str(TOD
 check("the booking form's provider hours (scheduler._schedule_rows)", len(rows) == 10)
 stop.set()
 
-print("--- 6. the agent: the database answers when the API Service can't")
+print("--- 6. the agent answers reads from the database, and nothing else")
 
 
 class Api:
-    """The API Service on the clinic's computer: up, down, or failing its key check."""
+    """The server; anything sent to an Open Dental API here is a mistake."""
     def __init__(self):
-        self.mode, self.calls, self.events = "up", [], []
+        self.calls, self.events = [], []
 
     def request(self, method, url, params=None, json=None, headers=None, timeout=None):
         self.calls.append((method, url))
-        if url.startswith("https://srv.test"):
-            if "/opendental" in url:
-                self.events.append((url, json))
-            return R2(200, {"ok": True})
-        if self.mode == "down":
-            raise requests.ConnectionError("refused")
-        if self.mode == "keycheck":
-            return R2(401, {"message": "Unable to validate credentials."})
-        if self.mode == "keycheck400":   # Dec 15: after a restart with Open Dental's servers blocked
-            return R2(400, "Developer key could not be validated.")
-        if self.mode == "bad400":
-            return R2(400, "Invalid date format.")
-        if method == "POST":
-            return R2(201, {"AptNum": 500})
-        return R2(200, [{"from": "api"}])
+        if "/opendental" in url:
+            self.events.append((url, json))
+        return R2(200, {"ok": True})
 
     def get(self, url, **kw):
         return self.request("GET", url, **kw)
@@ -397,66 +385,28 @@ class R2:
         return self._b
 
 
-CFG = dict(pa.DEFAULTS, server="https://srv.test", clinic="demo", agent_token="T", developer_key="DEV",
-           customer_key="CUST", _path="t")
+CFG = dict(pa.DEFAULTS, server="https://srv.test", clinic="demo", agent_token="T", customer_key="CUST", _path="t")
 api = Api()
 ag = pa.Agent(dict(CFG), http=api)
-ag.reader, ag.db_mode = R, "fallback"
+ag.reader = R
 job = {"id": "1", "method": "GET", "path": "/appointments/107", "params": {}, "json": None, "timeout": 30}
 res = ag.run_job(job)
-check("API Service up: the API answers (as today)", json.loads(res["text"]) == [{"from": "api"}])
-api.mode = "down"
-res = ag.run_job(dict(job, id="2"))
-check("API Service down: the database answers the read", res["status"] == 200 and
-      json.loads(res["text"])["AptNum"] == 107)
-check("...and the next reads go to the database straight away for a while", ag.api_down_until > 0)
-api.calls.clear()
-ag.run_job(dict(job, id="3"))
-check("...(no wait on the API Service)", not api.calls)
-res = ag.run_job({"id": "4", "method": "POST", "path": "/appointments", "params": {}, "json": {"PatNum": 73},
-                  "timeout": 30})
-check("a booking is NEVER written another way: it fails as before (the server holds it)", "error" in res)
-ag.api_down_until = 0
-api.mode = "keycheck"
-res = ag.run_job(dict(job, id="5"))
-check("API Service failing its key check (401): the database answers the read", res["status"] == 200 and
-      json.loads(res["text"])["AptNum"] == 107)
-ag.api_down_until = 0
-api.mode = "keycheck400"
-res = ag.run_job(dict(job, id="5b"))
-check("API Service answering 400 to every read after a restart (Dec 15): the database answers",
-      res["status"] == 200 and json.loads(res["text"])["AptNum"] == 107)
-check("...and the next reads go to the database straight away (its answer is about the keys)",
-      ag.api_down_until > time.time())
-res = ag.run_job({"id": "5c", "method": "POST", "path": "/appointments", "params": {}, "json": {"PatNum": 73},
-                  "timeout": 30})
-check("...a booking gets the API Service's own answer back (never written another way)",
-      res.get("status") == 400 and "validated" in res.get("text", ""))
-ag.api_down_until = 0
-api.mode = "bad400"
-res = ag.run_job(dict(job, id="5d"))
-check("an ordinary 400 (not about keys): the database still answers that read",
-      res["status"] == 200 and json.loads(res["text"])["AptNum"] == 107)
-check("...but it doesn't switch every read to the database", ag.api_down_until == 0)
-api.mode = "up"
-ag.api_down_until = 0
-ag.db_mode = "first"
-api.calls.clear()
-res = ag.run_job(dict(job, id="6"))
-check("mode 'first': reads go to the database, not the API Service", not api.calls and
-      json.loads(res["text"])["AptNum"] == 107)
+check("a read: the database answers", res["status"] == 200 and json.loads(res["text"])["AptNum"] == 107)
+res = ag.run_job({"id": "4", "method": "POST", "path": "/appointments", "params": {}, "json": {"PatNum": 73}, "timeout": 30})
+check("a single write is never done", "error" in res)
 res = ag.run_job({"id": "7", "method": "GET", "path": "/claims", "params": {}, "json": None, "timeout": 30})
-check("...a read it doesn't know goes to the API Service", json.loads(res["text"]) == [{"from": "api"}])
-ag.db_mode = "off"
-api.calls.clear()
-ag.run_job(dict(job, id="8"))
-check("mode 'off': the database is never used", api.calls)
+check("a read it doesn't know: said so, not taken for an outage", res["status"] == 501)
+ag.reader = None
+check("no database user yet: an error, tried again later", "error" in ag.run_job(dict(job, id="8")))
+check("no Open Dental API is ever called", api.calls == [])
+src = open(os.path.join(HERE, "agent", "profound_agent.py")).read()
+check("...there's no address of one in the program (Patrice, Dec 22)", "30223" not in src and "30222" not in src
+      and "api.opendental.com" not in src)
 
-print("--- 7. the agent's change watcher reads the database (no API Service needed)")
+print("--- 7. the agent's change watcher reads the database")
 api = Api()
-api.mode = "down"
 ag = pa.Agent(dict(CFG), http=api)
-ag.reader, ag.db_mode = R, "fallback"
+ag.reader = R
 fresh = ag.changed_since()
 check("first look: what changed in the last few minutes, read from the database", fresh == [107])
 check("nothing new -> nothing", ag.changed_since() == [])
@@ -471,27 +421,14 @@ gone, moved = ag.deleted_since()
 check("a deletion is found, a move far ahead is a change", gone == [107] and moved == [104])
 check("none of it needed the API Service", not [c for c in api.calls if "30223" in c[1]])
 
-print("--- 8. check / compare")
+print("--- 8. check")
 check("the read-only test of the user's rights",
       od_db.read_only(["GRANT USAGE ON *.* TO `ro`@`localhost` IDENTIFIED BY PASSWORD '*ABC'",
                        "GRANT SELECT ON `opendental`.* TO `ro`@`localhost`"])
       and not od_db.read_only(["GRANT ALL PRIVILEGES ON *.* TO `root`@`localhost`"])
       and not od_db.read_only(["GRANT SELECT, INSERT ON `opendental`.* TO `x`@`localhost`"]))
-notes = pa.compare_answers([{"AptNum": 1, "AptStatus": "Scheduled", "Note": "a"}],
-                           [{"AptNum": 1, "AptStatus": "Scheduled", "Note": "a", "Extra": 1}])
-check("compare: same answer (an extra field is harmless)", notes == ["only in the database's answer (harmless): Extra"])
-notes = pa.compare_answers([{"AptNum": 1, "AptStatus": "Scheduled", "IsNewPatient": "true"}, {"AptNum": 2}],
-                           [{"AptNum": 1, "AptStatus": "1"}])
-check("compare: different values, missing fields and rows are named (never the values)",
-      any("AptStatus (1)" in n for n in notes) and any("IsNewPatient" in n for n in notes)
-      and any("rows differ" in n for n in notes) and not any("Scheduled" in n for n in notes))
-notes = pa.compare_answers([{"ProcNum": 1, "AptNum": 9, "ProcFee": "10.00"}, {"ProcNum": 2, "AptNum": 9, "ProcFee": "20.00"}],
-                           [{"ProcNum": 2, "AptNum": 9, "ProcFee": "20.00"}, {"ProcNum": 1, "AptNum": 9, "ProcFee": "10.00"}])
-check("compare: rows sharing an AptNum are matched by their own ProcNum (no false difference)", notes == [])
-check("compare: the SSN left out on purpose isn't reported", pa.compare_answers([{"PatNum": 1, "SSN": "x"}],
-                                                                                [{"PatNum": 1}]) == [])
 ag = pa.Agent(dict(CFG), http=Api())
-ag.reader, ag.db_mode = R, "fallback"
+ag.reader = R
 ag.reader.grants = lambda: ["GRANT SELECT ON `opendental`.* TO `ro`@`localhost`"]
 buf = io.StringIO()
 with redirect_stdout(buf):
@@ -536,9 +473,8 @@ grants = [q for q, _a in said if q.startswith("GRANT")]
 check("only SELECT is granted, on Open Dental's database, for both local addresses",
       ok and grants == ["GRANT SELECT ON `opendental`.* TO 'profound_ro'@'localhost'",
                         "GRANT SELECT ON `opendental`.* TO 'profound_ro'@'127.0.0.1'"])
-check("the user and its long random password are saved in agent.json, reads on 'fallback'",
-      saved["database"]["user"] == "profound_ro" and len(saved["database"]["password"]) >= 24
-      and saved["database_reads"] == "fallback")
+check("the user and its long random password are saved in agent.json",
+      saved["database"]["user"] == "profound_ro" and len(saved["database"]["password"]) >= 24)
 check("neither the administrator's password nor the new one is printed or saved as the admin's",
       "admin-secret" not in buf.getvalue() + json.dumps(saved) and saved["database"]["password"] not in buf.getvalue())
 check("the new password goes to the database as a parameter, not inside the SQL text",

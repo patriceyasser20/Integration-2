@@ -1,7 +1,7 @@
 """The Profound Agent sets itself up at the clinic (Dec 15: "when the clinic installs the file, it starts working
 automatically"): at its first start it makes its read-only database user with Open Dental's own database login, read
 from Open Dental's settings file on that computer. Nobody types anything. A new install file from the dashboard
-keeps that user. When Open Dental's login is kept scrambled, the agent still works (API Service only) and says so.
+keeps that user. When Open Dental's login is kept scrambled, the agent says so (the setup asks for the password).
     python test_agent_autosetup.py"""
 import json
 import os
@@ -105,12 +105,12 @@ cfg = pa.load_config(path)
 check("a new install file keeps the user made before (no new step)", cfg["database"]["user"] == "profound_ro"
       and pa.auto_setup_database(cfg, logins=[]) == "ready")
 
-print("--- 4. when it can't: the agent still works, and says so")
+print("--- 4. when it can't, it says so")
 folder2 = tempfile.mkdtemp()
 path2 = os.path.join(folder2, "agent.json")
 json.dump(file_from_dashboard, open(path2, "w"))
 cfg = pa.load_config(path2)
-check("no readable login (scrambled): 'needs a hand', reads stay on the API Service",
+check("no readable login (scrambled): 'needs a hand' (the setup asks for it)",
       pa.auto_setup_database(cfg, logins=pa.open_dental_logins([scrambled])) == "needs a hand"
       and not cfg["database"]["user"])
 bad = []

@@ -238,6 +238,41 @@ class Clinic:
         return ans("done", apt, a["PatNum"])
 
 
+class FromWorld:
+    """The database reader (od_db.Reader), answered by the stand-in Open Dental above."""
+    def __init__(self, world):
+        self.w = world
+
+    def answer(self, method, path, params=None, body=None):
+        r = self.w.request(method, "http://127.0.0.1:30223/api/v1" + path, params=params or {}, json=body, headers={"Authorization": "ODFHIR DEV/CUST"})
+        return r.status_code, r.json()
+
+    def now(self):
+        return pa.stamp(datetime.now())
+
+    def _all(self, **params):
+        rows, page = [], [1]
+        while page:
+            page = self.answer("GET", "/appointments", dict(params, Offset=len(rows)))[1]
+            rows += page
+        return rows
+
+    def changed_since(self, since):
+        return [(r["AptNum"], r["DateTStamp"]) for r in self._all(DateTStamp=since)], self.now()
+
+    def window(self, a, b):
+        return {r["AptNum"] for r in self._all(dateStart=a, dateEnd=b)}
+
+    def exists(self, n):
+        return self.answer("GET", f"/appointments/{n}")[0] == 200
+
+    def operatories(self, p):
+        return self.answer("GET", "/operatories")[1]
+
+    def grants(self):
+        return ["GRANT SELECT ON `opendental`.* TO `profound_ro`@`localhost`"]
+
+
 clinic = Clinic()
 os.makedirs(os.path.join(TMP, "od"))
 for name in (hidden_od.EXE,) + hidden_od.SIGN_INS:
@@ -245,6 +280,7 @@ for name in (hidden_od.EXE,) + hidden_od.SIGN_INS:
 CFG = dict(pa.DEFAULTS, server="http://srv", clinic="demo", agent_token="tok-123", developer_key="DEV", customer_key="CUST")
 agent = pa.Agent(CFG, http=clinic)
 agent.hidden.job = clinic.job
+agent.reader = FromWorld(clinic)
 
 
 def poll():
@@ -284,7 +320,7 @@ ghl.contacts["CY"].update(phone="+15552223333", dateOfBirth="1990-05-06T00:00:00
 ghl.contacts["CX"].update(phone="+15551110001")
 
 print("--- 1. the server knows how this computer writes")
-check("the program says so with every request", relay.program_writes() and agent.writes_itself)
+check("a clinic with the program: whole jobs", relay.program_writes())
 
 print("--- 2. a new patient books on the GHL calendar: one job, with everything")
 book("E1", "CY", D, "09:00", minutes=45)
@@ -475,13 +511,18 @@ t.start()
 time.sleep(0.3)
 relay.take_jobs(wait=1)
 t0 = time.time()
-ws.app.test_client().post("/agent/back", json={"why": "started"}, headers={"X-Agent-Token": "tok-123", "X-Agent-Writes": "program"})
+ws.app.test_client().post("/agent/back", json={"why": "started"}, headers={"X-Agent-Token": "tok-123"})
 t.join(3)
 check("the computer restarted during a job: the server hears at once, not after minutes",
       isinstance(got.get("e"), requests.ConnectionError) and got["at"] - t0 < 2)
 check("nothing ever went to Open Dental's cloud", cloud == [])
-relay.seen("0.5.5", "PC", "")
-check("a computer without the sign-in: single changes through its API Service, as before", not relay.program_writes())
+os.remove(os.path.join(TMP, "od", hidden_od.SIGN_INS[1]))
+r = agent.run_program_job({"id": "9", "timeout": 60, "json": {"do": "confirm", "apt": apt, "status": "x"}}, time.time()) if not agent.stop.clear() else {}
+check("no Open Dental sign-in on the computer yet: the change waits, it isn't lost or done another way",
+      json.loads(r["text"])["result"] == "retry" and len(clinic.jobs) == n)
+agent.stop.set()
+config.OPENDENTAL_ROUTE = "cloud"
+check("a clinic on Open Dental's cloud (no program): its API, as always", not relay.program_writes())
 
 print()
 print("ALL WHOLE JOB CHECKS PASSED" if not failed else f"{failed} FAILED")

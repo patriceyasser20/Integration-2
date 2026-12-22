@@ -256,9 +256,7 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
         h = agent.get("health") if agent and isinstance(agent.get("health"), dict) else None
         if h and isinstance(agent.get("last_seen"), (int, float)) and now - agent["last_seen"] < 180:
             # Dec 20: problems on the clinic's computer while it's on (never for a normal shutdown)
-            what = {"api_service": "Open Dental's API Service on the clinic's computer is stopped, so nothing can be "
-                                   "written into Open Dental (online bookings wait).",
-                    "opendental": "Open Dental can't take new bookings and changes on the clinic's computer: "
+            what = {"opendental": "Open Dental can't take new bookings and changes on the clinic's computer: "
                                   + {"signin": "the user name and password it was given don't open it (changed in Open "
                                                "Dental?). Open the Profound program on that computer to give them again.",
                                      "start": "it doesn't open there.", "update": "it's being updated.",

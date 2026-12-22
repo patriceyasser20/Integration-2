@@ -1,38 +1,22 @@
 # Profound Agent (Open Dental, on the clinic's computer)
 
-A small Windows program that connects the clinic's Open Dental to the Profound server **without Open Dental's
-cloud** (`api.opendental.com` and the eConnector). It talks to Open Dental's **API Service**, which runs on the
-clinic's own server, and calls the Profound server itself, so the clinic needs no open port.
+A small Windows program that connects the clinic's Open Dental to the Profound server **without any Open Dental API**: no
+cloud (`api.opendental.com`), no eConnector, no API Service. It calls the Profound server itself, so the clinic needs no
+open port.
 
 ```
-Profound server  <── the agent calls out (HTTPS) ──  Profound Agent  ──>  Open Dental API Service (port 30223)
-                                                    (clinic's server)       on the same computer
+Profound server  <── the agent calls out (HTTPS) ──  Profound Agent  ──>  reads: Open Dental's database (read-only user)
+                                                                     ──>  writes: Open Dental itself, on a hidden desktop
 ```
 
 ## What it does
 
-- **Runs the server's Open Dental requests at the clinic**: bookings, moves, reads, everything the server does
-  today. The server puts each request in a queue; the agent takes it, sends it to the API Service on its own
-  computer, and returns Open Dental's answer.
-- **Tells the server when something changes**: every 5 seconds it asks the API Service which appointments changed
-  and sends them to the server's existing Open Dental address, the way Open Dental's own events do. Every minute it
-  also looks for deleted appointments.
-
-Its only contact with Open Dental's cloud is the API Service's own key check, which lasts six hours.
-
-## Reads without the API Service: the clinic's database (read-only)
-
-The API Service checks its keys with Open Dental's servers when it starts and every six hours. If Open Dental's
-servers are down longer than that, the API Service stops answering. So the agent also reads Open Dental's database
-directly, with a user that can **only read** (Open Dental allows third parties to read; writes only go through the
-API).
-
-- **Reads** (appointments, patients, procedures, payments, chairs, providers, schedules, changes, deletions): the
-  API Service as usual; **the database when the API Service can't answer** (`"database_reads": "fallback"`). After
-  a failed read, the database answers reads for 5 minutes before the API Service is tried again.
-  `"first"` reads from the database always; `"off"` never uses it.
-- **The change watcher** (every 5 s) and the deletion check read the database whenever it's set up.
-- **Writes** (bookings, moves, cancellations) always go through the API Service, never the database.
+- **Reads for the server** (appointments, patients, procedures, payments, chairs, providers, schedules) from Open Dental's
+  database, with a user that can **only read** (`od_db.py`).
+- **Writes for the server**: whole jobs done by Open Dental itself, signed in as one of the clinic's own users
+  (`hidden_od.py`, see "Writing without Open Dental's API").
+- **Tells the server when something changes**: every 5 seconds it looks which appointments changed. Every minute it also
+  looks for deleted appointments.
 
 ### Read-only database user (made by itself)
 
@@ -45,24 +29,8 @@ At its first start (`run` or `check`), when `agent.json` has no database user, t
    `agent_database.json` next to it.
 3. A new install file downloaded from the dashboard keeps that user (read from `agent_database.json`): no new step.
 
-It can't when Open Dental keeps its password scrambled (`MySQLPassHash`; the agent never decodes it). Then the log
-says so, the agent works through the API Service only, and Profound runs this once on that computer:
-
-```
-.\ProfoundAgent.exe setup-database
-```
-
-It asks for a database administrator's login (typed hidden, never saved). Then `check` shows "Open Dental's
-database can be read" and "the database user can only read".
-
-### Check the database's answers against the API Service
-
-```
-.\ProfoundAgent.exe compare
-```
-
-The same reads from both, side by side. It prints `SAME` or `DIFF` per read, with field **names** only (never patient
-data). Send the `DIFF` lines to Profound before relying on the database.
+It can't when Open Dental keeps its password scrambled (`MySQLPassHash`; the agent never decodes it). The setup then asks
+for the database's password once (hidden, never saved).
 
 ## Online bookings when Open Dental can't be written
 
@@ -82,7 +50,7 @@ A Profound admin opens the clinic's **Agent** tab (Open Dental clinics):
 
 1. **Make the agent token.** It's random, kept encrypted in the dashboard's store (Supabase), and never shown. The
    route stays `cloud`, so nothing changes for the clinic yet.
-2. **Download agent.json.** Everything is filled in (server, clinic, token, both keys) except the read-only database
+2. **Download agent.json.** Everything is filled in (server, clinic, token; no Open Dental key) except the read-only database
    user, which the agent makes by itself at its first start. Each download is recorded in the Activity log.
 3. Once the agent runs at the clinic, the tab shows **Online**, its computer and version.
 4. **Switch the route:** `agent` (only once it's online) or `agent_then_cloud` (the cloud while the agent is offline).
@@ -107,45 +75,10 @@ This makes `agent\dist\ProfoundAgent.exe` (Python is included in the file), plus
 
 ## Try it on your own Open Dental first
 
-1. **API Service running.** In Open Dental: Tools > Misc Tools > Service Manager. `OpenDentalAPIService` should
-   be there and running. It is installed with Open Dental 24.3.61, 24.4.33, 25.1.2 or later when the API is used.
-   The key must be enabled: Setup > Advanced Setup > API.
-2. **Settings.** In `agent\dist`, copy `agent.example.json` to `agent.json` and fill in: `clinic` (the clinic id on
-   the server), `agent_token`, `developer_key`, `customer_key` (the key of that Open Dental). Leave `opendental` as
-   it is.
-3. **Check.** In a Command Prompt in `agent\dist`:
-   ```
-   ProfoundAgent.exe check
-   ```
-   Every line should say `OK`. A `FAIL` line says what to fix.
-4. **Read-only database user:** made by itself at the first start (see above); `setup-database` only if the log asks for it. Then `check` again, then
-   `ProfoundAgent.exe compare`.
-5. **Look without sending.** Change an appointment in Open Dental, then:
-   ```
-   ProfoundAgent.exe once
-   ```
-   It lists the appointments changed in the last hour (only numbers). It sends nothing.
-
-## If the API Service shows "Running" but doesn't answer
-
-Found on a real computer (Dec 14): the service was "Installed, Running" in Service Manager, but nothing listened on
-port 30223. Its log (`C:\Program Files (x86)\Open Dental\OpenDentalAPIService\Logger\APIService`) repeated
-"Entering InitDatabaseConnection" every 11 seconds, because its settings file `OpenDentalWebConfig.xml` was missing.
-Without it the service can't reach the database and never opens its port.
-
-The fix, in PowerShell as administrator:
-
-```
-Copy-Item "C:\Program Files (x86)\Open Dental\OpenDentalEConnector\OpenDentalWebConfig.xml" "C:\Program Files (x86)\Open Dental\OpenDentalAPIService\OpenDentalWebConfig.xml"
-Restart-Service OpenDentalAPIService
-netstat -ano | findstr ":30223"
-```
-
-`ProfoundAgent.exe check` spots this case and prints the same fix.
-
-- The first answer after the service starts can take a while, because it checks the keys with Open Dental once
-  (then good for six hours). `check` waits and tries once more.
-- Use `127.0.0.1` rather than `localhost` in `agent.json`: some computers refuse localhost's IPv6 address.
+1. Build it, then run `agent\dist\ProfoundAgent.exe`: the setup installs it, as at a clinic.
+2. `C:\ProgramData\ProfoundAgent\ProfoundAgent.exe check` (administrator): every line should say `OK`.
+3. **Look without sending.** Change an appointment in Open Dental, then `ProfoundAgent.exe once` lists the appointments changed
+   in the last hour (only numbers). It sends nothing.
 
 ## Install at a clinic (one double-click)
 
@@ -157,10 +90,11 @@ netstat -ano | findstr ":30223"
 It then, by itself:
 - copies the program and the install file to `C:\ProgramData\ProfoundAgent` (administrators only) and deletes the
   install file from Downloads (it holds the clinic's keys)
-- fixes Open Dental's API Service when its settings file is missing
 - makes the read-only database user with Open Dental's own login. Only if Open Dental keeps its database password
-  scrambled, it asks for it once (hidden, used once, never saved or sent); Enter skips it
-- installs the Windows service **Profound Agent** (starts with Windows, after the API Service, restarts itself,
+  scrambled, it asks for it once (hidden, used once, never saved or sent)
+- asks which of the clinic's Open Dental users to sign in as, and the password. There's no way around it: without it
+  nothing is installed, and a program that was running before goes on as it was
+- installs the Windows service **Profound Agent** (starts with Windows, restarts itself,
   nobody needs to be signed in) and starts it
 - checks it reached Profound's server, and says in plain words what's done
 
@@ -174,22 +108,16 @@ and keeps the database user. To remove it, in an administrator Command Prompt:
 ## The right computer (Dec 20)
 
 The program belongs on the computer holding Open Dental's data (it's on whenever Open Dental works). The installer
-reads Open Dental's own settings on the computer it runs on (`FreeDentalConfig.xml`, else the API Service's /
-eConnector's `OpenDentalWebConfig.xml`, `<ComputerName>`). If that's another computer, it says so by name and asks:
-
-- **Install it there for me (Y):** an administrator login for that computer is asked (used once, never saved). The
-  program and the install file are copied to `\\<computer>\C$\ProgramData\ProfoundAgentSetup` and Windows there
-  runs the installer once through a one-time service (`ProfoundAgentSetup`, WinSW), which is removed after. The
-  result is shown here. Windows often refuses this on small office networks (no domain), with file sharing off, or
-  antivirus: then it says so.
-- **Otherwise (N, or refused):** plain steps: copy the extracted folder to that computer (USB stick or a shared
-  folder), double-click the program there, delete the copies.
+reads Open Dental's own settings on the computer it runs on (`FreeDentalConfig.xml`, else an API Service's /
+eConnector's `OpenDentalWebConfig.xml` when there is one, `<ComputerName>`). If that's another computer, it says so by name
+and gives plain steps: copy the extracted folder there (USB stick or a shared folder), double-click the program there,
+delete the copies. It can't be installed from here: the clinic signs in to Open Dental on the computer that keeps it.
 
 `ProfoundAgent.exe install --here` installs on this computer anyway (Profound only).
 
 ## Computer health (Dec 20)
 
-Every minute the program reports (agent/health.py, `POST /agent/health`): Open Dental's API Service running, Open
+Every minute the program reports (agent/health.py, `POST /agent/health`): the hidden Open Dental ready, Open
 Dental's data readable, disk and memory, a Windows restart waiting, its clock. What happened while it was off is
 worked out at the next start: shut down properly, the program stopped (an update), lost power or crashed (Windows
 events 41 / 6008), restarted without a proper shutdown, the program stopped by itself, asleep, no internet. Events
@@ -198,7 +126,7 @@ wait in `health_outbox.json` until the server has them.
 On the dashboard's Clinic computer tab: "Checks on the computer", "What happened", and **Send details to Profound**
 (the computer sends its last log lines and settings, no keys, passwords or patient details, downloadable as a text
 file). The Overview's "Computer offline" says why (shut down properly, or no goodbye). Emails only for problems while
-the computer is on, after 10 minutes (API Service stopped, data unreadable, disk almost full) and a clock 5+ minutes
+the computer is on, after 10 minutes (Open Dental not signed in, data unreadable, disk almost full) and a clock 5+ minutes
 off. Never for a normal shutdown.
 
 ## Updates (by itself)
@@ -246,6 +174,6 @@ nobody sees (`hidden_od.py` + `odbridge/ProfoundOD.exe`, both packed into `Profo
 - One hidden Open Dental starts with Windows and is kept running. The server sends whole jobs (`/profound/job`).
 - Everything is in `C:\ProgramData\ProfoundAgent\od`: the program, the two sign-ins (encrypted for that computer) and its log
   `odbridge_serve.log`.
-- Skipped (Enter) or not given: writes go to Open Dental's API Service, as before. Run the installer again to add or change it.
+- The sign-in is required (Patrice, Dec 22). To change the sign-in, run the installer again.
 - After two refused sign-ins it tries only once an hour, so Open Dental doesn't lock the clinic's account.
 - To build while a hidden Open Dental runs from the project folder: `agent\odbridge\ProfoundOD.exe ui-serve stop` first.

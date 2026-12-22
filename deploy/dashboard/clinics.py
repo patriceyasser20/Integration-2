@@ -537,7 +537,13 @@ def overview(cid, start=None):
     hb = _load(cid, "heartbeat.json")
     beat = hb.get("at")
     health, health_label, health_note = "unknown", "No signal", "No heartbeat yet: the sync hasn't reported in."
-    if isinstance(beat, (int, float)):
+    if hb.get("setup"):
+        import clinic_registry
+        health, health_label, health_note = (
+            ("red", "Stopped", "Stopped from the dashboard: press Start on its Setup page to turn it on again.")
+            if clinic_registry.stopped(cid) else
+            ("unknown", "Setting up", "Not started yet: finish its Setup page."))
+    elif isinstance(beat, (int, float)):
         age = time.time() - beat
         if age < 10 * 60:
             health, health_label, health_note = "green", "Running", "The sync reported in the last 10 minutes."
@@ -707,12 +713,9 @@ def agent_checks(st):
     if not h:
         return []
     rows = []
-    api = h.get("api_service")
     own = OPENDENTAL_STATE.get(h.get("opendental"))      # Dec 22: Open Dental itself does the writes on this computer
     if own:
         rows.append(("Open Dental's connection", own[0] == "ok", own[1]))
-    elif api and api != "MISSING":
-        rows.append(("Open Dental's connection", api == "RUNNING", "Working" if api == "RUNNING" else "Stopped"))
     db = h.get("database")
     if db in ("ok", "failed"):
         rows.append(("Reading Open Dental's data", db == "ok", "Working" if db == "ok" else "Not working"))
@@ -1084,13 +1087,9 @@ def sync_checks(cid, st):
     only appear when something is wrong with them."""
     rows = []
     h = (st or {}).get("health") or {}
-    api = h.get("api_service")
     own = OPENDENTAL_STATE.get(h.get("opendental"))
     if own:
         rows.append(("Writing into Open Dental", own[0], own[1]))
-    elif api and api != "MISSING":
-        rows.append(("Writing into Open Dental", "ok" if api == "RUNNING" else "bad",
-                     "Working" if api == "RUNNING" else "Stopped"))
     db = h.get("database")
     if db in ("ok", "failed"):
         rows.append(("Reading Open Dental", "ok" if db == "ok" else "bad", "Working" if db == "ok" else "Not working"))

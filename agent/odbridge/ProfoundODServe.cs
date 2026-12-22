@@ -193,7 +193,7 @@ namespace Profound
                                 {
                                     lastReady = 0;
                                     failures++;
-                                    refusals = startRefused ? refusals + 1 : 0;
+                                    refusals = !startRefused ? 0 : startRefusedForSure ? 2 : refusals + 1;
                                     pause = PauseAfter(failures, refusals);
                                     Problem(refusals >= 2 ? "signin" : "start");
                                     Log("FAILED to start Open Dental (try " + failures + "); trying again in " + pause + " s"
@@ -214,6 +214,7 @@ namespace Profound
                     if (LoginTime() != login)
                     {
                         login = LoginTime();
+                        Problem("");                       // that was about the old one
                         refusals = 0;
                         try { startArgs = OdUser.StartArgs(); } catch (Exception e) { Log("The new sign-in can't be read: " + e.GetType().Name); }
                     }
@@ -250,6 +251,27 @@ namespace Profound
                 }
             }
             catch (Exception) { return 4; }
+        }
+
+        static bool startRefusedForSure;                       // Open Dental said it: a wrong name or password, or a locked account
+
+        // Open Dental's own message about a sign-in it doesn't take: "Invalid username or password." or "Account has been locked
+        // due to failed log in attempts." (Userods.CheckUserAndPassword)
+        public static bool SaysRefused(string text)
+        {
+            text = (text ?? "").ToLowerInvariant();
+            return text.Contains("invalid username") || text.Contains("username or password") || text.Contains("account has been locked");
+        }
+
+        static bool RefusedBox(IntPtr desk, int pid)
+        {
+            foreach (IntPtr h in RealWindows(desk, pid))
+            {
+                bool said = false;
+                EnumChildWindows(h, delegate (IntPtr c, IntPtr l) { if (SaysRefused(WindowText(c))) said = true; return !said; }, IntPtr.Zero);
+                if (said) return true;
+            }
+            return false;
         }
 
         static bool startRefused;                              // the last start ended on some window other than the main one
@@ -315,7 +337,7 @@ namespace Profound
         // Starts a signed-in Open Dental on the hidden desktop and waits until only its main window is open.
         static int StartKept(string folder, string exe, IntPtr desk)
         {
-            startRefused = false;
+            startRefused = startRefusedForSure = false;
             var si = new STARTUPINFO();
             si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
             si.lpDesktop = @"WinSta0\" + DesktopName;
@@ -334,6 +356,13 @@ namespace Profound
             {
                 Thread.Sleep(1000);
                 if (proc.HasExited) { Log("Open Dental closed by itself (exit code " + proc.ExitCode + ")"); return 0; }
+                if (RefusedBox(desk, pid))
+                {
+                    startRefused = startRefusedForSure = true;
+                    Log("Open Dental didn't accept the user name and password");
+                    Close(desk, pid);
+                    return 0;
+                }
                 List<IntPtr> tops = TopWindows(desk, (uint)pid);
                 string sig = Signature(tops);
                 if (sig != last) { last = sig; stableSince = watch.Elapsed.TotalSeconds; }

@@ -292,6 +292,25 @@ check("...his note says he shares Maria's details (not 'someone else's number'),
       any("Booked in the same visit as Maria Gomez" in n[1] and "PLEASE CHECK" not in n[1] for n in fam.notes if n[0] != fid)
       and len(fam.renamed) == 1)
 check("...both bookings say the cell was verified", sum("verified by text: Yes" in n[1] for n in fam.notes) == 2)
+
+print("--- (Dec 22) the code's contact is booked under the SAME name; then someone else books with that phone")
+two = GHL()
+scheduler._clients = lambda: (None, two)
+scheduler._hits.clear()
+c.post("/scheduler/verify/send", json={"phone": "12267741474", "first_name": "Api", "last_name": "Free"})
+t2 = c.post("/scheduler/verify/check", json={"phone": "12267741474", "code": code_of(two.sms[-1][1])}).get_json()["token"]
+first_id = two.contacts["+12267741474"]["id"]
+for f_, l_, hour in (("Api", "Free", "14:00"), ("Apifree", "Profound", "15:00")):
+    r = c.post("/scheduler/book_many", json={"form": "main", "appointments": [
+        dict(BODY, first_name=f_, last_name=l_, email=f"{f_}@test.com".lower(), phone="+12267741474", phone_token=t2, time=hour,
+             date=(d + timedelta(days=28)).isoformat())]})
+    check(f"{f_} {l_} is booked", r.status_code == 200)
+other = [m for m in two.made if m[0] == "Apifree"]
+check("the first patient keeps their contact: the second name doesn't take it over", two.renamed == []
+      and two.contacts["+12267741474"]["firstName"] == "Api")
+check("...the second gets a contact of their own, without the phone, tagged as sharing it",
+      len(other) == 1 and other[0][2] == "" and "Shared contact details" in other[0][4])
+check("...and the note is used up", pv.claim(first_id, "+12267741474") is False)
 scheduler._clients = lambda: (None, ghl)
 scheduler._hits.clear()   # (many test bookings from one address: the per-hour limit isn't what's tested here)
 print("--- only Demo Dental's forms (until it's proven)")

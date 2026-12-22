@@ -59,7 +59,7 @@ A shared value doesn't count for these. A clinic missing one is **not started**:
 | `<ID>__GHL_LOCATION_ID` | GHL sub-account → Settings → Business Profile (Location ID) |
 | `<ID>__GHL_PIPELINE_ID`, `<ID>__GHL_STAGE_ID_NEW_APPOINTMENT` | `python tools/list_ids.py` |
 | `<ID>__WEBHOOK_SECRET` | Make one up: long and random, different for each clinic |
-| `<ID>__OPENDENTAL_CUSTOMER_KEY` | Open Dental developer portal. Not needed for an Oryx clinic. |
+| `<ID>__OPENDENTAL_CUSTOMER_KEY` | Open Dental developer portal. Not needed for an Oryx clinic, nor for a clinic whose computer runs the Profound program (its `AGENT_TOKEN`; clinics added on the dashboard since Dec 22 work this way). |
 
 ### Settings each clinic SHOULD give itself
 

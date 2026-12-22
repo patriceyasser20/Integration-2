@@ -50,10 +50,10 @@ check("the second click with the same code adds nothing and opens the same clini
       and set(clinic_registry.clinics()) - before == new)
 check("the activity log has one 'added clinic' for it", len(added()) == 1)
 
-# a refused try (a missing key) doesn't use the code up: fixed and sent again, it adds the clinic
+# a refused try (a missing name) doesn't use the code up: fixed and sent again, it adds the clinic
 once2 = once_of(a.get("/dashboard/clinics/new").get_data(as_text=True))
 before = set(clinic_registry.clinics())
-bad = a.post("/dashboard/clinics/new", data=dict(form, once=once2, OPENDENTAL_CUSTOMER_KEY=""))
+bad = a.post("/dashboard/clinics/new", data=dict(form, once=once2, name=" "))
 good = a.post("/dashboard/clinics/new", data=dict(form, once=once2))
 check("a refused try keeps the code: the corrected form still adds the clinic",
       bad.status_code == 200 and good.status_code == 302 and len(set(clinic_registry.clinics()) - before) == 1)

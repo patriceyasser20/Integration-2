@@ -105,11 +105,10 @@ check("downloads as one zip named for the clinic", r.status_code == 200
 check("...with the program, the install file and the clinic's guide, side by side",
       sorted(files) == ["How to install.pdf", "ProfoundAgent.exe", "agent.json"] and files["ProfoundAgent.exe"] == PROGRAM
       and files["How to install.pdf"].startswith(b"%PDF"))
-check("...the install file has the server, the clinic, its token and both keys",
-      f.get("clinic") == "od300001" and f.get("agent_token") == token and f.get("customer_key") == "LAKE-KEY"
-      and f.get("developer_key") == "DEV-KEY" and f.get("server", "").startswith("https://"))
-check("...the database user left for the program to make", f.get("database", {}).get("user") == ""
-      and f.get("database_reads") == "fallback")
+check("...the install file has the server, the clinic, its token, and no Open Dental key at all (Dec 22: nothing there needs one)",
+      f.get("clinic") == "od300001" and f.get("agent_token") == token and "customer_key" not in f
+      and "developer_key" not in f and "opendental" not in f and f.get("server", "").startswith("https://"))
+check("...the database user left for the program to make", f.get("database", {}).get("user") == "")
 check("...the download is in the Activity log",
       "downloaded the clinic computer's install files" in open(os.path.join(ROOT, "dashboard", "audit.jsonl")).read())
 check("...never without the page's security code",
@@ -201,7 +200,8 @@ post(a, RP, action="route", route="agent_then_cloud")
 check("...and its route is changed here now", clinic_registry.agent_settings("rend")["route"] == "agent_then_cloud"
       and (vault.get("rend", clinic_registry.KEYS) or {}).get("OPENDENTAL_ROUTE") == "agent_then_cloud")
 r = post(a, RP, action="download")
-check("its install file has its own key", json.loads(unzip(r).get("agent.json", b"{}")).get("customer_key") == "REND-KEY")
+rf = json.loads(unzip(r).get("agent.json", b"{}"))
+check("its install file has its own token and no Open Dental key", rf.get("agent_token") == clinic_registry.agent_token("rend") and "REND-KEY" not in json.dumps(rf))
 
 print("--- 9. the Clinic program page: a new version for every clinic computer (Profound admin only)")
 import io  # noqa: E402
@@ -319,8 +319,8 @@ json.dump([{"kind": "installed", "at": now - 5 * 86400},
            {"kind": "asleep", "at": now - 900, "from": now - 1500, "to": now - 1000},
            {"kind": "no_internet", "at": now - 600, "from": now - 1200, "to": now - 700}],
           open(os.path.join(folder, "agent_events.json"), "w"))
-hl = {"api_service": "STOPPED", "database": "ok", "disk_free_gb": 1.5, "disk_free_pct": 3.0, "memory_free_pct": 35.0,
-      "restart_pending": True, "clock_off": 30, "bad_since": {"api_service": now - 1200, "disk": now - 60}}
+hl = {"opendental": "signin", "database": "ok", "disk_free_gb": 1.5, "disk_free_pct": 3.0, "memory_free_pct": 35.0,
+      "restart_pending": True, "clock_off": 30, "bad_since": {"opendental": now - 1200, "disk": now - 60}}
 beat("od300001", {"route": "agent", "last_seen": now - 20, "version": "0.5.0", "computer": "FRONT-PC", "health": hl})
 html_ = a.get(PAGE).get_data(as_text=True)
 check("'What happened', newest first, in plain words, with how long each lasted",
@@ -328,7 +328,8 @@ check("'What happened', newest first, in plain words, with how long each lasted"
       and "Shut down properly" in html_ and "after 13 h" in html_ and "Back online at" in html_
       and html_.index("No internet") < html_.index("Shut down properly"))
 check("'How the sync is doing': writing into Open Dental stopped, the computer's own trouble only when wrong",
-      "How the sync is doing" in html_ and "Writing into Open Dental" in html_ and "Stopped" in html_ and "1.5 GB free (almost full)" in html_
+      "How the sync is doing" in html_ and "Writing into Open Dental" in html_
+      and "sign-in needs attention" in html_ and "1.5 GB free (almost full)" in html_
       and "Windows restart waiting" in html_ and "Memory" not in html_ and "Last change synced" in html_
       and "Online bookings waiting" in html_)
 plain(html_, "with checks and what happened")
@@ -352,7 +353,7 @@ plain(a.get(PAGE).get_data(as_text=True), "offline")
 print("--- 11. daytime alerts only (never for a normal shutdown)")
 beat("od300001", {"route": "agent", "last_seen": time.time() - 20, "health": dict(hl, clock_off=900)})
 out = server_alerts.check({"od300001": C()}, ROOT)
-check("Open Dental's API Service stopped 20 minutes: an email", "computer:od300001:api_service" in out)
+check("Open Dental not signed in for 20 minutes: an email", "computer:od300001:opendental" in out)
 check("...disk almost full only 1 minute ago: not yet (10 minutes)", "computer:od300001:disk" not in out)
 check("...the clock 15 minutes off: an email", "computer:od300001:clock" in out)
 beat("od300001", {"route": "agent", "last_seen": time.time() - 3600, "health": hl})
@@ -414,6 +415,39 @@ b = ws._agent_beat()
 check("with a token: route, last seen, version, computer", (not ws.PMS.has_pms) or (
     b and b["route"] == "agent" and b["version"] == "0.2.2" and b["computer"] == "PC-1"
     and time.time() - b["last_seen"] < 5))
+
+print("--- 14. Dec 22: a clinic with no Open Dental key at all")
+NEW = "od300099"
+clinic_registry.add(NEW, "Keyless Dental", "opendental", {}, {}, "t")
+
+
+def words(url):
+    t = a.get(url).get_data(as_text=True).split('<p class="crumbs">', 1)[-1]
+    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", "", t, flags=re.S))))
+
+
+SETUP = f"/dashboard/clinics/{NEW}/setup"
+w = words(SETUP)
+check("Setup, step 1: its computer isn't connected yet, with the way to set it up; no customer key, no key link",
+      "The clinic's computer isn't connected yet" in w and "Set up the clinic's computer" in w
+      and "ustomer key" not in w and "No Open Dental key is needed" in w)
+check("...and that's what is still missing before it can start", "Connect the clinic's computer" in w)
+check("...no 'Open Dental login' on its page (there's no login); a clinic with a key keeps it",
+      "id=\"pmslogin\"" not in a.get(SETUP).get_data(as_text=True) + a.get(f"/dashboard/opendental/{NEW}/agent").get_data(as_text=True)
+      and "id=\"pmslogin\"" in a.get("/dashboard/clinics/od300001/setup").get_data(as_text=True))
+w = words(f"/dashboard/opendental/{NEW}/agent")
+check("its Clinic computer tab is ready for the download at once", "Start the setup" not in w and "ownload" in w)
+beat(NEW, {"route": "agent", "last_seen": time.time(), "version": "0.6.5", "computer": "FRONT-1"})
+hb = json.load(open(os.path.join(ROOT, NEW, "heartbeat.json")))
+json.dump(dict(hb, setup=True), open(os.path.join(ROOT, NEW, "heartbeat.json"), "w"))
+w = words(SETUP)
+check("once its computer is connected: said, with its name, and no longer missing",
+      "The clinic's computer is connected (FRONT-1)" in w and "Connect the clinic's computer" not in w)
+row = clinics.overview(NEW)
+check("...the clinic itself isn't called running before it starts", "Setting up" in json.dumps(row, default=str) and row.get("health_label") != "Running")
+clinic_registry._mark_stopped(NEW, True)
+check("...and one stopped from the dashboard says Stopped, not 'Setting up'", clinics.overview(NEW)["health_label"] == "Stopped")
+clinic_registry._mark_stopped(NEW, False)
 
 print(f"\n{'AGENT SETUP TESTS PASSED' if not failed else f'{failed} FAILED'}")
 sys.exit(1 if failed else 0)

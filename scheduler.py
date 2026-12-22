@@ -1877,6 +1877,11 @@ def _contact(ghl, f, shares=None, info=None):
             nm, taken = want, hit["id"]   # (Dec 15) made only to text this number a code: it's this patient's
         if nm == want:
             same_id = same_id or hit.get("id")
+            if kind == "phone" and hit.get("id") and not taken:
+                # (Dec 22) booked under the very name the code was asked with: the contact is theirs from now on. Left
+                # free, the next person booking with this phone took it over, and the first patient lost their contact
+                import phone_verify
+                phone_verify.claim(hit["id"], val)
         else:
             others[kind] = hit
             if hit.get("id"):   # (Dec 16) the owner's contact, linked in the workflow's clinic email

@@ -51,6 +51,11 @@ def check_pms(config):
         rows = rows if isinstance(rows, list) else []
     except Exception as e:
         hint = ""
+        from pms.opendental import relay
+        if label.lower() == "open dental" and relay.route() != "cloud":
+            item(f"{label}: read appointments", False, "the clinic's computer isn't connected, or Open Dental's data can't be "
+                 "read there: see the Clinic computer tab")
+            return
         code = getattr(getattr(e, "response", None), "status_code", None)
         if label.lower() == "open dental" and code in (401, 403):
             hint = " - check that the customer key is entered at the clinic: Setup > Advanced Setup > API"
