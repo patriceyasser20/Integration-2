@@ -33,6 +33,7 @@ LEADS, PATIENTS AND THE CARD
 
 GHL -> Open Dental, for the contact's opportunity:
   - Appointment Date Time changed   -> the current appointment is moved
+    (not when the card still shows the contact's OTHER appointment: the sync wrote that date itself)
   - Procedures dropdown changed     -> procedures are attached / removed
   - status set to Lost / Abandoned  -> all its appointments are broken
   - opportunity DELETED in GHL      -> all its appointments are broken
@@ -223,6 +224,17 @@ def _current_key(m, opp_id):
     if not act:
         return None
     return max(act, key=lambda ke: (_entry_dt(ke[1]), int(ke[0])))[0]
+
+
+def _written_for_another(m, opp_id, key, g_dt, cancelled_too=False):
+    """The other appointment on this card whose date the card shows, or None. The card shows one appointment at a
+    time and the sync fills it in (_refresh_after_removal), so that date is ours, not a change by staff for `key`.
+    cancelled_too: also look at cancelled ones (when `key` itself has just come back)."""
+    for k, e in _entries(m, opp_id):
+        if k != key and g_dt and (cancelled_too or not e.get("cancelled")) \
+                and g_dt in (_norm_dt(e.get("ghl_dt")), _norm_dt(e.get("datetime"))):
+            return e
+    return None
 
 
 def fees_mode():
@@ -725,6 +737,11 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
                 pending_codes = (
                     is_current and bool(g_codes) and last_codes is not None and g_codes != last_codes
                 )
+                other = _written_for_another(m, opp_id, key, g_dt, cancelled_too=was_cancelled) if pending_dt else None
+                if other:   # the card still shows the patient's other appointment: ours, not a change by staff
+                    pending_dt = False
+                    if g_codes == other.get("ghl_codes"):
+                        pending_codes = False
 
                 ps = entry.get("patient_status")
                 info = _opportunity_fields(
@@ -1324,6 +1341,10 @@ def _apply_ghl_changes(apt_key, entry, opp, contact, od, ghl, m):
 
     # ---- date / time ------------------------------------------
     last_dt = entry.get("ghl_dt") or _norm_dt(entry.get("datetime"))
+    if g_dt and g_dt != last_dt and _written_for_another(m, opp_id, apt_key, g_dt):
+        log(f"Opportunity {opp_id} still shows the contact's other appointment ({g_dt}); appointment {apt_num} "
+            f"stays where it is.")
+        return
     if g_dt and g_dt != last_dt:
         od.update_appointment(apt_num, g_dt)
         entry["ghl_dt"] = g_dt
