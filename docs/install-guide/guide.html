@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Installing the Profound program at your clinic</title>
+<style>
+@font-face{font-family:Outfit;font-weight:400;src:url(../../dashboard/static/fonts/outfit-latin-400-normal.woff2)}
+@font-face{font-family:Outfit;font-weight:600;src:url(../../dashboard/static/fonts/outfit-latin-600-normal.woff2)}
+body{font:400 11pt/1.45 Outfit,sans-serif;color:#13202a;margin:0}
+h1{font-size:23pt;line-height:1.2;font-weight:600;margin:0 0 10pt}
+h2{font-size:15pt;font-weight:600;margin:16pt 0 5pt;break-after:avoid}
+p{margin:0 0 8pt}b{font-weight:600}
+ul,ol{margin:0;padding-left:18pt}li{margin:0 0 5pt;padding-left:3pt;break-inside:avoid}li::marker{color:#1d6fa0;font-weight:600}
+li ul{margin:4pt 0 0}li li{margin:0 0 2pt}
+img{display:block;border:1px solid #c6d2da;border-radius:6pt;margin:8pt 0 4pt}
+table{border-collapse:collapse;width:100%;margin-top:6pt}
+td,th{text-align:left;vertical-align:top;padding:5pt 10pt 5pt 0;border-bottom:1px solid #dbe4ea}th{font-weight:600}
+td:first-child{width:42%;font-weight:600}tr{break-inside:avoid}
+</style></head><body>
+<h1>Installing the Profound program at your clinic</h1>
+<p>This guide walks you through setting up the Profound program on your Open Dental computer. It takes about ten minutes, and you only do it once.</p>
+<p>The program puts your online bookings straight into Open Dental, and keeps your marketing tools up to date when something changes there. It works in the background, starts with the computer and keeps itself up to date.</p>
+
+<h2>What you'll need</h2>
+<ul>
+<li><b>The right computer.</b> The one that holds Open Dental's data and has Open Dental installed, usually your server or the main front desk computer. It should stay on all day.</li>
+<li><b>Someone with administrator access</b> to that computer. Usually whoever looks after IT for your office.</li>
+<li><b>An Open Dental user and its password.</b> The program works in Open Dental as this user, so its changes show under that name. The user must be allowed to add patients, and to create, move, edit and break appointments and their procedures.</li>
+<li><b>Possibly your database password.</b> Many offices are never asked for it. Your IT person or Open Dental support will know it.</li>
+<li><b>The download we sent you</b>, called something like <i>Profound setup OD123456</i>. It holds your clinic's private connection details, so don't forward it or leave it on a shared drive.</li>
+</ul>
+
+<h2>Setting it up</h2>
+<ol>
+<li><b>Put the download on the Open Dental computer.</b> The Downloads folder is fine. Your team can keep using Open Dental the whole time.</li>
+<li><b>Unzip it.</b> Right-click the download, choose <b>Extract All</b>, then click <b>Extract</b>. A new folder opens with this guide and two other files: <b>ProfoundAgent</b> and <b>agent</b>.</li>
+<li><b>Double-click ProfoundAgent</b> in that new folder, not inside the download.</li>
+<li><b>If Windows shows a blue box</b> saying "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. That's normal the first time Windows meets a new program.</li>
+<li><b>Click Yes</b> when Windows asks "Do you want to allow this app to make changes to your device?"</li>
+<li><b>The Profound setup window opens</b> and ticks off four steps by itself. It stops only when it needs something from you.</li>
+<li><b>If it asks for Open Dental's database password,</b> type it and click <b>Continue</b>. It's used once and never saved or sent.</li>
+<li><b>Choose the Open Dental user,</b> type that user's password and click <b>Sign in</b>. Pick the name you use inside Open Dental, not the database user "root". The password stays on this computer, encrypted, and is never sent to us.
+<img src="window-sign-in.png" style="width:2.75in" alt="The setup window asking for the Open Dental user and password"></li>
+<li><b>Wait a moment.</b> The program opens Open Dental in the background, where you won't see it. The first time can take up to three minutes.</li>
+<li><b>When the window says "All set",</b> all four steps are ticked. Click <b>Close</b>.
+<img src="window-all-set.png" style="width:2.75in" alt="The setup window saying All set, with the four steps ticked"></li>
+<li><b>Delete the download and the unzipped folder.</b> The program has already kept what it needs.</li>
+<li><b>Let us know you're done.</b> We'll check from our side that your computer is connected.</li>
+</ol>
+
+<h2>Once it's installed</h2>
+<ul>
+<li><b>You won't see it.</b> There's no window to keep open. It starts whenever the computer does, even before anyone signs in to Windows.</li>
+<li><b>Keep the computer on during office hours.</b> If it's off, patients can still book online, and their appointments are added to Open Dental when it's back on.</li>
+<li><b>Tell us before you change that Open Dental user's password</b>, or before you remove the user. New bookings wait until the setup is run again with the new password, and we'll send you a new download for it.</li>
+<li><b>Updates look after themselves.</b> There are no pop-ups and nothing to click. Restarts and Windows updates are fine too.</li>
+</ul>
+
+<h2>If something doesn't look right</h2>
+<table>
+<tr><th>If the window says</th><th>Here's what to do</th></tr>
+<tr><td>Open this on … <br>(another computer's name)</td><td>Open Dental's data is on that computer, so the program has to go there. Copy the whole unzipped folder to it (a USB stick works), double-click ProfoundAgent there, then delete the copies.</td></tr>
+<tr><td>The install file isn't next to this program.</td><td>It was probably opened from inside the download. Close the window, right-click the download, choose Extract All, and double-click ProfoundAgent in the new folder.</td></tr>
+<tr><td>Windows didn't give administrator rights.</td><td>Ask your IT person to sign in, double-click ProfoundAgent again, and click Yes when Windows asks.</td></tr>
+<tr><td>That password didn't work.</td><td>This is about the database password. Check it with your IT person or Open Dental support and try again.</td></tr>
+<tr><td>Open Dental didn't accept that user name and password.</td><td>Sign in to Open Dental yourself with the same user and password to check them. Then type them again in the window.</td></tr>
+<tr><td>Almost done</td><td>The program is connected, but Open Dental isn't signed in yet. Check the user name and password in Open Dental, then open ProfoundAgent again.</td></tr>
+<tr><td>The install file looks damaged, or Profound's server refused this install file.</td><td>Ask us for a new download.</td></tr>
+<tr><td>Installed, but it hasn't reached Profound's server yet.</td><td>Check that the computer is online. The program keeps trying by itself, so give it a few minutes before letting us know.</td></tr>
+</table>
+<p style="margin-top:14pt">Stuck on anything else? Send us a photo of the screen, without any passwords showing, and we'll sort it out with you.</p>
+</body></html>
