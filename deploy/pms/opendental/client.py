@@ -15,6 +15,8 @@ you were doing earlier):
 """
 
 import re
+import threading
+from contextlib import contextmanager
 
 import requests
 import config
@@ -22,7 +24,93 @@ import config
 from pms.opendental import relay
 
 
+class _Booking(threading.local):
+    now = None                   # the whole booking being made by this thread (see booking() below)
+
+
+_booking = _Booking()
+
+
 class OpenDentalClient:
+    """Where Open Dental itself does the writes on the clinic's computer (relay.program_writes()), every write below goes
+    there as a whole job. Open Dental can't save an appointment without a procedure or keep a new patient without one
+    more step, so a booking says all it needs first:
+
+        with od.booking("2027-01-05 09:00:00", prov_num=1, op=3, pattern="XXXXXX", codes=["D0150"]):
+            patient = od.create_patient(...)        # a new patient: the patient AND the appointment, in one job
+            apt = od.create_appointment(...)        # already there then; for a known patient: the booking, with its codes
+            od.attach_procedure(...)                # already on it
+
+    Through the API nothing changes: booking() only remembers."""
+
+    @contextmanager
+    def booking(self, apt_datetime, prov_num=None, op=None, pattern=None, codes=()):
+        before, _booking.now = _booking.now, {"when": str(apt_datetime), "prov": prov_num, "op": op, "pattern": pattern,
+                                              "codes": list(dict.fromkeys(str(c) for c in codes or ())), "apt": None,
+                                              "pat": None}
+        try:
+            yield
+        finally:
+            _booking.now = before
+
+    @staticmethod
+    def whole_jobs():
+        return relay.program_writes()
+
+    @staticmethod
+    def _slot(when, prov, op, pattern, codes):
+        pattern = pattern or getattr(config, "OPENDENTAL_DEFAULT_APPT_PATTERN", "//XXXXXXXX//")
+        return {"date": str(when)[:10], "time": str(when)[11:16], "prov": prov, "chair": op, "pattern": pattern,
+                "codes": " ".join(codes or [str(config.OPENDENTAL_DEFAULT_PROC_CODE)])}
+
+    def _new_patient_job(self, first_name, last_name, phone, email, birthdate, gender):
+        b = _booking.now
+        if not b:
+            raise RuntimeError("a new patient goes into Open Dental together with an appointment (od.booking)")
+        job = dict(self._slot(b["when"], b["prov"], b["op"], b["pattern"], b["codes"]), do="new_patient", new="yes",
+                   first=first_name, last=last_name, phone=self._phone_digits(phone), email=email or "",
+                   birthdate=birthdate or "", gender=gender if gender in ("Male", "Female") else "")
+        try:
+            a = relay.program_job(job)
+        except requests.HTTPError as e:
+            a = getattr(e, "answer", None) or {}
+            if not a.get("pat"):
+                raise
+            # The patient is there but not the appointment: said, so the caller remembers the patient; its
+            # create_appointment then books it (or says why it can't).
+        else:
+            b.update(apt=a.get("apt") or None, pat=a["pat"])
+        return self.get_patient(a["pat"])
+
+    def _book_job(self, pat_num, apt_datetime, prov_num, op, is_new_patient, pattern):
+        b = _booking.now
+        if b and b["apt"] and str(b["pat"]) == str(pat_num) and b["when"] == str(apt_datetime):
+            return self.get_appointment(b["apt"])          # made together with the patient
+        job = dict(self._slot(apt_datetime, prov_num, op, pattern, b["codes"] if b else []), do="book", pat=pat_num)
+        if is_new_patient is not None:
+            job["new"] = "yes" if is_new_patient else "no"
+        a = relay.program_job(job)
+        if b:
+            b.update(apt=a["apt"], pat=pat_num)
+        return self.get_appointment(a["apt"])
+
+    def set_procedures(self, apt_num, codes):
+        """The whole list of codes the appointment should have (whole jobs only)."""
+        return relay.program_job({"do": "procedures", "apt": apt_num, "codes": " ".join(dict.fromkeys(codes))})
+
+    def fill_contact_if_missing(self, pat_num, phone=None, email=None):
+        """A phone / email for a patient who has none in Open Dental (whole jobs only). What's there is never replaced.
+        Returns the names of what was filled in."""
+        p = self.get_patient(pat_num)
+        want = {}
+        digits = self._phone_digits(phone)
+        if len(digits) == 10 and not any(self._phone_digits(p.get(k)) for k in ("WirelessPhone", "HmPhone", "WkPhone")):
+            want["phone"] = digits
+        if str(email or "").strip() and not str(p.get("Email") or "").strip():
+            want["email"] = str(email).strip()
+        if want:
+            relay.program_job(dict(want, do="details", pat=pat_num))
+        return sorted(want)
     def __init__(self):
         if not config.OPENDENTAL_DEVELOPER_KEY or not config.OPENDENTAL_CUSTOMER_KEY:
             raise ValueError(
@@ -154,6 +242,9 @@ class OpenDentalClient:
         cur = str(self.get_patient(pat_num).get("Birthdate") or "")
         if cur and not cur.startswith("0001") and cur != "0000-00-00":
             return False
+        if self.whole_jobs():
+            relay.program_job({"do": "details", "pat": pat_num, "birthdate": birthdate})
+            return True
         resp = self._http.put(f"{self.base_url}/patients/{pat_num}", headers=self.headers,
                             json={"Birthdate": birthdate}, timeout=30)
         self._raise_for_status(resp)
@@ -292,6 +383,8 @@ class OpenDentalClient:
         )
         if existing:
             return existing
+        if self.whole_jobs():
+            return self._new_patient_job(first_name, last_name, phone, email, birthdate, gender)
 
         payload = {
             "LName": last_name,
@@ -324,6 +417,8 @@ class OpenDentalClient:
         checkbox; None leaves it alone. If this Open Dental version doesn't
         accept the field, the appointment is created without it.
         """
+        if self.whole_jobs():
+            return self._book_job(pat_num, apt_datetime, prov_num, op, is_new_patient, pattern)
         payload = {
             "PatNum": pat_num,
             "AptDateTime": apt_datetime,
@@ -365,6 +460,12 @@ class OpenDentalClient:
         schedule, so confirm proc_code and the resulting fee are what
         you expect before relying on this in production.
         """
+        if self.whole_jobs():
+            b = _booking.now
+            if b and str(b["apt"]) == str(apt_num) and str(proc_code) in (b["codes"] or [str(config.OPENDENTAL_DEFAULT_PROC_CODE)]):
+                return {}                                   # it went with the booking
+            have = [str(p.get("procCode") or p.get("ProcCode") or "") for p in self.get_procedures_for_appointment(apt_num)]
+            return self.set_procedures(apt_num, [c for c in have if c] + [str(proc_code)])
         payload = {
             "PatNum": pat_num,
             "AptNum": apt_num,
@@ -384,6 +485,8 @@ class OpenDentalClient:
 
     def delete_procedure(self, proc_num):
         """Remove a procedure from the chart (DELETE /procedurelogs/{ProcNum})."""
+        if self.whole_jobs():
+            raise RuntimeError("procedures change as a whole list on this clinic's computer (od.set_procedures)")
         resp = self._http.delete(
             f"{self.base_url}/procedurelogs/{proc_num}",
             headers=self.headers,
@@ -424,6 +527,10 @@ class OpenDentalClient:
     def update_appointment(self, apt_num, apt_datetime, pattern=None):
         """Move an existing appointment to a new date/time (and, if `pattern`
         is given, change its length: one character = 5 minutes)."""
+        if self.whole_jobs():
+            relay.program_job({"do": "move", "apt": apt_num, "date": str(apt_datetime)[:10],
+                               "time": str(apt_datetime)[11:16], "pattern": pattern or ""})
+            return self.get_appointment(apt_num)
         body = {"AptDateTime": apt_datetime}
         if pattern:
             body["Pattern"] = pattern
@@ -448,6 +555,9 @@ class OpenDentalClient:
             send_to_unscheduled_list = bool(
                 getattr(config, "OPENDENTAL_BREAK_SEND_TO_UNSCHEDULED", True)
             )
+        if self.whole_jobs():
+            return relay.program_job({"do": "break", "apt": apt_num, "type": break_type or "Cancelled",
+                                      "then": "unscheduled" if send_to_unscheduled_list else "leave"})
         body = {"sendToUnscheduledList": send_to_unscheduled_list}
         if break_type:
             body["breakType"] = break_type
@@ -520,6 +630,9 @@ class OpenDentalClient:
     def set_confirmed(self, apt_num, status_name):
         """Set the appointment's confirmation status by name and CHECK that Open Dental really changed it
         (Open Dental ignores fields it doesn't recognise and still answers 200). Raises if it didn't."""
+        if self.whole_jobs():
+            relay.program_job({"do": "confirm", "apt": apt_num, "status": status_name})   # it reads it back itself
+            return self.get_appointment(apt_num)
         defnum = self.confirmation_defnum(status_name)
         if defnum is None:
             raise RuntimeError(
@@ -560,4 +673,4 @@ class OpenDentalClient:
             )
         if resp.status_code >= 400:
             print(f"  DEBUG - Open Dental response body: {resp.text}")
-        resp.raise_for_status()
+        resp.raise_for_status()

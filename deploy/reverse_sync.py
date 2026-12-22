@@ -40,6 +40,7 @@ from datetime import datetime
 import config
 from pms.opendental.client import OpenDentalClient
 from ghl_client import GHLClient
+from pms.base import booking, whole_jobs
 
 REVERSE_STATE_FILE = "reverse_sync_state.json"
 
@@ -235,15 +236,17 @@ def run_reverse_sync_once():
             phone = contact.get("phone", "")
             email = contact.get("email", "")
 
-            patient = od.create_patient(first_name, last_name, phone, email)
-            pat_num = patient.get("PatNum")
+            # The procedures staff picked in GHL; the default code if none were selected.
+            proc_codes = get_selected_proc_codes(opp, contact, field_ids)
+            if not proc_codes:
+                proc_codes = [config.OPENDENTAL_DEFAULT_PROC_CODE]
+                print("  No procedures selected in GHL -- using default procedure code.")
 
-            appointment = od.create_appointment(
-                pat_num=pat_num,
-                apt_datetime=apt_datetime,
-                prov_num=config.OPENDENTAL_DEFAULT_PROV_NUM,
-                op=config.OPENDENTAL_DEFAULT_OPERATORY,
-            )
+            slot = {"prov_num": config.OPENDENTAL_DEFAULT_PROV_NUM, "op": config.OPENDENTAL_DEFAULT_OPERATORY}
+            with booking(od, apt_datetime, codes=proc_codes, **slot):
+                patient = od.create_patient(first_name, last_name, phone, email)
+                pat_num = patient.get("PatNum")
+                appointment = od.create_appointment(pat_num=pat_num, apt_datetime=apt_datetime, **slot)
             apt_num = appointment.get("AptNum")
 
             # Record this opportunity as handled the moment the appointment
@@ -253,14 +256,7 @@ def run_reverse_sync_once():
             save_synced_opp_ids(synced_opp_ids)
             mark_apt_as_synced(apt_num)
 
-            # Attach the procedures staff picked in GHL; fall back to the
-            # default code if none were selected.
-            proc_codes = get_selected_proc_codes(opp, contact, field_ids)
-            if not proc_codes:
-                proc_codes = [config.OPENDENTAL_DEFAULT_PROC_CODE]
-                print("  No procedures selected in GHL -- using default procedure code.")
-
-            for code in proc_codes:
+            for code in ([] if whole_jobs(od) else proc_codes):   # a whole booking has them already
                 try:
                     od.attach_procedure(
                         pat_num,

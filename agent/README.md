@@ -230,3 +230,22 @@ no patient names.
 - (Optional) Sign `ProfoundAgent.exe` so the first install doesn't show the SmartScreen warning: decided against
   for now (Dec 15); updates don't need it.
 - Store the keys encrypted by Windows instead of in `agent.json`.
+
+## The program's own moves
+
+Open Dental moves an appointment by way of its Unscheduled List, which the server reads as a cancellation. While the
+program moves one (`Agent.run_move`, `own_moves.py`), it tells the server nothing about that appointment and answers
+reads with how it was; the server hears once, when the move is finished. A move that stops halfway shows on the
+dashboard's Problems screen ("Move not finished") until the clinic puts the appointment back, breaks it or deletes it.
+
+## Writing without Open Dental's API (0.6.0)
+
+The installer asks for one of the clinic's own Open Dental users. With it, Open Dental itself does the writes on a desktop
+nobody sees (`hidden_od.py` + `odbridge/ProfoundOD.exe`, both packed into `ProfoundAgent.exe` by `build.cmd`):
+
+- One hidden Open Dental starts with Windows and is kept running. The server sends whole jobs (`/profound/job`).
+- Everything is in `C:\ProgramData\ProfoundAgent\od`: the program, the two sign-ins (encrypted for that computer) and its log
+  `odbridge_serve.log`.
+- Skipped (Enter) or not given: writes go to Open Dental's API Service, as before. Run the installer again to add or change it.
+- After two refused sign-ins it tries only once an hour, so Open Dental doesn't lock the clinic's account.
+- To build while a hidden Open Dental runs from the project folder: `agent\odbridge\ProfoundOD.exe ui-serve stop` first.

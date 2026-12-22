@@ -246,6 +246,7 @@ class Health:
     def snapshot(self):
         p, a = self.probe, self.agent
         api = p.service_state("OpenDentalAPIService")
+        writes = a.hidden.state() if getattr(a, "writes_itself", False) else None    # Open Dental itself does the writes
         db = "off"
         if getattr(a, "reader", None):
             try:
@@ -255,13 +256,14 @@ class Health:
                 db = "failed"
                 self.error(f"Open Dental's data couldn't be read: {type(e).__name__}: {e}")
         free_gb, free_pct = p.disk()
-        snap = {"api_service": api, "database": db, "disk_free_gb": free_gb, "disk_free_pct": free_pct,
+        snap = {"api_service": api, "opendental": writes, "database": db, "disk_free_gb": free_gb, "disk_free_pct": free_pct,
                 "memory_free_pct": p.memory_free_pct(), "restart_pending": p.restart_pending(),
                 "clock": self.now(), "boot": self.state.get("boot"), "windows": p.windows(),
                 "api_ok_at": getattr(a, "api_ok_at", None), "api_error": scrub(getattr(a, "api_error", "") or ""),
                 "errors": list(self.errors), "version": self.version}
         snap["bad_since"] = {
-            "api_service": self._flag("api_service", api not in (None, "RUNNING", "MISSING")),
+            "api_service": self._flag("api_service", not writes and api not in (None, "RUNNING", "MISSING")),
+            "opendental": self._flag("opendental", writes not in (None, "ready")),
             "database": self._flag("database", db == "failed"),
             "disk": self._flag("disk", free_gb is not None and (free_gb < 2 or (free_pct or 100) < 5)),
         }

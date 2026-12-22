@@ -20,6 +20,11 @@ HOW A REQUEST TRAVELS (the clinic needs no open port: the agent always calls us)
        and posts Open Dental's answer to POST /agent/results.
     3. The caller gets that answer as if Open Dental had answered it directly: same status, text and headers.
 
+WHOLE JOBS (Dec 22): on a computer where the clinic gave its own Open Dental sign-in, Open Dental itself does the
+writes (agent/hidden_od.py) and the agent says so (X-Agent-Writes: program). Then the client sends a whole job (book
+= patient, time, chair and procedures in one) with program_job() instead of single API changes. It never goes to
+Open Dental's cloud, whatever the route.
+
 A job the agent never took (offline) is sent to the cloud only with agent_then_cloud. A job the agent TOOK is never
 sent anywhere else: the agent may already have done it (a booking made twice would be a double booking).
 """
@@ -42,7 +47,9 @@ _lock = threading.Condition()
 _queue = []                  # jobs waiting for the agent (oldest first)
 _jobs = {}                   # id -> _Job, until answered or given up
 _ids = itertools.count(1)
-_state = {"last_seen": 0.0, "version": "", "host": ""}
+_state = {"last_seen": 0.0, "version": "", "host": "", "program": False}
+PROGRAM_PATH = "/profound/job"
+PROGRAM_TIMEOUT = 320        # a job in Open Dental: usually 5 to 20 seconds; it may have to wait for Open Dental to start
 
 
 def route():
@@ -75,6 +82,35 @@ def health(snapshot):
 def update_progress(progress):
     """Dec 20: how the computer's update to a newer program is going (the dashboard's progress line)."""
     _state["update"] = progress
+
+
+def program_writes():
+    """Open Dental itself does this clinic's writes on its computer: whole jobs, not single API changes."""
+    return route() != "cloud" and bool(_state["program"])
+
+
+def program_job(fields):
+    """Runs one whole job on the clinic's computer: its answer {"result", "apt", "pat", "changed", "why"}. Raises like an
+    Open Dental outage when the computer can't be reached or Open Dental isn't ready there: the change then waits."""
+    base = str(getattr(config, "OPENDENTAL_BASE_URL", "")).rstrip("/") or "https://api.opendental.com/api/v1"
+    url = base + PROGRAM_PATH
+    r = _through_agent("POST", url, PROGRAM_PATH, {"json": fields, "timeout": PROGRAM_TIMEOUT}, cloud_if_untaken=False)
+    try:
+        a = r.json()
+    except ValueError:
+        a = None
+    if r.status_code != 200 or not isinstance(a, dict) or not a.get("result"):
+        raise _fail("POST", url, "the answer about the job couldn't be read")
+    if a["result"] == "retry":
+        raise _fail("POST", url, f"Open Dental on the clinic's computer isn't ready ({str(a.get('why') or '')[:200]})")
+    if a["result"] not in ("done", "already"):
+        what = {"refused": "it can't be done as asked", "failed": "it stopped, nothing was changed",
+                "unfinished": "it stopped halfway"}.get(a["result"], a["result"])
+        res = AgentResponse(409 if a["result"] == "refused" else 500, _json.dumps(a), {}, url)
+        e = requests.HTTPError(f"Open Dental on the clinic's computer: {what} ({str(a.get('why') or '')[:200]})", response=res)
+        e.answer = a
+        raise e
+    return a
 
 
 # ── The client side: what pms/opendental/client.py calls instead of requests.get / post / put / delete ──
@@ -251,7 +287,7 @@ def _through_agent(method, url, path, kw, cloud_if_untaken):
 on_back = None      # Dec 20: called when the computer is heard from after being off (webhook_server.computer_back)
 
 
-def seen(version="", host=""):
+def seen(version="", host="", program=None):
     was_off = bool(_state["last_seen"]) and time.time() - _state["last_seen"] >= OFFLINE_AFTER_SECONDS
     _state["last_seen"] = time.time()
     if was_off and on_back:
@@ -263,6 +299,8 @@ def seen(version="", host=""):
         _state["version"] = str(version)[:40]
     if host:
         _state["host"] = str(host)[:80]
+    if program is not None:
+        _state["program"] = str(program) == "program"
 
 
 def take_jobs(wait=LONG_POLL_SECONDS):
@@ -285,6 +323,16 @@ def take_jobs(wait=LONG_POLL_SECONDS):
     return [j.wire() for j in got]
 
 
+def program_started():
+    """The agent has just started: what the one before it took and never answered is lost (tried again by the caller)."""
+    with _lock:
+        for job in [j for j in _jobs.values() if j.taken and not j.done.is_set()]:
+            _jobs.pop(job.id, None)
+            job.result = {"error": "the program on the clinic's computer restarted meanwhile"}
+            job.done.set()
+        _lock.notify_all()
+
+
 def give_results(results):
     """The agent's answers. Returns how many matched a job still waiting."""
     seen()
@@ -305,4 +353,4 @@ def _reset_for_tests():
     with _lock:
         _queue.clear()
         _jobs.clear()
-        _state.update(last_seen=0.0, version="", host="")
+        _state.update(last_seen=0.0, version="", host="", program=False)

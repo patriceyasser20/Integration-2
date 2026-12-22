@@ -362,6 +362,8 @@ check("the computer off: no computer emails at all", not [k for k in server_aler
 print("--- 12. 'Send details to Profound'")
 beat("od300001", {"route": "agent", "last_seen": time.time() - 20, "health": hl})
 r = post(a, PAGE, action="details")
+check("the page comes back at that section, not at its top", 'action="#agent-details"' in r.get_data(as_text=True)
+      and "?received=" in open(os.path.join(HERE, "dashboard", "static", "progress.js")).read())
 check("asked: the computer is told at its next report", os.path.exists(os.path.join(folder, "agent_details_wanted"))
       and "within a minute" in html.unescape(r.get_data(as_text=True)))
 check("...the button says it's waiting, with a progress line", "Asked, waiting for the computer" in a.get(PAGE).get_data(

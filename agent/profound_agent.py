@@ -9,7 +9,11 @@ WHAT IT DOES
   2. Tells the server when something changes in Open Dental. Every few seconds it asks the API Service which
      appointments changed (DateTStamp) and posts them to the server's existing Open Dental address
      (/c/<clinic>/opendental), the same way Open Dental's own events do. Every minute it also checks whether an
-     appointment disappeared (deleted) and says so.
+     appointment disappeared (deleted) and says so. An appointment the program itself is moving is told once, when the
+     move is finished (own_moves.py), never as cancelled.
+  3. Where the clinic gave its own Open Dental sign-in (the installer asks), writing doesn't need Open Dental's API:
+     the server sends whole jobs (/profound/job) and Open Dental itself does them, on a desktop nobody sees
+     (hidden_od.py). One Open Dental is kept ready from the moment Windows starts. Reads then come from the database.
   The clinic needs no open port: the agent always calls the server, never the other way round.
 
 RUN
@@ -42,8 +46,16 @@ try:
     import od_db
 except ImportError:          # run from the project folder (tests)
     from agent import od_db
+try:
+    import own_moves
+except ImportError:
+    from agent import own_moves
+try:
+    import hidden_od
+except ImportError:
+    from agent import hidden_od
 
-VERSION = "0.5.4"
+VERSION = "0.6.0"
 PAGE = 100                       # Open Dental answers lists in pages; a full page means "ask for the next one"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
@@ -140,6 +152,12 @@ def _vt(v):
         return ()
 
 
+def _packed(name):
+    """A file packed inside ProfoundAgent.exe by build.cmd; "" when it isn't (run from the project folder)."""
+    path = os.path.join(getattr(sys, "_MEIPASS", ""), name) if getattr(sys, "_MEIPASS", "") else ""
+    return path if path and os.path.exists(path) else ""
+
+
 def _own_console():
     """True when this program has a window to itself (Windows opened one, e.g. after asking for administrator rights),
     so its last lines would vanish when it ends. False in a PowerShell / Command Prompt it shares, and off Windows."""
@@ -188,6 +206,7 @@ class Agent:
         self.known = None            # AptNums in the window at the last full scan
         self.pending_changed = set()  # not delivered yet (server unreachable): sent again next round
         self.pending_deleted = set()
+        self.last_full = 0.0          # the last look for deleted appointments
         self.pool = ThreadPoolExecutor(max_workers=int(cfg.get("workers", 4)))
         self.reader = make_reader(cfg)
         self.db_mode = str(cfg.get("database_reads") or "fallback").lower() if self.reader else "off"
@@ -196,6 +215,15 @@ class Agent:
         self.api_ok_at, self.api_error = None, ""   # the API Service's last good answer / last trouble (health)
         self.health = None            # health.Health while running (Dec 20)
         self._updating_to = ""            # the version being downloaded (update progress)
+        self.moves = own_moves.OwnMoves(os.path.join(HERE, own_moves.FILE))   # the program's own moves (Dec 22)
+        self.hidden = hidden_od.HiddenOD(os.path.join(HERE, "od"), bundled=_packed(hidden_od.EXE))
+        self.writes_itself = self.hidden.enabled()    # Open Dental does the writes, not its API Service (Dec 22)
+        if self.writes_itself:
+            self.agent_headers["X-Agent-Writes"] = "program"      # the server then sends whole jobs
+            if self.reader and self.db_mode == "fallback":
+                self.db_mode = "first"
+        self.job_pool = ThreadPoolExecutor(max_workers=1)         # those jobs, in the order they came
+        self.back_at = 0.0
         self.update_now = threading.Event()   # set when the server says a newer program is waiting (Dec 20)
 
     # ── Open Dental (the API Service on this computer) ──
@@ -218,11 +246,63 @@ class Agent:
     # ── 1. Running the server's requests ──
 
     def run_job(self, job):
+        """One request of the server. An appointment the program is moving is answered as it was before the move."""
+        res = self._run_job(job)
+        if (str(job.get("method", "GET")).upper() == "GET" and res.get("status") == 200
+                and str(job.get("path", "")).startswith("/appointments") and self.moves.moves):
+            try:
+                res = dict(res, text=json.dumps(self.moves.as_it_was(json.loads(res["text"]))))
+            except ValueError:
+                pass
+        return res
+
+    def run_program_job(self, job, came):
+        """One whole job in the hidden Open Dental. The answer's text is ProfoundOD's own (result, apt, pat, why)."""
+        jid, f = job.get("id"), dict(job.get("json") or {})
+        do = str(f.get("do") or "")
+        while not self.hidden.lock.acquire(timeout=1):            # the program updating itself holds it for good
+            if self.stop.is_set():
+                return {"id": jid, "error": "the program on the clinic's computer is restarting"}
+        try:
+            if time.time() - came > float(job.get("timeout") or 30):
+                return {"id": jid, "error": "it waited too long for the job before it"}   # the server gave it up: not done late
+            if self.stop.is_set():
+                return {"id": jid, "error": "the program on the clinic's computer is stopping"}
+            began = time.time()
+            try:
+                if do == "move":
+                    apt = int(f.get("apt") or 0)
+                    was = (self.moves.moves.get(apt) or {}).get("was") or {}      # a move that stopped halfway goes on
+                    if was:
+                        f.setdefault("keep", was.get("Confirmed"))
+                        f.setdefault("chair", was.get("Op"))
+                    a = self.run_move(apt, f"{f.get('date')} {f.get('time')}:00", lambda: self.hidden.job(f))
+                else:
+                    a = self.hidden.job(f)
+                    if do == "break" and a.get("result") in ("done", "already") and self.moves.held(int(f["apt"])):
+                        self.moves.release(int(f["apt"]))         # moved halfway, now cancelled: over
+                        self.pending_changed.add(int(f["apt"]))
+            except LookupError as e:
+                a = {"result": "refused", "apt": f.get("apt"), "pat": 0, "changed": False, "why": str(e)}
+            except Exception as e:                                # before anything was opened
+                a = {"result": "retry", "apt": 0, "pat": 0, "changed": False, "why": f"{type(e).__name__}"}
+        finally:
+            self.hidden.lock.release()
+        good = a.get("result") in ("done", "already")
+        (log.info if good else log.warning)(
+            f"job {jid}: {do} -> {a.get('result')} (appointment {a.get('apt') or '-'}, patient {a.get('pat') or '-'}, "
+            f"{time.time() - began:.0f} s)" + ("" if good else f": {_short(a.get('why'), 200)}"))
+        return {"id": jid, "status": 200, "text": json.dumps(a), "headers": {"Content-Type": "application/json"}}
+
+    def _run_job(self, job):
         jid = job.get("id")
         method = str(job.get("method", "GET")).upper()
         path = str(job.get("path", ""))
         label = f"job {jid}: {job.get('method')} {path.split('?')[0]}"
         reads = method == "GET" or (method == "PUT" and path.split("?")[0] == "/queries/ShortQuery")
+        if self.writes_itself and not reads:                      # never half a booking through another door
+            log.warning(f"{label}: not done, Open Dental itself does the writes on this computer")
+            return {"id": jid, "error": "this computer takes whole jobs, not single changes"}
         use_db = reads and self.db_mode != "off" and (self.db_mode == "first" or time.time() < self.api_down_until)
         if use_db:
             res = self.from_database(jid, method, path, job, label)
@@ -300,17 +380,27 @@ class Agent:
         r.raise_for_status()
         jobs = (r.json() or {}).get("jobs") or []
         for job in jobs:
-            self.pool.submit(lambda j=job: self.post_result(self.run_job(j)))
+            if str(job.get("path", "")) == "/profound/job":
+                self.job_pool.submit(lambda j=job, t=time.time(): self.post_result(self.run_program_job(j, t)))
+            else:
+                self.pool.submit(lambda j=job: self.post_result(self.run_job(j)))
         return len(jobs)
 
     def say_back(self, why):
         """Dec 20: tells the server this computer is back (started, or the server reachable again), so it writes
         what waited for Open Dental at once. Raises when the server can't be reached (said again on the next try)."""
+        self.back_at = time.time()
         r = self.http.post(self.server + "/agent/back", json={"why": why}, headers=self.agent_headers, timeout=10)
         if r.status_code == 404:
             return                             # an older server: it notices by itself
         r.raise_for_status()
         log.info(f"Told the server this computer is back ({why}).")
+
+    def hidden_ready(self):
+        """Open Dental is ready for jobs: what waited for it is written now. The server hears one "back" in 20 seconds."""
+        self.stop.wait(max(0.0, self.back_at + 21 - time.time()))
+        if not self.stop.is_set():
+            self.say_back("Open Dental is ready")
 
     def jobs_loop(self):
         delay = 2
@@ -450,29 +540,97 @@ class Agent:
             log.warning(f"server not reachable for changes ({type(e).__name__}); kept for the next round")
         return False
 
+    # ── the program's own moves (own_moves.py) ──
+
+    def read_appointment(self, apt):
+        """The appointment now, or None when it's deleted. Raises when Open Dental can't be read."""
+        if self.reader and self.db_mode != "off":
+            try:
+                status, row = self.reader.answer("GET", f"/appointments/{apt}")
+                return row if status == 200 else None
+            except Exception as e:
+                log.warning(f"appointment {apt}: the database couldn't answer ({type(e).__name__}); asking the API Service")
+        r = self.od_get(f"/appointments/{apt}")
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()
+
+    def run_move(self, apt, to, mover):
+        """Runs mover() (the move through Open Dental's windows) with the appointment held; its answer or error is the
+        caller's. The move isn't started when the appointment can't be read or written down first."""
+        apt = int(apt)
+        row = self.read_appointment(apt)
+        if row is None:
+            raise LookupError(f"appointment {apt} isn't in Open Dental")
+        self.moves.begin(apt, row, to)
+        try:
+            return mover()
+        finally:
+            self.moves.ended(apt)
+            self.check_moves()
+
+    def check_moves(self):
+        """Every move that isn't running any more: finished (told as a change) or stuck on the Unscheduled List."""
+        for apt in self.moves.to_check():
+            try:
+                row = self.read_appointment(apt)
+                if row is not None and row.get("AptStatus") == "UnschedList":
+                    self.moves.stuck(apt)
+                    continue
+                (self.pending_deleted if row is None else self.pending_changed).add(apt)
+                self.moves.release(apt)
+            except Exception as e:           # not readable now: held, looked at again next round
+                log.warning(f"appointment {apt}: couldn't check the move ({type(e).__name__}); trying again")
+
+    def tell_moves(self):
+        for state, apt, m in self.moves.untold():
+            body = {"state": state, "apt": apt}
+            if state == "stuck":
+                body.update({"from": m["was"].get("AptDateTime", ""), "to": m["to"], "patient": {"pat_num": m["pat"]}})
+                try:                         # the name only travels to the server's Problems screen, never to a file here
+                    p = json.loads(self._run_job({"id": "name", "method": "GET", "path": f"/patients/{m['pat']}"})["text"])
+                    body["patient"]["name"] = f"{p.get('FName', '')} {p.get('LName', '')}".strip()
+                except Exception:
+                    pass
+            try:
+                r = self.http.post(self.server + "/agent/move", json=body, headers=self.agent_headers, timeout=20)
+            except requests.RequestException:
+                return                       # said again next round
+            if r.status_code == 200 or r.status_code == 404:      # 404: an older server
+                self.moves.told(state, apt)
+                log.info(f"told the server: the move of appointment {apt} is {state}")
+
     def flush(self):
         for deleted, box in ((False, self.pending_changed), (True, self.pending_deleted)):
-            nums = sorted(box)
+            nums = [n for n in sorted(box) if not self.moves.held(n)]    # being moved by the program: when it's done
             for i in range(0, len(nums), 50):
                 part = nums[i:i + 50]
                 if self.send(part, deleted=deleted):
                     box.difference_update(part)
 
+    def watch_once(self):
+        try:
+            self.pending_changed.update(self.changed_since())
+            if time.time() - self.last_full >= float(self.cfg["full_scan_seconds"]):
+                gone, moved = self.deleted_since()
+                self.pending_deleted.update(gone)
+                self.pending_changed.update(moved)
+                self.last_full = time.time()
+        except requests.RequestException as e:
+            log.warning(f"Open Dental's API Service didn't answer ({type(e).__name__}); trying again")
+        except Exception as e:      # one bad answer must never stop the watching
+            log.warning(f"change check failed: {type(e).__name__}: {str(e)[:200]}")
+        try:
+            self.check_moves()
+            self.tell_moves()
+        except Exception as e:
+            log.warning(f"checking the program's own moves failed: {type(e).__name__}: {str(e)[:200]}")
+        self.flush()
+
     def watch_loop(self):
-        last_full = 0.0
         while not self.stop.is_set():
-            try:
-                self.pending_changed.update(self.changed_since())
-                if time.time() - last_full >= float(self.cfg["full_scan_seconds"]):
-                    gone, moved = self.deleted_since()
-                    self.pending_deleted.update(gone)
-                    self.pending_changed.update(moved)
-                    last_full = time.time()
-            except requests.RequestException as e:
-                log.warning(f"Open Dental's API Service didn't answer ({type(e).__name__}); trying again")
-            except Exception as e:      # one bad answer must never stop the watching
-                log.warning(f"change check failed: {type(e).__name__}: {str(e)[:200]}")
-            self.flush()
+            self.watch_once()
             self.stop.wait(float(self.cfg["watch_seconds"]))
 
     # ── 3. Updating itself (Dec 15) ──
@@ -555,6 +713,7 @@ class Agent:
             self._updating_to = ""
             try:
                 if self.update_once():
+                    self.hidden.lock.acquire()   # a job in Open Dental is finished first; none starts after it
                     self.exit_code = 3       # not 0: the Windows service restarts the program (the new one)
                     self.stop.set()
                     return
@@ -590,6 +749,9 @@ class Agent:
         threads = [threading.Thread(target=self.jobs_loop, name="jobs", daemon=True),
                    threading.Thread(target=self.watch_loop, name="watch", daemon=True),
                    threading.Thread(target=self.health.loop, args=(self.stop,), name="health", daemon=True)]
+        if self.writes_itself:
+            threads.append(threading.Thread(target=self.hidden.keep_loop, args=(self.stop, self.hidden_ready),
+                                            name="opendental", daemon=True))
         if self.installed():
             _remove_quietly(os.path.join(HERE, "ProfoundAgent.old.exe"))   # left by the last update
             threads.append(threading.Thread(target=self.update_loop, name="update", daemon=True))
@@ -598,6 +760,9 @@ class Agent:
         while not self.stop.is_set():
             self.stop.wait(1)
         self.pool.shutdown(wait=False)
+        self.job_pool.shutdown(wait=False)
+        if self.writes_itself:
+            self.hidden.ask_to_stop()            # the hidden Open Dental closes properly
         log.info("Profound Agent stopped")
         try:
             self.health.goodbye()    # Dec 20: "stopped properly at ..." (Windows shutting down, an update, a stop)
@@ -828,6 +993,8 @@ def compare(agent):
 
 
 RO_USER = "profound_ro"
+OD_USER = "profound_od"          # the hidden Open Dental's own way into its database (hidden_od.py)
+OD_RIGHTS = "SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES"
 
 
 def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save=True, quiet=False):
@@ -890,6 +1057,38 @@ def setup_database(cfg, admin_user=None, admin_password=None, connect=None, save
         print(f"Done: the read-only user '{RO_USER}' is made and saved in agent.json (its password too; nobody needs "
               f"to know it). Now run:  ProfoundAgent.exe check")
     return True
+
+
+def make_open_dental_db_user(cfg, admin_user, admin_password, connect=None):
+    """The database user the hidden Open Dental opens its database with (Open Dental's own rights on its own database, no
+    other). Returns its password, or "" when that login can't make it. Nothing is written in agent.json."""
+    import re
+    import secrets
+    db = dict(DEFAULTS["database"], **(cfg.get("database") or {}))
+    name = str(db.get("name") or "opendental")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        return ""
+    if connect is None:
+        def connect():
+            import pymysql
+            return pymysql.connect(host=db["host"], port=int(db.get("port") or 3306), user=admin_user,
+                                   password=admin_password, connect_timeout=10, autocommit=True)
+    password = secrets.token_urlsafe(24)
+    try:
+        con = connect()
+        cur = con.cursor()
+        cur.execute(f"SHOW TABLES FROM `{name}` LIKE 'appointment'")
+        if not cur.fetchall():
+            return ""
+        for host in ("localhost", "127.0.0.1"):
+            cur.execute(f"DROP USER IF EXISTS '{OD_USER}'@'{host}'")
+            cur.execute(f"CREATE USER '{OD_USER}'@'{host}' IDENTIFIED BY %s", (password,))
+            cur.execute(f"GRANT {OD_RIGHTS} ON `{name}`.* TO '{OD_USER}'@'{host}'")
+        con.close()
+        return password
+    except Exception as e:
+        log.info(f"the hidden Open Dental's database user couldn't be made with that login ({type(e).__name__})")
+        return ""
 
 
 # ── Dec 15: the database user made BY ITSELF at the first start (nobody types anything at the clinic) ──

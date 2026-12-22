@@ -21,7 +21,8 @@
         if (!d.waiting && d.received_at && d.received_at >= asked - 5) {
           finished = true; track.className = 'cc-track done'; bar.style.width = '100%'; track.setAttribute('aria-valuenow', 100);
           msg.className = 'cc-msg'; msg.textContent = 'Received. You can download them now.';
-          setTimeout(function () { location.href = location.pathname; }, 900);
+          // back at this section; the ?received makes it a new page (only a # would just scroll, without the download button)
+          setTimeout(function () { location.href = location.pathname + '?received=' + Math.round(d.received_at) + '#agent-details'; }, 900);
           return;
         }
         if (d.online !== online) {

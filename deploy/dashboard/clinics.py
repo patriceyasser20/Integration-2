@@ -696,6 +696,11 @@ def offline_reason(cid, st):
     return "Not connected yet."
 
 
+OPENDENTAL_STATE = {"ready": ("ok", "Working"), "starting": ("warn", "Getting ready"),
+                    "database": ("warn", "Waiting for Open Dental's data"), "update": ("warn", "Open Dental is being updated"),
+                    "signin": ("bad", "Open Dental's sign-in needs attention"), "start": ("bad", "Open Dental doesn't open")}
+
+
 def agent_checks(st):
     """The computer's checks in plain words: [(what, ok, text)]."""
     h = (st or {}).get("health") or {}
@@ -703,7 +708,10 @@ def agent_checks(st):
         return []
     rows = []
     api = h.get("api_service")
-    if api and api != "MISSING":
+    own = OPENDENTAL_STATE.get(h.get("opendental"))      # Dec 22: Open Dental itself does the writes on this computer
+    if own:
+        rows.append(("Open Dental's connection", own[0] == "ok", own[1]))
+    elif api and api != "MISSING":
         rows.append(("Open Dental's connection", api == "RUNNING", "Working" if api == "RUNNING" else "Stopped"))
     db = h.get("database")
     if db in ("ok", "failed"):
@@ -922,14 +930,16 @@ PROBLEM_KINDS = {"no_details": "Missing phone & email",
                  "refused_detail": "Invalid phone/email",
                  "failed": "Sync failed",
                  "waiting": "Online booking waiting",
-                 "waited_taken": "Online booking cancelled"}
+                 "waited_taken": "Online booking cancelled",
+                 "move_stuck": "Move not finished"}
 PROBLEM_HELP = {"no_details": "The patient has no phone and no email, so GHL can't take them. Add one in the practice system.",
                 "refused_detail": "GHL refused the phone or email (a typo?). Fix it in the practice system.",
                 "failed": "A change didn't go through, even after retrying (its details say which side refused). It's tried again at the patient's next change.",
                 "waiting": "The patient is booked (it's in GHL), but Open Dental can't be written right now. It's added to Open Dental automatically as soon as it can be. If you enter it by hand, use the same time and chair so it isn't added twice.",
-                "waited_taken": "While the booking waited, someone took that time in Open Dental, so the online booking was cancelled. Please call the patient to book another time."}
+                "waited_taken": "While the booking waited, someone took that time in Open Dental, so the online booking was cancelled. Please call the patient to book another time.",
+                "move_stuck": "The appointment was being moved to a new time, and it stopped halfway. It's on Open Dental's Unscheduled List now. Please put it back on the schedule at the right time (see the details), or delete it if the patient isn't coming."}
 PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber", "waiting": "amber",
-                    "waited_taken": "red"}
+                    "waited_taken": "red", "move_stuck": "red"}
 
 
 def _resolved_file():
@@ -1075,7 +1085,10 @@ def sync_checks(cid, st):
     rows = []
     h = (st or {}).get("health") or {}
     api = h.get("api_service")
-    if api and api != "MISSING":
+    own = OPENDENTAL_STATE.get(h.get("opendental"))
+    if own:
+        rows.append(("Writing into Open Dental", own[0], own[1]))
+    elif api and api != "MISSING":
         rows.append(("Writing into Open Dental", "ok" if api == "RUNNING" else "bad",
                      "Working" if api == "RUNNING" else "Stopped"))
     db = h.get("database")

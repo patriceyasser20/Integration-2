@@ -7,6 +7,8 @@
   4. fixes Open Dental's API Service when its settings file is missing (the cause found on Dec 14)
   5. makes the read-only database user with Open Dental's own login; only if that can't be read, asks once for the
      database password (typed hidden, used once, never saved or sent)
+  5b. asks for the clinic's own Open Dental user name and password (Dec 22): with it Open Dental itself does the writes,
+     on a desktop nobody sees, and its API isn't needed for them. Kept encrypted on this computer only. Enter skips it
   6. installs the Windows service (starts with Windows, restarts itself, nobody needs to be signed in) and starts it
   7. checks it reached Profound's server, and says in plain words what's done and what isn't
 
@@ -73,6 +75,15 @@ class System:
             return r.returncode, (r.stdout or "") + (r.stderr or "")
         except (OSError, subprocess.TimeoutExpired) as e:
             return 1, str(e)
+
+    def run_with_input(self, cmd, text, cwd=None):
+        """Like run, with something typed in (a sign-in: never on the command line, where others could see it)."""
+        try:
+            r = subprocess.run(cmd, cwd=cwd, input=text.encode("utf-8"), capture_output=True, timeout=60,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return r.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return 1
 
     def service_state(self, name):
         """"RUNNING", "STOPPED", ... or "" when the service isn't installed."""
@@ -196,6 +207,103 @@ def fix_api_service(system, say, api_dir=None, econnector_dir=None):
     return "fixed"
 
 
+def keep_sign_in(system, hidden, which, user, password):
+    return system.run_with_input([hidden.exe, "keep-login", which], f"{user}\n{password}\n", cwd=hidden.folder) == 0
+
+
+def ask_open_dental(system, say, ask, ask_secret, hidden):
+    """The clinic's own Open Dental sign-in, kept encrypted. True when given."""
+    for _ in range(3):
+        user = (ask("Open Dental user name (or just press Enter to skip): ") or "").strip()
+        if not user:
+            return False
+        if keep_sign_in(system, hidden, "opendental", user, ask_secret("Its password (the letters don't show): ") or ""):
+            return True
+        say('  That can\'t be used (it can\'t have the " character in it). Try again.')
+    return False
+
+
+def setup_open_dental(system, say, ask, ask_secret, pa, cfg, install_dir, admin=None):
+    """Step 5b. Returns the HiddenOD when Open Dental will do the writes itself, else None (its API Service, as before)."""
+    try:
+        import hidden_od
+    except ImportError:
+        from agent import hidden_od
+    hidden = hidden_od.HiddenOD(os.path.join(install_dir, "od"), bundled=system.bundled(hidden_od.EXE))
+    if not hidden.bundled:
+        return None
+    had = hidden.enabled()
+    say("")
+    if had:
+        if str(ask("Open Dental's sign-in is already set up here. Change it? (Y/N) [N]: ") or "").strip().lower() in ("y", "yes"):
+            hidden.end_old_keeper()
+            hidden.renew()
+            ask_open_dental(system, say, ask, ask_secret, hidden)
+        return hidden
+    say("New bookings and changes are put into Open Dental by Open Dental itself, in the background.")
+    say("For that it signs in with one of this clinic's own Open Dental users. The user name and password are kept")
+    say("encrypted on this computer only and never sent anywhere.")
+    hidden.renew()
+    if not ask_open_dental(system, say, ask, ask_secret, hidden):
+        say("  Skipped: Open Dental's API Service is used for the changes, as before. Run this again to set it up.")
+        return None
+    password = ""
+    for user, pw in ([admin] if admin else []) + [(l["user"], l["password"]) for l in pa.open_dental_logins()]:
+        password = password or pa.make_open_dental_db_user(cfg, user, pw)
+    for _ in range(3):
+        if password:
+            break
+        say("Open Dental's database password is needed once more, for this only. It's never saved or sent.")
+        pw = ask_secret("Database password (or just press Enter to skip): ")
+        if not pw:
+            break
+        password = pa.make_open_dental_db_user(cfg, (ask("Database user [root]: ") or "root").strip(), pw)
+        if not password:
+            say("  That didn't work. Check the password and try again.")
+    if not password or not keep_sign_in(system, hidden, "database", pa.OD_USER, password):
+        for name in hidden_od.SIGN_INS:                  # half set up would be neither one way nor the other
+            hidden_od._remove(os.path.join(hidden.folder, name))
+        say("  Not set up: Open Dental's API Service is used for the changes, as before. Run this again to try again.")
+        return None
+    say("  Kept.")
+    return hidden
+
+
+def wait_open_dental(system, say, ask, ask_secret, hidden, since, tries=60):
+    """After the service started: Open Dental signed in? A sign-in it refuses is asked for once more, not more often (Open
+    Dental locks an account after a few wrong passwords)."""
+    def look():
+        why = (system.read_text(os.path.join(hidden.folder, "odbridge_serve.problem")) or "").strip()
+        try:
+            ready = os.path.getmtime(os.path.join(hidden.folder, "odbridge_serve.txt")) >= since
+        except OSError:
+            ready = False
+        return "ready" if ready and not why else why
+    say("  Opening Open Dental in the background (up to 3 minutes the first time) ...")
+    again = 1
+    for _ in range(tries):
+        state = look()
+        if state == "ready":
+            say("  Open Dental is signed in and ready.")
+            return True
+        if state == "signin":
+            say("  Open Dental didn't open with that user name and password.")
+            if not again:
+                break
+            again -= 1
+            since = time.time()
+            if not ask_open_dental(system, say, ask, ask_secret, hidden):
+                break
+            for _ in range(20):                          # it notices the new one by itself within seconds
+                if look() != "signin":
+                    break
+                system.sleep(1)
+        system.sleep(3)
+    say("  Open Dental isn't ready yet. Bookings wait and are added when it is; the dashboard's Clinic computer tab shows")
+    say("  it. If it stays that way, check the user name and password in Open Dental, then run this again.")
+    return False
+
+
 def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None, install_dir=INSTALL_DIR,
             wait_seconds=60, here=False, unattended=False):
     """Returns True when the agent is installed, running and reached Profound's server."""
@@ -292,6 +400,7 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
 
     # 4. the read-only database user
     cfg = pa.load_config(target)
+    admin = None
     result = pa.auto_setup_database(cfg, warn=False)   # the plain-words question below says it, not the log
     if result == "needs a hand":
         say("")
@@ -304,11 +413,16 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
                 break
             user = (ask("Database user [root]: ") or "root").strip()
             if pa.setup_database(cfg, user, pw, save=True, quiet=True):
-                result = "made"
+                result, admin = "made", (user, pw)
                 break
             say("  That didn't work. Check the password and try again.")
     if result in ("made", "ready"):
         say("  Read-only access to Open Dental's database is set up.")
+
+    # 5b. the clinic's own Open Dental sign-in: Open Dental itself does the writes
+    hidden = None if unattended else setup_open_dental(system, say, ask, ask_secret, pa, cfg, install_dir, admin)
+    admin = None
+    started = time.time() - 2
 
     # 5. the Windows service
     if not system.service_state(SERVICE):
@@ -340,6 +454,11 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
             except Exception:
                 pass
         system.sleep(5)
+    if hidden:
+        wait_open_dental(system, say, ask, ask_secret, hidden, started)
+    elif unattended:
+        say("  To let Open Dental itself do the changes, open the Profound program on this computer once and give")
+        say("  the clinic's Open Dental user name and password.")
     say("")
     if reached:
         say("Done. The Profound program is running on this computer and starts by itself with Windows.")
@@ -470,6 +589,12 @@ def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
     if system.service_state(SERVICE):
         system.run([winsw, "stop"], cwd=install_dir)
         system.run([winsw, "uninstall"], cwd=install_dir)
+    if os.path.isdir(os.path.join(install_dir, "od")):
+        try:
+            import hidden_od
+        except ImportError:
+            from agent import hidden_od
+        hidden_od.HiddenOD(os.path.join(install_dir, "od")).end_old_keeper()   # the hidden Open Dental closes first
     shutil.rmtree(install_dir, ignore_errors=True)
     say("The Profound program was removed from this computer.")
     return True

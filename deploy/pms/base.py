@@ -34,7 +34,22 @@ ADDING A PMS: copy pms/oryx (read-only) or pms/opendental (two-way) as a startin
 pms/__init__.py (ADAPTERS and REQUIRED_SETTINGS), and set CFG_PMS=<name> for the clinic. Nothing else changes.
 """
 
+from contextlib import nullcontext
 from dataclasses import dataclass
+
+
+def booking(od, apt_datetime, **what):
+    """with booking(od, when, prov_num=, op=, pattern=, codes=): around creating a patient, their appointment and its
+    procedures. A client that writes whole bookings (Open Dental on the clinic's computer) needs it all first; for any
+    other client this does nothing."""
+    make = getattr(od, "booking", None)
+    return make(apt_datetime, **what) if make else nullcontext()
+
+
+def whole_jobs(od):
+    """This client writes whole jobs (see pms/opendental/client.py), not single changes."""
+    ask = getattr(od, "whole_jobs", None)
+    return bool(ask and ask())
 
 
 @dataclass(frozen=True)

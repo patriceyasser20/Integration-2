@@ -32,6 +32,7 @@ import handlers
 import problems
 import reverse_sync as rs
 from handlers import log, _load, _save, _is_404
+from pms.base import booking, whole_jobs
 
 BLOCKS_FILE = "block_map.json"
 BLOCK_TITLE = "Busy (Open Dental)"
@@ -972,19 +973,21 @@ def ghl_appointment_event(event_id, ghl, od):
             return
 
         # Link to the patient's record, or create it (only GHL bookings do this).
+        codes = ([l.split()[0] for l in labels] or _type_codes(ev.get("title"))
+                 or [config.OPENDENTAL_DEFAULT_PROC_CODE])
+        minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
+        slot = {"prov_num": cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM), "op": cal["op"],
+                "pattern": "X" * (minutes // 5)}
         try:
-            pat_num, pstatus, created = handlers._resolve_patient(
-                od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-                birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
-            )
-            log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
-                else f"linked to their existing Open Dental record ({pstatus})."))
-            minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
-            appt = od.create_appointment(
-                pat_num=pat_num, apt_datetime=_fmt(start),
-                prov_num=cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM),
-                op=cal["op"], is_new_patient=(pstatus == "new"), pattern="X" * (minutes // 5),
-            )
+            with booking(od, _fmt(start), codes=codes, **slot):
+                pat_num, pstatus, created = handlers._resolve_patient(
+                    od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
+                    birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
+                )
+                log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
+                    else f"linked to their existing Open Dental record ({pstatus})."))
+                appt = od.create_appointment(pat_num=pat_num, apt_datetime=_fmt(start),
+                                             is_new_patient=(pstatus == "new"), **slot)
         except Exception as e:
             if _od_cannot_write(e):
                 _waiting(event_id, first, last, span[0][:16], contact)
@@ -994,9 +997,7 @@ def ghl_appointment_event(event_id, ghl, od):
         st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
                                "start": span[0], "end": span[1], "status": status}
         _save(BLOCKS_FILE, st)  # saved BEFORE procedures, so the Open Dental echo is recognised
-        codes = ([l.split()[0] for l in labels] or _type_codes(ev.get("title"))
-                 or [config.OPENDENTAL_DEFAULT_PROC_CODE])
-        for code in dict.fromkeys(codes):
+        for code in ([] if whole_jobs(od) else dict.fromkeys(codes)):   # a whole booking has them already
             try:
                 od.attach_procedure(pat_num, apt_num, code, proc_date=span[0][:10])
             except Exception as e:

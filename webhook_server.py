@@ -64,6 +64,7 @@ import error_page
 import calendar_sync
 import handlers
 import problems
+from datetime import datetime
 import snapshots
 import scheduler
 import pms
@@ -83,7 +84,7 @@ OD_OUTAGE_DELAYS = (120, 300, 900)      # seconds: 2, 5 and 15 minutes
 # Dec 15: a change made in GHL (a booking, a move, a cancellation, a confirmation) that Open Dental can't take during
 # an outage WAITS: after the tries above, again every 15 minutes for up to a day, shown on the Problems screen as
 # "Online booking waiting" until it's written.
-GHL_WRITES = ("ghl_appt", "ghl_opp", "ghl_contact")
+GHL_WRITES = ("ghl_appt", "ghl_opp", "ghl_contact", "ghl_details")
 OD_WAIT_EVERY = 900
 OD_WAIT_TRIES = 96                       # 96 x 15 min = 24 hours
 
@@ -228,7 +229,8 @@ def _change_waiting(kind, key):
     except Exception:
         return
     what = {"ghl_appt": "An appointment change made in GHL (a move, a cancellation or a confirmation)",
-            "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL"}[kind]
+            "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL",
+            "ghl_details": "A phone number or email added in GHL"}[kind]
     problems.record("waiting", f"{what} isn't in Open Dental yet (Open Dental can't be written right now). It's "
                                f"added automatically when it can be.", key=f"waiting:{key}")
 
@@ -269,6 +271,8 @@ def worker(q):
                 handlers.ghl_opportunity_event(key, ghl, od)
             elif kind == "ghl_contact":
                 handlers.ghl_contact_event(key, ghl, od)
+            elif kind == "ghl_details":
+                handlers._fill_missing_in_od(key, ghl, od)
             elif kind == "catchup":
                 handlers.catch_up(od, ghl)
                 calendar_sync.catch_up(od, ghl)
@@ -595,6 +599,10 @@ def ghl_webhook(extra=""):
         scheduler.invalidate()   # a booking or block changed on the GHL calendar
         log(f"GHL event -> calendar appointment {appt_id}")
         enqueue("ghl_appt", appt_id)
+    elif data.get("only_details") and contact_id:
+        from pms.opendental import relay        # a contact without the sync tag: only its phone / email matter
+        if relay.program_writes():
+            enqueue("ghl_details", contact_id)
     elif opp_id:
         log(f"GHL event -> opportunity {opp_id}")
         enqueue("ghl_opp", opp_id)
@@ -635,7 +643,8 @@ def agent_hello():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
+               request.headers.get("X-Agent-Writes", ""))
     _update_finished(request.headers.get("X-Agent-Version", ""))
     return jsonify(ok=True, clinic=os.environ.get("CLINIC_ID", "") or "main", pms=PMS.label,
                    route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
@@ -647,8 +656,11 @@ def agent_back():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
+               request.headers.get("X-Agent-Writes", ""))
     why = str((request.get_json(silent=True) or {}).get("why") or "")[:80]
+    if why == "started":
+        relay.program_started()
     n = computer_back(why)
     return jsonify(ok=True, writing=n)
 
@@ -666,7 +678,8 @@ def agent_health():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
+               request.headers.get("X-Agent-Writes", ""))
     body = request.get_json(silent=True) or {}
     _update_finished(request.headers.get("X-Agent-Version", ""))
     snap = body.get("snapshot")
@@ -768,13 +781,43 @@ def agent_details():
     return jsonify(ok=True)
 
 
+@app.post("/agent/move")
+def agent_move():
+    """Dec 22: a move the program made in Open Dental stopped halfway (state "stuck": the appointment is on the
+    Unscheduled List, not cancelled), or such a one is over (state "done")."""
+    if not agent_auth_ok():
+        return jsonify(error="unauthorized"), 401
+    body = request.get_json(silent=True) or {}
+    state, apt = body.get("state"), body.get("apt")
+    if state not in ("stuck", "done") or not isinstance(apt, int):
+        return jsonify(error="unknown"), 400
+    if state == "done":
+        problems.resolve(f"move_stuck:{apt}")
+        return jsonify(ok=True)
+    p = body.get("patient") if isinstance(body.get("patient"), dict) else {}
+    problems.record("move_stuck", f"Moving appointment {apt} from {_plain_time(body.get('from'))} to "
+                                  f"{_plain_time(body.get('to'))} stopped halfway: it's on Open Dental's Unscheduled "
+                                  f"List.", key=f"move_stuck:{apt}",
+                    patient={"pat_num": p.get("pat_num"), "name": str(p.get("name") or "")[:80]})
+    return jsonify(ok=True)
+
+
+def _plain_time(text):
+    try:
+        t = datetime.fromisoformat(str(text))
+    except ValueError:
+        return "its old time" if not text else str(text)[:20]
+    return f"{t:%a %b} {t.day}, {t.hour % 12 or 12}:{t:%M %p}"
+
+
 @app.get("/agent/jobs")
 def agent_jobs():
     """Long poll: the agent waits here for Open Dental requests to run at the clinic."""
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""),
+               request.headers.get("X-Agent-Writes", ""))
     try:
         wait = float(request.args.get("wait", relay.LONG_POLL_SECONDS))
     except ValueError:
@@ -955,7 +998,7 @@ def _agent_beat():
         beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs", "update")}
         h = st.get("health")
         if isinstance(h, dict):   # Dec 20: the computer's checks, for the dashboard and the daytime alerts
-            beat["health"] = {k: h.get(k) for k in ("api_service", "database", "disk_free_gb", "disk_free_pct",
+            beat["health"] = {k: h.get(k) for k in ("api_service", "opendental", "database", "disk_free_gb", "disk_free_pct",
                                                      "memory_free_pct", "restart_pending", "clock_off", "boot",
                                                      "received", "bad_since", "api_error", "api_ok_at", "errors",
                                                      "windows")}

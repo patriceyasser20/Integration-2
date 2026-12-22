@@ -1,0 +1,488 @@
+"""Whole jobs (Dec 22): on a computer where the clinic gave its own Open Dental sign-in, Open Dental itself does the writes.
+The whole way, with the real server code, relay and clinic program: a GHL booking becomes ONE job on the clinic's computer
+(patient, time, chair and procedures together), and moves, confirmations, cancellations, procedures, birthdates and missing
+phone numbers go the same way. Only GHL and Open Dental are stand-ins. No network.   Run: python test_whole_jobs.py
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "agent"))
+TMP = tempfile.mkdtemp()
+import requests  # noqa: E402
+import config  # noqa: E402
+
+config.OPENDENTAL_DEVELOPER_KEY, config.OPENDENTAL_CUSTOMER_KEY = "DEV", "CUST"
+config.OPENDENTAL_BASE_URL = "https://api.opendental.com/api/v1"
+config.OPENDENTAL_ROUTE, config.AGENT_TOKEN = "agent", "tok-123"
+config.OPENDENTAL_DEFAULT_PROC_CODE, config.OPENDENTAL_BREAK_SEND_TO_UNSCHEDULED = "D0150", True
+config.GHL_STAGE_ID_NEW_APPOINTMENT, config.GHL_PIPELINE_ID, config.VALUE_MODE = "S_BOOKED", "P", "payments"
+config.GHL_STAGE_ID_TREATMENT_STARTED, config.GHL_STAGE_ID_NO_SHOW = "S_TREAT", "S_NOSHOW"
+config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1, "prov": 1}, {"ghl_calendar_id": "CAL2", "op": 2, "prov": 2}]
+config.GHL_TIMEZONE, config.GHL_TIMEZONE_OFFSET = "", "+03:00"
+import webhook_server as ws  # noqa: E402
+import calendar_sync as cs  # noqa: E402
+import handlers  # noqa: E402
+import problems  # noqa: E402
+import profound_agent as pa  # noqa: E402
+import hidden_od  # noqa: E402
+from pms.opendental import relay  # noqa: E402
+from pms.opendental.client import OpenDentalClient  # noqa: E402
+
+cs.BLOCKS_FILE = os.path.join(TMP, "block_map.json")
+handlers.CONTACTS_FILE = os.path.join(TMP, "contacts.json")
+handlers.MAP_FILE = os.path.join(TMP, "apt_map.json")
+problems.FILE = os.path.join(TMP, "problems.json")
+pa.HERE = TMP
+relay.LONG_POLL_SECONDS = 1
+failed = 0
+
+
+def check(name, ok):
+    global failed
+    print(("PASS " if ok else "FAIL ") + name)
+    failed += 0 if ok else 1
+
+
+def http404():
+    r = requests.Response(); r.status_code = 404
+    return requests.HTTPError(response=r)
+
+
+class GHL:
+    def __init__(self):
+        self.blocks, self.events, self.calls, self.k, self.titles = {}, {}, [], 0, {}
+        self.opps = {}
+        self.contacts = {"CX": {"firstName": "Ann", "lastName": "Existing", "email": "a@x.com", "phone": "1"},
+                         "CY": {"firstName": "Lee", "lastName": "Lead", "email": "l@x.com", "phone": "2"}}
+    def create_block_slot(self, cal, s, e, title="x", user_id=None):
+        self.k += 1; self.blocks[f"B{self.k}"] = (cal, s, e); self.titles[f"B{self.k}"] = title; self.calls.append(("block", cal, s, e)); return {"id": f"B{self.k}"}
+    def update_block_slot(self, bid, cal, s, e, title="x", user_id=None): self.blocks[bid] = (cal, s, e); self.calls.append(("reblock", bid, s, e))
+    def delete_calendar_event(self, bid):
+        if bid in self.events: self.events.pop(bid); self.calls.append(("delete_event", bid))
+        self.blocks.pop(bid, None); self.calls.append(("unblock", bid))
+    def update_calendar_appointment_time(self, eid, cal, s, e, user_id=None):
+        self.events[eid]["startTime"], self.events[eid]["endTime"] = s, e; self.events[eid]["calendarId"] = cal
+        self.calls.append(("gtime", eid, s, e))
+    def get_calendar_events(self, cal, s, e, user_id=None):
+        return [{"id": k, **v} for k, v in self.events.items() if v.get("calendarId") == cal]
+    def get_blocked_slots(self, cal, s, e, user_id=None):
+        # like GHL: blocked slots are listed here and NOT by get_calendar_events
+        return [{"id": k, "calendarId": c, "title": self.titles.get(k, "x"), "startTime": st, "endTime": en}
+                for k, (c, st, en) in self.blocks.items() if c == cal]
+    def get_calendar_appointment(self, eid):
+        if eid not in self.events: raise http404()
+        return self.events[eid]
+    def set_calendar_appointment_status(self, eid, st): self.events[eid]["appointmentStatus"] = st; self.calls.append(("status", eid, st))
+    def get_contact(self, cid): return self.contacts[cid]
+    def add_contact_tags(self, cid, tags): self.calls.append(("tag", cid, tags))
+    # --- pipeline / opportunity pieces used by the stage move
+    opps = None
+    def get_pipeline_stage_ids(self, pid): return ["S_LEAD1", "S_LEAD2", "S_LEAD3", "S_BOOKED", "S_TREAT"]
+    def get_custom_field_ids(self, model):
+        return {"procedures": "PID", "appointment_date_time": "FID"} if model == "opportunity" else {"procedures": "CPID"}
+    def ensure_dropdown_options(self, fid, labels): return []
+    def search_opportunities_by_contact(self, cid, pipeline_id=None, status=None):
+        return [o for o in (self.opps or {}).values() if o["contactId"] == cid]
+    def get_opportunity(self, oid): return self.opps[oid]
+    def update_opportunity(self, oid, name=None, monetary_value=None, custom_fields=None, stage_id=None,
+                           pipeline_id=None, source=None):
+        o = self.opps[oid]
+        if stage_id: o["pipelineStageId"] = stage_id
+        if monetary_value is not None: o["monetaryValue"] = monetary_value
+        self.calls.append(("upd", oid, monetary_value, stage_id, custom_fields))
+    def create_opportunity(self, contact_id, name, monetary_value=0, source=None, custom_fields=None, stage_id=None):
+        oid = f"N{len(self.opps) + 1}"
+        self.opps[oid] = {"id": oid, "contactId": contact_id, "pipelineStageId": "S_BOOKED", "monetaryValue": monetary_value, "customFields": []}
+        self.calls.append(("newcard", oid, monetary_value, custom_fields)); return {"opportunity": {"id": oid}}
+
+
+def ev(cid, cal, start, end, status="confirmed"):
+    return {"contactId": cid, "calendarId": cal, "startTime": start, "endTime": end, "appointmentStatus": status, "title": "Visit"}
+
+
+class Resp:
+    def __init__(self, code, body, text=None):
+        self.status_code, self._b = code, body
+        self.text = json.dumps(body) if text is None else text
+        self.headers = {"content-type": "application/json"}
+
+    def json(self):
+        return self._b
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code), response=self)
+
+
+class Clinic:
+    """The clinic's computer: Open Dental's data, its read-only answers, and ProfoundOD.exe's jobs."""
+    def __init__(self):
+        self.pats = {10: {"PatNum": 10, "FName": "Ann", "LName": "Existing", "Email": "a@x.com", "WirelessPhone": "5551110001",
+                          "HmPhone": "", "WkPhone": "", "Birthdate": "1980-01-01"}}
+        self.appts, self.procs, self.jobs, self.raw, self.n = {}, {}, [], [], 100
+        self.answer = None            # an answer to give instead of doing the job
+        self.http = ws.app.test_client()
+        self.quick = {"D0150", "D1110"}
+
+    # what the agent's requests.Session does
+    def request(self, method, url, params=None, json=None, headers=None, timeout=None):
+        base = "http://127.0.0.1:30223/api/v1"
+        if url.startswith(base):
+            path, params = url[len(base):], params or {}
+            if method != "GET":
+                self.raw.append((method, path))
+                return Resp(500, {})
+            if path == "/appointments":
+                rows = [dict(a) for a in self.appts.values()]
+                if params.get("PatNum"):
+                    rows = [a for a in rows if str(a["PatNum"]) == str(params["PatNum"])]
+                return Resp(200, rows if not int(params.get("Offset") or 0) else [])
+            if path.startswith("/appointments/"):
+                a = self.appts.get(int(path.rsplit("/", 1)[1]))
+                return Resp(200, dict(a)) if a else Resp(404, {})
+            if path.startswith("/patients/"):
+                p = self.pats.get(int(path.rsplit("/", 1)[1]))
+                return Resp(200, dict(p)) if p else Resp(404, {})
+            if path == "/patients":
+                return Resp(200, [dict(p) for p in self.pats.values()
+                                  if (params.get("Email") and p["Email"] == params["Email"])
+                                  or (params.get("Phone") and p["WirelessPhone"] == params["Phone"])])
+            if path == "/procedurelogs":
+                n = int(params.get("AptNum") or 0)
+                return Resp(200, [{"AptNum": n, "procCode": c, "ProcStatus": "TP", "ProcNum": i} for i, c in
+                                  enumerate(self.procs.get(n, []))])
+            return Resp(200, [])
+        r = self.http.open(url[len("http://srv"):].replace("/c/demo", ""), method=method, json=json, headers=headers,
+                           query_string=params)
+        return Resp(r.status_code, r.get_json(silent=True), text=r.get_data(as_text=True))
+
+    def get(self, url, **kw):
+        kw.pop("stream", None)
+        return self.request("GET", url, **kw)
+
+    def post(self, url, **kw):
+        return self.request("POST", url, **kw)
+
+    # what ProfoundOD.exe job does (the rules of ProfoundODJob.cs)
+    def job(self, f):
+        f = {k: v for k, v in f.items() if v not in (None, "")}
+        self.jobs.append(f)
+        a = self.answer
+        if a is not None:
+            self.answer = None
+            return a(self, f) if callable(a) else dict({"apt": 0, "pat": 0, "changed": False, "why": ""}, **a)
+        return self.do(f)
+
+    def do(self, f):
+        def ans(result, apt=0, pat=0, why=""):
+            return {"result": result, "apt": apt, "pat": pat, "changed": result == "done", "why": why}
+        do, apt = f["do"], int(f.get("apt") or 0)
+        when = f"{f.get('date')} {f.get('time')}:00"
+        if do in ("book", "new_patient"):
+            pat = int(f.get("pat") or 0)
+            if do == "new_patient":
+                same = [p for p in self.pats.values() if (p["FName"], p["LName"]) == (f["first"], f["last"])
+                        and (p["WirelessPhone"] == f.get("phone") or p["Email"] == f.get("email"))]
+                pat = same[0]["PatNum"] if same else 0
+            there = [a for a in self.appts.values() if a["PatNum"] == pat and a["AptDateTime"] == when
+                     and a["Op"] == int(f["chair"]) and a["AptStatus"] == "Scheduled"]
+            if there:
+                return ans("already", there[0]["AptNum"], pat)
+            if any(a["Op"] == int(f["chair"]) and a["AptDateTime"] == when and a["AptStatus"] == "Scheduled"
+                   for a in self.appts.values()):
+                return ans("refused", why="that time is taken")
+            if not pat:
+                self.n += 1
+                pat = self.n
+                self.pats[pat] = {"PatNum": pat, "FName": f["first"], "LName": f["last"], "Email": f.get("email", ""),
+                                  "WirelessPhone": f.get("phone", ""), "HmPhone": "", "WkPhone": "",
+                                  "Birthdate": f.get("birthdate") or "0001-01-01"}
+            self.n += 1
+            self.appts[self.n] = {"AptNum": self.n, "PatNum": pat, "AptDateTime": when, "Op": int(f["chair"]),
+                                  "Pattern": f["pattern"], "AptStatus": "Scheduled", "Confirmed": 19, "confirmed": "Unconfirmed",
+                                  "IsNewPatient": f.get("new")}
+            self.procs[self.n] = [c if c in self.quick else "EXAM" for c in f["codes"].split()]
+            return ans("done", self.n, pat)
+        if do == "details":
+            p = self.pats[int(f["pat"])]
+            for k, col in (("phone", "WirelessPhone"), ("email", "Email"), ("birthdate", "Birthdate")):
+                if f.get(k):
+                    p[col] = f[k]
+            return ans("done", 0, p["PatNum"])
+        a = self.appts.get(apt)
+        if not a:
+            return ans("refused", why="there's no appointment")
+        if do == "move":
+            if a["AptStatus"] == "UnschedList" and not f.get("chair"):
+                return ans("refused", why="needs a chair")
+            a.update(AptDateTime=when, AptStatus="Scheduled", Op=int(f.get("chair") or a["Op"]))
+            if f.get("keep"):
+                a["Confirmed"] = int(f["keep"])
+            if f.get("pattern"):
+                a["Pattern"] = f["pattern"]
+        elif do == "confirm":
+            a.update(Confirmed=21, confirmed=f["status"])
+        elif do == "break":
+            if a["AptStatus"] in ("Broken", "UnschedList"):
+                return ans("already", apt, a["PatNum"])
+            a["AptStatus"] = "UnschedList" if f["then"] == "unscheduled" else "Broken"
+        elif do == "procedures":
+            self.procs[apt] = f["codes"].split()
+        return ans("done", apt, a["PatNum"])
+
+
+clinic = Clinic()
+os.makedirs(os.path.join(TMP, "od"))
+for name in (hidden_od.EXE,) + hidden_od.SIGN_INS:
+    open(os.path.join(TMP, "od", name), "w").write("x")
+CFG = dict(pa.DEFAULTS, server="http://srv", clinic="demo", agent_token="tok-123", developer_key="DEV", customer_key="CUST")
+agent = pa.Agent(CFG, http=clinic)
+agent.hidden.job = clinic.job
+
+
+def poll():
+    while not agent.stop.is_set():
+        try:
+            agent.jobs_once(wait=1)
+        except Exception as e:
+            print("poll:", type(e).__name__, e)
+            time.sleep(0.2)
+
+
+threading.Thread(target=poll, daemon=True).start()
+time.sleep(0.5)
+od, ghl = OpenDentalClient(), GHL()
+real = [requests.get, requests.post, requests.put, requests.delete]
+cloud = []
+for m in ("get", "post", "put", "delete"):
+    setattr(requests, m, lambda url, _m=m, **kw: cloud.append((_m, url)) or Resp(500, {}))
+
+
+def day(n):
+    return (datetime.now() + timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def book(eid, contact, d, hour, cal="CAL1", minutes=30):
+    end = datetime.strptime(f"{d} {hour}", "%Y-%m-%d %H:%M") + timedelta(minutes=minutes)
+    ghl.events[eid] = ev(contact, cal, f"{d}T{hour}:00+03:00", end.strftime("%Y-%m-%dT%H:%M:%S+03:00"))
+    cs.ghl_appointment_event(eid, ghl, od)
+
+
+def jobs_of(do):
+    return [j for j in clinic.jobs if j["do"] == do]
+
+
+D = day(7)
+ghl.contacts["CY"].update(phone="+15552223333", dateOfBirth="1990-05-06T00:00:00.000Z")
+ghl.contacts["CX"].update(phone="+15551110001")
+
+print("--- 1. the server knows how this computer writes")
+check("the program says so with every request", relay.program_writes() and agent.writes_itself)
+
+print("--- 2. a new patient books on the GHL calendar: one job, with everything")
+book("E1", "CY", D, "09:00", minutes=45)
+j = clinic.jobs[0] if clinic.jobs else {}
+check("exactly one job, and no single change through the API", len(clinic.jobs) == 1 and clinic.raw == [])
+check("it holds patient, time, chair, provider, length, New Patient and the procedure",
+      (j.get("do"), j.get("first"), j.get("last"), j.get("phone"), j.get("email"), j.get("birthdate"), j.get("date"),
+       j.get("time"), j.get("chair"), j.get("prov"), j.get("pattern"), j.get("new"), j.get("codes"))
+      == ("new_patient", "Lee", "Lead", "5552223333", "l@x.com", "1990-05-06", D, "09:00", 1, 1, "X" * 9, "yes", "D0150"))
+apt = cs._state()["ghl"].get("E1", {}).get("apt_num")
+known = handlers.load_contacts().get("CY") or {}
+check("the booking is linked to the appointment, the contact to the patient (a new one)",
+      apt in clinic.appts and known.get("pat_num") == clinic.appts[apt]["PatNum"] and known.get("status") == "new")
+
+print("--- 3. a known patient books: book, with their number")
+clinic.jobs.clear()
+book("E2", "CX", D, "10:00")
+check("one booking job for patient 10, not marked new",
+      len(clinic.jobs) == 1 and clinic.jobs[0]["do"] == "book" and clinic.jobs[0]["pat"] == 10 and clinic.jobs[0]["new"] == "no")
+apt2 = cs._state()["ghl"]["E2"]["apt_num"]
+
+print("--- 4. moved, confirmed and cancelled in GHL")
+clinic.jobs.clear()
+ghl.events["E2"].update(startTime=f"{D}T11:00:00+03:00", endTime=f"{D}T11:30:00+03:00")
+cs.ghl_appointment_event("E2", ghl, od)
+check("the move is one job and the appointment is at its new time", clinic.jobs[0]["do"] == "move"
+      and clinic.jobs[0]["time"] == "11:00" and clinic.appts[apt2]["AptDateTime"] == f"{D} 11:00:00")
+check("the program held it only during the move", agent.moves.moves == {} and apt2 in agent.pending_changed)
+clinic.jobs.clear()
+od.set_confirmed(apt2, "Confirmed")
+check("confirmed", clinic.jobs == [{"do": "confirm", "apt": apt2, "status": "Confirmed"}])
+clinic.jobs.clear()
+ghl.events["E2"]["appointmentStatus"] = "cancelled"
+cs.ghl_appointment_event("E2", ghl, od)
+check("cancelled: broken as Cancelled, to the Unscheduled List", clinic.jobs[0]["do"] == "break"
+      and (clinic.jobs[0]["type"], clinic.jobs[0]["then"]) == ("Cancelled", "unscheduled"))
+
+print("--- 5. Open Dental isn't ready: the booking waits, then goes in once")
+clinic.jobs.clear()
+clinic.answer = {"result": "retry", "why": "no Open Dental is kept running"}
+try:
+    book("E3", "CX", D, "13:00")
+    err = None
+except Exception as e:
+    err = e
+check("treated as an outage (it waits; not \"Sync failed\")", err is not None and ws.od_unavailable(err) and cs._od_cannot_write(err))
+check("on the Problems screen as waiting", "waiting:E3" in problems._load())
+cs.ghl_appointment_event("E3", ghl, od)
+check("written on the next try, and off the Problems screen",
+      cs._state()["ghl"]["E3"]["apt_num"] in clinic.appts and "waiting:E3" not in problems._load())
+
+print("--- 6. the answer got lost after Open Dental saved it: no second patient, no second appointment")
+ghl.contacts["CZ"] = {"firstName": "Zoe", "lastName": "Lost", "email": "z@x.com", "phone": "+15554445555"}
+
+
+def lost(c, f):
+    c.do(f)
+    return {"result": "retry", "apt": 0, "pat": 0, "changed": False, "why": "lost"}
+
+
+clinic.answer = lost
+pats, apts = len(clinic.pats), len(clinic.appts)
+try:
+    book("E4", "CZ", D, "14:00")
+except requests.ConnectionError:
+    pass
+cs.ghl_appointment_event("E4", ghl, od)
+check("one patient and one appointment", len(clinic.pats) == pats + 1 and len(clinic.appts) == apts + 1)
+check("still known as a new patient that came through us", handlers.load_contacts()["CZ"]["status"] == "new")
+check("the GHL booking stands", ghl.events["E4"]["appointmentStatus"] == "confirmed" and "E4" in cs._state()["ghl"])
+
+print("--- 7. the patient was made but the appointment wasn't: the next step books it")
+ghl.contacts["CH"] = {"firstName": "Hal", "lastName": "Half", "email": "h@x.com", "phone": "+15556667777"}
+
+
+def half(c, f):
+    c.n += 1
+    c.pats[c.n] = {"PatNum": c.n, "FName": "Hal", "LName": "Half", "Email": "h@x.com", "WirelessPhone": "5556667777",
+                   "HmPhone": "", "WkPhone": "", "Birthdate": "0001-01-01"}
+    return {"result": "unfinished", "apt": 0, "pat": c.n, "changed": True, "why": "stopped"}
+
+
+clinic.jobs.clear()
+clinic.answer = half
+book("E5", "CH", D, "15:00")
+check("new_patient, then book for that patient", [x["do"] for x in clinic.jobs] == ["new_patient", "book"]
+      and sum(p["LName"] == "Half" for p in clinic.pats.values()) == 1 and "E5" in cs._state()["ghl"])
+
+print("--- 8. the time was taken in Open Dental at the last moment")
+clinic.answer = {"result": "refused", "why": "that time is taken"}
+try:
+    book("E6", "CX", D, "16:00")
+    err = None
+except Exception as e:
+    err = e
+check("said as a refusal, not an outage", isinstance(err, requests.HTTPError) and not ws.od_unavailable(err)
+      and "taken" in str(err))
+clinic.appts[900] = {"AptNum": 900, "PatNum": 77, "AptDateTime": f"{D} 16:00:00", "Op": 1, "Pattern": "XXXXXX", "AptStatus": "Scheduled"}
+cs.ghl_appointment_event("E6", ghl, od)
+check("tried again: the slot is seen as taken and the GHL booking yields", ghl.events["E6"]["appointmentStatus"] == "cancelled")
+
+print("--- 9. a move that stopped halfway goes on where it stopped")
+a3 = cs._state()["ghl"]["E3"]["apt_num"]
+clinic.appts[a3].update(Confirmed=21)
+
+
+def halfmove(c, f):
+    c.appts[a3].update(AptStatus="UnschedList", Op=0, Confirmed=19)
+    return {"result": "unfinished", "apt": a3, "pat": 10, "changed": True, "why": "stopped"}
+
+
+clinic.jobs.clear()
+clinic.answer = halfmove
+try:
+    od.update_appointment(a3, f"{D} 17:00:00")
+except requests.HTTPError:
+    pass
+check("held, and the server still reads it as it was", od.get_appointment(a3)["AptStatus"] == "Scheduled" and agent.moves.held(a3))
+od.update_appointment(a3, f"{D} 17:00:00")
+check("the second try gets the chair and the confirmation it had",
+      (clinic.jobs[-1].get("chair"), clinic.jobs[-1].get("keep")) == (1, 21) and clinic.appts[a3]["Confirmed"] == 21
+      and clinic.appts[a3]["AptStatus"] == "Scheduled" and not agent.moves.held(a3))
+clinic.answer = halfmove
+try:
+    od.update_appointment(a3, f"{D} 18:00:00")
+except requests.HTTPError:
+    pass
+agent.pending_changed.clear()
+od.break_appointment(a3, break_type="Cancelled")
+check("cancelled in GHL while it was stuck: over, and told", not agent.moves.held(a3) and a3 in agent.pending_changed)
+
+print("--- 10. procedures, birthdate, phone and email")
+clinic.jobs.clear()
+od.attach_procedure(10, apt, "D1110")
+check("one more procedure = the whole new list", clinic.jobs[0]["codes"] == "D0150 D1110")
+clinic.pats[10].update(WirelessPhone="", Email="", Birthdate="0001-01-01")
+check("a missing birthdate is filled in", od.set_birthdate_if_missing(10, "1980-01-01") and clinic.pats[10]["Birthdate"] == "1980-01-01")
+clinic.jobs.clear()
+ws_ghl = dict(ghl.contacts["CX"])
+handlers._fill_missing_in_od("CX", ghl, od)
+check("a phone and email added in GHL fill the empty ones", clinic.pats[10]["WirelessPhone"] == "5551110001"
+      and clinic.pats[10]["Email"] == "a@x.com" and len(clinic.jobs) == 1)
+ghl.contacts["CX"].update(phone="+15559998888", email="new@x.com")
+handlers._fill_missing_in_od("CX", ghl, od)
+check("what's there is never replaced", len(clinic.jobs) == 1 and clinic.pats[10]["WirelessPhone"] == "5551110001")
+clinic.pats[10].update(Email="")
+ghl.contacts["CX"].update(firstName="Bob")
+handlers._fill_missing_in_od("CX", ghl, od)
+check("not when the contact now has someone else's name", len(clinic.jobs) == 1)
+ghl.contacts["CX"] = ws_ghl
+
+print("--- 11. a card booked from the pipeline (date on the card)")
+clinic.jobs.clear()
+ghl.contacts["CP"] = {"firstName": "Pia", "lastName": "Card", "email": "p@x.com", "phone": "+15557778888", "tags": ["Sync to Open Dental"]}
+config.OPENDENTAL_DEFAULT_PROV_NUM, config.OPENDENTAL_DEFAULT_OPERATORY = 1, 2
+opp = {"id": "O1", "contactId": "CP", "pipelineStageId": "S_LEAD1", "status": "open", "customFields": []}
+ghl.opps["O1"] = opp
+m = handlers.load_map()
+handlers._book_from_ghl(opp, ghl.contacts["CP"], "O1", "CP", f"{D} 09:00:00", od, ghl, m, handlers.get_field_ids(ghl))
+e = next((v for v in handlers.load_map().values() if v.get("opp_id") == "O1"), {})
+check("one job, and the card's entry says it was booked from GHL", [x["do"] for x in clinic.jobs] == ["new_patient"]
+      and e.get("origin") == "ghl" and e.get("patient_status") == "new")
+
+print("--- 12. safety")
+r = agent.run_job({"id": "9", "method": "PUT", "path": "/appointments/5", "json": {"AptDateTime": "x"}})
+check("a single change is not done through the API on this computer", "error" in r and clinic.raw == [])
+n = len(clinic.jobs)
+r = agent.run_program_job({"id": "9", "timeout": 5, "json": {"do": "move", "apt": apt, "date": D, "time": "08:00"}}, time.time() - 60)
+check("a job the server gave up on isn't done late", "error" in r and len(clinic.jobs) == n)
+agent.hidden.lock.acquire()
+agent.stop.set()
+r = agent.run_program_job({"id": "9", "timeout": 60, "json": {"do": "confirm", "apt": apt, "status": "x"}}, time.time())
+check("none starts while the program restarts for an update", "restarting" in r.get("error", "") and len(clinic.jobs) == n)
+agent.hidden.lock.release()
+time.sleep(1.5)
+got = {}
+
+
+def waits():
+    try:
+        relay.program_job({"do": "confirm"})
+    except Exception as ex:
+        got["e"], got["at"] = ex, time.time()
+
+
+t = threading.Thread(target=waits, daemon=True)
+t.start()
+time.sleep(0.3)
+relay.take_jobs(wait=1)
+t0 = time.time()
+ws.app.test_client().post("/agent/back", json={"why": "started"}, headers={"X-Agent-Token": "tok-123", "X-Agent-Writes": "program"})
+t.join(3)
+check("the computer restarted during a job: the server hears at once, not after minutes",
+      isinstance(got.get("e"), requests.ConnectionError) and got["at"] - t0 < 2)
+check("nothing ever went to Open Dental's cloud", cloud == [])
+relay.seen("0.5.5", "PC", "")
+check("a computer without the sign-in: single changes through its API Service, as before", not relay.program_writes())
+
+print()
+print("ALL WHOLE JOB CHECKS PASSED" if not failed else f"{failed} FAILED")
+sys.exit(1 if failed else 0)

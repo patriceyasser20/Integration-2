@@ -61,6 +61,7 @@ import requests
 import config
 import problems
 import reverse_sync as rs
+from pms.base import booking, whole_jobs
 
 MAP_FILE = "apt_map.json"
 CONTACTS_FILE = "contact_map.json"
@@ -1371,6 +1372,14 @@ def _apply_ghl_changes(apt_key, entry, opp, contact, od, ghl, m):
 
             to_add = [c for c in g_codes if c not in od_codes]
             to_remove = [c for c in od_codes if c not in g_codes]
+            if whole_jobs(od):      # one job with the whole list; what isn't treatment-planned any more stays
+                stay = [_proc_code(p) for p in od_procs if str(p.get("ProcStatus", "")).upper() != "TP" and _proc_code(p)]
+                try:
+                    od.set_procedures(apt_num, list(g_codes) + stay)
+                    log(f"Appointment {apt_num}: procedures set to {', '.join(g_codes)}.")
+                except requests.HTTPError as e:
+                    log(f"WARNING: couldn't change the procedures of appointment {apt_num}: {e}")
+                to_add, od_procs = [], []
             for code in to_add:  # add first, so the appointment never has zero procedures
                 try:
                     od.attach_procedure(pat_num, apt_num, code, proc_date=proc_date)
@@ -1439,12 +1448,37 @@ def ghl_opportunity_deleted(opp_id, od):
 
 
 def ghl_contact_event(contact_id, ghl, od):
-    """A tag was added to a contact: check each of their opportunities."""
+    """A tag was added to a contact, or the contact changed: check each of their opportunities."""
+    _fill_missing_in_od(contact_id, ghl, od)
     opps = ghl.search_opportunities_by_contact(contact_id, config.GHL_PIPELINE_ID)
     if not opps:
         log(f"Contact {contact_id} has no opportunities in the pipeline; nothing to do.")
     for opp in opps:
         ghl_opportunity_event(opp.get("id"), ghl, od)
+
+
+def _fill_missing_in_od(contact_id, ghl, od):
+    """(Patrice, Dec 22) A phone / email the contact has in GHL and their patient doesn't have in Open Dental is filled
+    in there: empty fields only, never replaced, and only while the contact still has the patient's name. Only where Open
+    Dental itself does the writes (whole jobs)."""
+    if not whole_jobs(od):
+        return
+    pat_num = (load_contacts().get(contact_id) or {}).get("pat_num")
+    if not pat_num:
+        return
+    with LOCK:
+        c = ghl.get_contact(contact_id) or {}
+        first, last = str(c.get("firstName") or "").strip(), str(c.get("lastName") or "").strip()
+        p = od.get_patient(pat_num)
+        if not (first and last) or _norm_name(first, last) != _norm_name(p.get("FName"), p.get("LName")):
+            return
+        try:
+            done = od.fill_contact_if_missing(pat_num, c.get("phone"), c.get("email"))
+        except requests.HTTPError as e:      # it can't be done (not an outage: that one waits and is tried again)
+            log(f"WARNING: couldn't add contact details to patient {pat_num} in Open Dental: {e}")
+            return
+        if done:
+            log(f"Patient {pat_num}: {' and '.join(done)} added in Open Dental from GHL.")
 
 
 def _birthdate(value):
@@ -1690,6 +1724,11 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
             known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))   # payments before this aren't the win's
     else:
         extra = {k: v for k, v in (("birthdate", birthdate), ("gender", known.get("gender"))) if v}
+        if whole_jobs(od) and not known.get("status"):
+            # Remembered first: if the answer gets lost on the way, the next try finds the patient there already and must
+            # still know they came through us (a lead), not that they were the clinic's before.
+            contacts[contact_id] = dict(known, status="lead", pat_num=None)
+            save_contacts(contacts)
         patient = od.create_patient(first, last, phone, email, **extra)
         pat_num, status, created = patient.get("PatNum"), "new", True
         known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))       # a lead booked: a new patient today
@@ -1820,6 +1859,14 @@ def _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, f
     """Book a new Open Dental appointment for this opportunity's contact."""
     first = contact.get("firstName", "")
     last = contact.get("lastName", "")
+    selected = rs.get_selected_proc_codes(opp, contact, field_ids)
+    codes = selected or [config.OPENDENTAL_DEFAULT_PROC_CODE]
+    with booking(od, apt_datetime, prov_num=config.OPENDENTAL_DEFAULT_PROV_NUM, op=config.OPENDENTAL_DEFAULT_OPERATORY,
+                 codes=codes):
+        _book_opportunity(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, field_ids, first, last, selected, codes)
+
+
+def _book_opportunity(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, field_ids, first, last, selected, codes):
     pat_num, patient_status, created = _resolve_patient(
         od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
         birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"), lead_first=_lead_first_win(opp),
@@ -1838,7 +1885,8 @@ def _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, f
     # One patient, one appointment per slot. A booking made on the GHL calendar writes the date onto
     # the card, and that change reaches this function too: the appointment already exists then.
     adopted = False
-    clash = _patient_overlaps(od, pat_num, apt_datetime)
+    # A patient made just now has none of their own (a whole booking makes this very appointment with them).
+    clash = [] if created else _patient_overlaps(od, pat_num, apt_datetime)
     if clash:
         same = [a for a, s in clash
                 if s.strftime(APT_FMT) == apt_datetime and str(a.get("AptNum")) not in m]
@@ -1862,7 +1910,6 @@ def _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, f
 
     # Link everything BEFORE attaching procedures, so the Open Dental
     # event this appointment triggers is recognised as ours.
-    selected = rs.get_selected_proc_codes(opp, contact, field_ids)
     proc_id = field_ids.get("opportunity", {}).get(
         _field_key("GHL_CUSTOM_FIELD_PROCEDURES", "procedures")
     )
@@ -1888,7 +1935,7 @@ def _book_from_ghl(opp, contact, opp_id, contact_id, apt_datetime, od, ghl, m, f
     rs.save_synced_opp_ids(done)
     rs.mark_apt_as_synced(apt_num)
 
-    for code in ([] if adopted else (selected or [config.OPENDENTAL_DEFAULT_PROC_CODE])):
+    for code in ([] if adopted or whole_jobs(od) else codes):       # a whole booking has them already
         try:
             od.attach_procedure(pat_num, apt_num, code, proc_date=apt_datetime[:10])
         except Exception as e:

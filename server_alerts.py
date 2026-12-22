@@ -258,6 +258,12 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
             # Dec 20: problems on the clinic's computer while it's on (never for a normal shutdown)
             what = {"api_service": "Open Dental's API Service on the clinic's computer is stopped, so nothing can be "
                                    "written into Open Dental (online bookings wait).",
+                    "opendental": "Open Dental can't take new bookings and changes on the clinic's computer: "
+                                  + {"signin": "the user name and password it was given don't open it (changed in Open "
+                                               "Dental?). Open the Profound program on that computer to give them again.",
+                                     "start": "it doesn't open there.", "update": "it's being updated.",
+                                     "database": "its data doesn't answer."}.get(h.get("opendental"), "it isn't ready.")
+                                  + " Online bookings wait.",
                     "database": "Open Dental's data on the clinic's computer can't be read by the Profound program.",
                     "disk": f"The clinic's computer is almost out of disk space ({h.get('disk_free_gb')} GB free)."}
             for name, since in (h.get("bad_since") or {}).items():

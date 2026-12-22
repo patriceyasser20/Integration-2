@@ -61,7 +61,7 @@ class FakeWindows:
         return True
 
     def bundled(self, name):
-        return self.winsw
+        return self.winsw if name == "WinSW-x64.exe" else ""
 
     def same_file(self, a, b):
         return os.path.abspath(a) == os.path.abspath(b)

@@ -148,7 +148,12 @@ def forward_payload(ev, own):
     if kind in ("ContactCreate", "ContactUpdate", "ContactTagUpdate") and ev.get("id"):
         tag = _get(own, "GHL_SYNC_TAG", "Sync to Open Dental").lower()
         tags = {str(t).strip().lower() for t in ev.get("tags") or []}
-        return {"contact_id": ev["id"]} if tag in tags else None
+        if tag in tags:
+            return {"contact_id": ev["id"]}
+        # Dec 22: a phone / email added in GHL fills an empty one in Open Dental, for clinics synced by their computer
+        if kind == "ContactUpdate" and _get(own, "OPENDENTAL_ROUTE").lower() == "agent":
+            return {"contact_id": ev["id"], "only_details": True}
+        return None
     if kind in ("AppointmentCreate", "AppointmentUpdate"):
         a = ev.get("appointment") if isinstance(ev.get("appointment"), dict) else {}
         if a.get("id") and a.get("contactId"):
