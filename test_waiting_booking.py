@@ -317,6 +317,74 @@ check("no 'booking it' / 'isn't in CALENDAR_MAP' lines for the form calendar's b
 check("...and nothing booked for it", not [c for c in od.calls[n:] if c[0] == "create" and
                                         str(c[2]).startswith("2027-03-01")])
 
+print("--- 9. cancelled in GHL, and Open Dental doesn't take it the first time: tried again, never forgotten")
+
+
+def said_no(text, code=500):
+    r = requests.Response()
+    r.status_code = code
+    r._content = text.encode()
+    return requests.HTTPError(text, response=r)
+
+
+class StubbornOD(OD):
+    """break_appointment raises `why` as many times as `times`, then works; `ends_as`: what the appointment is meanwhile."""
+    times, why, ends_as = 0, None, None
+    def __init__(self): super().__init__(); self.breaks = []
+    def break_appointment(self, n, send_to_unscheduled_list=None, break_type=None):
+        if self.times:
+            self.times -= 1
+            self.calls.append(("tried", n))
+            if self.ends_as: self.appts[n]["AptStatus"] = self.ends_as
+            raise self.why
+        return super().break_appointment(n, send_to_unscheduled_list, break_type)
+
+
+def cancel(eid, od3, **how):
+    """Booked, then cancelled in GHL: (its appointment, what the first try raised)."""
+    day = f"2027-05-{len(eid) + int(eid[1:]):02d}"
+    ghl.events[eid] = ev("CX", "CAL1", f"{day}T10:00:00+03:00", f"{day}T10:30:00+03:00")
+    cs.ghl_appointment_event(eid, ghl, od3)
+    n_ = cs._state()["ghl"][eid]["apt_num"]
+    ghl.events[eid]["appointmentStatus"] = "cancelled"
+    for k_, v_ in how.items(): setattr(od3, k_, v_)
+    return n_, again(eid, od3)
+
+
+def again(eid, od3):
+    try:
+        cs.ghl_appointment_event(eid, ghl, od3)
+    except Exception as e_:
+        return e_
+
+
+for eid, why in (("X1", said_no("it stopped, nothing was changed")), ("X2", requests.ConnectionError("the computer is off"))):
+    od3 = StubbornOD()
+    n3, raised = cancel(eid, od3, times=1, why=why)
+    check(f"{eid}: the failure is raised, so the server tries again", raised is why)
+    check(f"{eid}: the booking is still known as this appointment", cs._state()["ghl"].get(eid, {}).get("apt_num") == n3)
+    problems.record("failed", "x", key=f"failed:ghl_appt:{eid}")
+    check(f"{eid}: the next try cancels it in Open Dental", again(eid, od3) is None and od3.breaks == [(n3, None, "Cancelled")])
+    check(f"{eid}: then it's over, also on the Problems screen", eid not in cs._state()["ghl"]
+          and f"failed:ghl_appt:{eid}" not in problems._load())
+    check(f"{eid}: GHL telling it once more changes nothing", again(eid, od3) is None and len(od3.breaks) == 1)
+
+od3 = StubbornOD()
+n3, raised = cancel("X3", od3, times=1, why=said_no("it stopped halfway"))
+cs._events_for = lambda g, cal, lo, hi: []
+cs.catch_up_ghl(od3, ghl)
+cs._events_for = real_events_for
+check("X3: every try failed: the catch-up still cancels it", od3.breaks == [(n3, None, "Cancelled")] and "X3" not in cs._state()["ghl"])
+
+for eid, status in (("X4", "Broken"), ("X5", "UnschedList"), ("X6", "Complete")):
+    od3 = StubbornOD()
+    n3, raised = cancel(eid, od3, times=1, why=said_no("not scheduled any more", 400), ends_as=status)
+    check(f"{eid}: Open Dental refuses because it's {status} already: nothing left to cancel, no error",
+          raised is None and eid not in cs._state()["ghl"])
+od3 = StubbornOD()
+n3, raised = cancel("X7", od3, times=1, why=http404())
+check("X7: deleted in Open Dental: nothing left to cancel", raised is None and "X7" not in cs._state()["ghl"])
+
 print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402
 sys.exit(1 if failed else 0)

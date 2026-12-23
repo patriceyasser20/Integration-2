@@ -555,10 +555,35 @@ import re  # noqa: E402
 
 cs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent", "odbridge")
 src = {n: open(os.path.join(cs_dir, f"ProfoundOD{n}.cs"), encoding="utf-8").read() for n in ("Job", "Move", "Procs", "Break", "Confirm")}
+check("Break: only a line as tall as the whole toolbar is a button's side, not an upright line inside an icon (today's "
+      "appointments couldn't be cancelled at 100% screen size)", "tall[x] < whole - 1" in src["Break"]
+      and "ButtonsBetween(ToolbarEdges(main, bar), br.Left, br.Right)" in src["Break"])
+check("...and today's or a past one is still only broken once the sizes prove which button is Break",
+      "if (breakProve && !BreakIsSeventh(bounds))" in src["Break"])
 check("no appointment's time is compared with the clock (the computer can be in another time zone, or was off)",
       not any(re.search(r"(when|moveTo|moveFrom)\s*[<>]=?\s*DateTime\.(Now|Today)|moveTo\.Date\s*<\s*DateTime\.Today", t) for t in src.values()))
 check("booking, moving and procedures only ask that the day is within reach",
       all("DayInReach(" in src[n] for n in ("Job", "Move", "Procs")))
+
+print("--- 11c. (Dec 23) which steps took the time: in the program's own log, not sent to the server")
+import logging  # noqa: E402
+heard = []
+
+
+class Ear(logging.Handler):
+    def emit(self, r):
+        heard.append(r.getMessage())
+
+
+ear = Ear()
+pa.log.addHandler(ear)
+pa.log.setLevel(logging.INFO)
+real_job, agent.hidden.job = agent.hidden.job, lambda f: {"result": "done", "apt": 5, "pat": 6, "changed": True, "why": "", "slow": "9.5 N4. Pressed Add Pt"}
+sent = agent.run_program_job({"id": 1, "json": {"do": "book"}, "timeout": 30}, time.time())
+agent.hidden.job = real_job
+pa.log.removeHandler(ear)
+check("in the log", any("seconds per step: 9.5 N4. Pressed Add Pt" in h for h in heard))
+check("not in the answer", json.loads(sent["text"]) == {"result": "done", "apt": 5, "pat": 6, "changed": True, "why": ""})
 
 print("--- 12. safety")
 r = agent.run_job({"id": "9", "method": "PUT", "path": "/appointments/5", "json": {"AptDateTime": "x"}})

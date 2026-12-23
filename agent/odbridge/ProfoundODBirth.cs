@@ -212,7 +212,7 @@ namespace Profound
                     if (now == null) { Say("STOPPED: couldn't read the " + d.Name + " box (closed as Cancel)"); return 1; }
                     if (now.Trim() != "") { Say("     " + d.Name + " was filled in by someone meanwhile: left as it is"); fill.Remove(d); continue; }
                     string want = d.Want;
-                    Uia.Timed(delegate () { return Uia.SetText(box.E, want); }, 10, out err);
+                    Put(box.E, want);
                     now = text(box) ?? "";
                     if (d.Column == 3 ? Digits(now) != Digits(want) : now != want) { Say("STOPPED: couldn't put " + want + " in " + d.Name + " (it shows \"" + now + "\")"); return 1; }
                     Say("OK   4. " + d.Name + " = " + now);
@@ -220,8 +220,7 @@ namespace Profound
                 if (fill.Count == 0) { Say("OK   NOTHING TO FILL any more (closed as Cancel)"); birthOk = true; return 0; }
                 var save = part(er, "butSave");
                 if (save == null || save.E == null) { Say("STOPPED: no Save button"); return 1; }
-                bool inv = Uia.Timed(delegate () { return Uia.Invoke(save.E); }, 10, out err);
-                if (!inv) PostMessage(Uia.Timed(delegate () { return new IntPtr(save.E.Current.NativeWindowHandle); }, 10, out err), BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                PressButton(HandleOf(save.E));
                 saved = true;
                 Say("OK   5. Pressed Save");
                 known.Add(edit);

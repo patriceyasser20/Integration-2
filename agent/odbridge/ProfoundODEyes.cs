@@ -51,7 +51,9 @@ namespace Profound
     public static partial class HiddenDesktop
     {
         public static bool Plain;            // --plain: take pictures only the older way (as in the services' session)
-        static int shotWay = -1;
+        // As a service only the 4th way works: tried first there, instead of three black pictures at the start of every job
+        // (the others still follow when it doesn't)
+        static int shotWay = Place.Machine ? 3 : -1;
 
         [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr h);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);

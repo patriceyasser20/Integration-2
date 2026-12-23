@@ -1131,21 +1131,40 @@ def _ghl_back_to_open(event_id, v, status, st, od):
 
 
 def _ghl_cancelled(event_id, st, od, reason, ghl=None):
-    have = st["ghl"].pop(event_id, None)
+    """Cancelled in GHL: the appointment is cancelled in Open Dental. The booking is forgotten only once that's done (Dec 23):
+    forgotten first, a cancellation Open Dental didn't take was never tried again, and its Problems entry went away."""
+    have = st["ghl"].get(event_id)
     if not have:
         return
+    apt = int(have["apt_num"])
     if ghl is not None and reason.startswith("status"):
         try:  # staff cancelled it in GHL: a new patient's card goes to No Show / Missed Appt, like a miss
-            handlers._mark_no_show(int(have["apt_num"]), ghl, "cancelled in GHL")
+            handlers._mark_no_show(apt, ghl, "cancelled in GHL")
         except Exception as e:
             log(f"WARNING: couldn't move the card after the GHL cancellation: {e}")
-    _save(BLOCKS_FILE, st)
+    said = "cancelled in Open Dental"
     try:
-        od.break_appointment(int(have["apt_num"]), break_type="Cancelled")
+        od.break_appointment(apt, break_type="Cancelled")
     except requests.HTTPError as e:
-        if not _is_404(e):
-            raise
-    log(f"Calendar: GHL booking {event_id} ({reason}) -> appointment {have['apt_num']} cancelled in Open Dental.")
+        over = "deleted" if _is_404(e) else _over_already(od, apt)
+        if not over:
+            raise          # tried again: by the server's own retries, then by the catch-up
+        said = f"nothing to cancel, it's {over} in Open Dental already"
+    st["ghl"].pop(event_id, None)
+    _save(BLOCKS_FILE, st)
+    problems.resolve(f"waiting:{event_id}")
+    problems.resolve(f"failed:ghl_appt:{event_id}")
+    log(f"Calendar: GHL booking {event_id} ({reason}) -> appointment {apt}: {said}.")
+
+
+def _over_already(od, apt):
+    """What an appointment is that doesn't stand on the schedule any more (broken, unscheduled, complete), else None."""
+    try:
+        a = od.get_appointment(apt)
+    except Exception as e:
+        return "deleted" if _is_404(e) else None
+    a = (a[0] if a else {}) if isinstance(a, list) else a
+    return {"Broken": "broken", "UnschedList": "on the Unscheduled List", "Complete": "complete"}.get((a or {}).get("AptStatus"))
 
 
 # ── Catch-up: GHL bookings that never reached Open Dental ──────────

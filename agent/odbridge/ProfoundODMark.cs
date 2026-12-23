@@ -548,14 +548,8 @@ namespace Profound
             foreach (IntPtr h in Children(win, false))
                 if (ClassOf(h).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0 && ScreenText(h).Replace("&", "") == "Create New Appt") button = h;
             if (button == IntPtr.Zero) { Say("STOPPED: no Create New Appt button"); return false; }
-            string err;
-            bool invoked = Uia.Timed(delegate () { return Uia.Invoke(System.Windows.Automation.AutomationElement.FromHandle(button)); }, 10, out err);
-            if (invoked) Say("OK  15. Pressed Create New Appt (the screen-reader way)");
-            else
-            {
-                PostMessage(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
-                Say("OK  15. Pressed Create New Appt (button click message)" + (err == null ? "" : "; screen-reader way failed: " + err));
-            }
+            PressButton(button);
+            Say("OK  15. Pressed Create New Appt");
             return true;
         }
         static int NewWindowsBesides(IntPtr win)
@@ -592,14 +586,13 @@ namespace Profound
             var lastName = WpfBox(root, "textLName");
             if (lastName == null || lastName.E == null) { Say("STOPPED: Select Patient's Last Name box wasn't found"); return false; }
             string records = "";
-            Uia.Timed(delegate () { return Uia.SetText(box.E, "999999999"); }, 10, out err);
-            Uia.Timed(delegate () { return Uia.SetText(lastName.E, ""); }, 10, out err);
+            PutAll(new List<AutomationElement> { box.E, lastName.E }, new List<string> { "999999999", "" });
             string leftName = Uia.Timed(delegate () { return Uia.GetText(lastName.E); }, 10, out err);
             if (leftName != "") { Say("STOPPED: couldn't clear Last Name (it shows \"" + leftName + "\")"); return false; }
             Func<string, bool> list = delegate (string start) { return Until(6, delegate () { records = Records(root); return records.StartsWith(start); }); };
             if (!list("0 ") && !(Press(win, search, "Search") && list("0 "))) { Say("STOPPED: the list didn't empty for a number nobody has (\"" + records + "\")"); return false; }
 
-            bool typed = Uia.Timed(delegate () { return Uia.SetText(box.E, bookPat.ToString()); }, 10, out err);
+            bool typed = PutAll(new List<AutomationElement> { box.E }, new List<string> { bookPat.ToString() });
             string now = Uia.Timed(delegate () { return Uia.GetText(box.E); }, 10, out err);
             if (!typed || now != bookPat.ToString()) { Say("STOPPED: couldn't put " + bookPat + " in Patient Number (it shows \"" + now + "\")"); return false; }
             Say("OK  12. Patient Number = " + bookPat + " (" + bookName + ")");
@@ -609,7 +602,7 @@ namespace Profound
             if (!Records(root).StartsWith("1 ")) { Say("STOPPED: the list changed again (\"" + Records(root) + "\")"); return false; }
             Say("OK  13. Search shows exactly one patient: \"" + records + "\"");
             // The keyboard (posted clicks don't reach this WPF window): the cursor in Patient Number (a screen-reader action), then Enter; if still open, Alt+O (the O of "_OK")
-            Uia.Timed(delegate () { box.E.SetFocus(); return true; }, 10, out err);
+            err = Cursor(box.E);
             Say(err == null ? "OK  13b. Cursor put in Patient Number" : "--  13b. Couldn't put the cursor in Patient Number: " + err);
             PostKey(win, 0x0D);
             Say("OK  13c. Sent Enter");
@@ -762,14 +755,11 @@ namespace Profound
                         else
                         {
                             Say("== Edit Appointment is for " + bookName + " on " + d1 + " " + t1 + ": Save");
-                            string e4;
-                            IntPtr sh = save;
-                            bool inv = Uia.Timed(delegate () { return Uia.Invoke(AutomationElement.FromHandle(sh)); }, 10, out e4);
-                            if (!inv) PostMessage(save, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                            PressButton(save);
                             saved = true;
                             Say("OK  16. Pressed Save");
                             var w4 = System.Diagnostics.Stopwatch.StartNew();
-                            while (w4.Elapsed.TotalSeconds < 10 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(300);
+                            while (w4.Elapsed.TotalSeconds < 10 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(50);
                             if (!TopWindows(currentDesk, (uint)currentPid).Contains(found)) { Say("OK   Edit Appointment closed after Save"); editSaved = true; continue; }
                             Say("--   Edit Appointment is still open after Save (a question may be waiting; see the next window)");
                             continue;
@@ -799,7 +789,7 @@ namespace Profound
                     if (pressed)
                     {
                         var w3 = System.Diagnostics.Stopwatch.StartNew();
-                        while (w3.Elapsed.TotalSeconds < 8 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(300);
+                        while (w3.Elapsed.TotalSeconds < 8 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(50);
                         if (!TopWindows(currentDesk, (uint)currentPid).Contains(found)) { Say("OK   Select Patient closed after OK"); continue; }
                         Say("--   Select Patient is still open after OK");
                         foreach (IntPtr h in TopWindows(currentDesk, (uint)currentPid))
@@ -817,7 +807,7 @@ namespace Profound
                 if (bookMode && !Details) Describe(found, r, dir, opened);       // not expected here: keep what it was
                 PostMessage(found, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 var w2 = System.Diagnostics.Stopwatch.StartNew();
-                while (w2.Elapsed.TotalSeconds < 8 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(300);
+                while (w2.Elapsed.TotalSeconds < 8 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(50);
                 Say(TopWindows(currentDesk, (uint)currentPid).Contains(found) ? "--   It didn't close (as Cancel) within 8 s" : "OK   Closed it (as Cancel / the X)");
             }
             // Anything of ours still open (e.g. "Appointments for ..." under Edit Appointment) is closed as Cancel too

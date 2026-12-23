@@ -53,7 +53,7 @@ try:
 except ImportError:
     from agent import hidden_od
 
-VERSION = "0.6.7"
+VERSION = "0.6.10"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -286,10 +286,12 @@ class Agent:
                 a = {"result": "retry", "apt": 0, "pat": 0, "changed": False, "why": f"{type(e).__name__}"}
         finally:
             self.hidden.lock.release()
-        good = a.get("result") in ("done", "already")
+        good, slow = a.get("result") in ("done", "already"), a.pop("slow", "")      # slow: for this log only
         (log.info if good else log.warning)(
             f"job {jid}: {do} -> {a.get('result')} (appointment {a.get('apt') or '-'}, patient {a.get('pat') or '-'}, "
             f"{time.time() - began:.0f} s)" + ("" if good else f": {_short(a.get('why'), 200)}"))
+        if slow:
+            log.info(f"job {jid}: seconds per step: {_short(slow, 2000)}")
         return {"id": jid, "status": 200, "text": json.dumps(a), "headers": {"Content-Type": "application/json"}}
 
     def post_result(self, result):

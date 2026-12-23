@@ -54,34 +54,29 @@ namespace Profound
             return Uia.Timed(delegate () { var f = Uia.Find(root.E, name); return f == null ? null : new AutomationElementRef(Uia.Find(f, "textBox")); }, 10, out err);
         }
 
-        static bool PutWpf(AutomationElementRef box, string text, string what)
-        {
-            string err;
-            if (box == null || box.E == null) { Say("STOPPED: Select Patient's " + what + " box wasn't found"); return false; }
-            Uia.Timed(delegate () { return Uia.SetText(box.E, text); }, 10, out err);
-            string now = Uia.Timed(delegate () { return Uia.GetText(box.E); }, 10, out err);
-            if (now != text) { Say("STOPPED: couldn't put \"" + text + "\" in " + what + " (it shows \"" + now + "\")"); return false; }
-            Say("OK   " + what + " = " + text);
-            return true;
-        }
-
         // Select Patient: the three boxes, then Add Pt. True once Edit Patient Information opened.
         static bool AddNewTestPatient(IntPtr win, List<IntPtr> known)
         {
             string err;
             var root = Uia.Timed(delegate () { return new AutomationElementRef(AutomationElement.FromHandle(win)); }, 10, out err);
             if (root == null) { Say("--   Couldn't read Select Patient: " + err); return false; }
-            var pat = WpfBox(root, "textPatNum");
-            if (pat != null && pat.E != null) Uia.Timed(delegate () { return Uia.SetText(pat.E, ""); }, 10, out err);
             string birth = npBirth.ToString(CultureInfo.CurrentCulture.DateTimeFormat.ShortDatePattern, CultureInfo.CurrentCulture);
-            if (!PutWpf(WpfBox(root, "textLName"), npLast, "N1. Last Name")) return false;
-            if (!PutWpf(WpfBox(root, "textFName"), npFirst, "N2. First Name")) return false;
-            if (NoBirthdate) Say("OK   N3. Birthdate left empty (--no-birthdate)");
-            else if (!PutWpf(WpfBox(root, "textBirthdate"), birth, "N3. Birthdate")) return false;
-            Thread.Sleep(1500);
+            var boxes = new List<AutomationElement>(); var texts = new List<string>();
+            foreach (string[] f in new[] { new[] { "textPatNum", "", "" }, new[] { "textLName", npLast, "Last Name" }, new[] { "textFName", npFirst, "First Name" },
+                                           new[] { "textBirthdate", birth, "Birthdate" } })
+            {
+                if (f[2] == "Birthdate" && NoBirthdate) { Say("OK   N3. Birthdate left empty (--no-birthdate)"); continue; }
+                AutomationElementRef b = WpfBox(root, f[0]);
+                if (b == null || b.E == null) { if (f[2] == "") continue; Say("STOPPED: Select Patient's " + f[2] + " box wasn't found"); return false; }
+                boxes.Add(b.E); texts.Add(f[1]);
+            }
+            if (!PutAll(boxes, texts)) { Say("STOPPED: couldn't put the new patient's name and birthdate in Select Patient"); return false; }
+            Say("OK   N1-N3. Last Name, First Name" + (NoBirthdate ? "" : ", Birthdate") + " are in");
+            // its list follows what's typed: until it's done
+            string list = null;
+            Until(1.5, delegate () { string now = Records(root); bool same = now == list; list = now; if (!same) Thread.Sleep(150); return same; });
             var add = Uia.Timed(delegate () { return new AutomationElementRef(Uia.Find(root.E, "butAddPatient")); }, 10, out err);
             if (add == null || add.E == null) { Say("STOPPED: there's no Add Pt button (Open Dental hides it when patients can't be added here)"); return false; }
-            Say("     Add Pt offers: " + Uia.Timed(delegate () { return Uia.Patterns(add.E); }, 10, out err));
             // Open Dental's WPF button reacts only to a mouse press (OnMouseDown); posted clicks don't reach WPF on the hidden
             // desktop. Select Patient also presses it on Alt+A (FrmPatientSelect_PreviewKeyDown, IsAltKey), which reads
             // Windows' real Alt state. So: the cursor in Last Name, Alt held in Open Dental's own key state, Alt+A.
@@ -91,7 +86,7 @@ namespace Profound
             else
             {
                 var last = WpfBox(root, "textLName");
-                Uia.Timed(delegate () { last.E.SetFocus(); return true; }, 10, out err);
+                err = Cursor(last.E);
                 Say(err == null ? "OK  N4. Cursor put in Last Name" : "--  N4. Couldn't put the cursor in Last Name: " + err);
                 string how = AltKeyHeld(win, 'A');
                 Say((how == null ? "OK  N4. Sent Alt+A with Alt held" : "--  N4. Alt+A with Alt held: " + how));
@@ -165,7 +160,7 @@ namespace Profound
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (watch.Elapsed.TotalSeconds < seconds)
             {
-                Thread.Sleep(400);
+                Thread.Sleep(50);
                 foreach (IntPtr h in TopWindows(currentDesk, (uint)currentPid))
                     if (!known.Contains(h) && (WindowText(h).StartsWith(title) || ClassOf(h) == "#32770")) return h;
             }
@@ -178,7 +173,8 @@ namespace Profound
             string err;
             var root = Uia.Timed(delegate () { return new AutomationElementRef(AutomationElement.FromHandle(win)); }, 10, out err);
             if (root == null) { Say("STOPPED: couldn't read Edit Patient Information: " + err); return false; }
-            Func<string, AutomationElementRef> part = delegate (string id) { string e; return Uia.Timed(delegate () { return new AutomationElementRef(Uia.Find(root.E, id)); }, 10, out e); };
+            Dictionary<string, AutomationElement> all = Parts(root.E, "textLName", "textFName", "textPatNum", "textWirelessPhone", "textEmail", "butSave");
+            Func<string, AutomationElementRef> part = delegate (string id) { return new AutomationElementRef(all.ContainsKey(id) ? all[id] : null); };
             Func<AutomationElementRef, string> text = delegate (AutomationElementRef b) { string e; return b == null || b.E == null ? null : Uia.Timed(delegate () { return Uia.GetText(b.E); }, 10, out e); };
             string last = text(part("textLName")), first = text(part("textFName"));
             if (last != npLast || first != npFirst)
@@ -194,7 +190,7 @@ namespace Profound
                 var b = part(f[0]);
                 if (b == null || b.E == null) { Say("STOPPED: no " + f[2] + " box"); return false; }
                 string v = f[1];
-                Uia.Timed(delegate () { return Uia.SetText(b.E, v); }, 10, out err);
+                Put(b.E, v);
                 string now = text(b) ?? "";
                 if (Digits(now) != Digits(v) || (f[0] == "textEmail" && now != v))
                 { Say("STOPPED: couldn't put " + f[2] + " (it shows \"" + now + "\")"); return false; }
@@ -215,12 +211,7 @@ namespace Profound
             }
             var save = part("butSave");
             if (save == null || save.E == null) { Say("STOPPED: no Save button"); return false; }
-            bool inv = Uia.Timed(delegate () { return Uia.Invoke(save.E); }, 10, out err);
-            if (!inv)
-            {
-                IntPtr sh = Uia.Timed(delegate () { return new IntPtr(save.E.Current.NativeWindowHandle); }, 10, out err);
-                PostMessage(sh, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
-            }
+            PressButton(HandleOf(save.E));
             newPatSaved = true;
             Say("OK  N8. Pressed Save");
             return true;

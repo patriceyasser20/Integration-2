@@ -240,9 +240,7 @@ namespace Profound
                     foreach (IntPtr h in Children(w, false))
                         if (ClassOf(h).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0 && ScreenText(h).Replace("&", "") == "Save") sv = h;
                     if (sv == IntPtr.Zero) { Say("STOPPED: no Save button in Edit Appointment"); return false; }
-                    string e2;
-                    bool inv2 = Uia.Timed(delegate () { return Uia.Invoke(AutomationElement.FromHandle(sv)); }, 10, out e2);
-                    if (!inv2) PostMessage(sv, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    PressButton(sv);
                     Say("OK   " + step + ". Pressed Save");
                     if (!Gone(w, 12))
                     {

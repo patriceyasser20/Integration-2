@@ -135,14 +135,6 @@ namespace Profound
             return IntPtr.Zero;
         }
 
-        static void PressButton(IntPtr button)
-        {
-            string err;
-            IntPtr b = button;
-            bool inv = Uia.Timed(delegate () { return Uia.Invoke(AutomationElement.FromHandle(b)); }, 10, out err);
-            if (!inv) PostMessage(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
-        }
-
         // The schedule's layout for the day shown, and which view it is (the same checks as the booking).
         // Open Dental may still be drawing: looked at again until it fits, for up to 15 seconds (nothing is clicked meanwhile)
         static Grid LayoutNow(IntPtr main, Day day, out IntPtr sched, out View shown)

@@ -132,25 +132,54 @@ namespace Profound
         {
             RECT wr; GetWindowRect(main, out wr);
             RECT br; GetWindowRect(bar, out br);
-            var edges = new List<int>();
             using (var bmp = new Bitmap(wr.Right - wr.Left, wr.Bottom - wr.Top))
             {
                 Shoot(main, bmp);
-                int y0 = br.Top - wr.Top + 3, y1 = br.Bottom - wr.Top - 3, rows = y1 - y0 + 1;
-                if (rows < 8) return edges;
-                var count = new int[br.Right - br.Left];
-                for (int x = 0; x < count.Length; x++)
-                    for (int y = y0; y <= y1; y++)
-                    {
-                        int px = br.Left - wr.Left + x;
-                        if (px < 0 || px >= bmp.Width || y < 0 || y >= bmp.Height) continue;
-                        Color c = bmp.GetPixel(px, y);
-                        if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 < 200) count[x]++;
-                    }
-                for (int x = 1; x < count.Length - 1; x++)
-                    if (count[x] >= rows - 1 && count[x - 1] * 3 < rows && count[x + 1] * 3 < rows) edges.Add(br.Left + x);
+                List<int> edges = EdgesIn(bmp, br.Left - wr.Left, br.Top - wr.Top, br.Right - wr.Left, br.Bottom - wr.Top);
+                for (int i = 0; i < edges.Count; i++) edges[i] += wr.Left;
+                return edges;
             }
+        }
+
+        // The same in a picture. A line between two buttons goes from the bar's top to its bottom. An upright line inside an icon
+        // (the clipboard of Unsched, at 100% size) can look the same in the middle but stops short of both (Dec 23: it was taken
+        // for a button's side, and today's appointments couldn't be cancelled).
+        public static List<int> EdgesIn(Bitmap bmp, int left, int top, int right, int bottom)
+        {
+            var edges = new List<int>();
+            int y0 = top + 3, y1 = bottom - 3, rows = y1 - y0 + 1;
+            if (rows < 8) return edges;
+            var count = new int[right - left];
+            var tall = new int[right - left];           // its longest dark stretch over the bar's whole height
+            for (int x = 0; x < count.Length; x++)
+            {
+                int run = 0;
+                for (int y = top; y < bottom; y++)
+                {
+                    int px = left + x;
+                    if (px < 0 || px >= bmp.Width || y < 0 || y >= bmp.Height) { run = 0; continue; }
+                    Color c = bmp.GetPixel(px, y);
+                    if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 >= 200) { run = 0; continue; }
+                    if (++run > tall[x]) tall[x] = run;
+                    if (y >= y0 && y <= y1) count[x]++;
+                }
+            }
+            int whole = 0;
+            for (int x = 1; x < count.Length - 1; x++)
+                if (count[x] >= rows - 1 && count[x - 1] * 3 < rows && count[x + 1] * 3 < rows) { edges.Add(x); whole = Math.Max(whole, tall[x]); }
+            edges.RemoveAll(delegate (int x) { return tall[x] < whole - 1; });
+            for (int i = 0; i < edges.Count; i++) edges[i] += left;
             return edges;
+        }
+
+        // The buttons between those lines: [left, right] of each
+        public static List<int[]> ButtonsBetween(List<int> edges, int from, int to)
+        {
+            var bounds = new List<int[]>();
+            int left = from;
+            foreach (int e in edges) { if (e - left > 25) bounds.Add(new[] { left, e }); left = e; }
+            if (to - left > 25) bounds.Add(new[] { left, to });
+            return bounds;
         }
 
         static bool IsChecked(IntPtr radio)
@@ -272,14 +301,11 @@ namespace Profound
                     Say("OK   2. The appointment is selected (Confirmation Status turned on)");
                 }
 
-                List<int> edges = ToolbarEdges(main, bar);
-                var bounds = new List<int[]>();
-                int left = br.Left;
-                foreach (int e in edges) { if (e - left > 25) bounds.Add(new[] { left, e }); left = e; }
-                if (br.Right - left > 25) bounds.Add(new[] { left, br.Right });
+                List<int[]> bounds = ButtonsBetween(ToolbarEdges(main, bar), br.Left, br.Right);
                 Say("     toolbar: " + bounds.Count + " button(s) found by their edges");
                 if (bounds.Count < 9) { Say("STOPPED: the toolbar shows " + bounds.Count + " buttons; Open Dental's Appointments toolbar has at least 9"); return 1; }
-                if (breakProve && !BreakIsSeventh(bounds)) { Say("STOPPED: the toolbar's buttons don't have the sizes that prove which one is Break; not clicking"); return 1; }
+                if (breakProve && !BreakIsSeventh(bounds)) { Say("STOPPED: the toolbar's buttons don't have the sizes that prove which one is Break; not clicking (sizes "
+                    + string.Join(" ", bounds.ConvertAll(delegate (int[] b) { return (b[1] - b[0]).ToString(); }).ToArray()) + ")"); return 1; }
                 int[] brk = bounds[6];
                 int cx = (brk[0] + brk[1]) / 2, cy = (br.Top + br.Bottom) / 2;
                 ClickAt(bar, cx, cy);

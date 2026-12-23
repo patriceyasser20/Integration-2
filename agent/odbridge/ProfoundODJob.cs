@@ -63,8 +63,25 @@ namespace Profound
             return line;
         }
 
+        // Dec 23 (a booking took 36 s as a service, 14 in the tests): which steps took the time. "1.6 N4. Pressed Add Pt" =
+        // 1.6 s passed before that line was written. Without anything in quotes and masked like the report: no patient in it.
+        static readonly System.Diagnostics.Stopwatch jobClock = new System.Diagnostics.Stopwatch();
+        static double lastLine;
+        static readonly List<string> slowSteps = new List<string>();
+
+        static void Timing(string line)
+        {
+            if (!jobClock.IsRunning || line.Trim() == "") return;
+            double now = jobClock.Elapsed.TotalSeconds, took = now - lastLine;
+            lastLine = now;
+            if (took < 0.25 || slowSteps.Count >= 40) return;
+            string t = Regex.Replace(Masked(OD.Clean(line)), "\"[^\"]*\"", "").Replace("OK ", "").Replace("== ", "").Split('=')[0].Trim();     // (what was typed comes after a =)
+            slowSteps.Add(took.ToString("0.0", CultureInfo.InvariantCulture) + " " + (t.Length > 38 ? t.Substring(0, 38) : t));
+        }
+
         static void Watch(string line)        // every line of the report comes by here
         {
+            Timing(line);
             if (trouble == "" && (line.StartsWith("STOPPED") || line.StartsWith("FAILED") || line.StartsWith("ATTENTION"))) trouble = line;
         }
 
@@ -152,6 +169,7 @@ namespace Profound
         {
             RealPatients = real;
             Private = true;
+            jobClock.Start();
             Dictionary<string, string> j = ReadJob(text);
             foreach (string k in new[] { "first", "last", "email", "phone", "birthdate" }) Hide(Get(j, k));
             DateTime when, birth;
@@ -234,7 +252,8 @@ namespace Profound
         static string Answered(string result, long apt, long pat, bool changed)
         {
             string why = result == "done" || result == "already" ? "" : Regex.Replace(Masked(OD.Clean(trouble)), "^(STOPPED|FAILED|ATTENTION)[^:]*: ", "");
-            return "{\"result\": " + Json(result) + ", \"apt\": " + apt + ", \"pat\": " + pat + ", \"changed\": " + (changed ? "true" : "false") + ", \"why\": " + Json(why) + "}";
+            return "{\"result\": " + Json(result) + ", \"apt\": " + apt + ", \"pat\": " + pat + ", \"changed\": " + (changed ? "true" : "false") + ", \"why\": " + Json(why)
+                + ", \"slow\": " + Json(string.Join(" | ", slowSteps.ToArray())) + "}";
         }
 
         // Chairs come as "#<number>" from a job (names can repeat), by name in the tests
