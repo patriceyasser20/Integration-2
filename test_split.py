@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import clinic_time  # noqa: E402
 import config  # noqa: E402
 import handlers  # noqa: E402
 
@@ -73,8 +74,8 @@ calls = setup()
 od, ghl = OD(), GHL()
 handlers.catch_up(od, ghl)
 assert calls["log"][0] == "Catch-up: checking for changes made while the server was offline...", calls["log"]
-start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-end = (datetime.now() + timedelta(days=60)).strftime("%Y-%m-%d")
+start = (clinic_time.today() - timedelta(days=1)).isoformat()      # the clinic's day, not this computer's
+end = (clinic_time.today() + timedelta(days=60)).isoformat()
 assert od.asked == [(start, end)], od.asked
 assert calls["od"] == [1, 4], "only appointments not linked yet and not made by the sync"
 assert "Catch-up: appointment 4 failed: bad record" in calls["log"], "one bad appointment doesn't stop the rest"

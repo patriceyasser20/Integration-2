@@ -82,7 +82,7 @@ def _ms(d):
 
 def fetch(cid, location, calendars, pipeline, start, ghl_get, today=None):
     """The clinic's GHL as the Overview needs it: {"contacts", "events", "opps"} (see the top of this file)."""
-    today = today or date.today()
+    today = today or clinics.clinic_today(cid)
     if not location:
         raise RuntimeError("this clinic isn't connected to Profound's GHL app")
     contacts, unknown, params = {}, [], {"locationId": location, "limit": 100}
@@ -215,7 +215,7 @@ def _counted(cid, start):
 
 def results(cid, start, today=None):
     """New patients from marketing (Booked / Showed / Won) and the treatment value, by month."""
-    today = today or date.today()
+    today = today or clinics.clinic_today(cid)
     d, leads, booked, showed, won, values = _counted(cid, start)
     by_m = defaultdict(lambda: {"booked": 0, "showed": 0, "won": 0, "value": 0.0})
     for days, key in ((booked, "booked"), (showed, "showed"), (won, "won")):
@@ -248,7 +248,7 @@ def numbers(cid, start, frm=None, to=None, group="month"):
     group = group if group in dict(clinics.GROUPS) else "month"
     f, t = clinics._day(frm), clinics._day(to)
     if not f or not t:
-        f, t, _c = clinics.date_range("all", "", "", start)
+        f, t, _c = clinics.date_range("all", "", "", start, clinics.clinic_today(cid))
     if group == "day" and (date.fromisoformat(t) - date.fromisoformat(f)).days >= clinics.MAX_DAY_ROWS:
         group = "week"
     d, _leads, booked, showed, won, values = _counted(cid, start)
@@ -291,7 +291,7 @@ def numbers(cid, start, frm=None, to=None, group="month"):
 def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
     """Per week (Monday to Sunday): the booking calendars' appointments by the contact's source, with showed /
     no-show / cancelled. The same shape as clinics.appointments(), so the same section shows it."""
-    today = today or date.today()
+    today = today or clinics.clinic_today(cid)
     d = load(cid)
     known = dict(sources.load(cid).get("sources") or {})
     known.update({k: v.get("src") or "" for k, v in (d.get("contacts") or {}).items()})   # the snapshot's own first

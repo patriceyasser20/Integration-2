@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime
 
+import clinic_time
 import config
 
 # Cards made in the last RECENT_SECONDS, by contact: GHL's search can take a moment to list a new card, and a form
@@ -129,7 +130,7 @@ def record(start, type_name, name, form_name="", event_id=""):
         with _lock:
             rows = _read_rows()
             rows.append({"when": start.strftime("%Y-%m-%dT%H:%M"), "type": str(type_name or "")[:60],
-                         "name": str(name or "")[:80], "at": datetime.now().strftime("%Y-%m-%d %H:%M")})
+                         "name": str(name or "")[:80], "at": clinic_time.now().strftime("%Y-%m-%d %H:%M")})
             if form_name:   # which booking form (booking-only clinics with several forms)
                 rows[-1]["form"] = str(form_name)[:60]
             if event_id:

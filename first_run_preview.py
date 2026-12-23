@@ -40,6 +40,7 @@ if os.environ.get("PREVIEW_CHILD") != "1":
 
 import requests
 
+import clinic_time
 import config
 import envconfig
 envconfig.apply()
@@ -95,8 +96,8 @@ def main():
 
     # ── A. what the startup reads ────────────────────────────────────
     section("A. What the first start reads")
-    h_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")         # handlers.catch_up, exactly
-    h_end = (datetime.now() + timedelta(days=60)).strftime("%Y-%m-%d")
+    h_start = (clinic_time.today() - timedelta(days=1)).isoformat()         # handlers.catch_up, exactly
+    h_end = (clinic_time.today() + timedelta(days=60)).isoformat()
     first = slow(od.get_appointments, date_start=h_start, date_end=h_end)        # the ONE call the startup makes
     first = first if isinstance(first, list) else []
     everything = cs._all_appointments(od, h_start, h_end)

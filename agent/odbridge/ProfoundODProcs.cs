@@ -114,8 +114,7 @@ namespace Profound
                     moveFrom = Convert.ToDateTime(a[0][1]);
                     moveFromChair = Convert.ToInt64(a[0][2]);
                     moveMinutes = Math.Max(5, Convert.ToInt32(a[0][4]) * 5);
-                    int days = (moveFrom.Date - DateTime.Today).Days;
-                    if (days < 0 || days > MaxDays) { Say("STOPPED: appointment " + apt + " isn't between today and " + MaxDays + " days ahead"); Save(); return 1; }
+                    if (!DayInReach(moveFrom, DateTime.Today)) { Say("STOPPED: appointment " + apt + "'s day must be from " + MaxBack + " days ago up to " + MaxDays + " days ahead"); Save(); return 1; }
                     List<object[]> on = OwnLogin.Rows(con, "SELECT p.ProcNum, c.ProcCode, p.ProcStatus FROM procedurelog p JOIN procedurecode c ON c.CodeNum=p.CodeNum WHERE p.AptNum=" + apt + " AND p.ProcStatus<>6");
                     foreach (object[] r in on) procsBefore.Add(Convert.ToInt64(r[0]));
                     string no = plan(con, on);

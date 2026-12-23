@@ -96,8 +96,8 @@ namespace Profound
                 if (others > 0) { Say("STOPPED: " + bookName + " already has " + others + " appointment(s) on the Unscheduled List; Open Dental would ask which one"); return false; }
             }
             if (!moveResume && moveFrom.Date < DateTime.Today.AddDays(-MaxBack)) { Say("STOPPED: appointment " + moveApt + " is more than " + MaxBack + " days in the past (" + moveFrom.ToString("MMM d", CultureInfo.InvariantCulture) + ")"); return false; }
-            if ((moveFrom.Date - DateTime.Today).Days > MaxDays || moveTo.Date < DateTime.Today || (moveTo.Date - DateTime.Today).Days > MaxDays)
-            { Say("STOPPED: both days must be from today up to " + MaxDays + " days ahead"); return false; }
+            if ((moveFrom.Date - DateTime.Today).Days > MaxDays || !DayInReach(moveTo, DateTime.Today))
+            { Say("STOPPED: both days must be from " + MaxBack + " days ago up to " + MaxDays + " days ahead"); return false; }
 
             Day to = Day.Read(moveTo.Date);
             markDay = to;

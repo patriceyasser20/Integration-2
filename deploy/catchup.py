@@ -4,8 +4,9 @@ Moved out of handlers.py unchanged. handlers.catch_up still works (webhook_serve
 from handlers at the moment it is used (handlers.load_map, handlers.od_appointment_event, ...), so a test or the server
 that replaces one of them is still followed.
 """
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+import clinic_time
 import config
 import handlers
 
@@ -16,8 +17,8 @@ def catch_up(od, ghl):
     handlers.log("Catch-up: checking for changes made while the server was offline...")
     m = handlers.load_map()
     done = handlers.synced_apt_nums()
-    start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    end = (datetime.now() + timedelta(days=60)).strftime("%Y-%m-%d")
+    start = (clinic_time.today() - timedelta(days=1)).isoformat()
+    end = (clinic_time.today() + timedelta(days=60)).isoformat()
     # One bad record must not stop the rest, so each item has its own try.
     try:
         appts = od.get_appointments(date_start=start, date_end=end)

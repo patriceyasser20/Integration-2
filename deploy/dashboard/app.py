@@ -18,7 +18,7 @@ import secrets
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import (Blueprint, Flask, Response, abort, flash, jsonify, make_response, redirect, render_template, request, send_from_directory, session,
@@ -438,7 +438,7 @@ def clinic(system, cid):
         out["r"] = clinics.results(cid, c.get("value_mode", "fees"), start=start)
     if can("numbers"):
         frm, to, choice = clinics.date_range(request.args.get("range", ""), request.args.get("from", ""),
-                                             request.args.get("to", ""), start)
+                                             request.args.get("to", ""), start, clinics.clinic_today(cid))
         out["n"] = clinics.numbers(cid, c.get("value_mode", "fees"), start=start, frm=frm, to=to,
                                    group=request.args.get("by", "month"))
         out.update(choice=choice, ranges=clinics.RANGES, groups=clinics.GROUPS)
@@ -475,7 +475,7 @@ def _ghl_overview_page(c, cid, out, start):
         out["r"] = ghl_overview.results(cid, start)
     if can("numbers"):
         frm, to, choice = clinics.date_range(request.args.get("range", ""), request.args.get("from", ""),
-                                             request.args.get("to", ""), start)
+                                             request.args.get("to", ""), start, clinics.clinic_today(cid))
         out["n"] = ghl_overview.numbers(cid, start, frm=frm, to=to, group=request.args.get("by", "month"))
         out.update(choice=choice, ranges=clinics.RANGES, groups=clinics.GROUPS)
     if can("appointments"):
@@ -605,8 +605,8 @@ def import_past(system, cid):
     return render_template("import_past.html", c=c, tab="import", note=note, error=error,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_view=output_view.view(golive.job(cid), golive.output(cid)),
-                           today=time.strftime("%Y-%m-%d"),
-                           year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)))
+                           today=clinics.clinic_today(cid).isoformat(),
+                           year_ago=(clinics.clinic_today(cid) - timedelta(days=365)).isoformat())
 
 
 @bp.route("/<system>/<cid>/activity")
@@ -715,6 +715,7 @@ def problems(system, cid):
     # every look at patient-level data is recorded (proposal: privacy)
     store.audit(current_user()["email"], "opened problems" + (" (names shown)" if names else ""), cid)
     return render_template("problems.html", c=c, rows=rows, names=names, kinds=clinics.PROBLEM_KINDS,
+                           tech=current_user()["role"] in store.PROFOUND,   # raw details: never for a clinic
                            tab="problems", missing=contacts_scan.load(cid), window=contacts_scan.default_window())
 
 
@@ -2241,8 +2242,8 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
                            location_name=location_name, error=error, note=note,
                            gl=golive.load(cid), gl_job=golive.job(cid), gl_output=golive.output(cid),
                            gl_view=output_view.view(golive.job(cid), golive.output(cid)),
-                           gl_not_yet=golive.can_start(cid), today=time.strftime("%Y-%m-%d"),
-                           year_ago=time.strftime("%Y-%m-%d", time.localtime(time.time() - 365 * 86400)),
+                           gl_not_yet=golive.can_start(cid), today=clinics.clinic_today(cid).isoformat(),
+                           year_ago=(clinics.clinic_today(cid) - timedelta(days=365)).isoformat(),
                            **(login or {}), **_as_setup_part(booking))
 
 

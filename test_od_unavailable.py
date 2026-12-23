@@ -159,9 +159,10 @@ check("...for up to a day", timers == [(900, ("ghl_appt", "EV1", 4 + ws.OD_WAIT_
 run_ghl(http_error(400, REFUSED), 4 + ws.OD_WAIT_TRIES)
 check("...then left for the catch-up, still never 'Sync failed'", timers == [] and recorded == [])
 run_ghl(None, 7)
-check("Open Dental takes it: the waiting entry goes away", resolved == ["waiting:EV1"])
+check("Open Dental takes it: the waiting entry goes away (and a 'Sync failed' one, if it had got that far)",
+      sorted(resolved) == ["failed:ghl_appt:EV1", "waiting:EV1"])
 run_ghl(None, 1)
-check("a change that never waited touches nothing", resolved == [])
+check("a change that never waited: no waiting entry to clear", resolved == ["failed:ghl_appt:EV1"])
 
 print("--- 7. Dec 20: the clinic's computer is off: no timed retries; written the moment it's back")
 off = {"v": True}
@@ -186,7 +187,7 @@ check("...said twice (its message and its first request): done once", ws.compute
 ws.enqueue = real_enqueue
 off["v"] = False
 run_ghl(None, ws.BACK_TRY)
-check("written: the waiting entry goes away, and it's no longer kept", resolved == ["waiting:EV1"]
+check("written: the waiting entry goes away, and it's no longer kept", "waiting:EV1" in resolved
       and ("ghl_appt", "EV1") not in ws._waiting_writes and json.load(open(ws.WAITING_WRITES)) == [])
 off["v"] = True
 run_ghl(OFF, ws.BACK_TRY)

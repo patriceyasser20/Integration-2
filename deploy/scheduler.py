@@ -61,6 +61,7 @@ from datetime import date, datetime, timedelta
 import requests
 from flask import Blueprint, Response, jsonify, request
 
+import clinic_time
 import config
 import calendar_sync as cs
 import handlers
@@ -191,7 +192,7 @@ def _type(type_id):
 
 def _now():
     """Clinic-local 'now' as a naive datetime (the same clock the sync uses)."""
-    return datetime.now(cs._tz()).replace(tzinfo=None)
+    return clinic_time.now()
 
 
 def _caps():
@@ -1296,7 +1297,7 @@ def _validate(data):
         dob = date.fromisoformat(str(data.get("birth_date", "")))
     except ValueError:
         return None, "Please enter your birth date."
-    today = date.today()
+    today = _now().date()
     if dob >= today:
         return None, "Your birth date can't be today or in the future."
     if dob.year < today.year - 120:

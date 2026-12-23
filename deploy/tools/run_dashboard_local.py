@@ -112,12 +112,44 @@ def sample_data():
             json.dump({"no_details:9001": {"kind": "no_details", "text": "No phone and no email in Oryx: no contact or card in GHL until the clinic adds one",
                                            "first": "2026-11-10 09:12:00", "last": "2026-11-14 16:40:00", "count": 3,
                                            "patient": {"pat_num": 9001, "name": "Sample Patient"}},
-                       "failed:od_apt:77": {"kind": "failed", "text": "od_apt 77: 502 Bad Gateway from GHL",
-                                            "first": "2026-11-13 11:00:00", "last": "2026-11-13 11:01:00", "count": 1}}, f)
+                       "failed:od_apt:77": {"kind": "failed", "text": "od_apt 77: 422 Client Error: Unprocessable Entity for url: "
+                                                                      "https://services.leadconnectorhq.com/contacts/",
+                                            "about": {"job": "od_apt", "when": "2026-11-20 14:00", "contact": "SAMPLE1",
+                                                      "said": "email must be an email"},
+                                            "patient": {"pat_num": 9002, "name": "Sample Two"},
+                                            "first": "2026-11-13 11:00:00", "last": "2026-11-13 11:01:00", "count": 1},
+                       **sample_problems(cid)}, f)
         if cid != "aroma":     # aroma shows the "no heartbeat" state
             import time
             with open(os.path.join(ROOT, cid, "heartbeat.json"), "w") as f:
                 json.dump({"at": time.time() - (0 if cid == "mississauga" else 30 * 60), "queued": 0}, f)
+
+
+def sample_problems(cid):
+    """Dec 23: one of each kind, so the Problems page can be looked at (problem_help.py writes the words)."""
+    if cid == "mississauga":
+        return {}
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo("America/Toronto")).replace(tzinfo=None)
+    soon, seen = (now + timedelta(days=1)).strftime("%Y-%m-%d 15:30"), datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clinic = "ghl_appt x: Open Dental on the clinic's computer: "
+    new = {"job": "ghl_appt", "new": True, "when": soon, "contact": "SAMPLE2"}
+
+    def p(n):
+        return {"name": f"Sample {n}", "detail": "(905) 555-0100 / sample@example.com"}
+    return {"waiting:1": {"kind": "waiting", "text": "waits", "first": seen, "last": seen, "count": 4, "about": new, "patient": p("Three")},
+            "failed:ghl_appt:2": {"kind": "failed", "text": clinic + "it can't be done as asked (patient 90 is archived in Open Dental)",
+                                  "first": seen, "last": seen, "count": 1, "about": new, "patient": p("Four")},
+            "failed:ghl_appt:3": {"kind": "failed", "text": clinic + "it can't be done as asked (the time is in the past or more than "
+                                  "300 days ahead)", "first": seen, "last": seen, "count": 1, "about": new, "patient": p("Five")},
+            "failed:ghl_opp:4": {"kind": "failed", "text": "ghl_opp 4: 401 Client Error: Unauthorized for url: "
+                                 "https://services.leadconnectorhq.com/opportunities/4", "first": seen, "last": seen, "count": 1,
+                                 "about": {"job": "ghl_opp", "when": soon}, "patient": p("Six")},
+            "move_stuck:5": {"kind": "move_stuck", "text": "stuck", "first": seen, "last": seen, "count": 1, "patient": p("Seven"),
+                             "about": {"frm": "Wed Jan 13, 9:00 AM", "to": "Wed Jan 13, 11:00 AM"}},
+            "waited_taken:6": {"kind": "waited_taken", "text": "taken", "first": seen, "last": seen, "count": 1, "about": new,
+                               "patient": p("Eight")}}
 
 
 def sample_form(app):

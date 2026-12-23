@@ -12,7 +12,7 @@ It only READS what the sync and production_job.py already saved (the same number
 import hmac
 import os
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 from . import clinics
 
@@ -74,7 +74,7 @@ def wins_breakdown(cid, value_mode="fees", start=None, today=None):
     and how far they got (came in / booked / missed / no appointment yet), with the fees of the visits completed
     since the lead. Counts and amounts only: no names or contact ids."""
     from . import sources as src
-    today = (today or date.today()).isoformat() if not isinstance(today, str) else today
+    today = (today or clinics.clinic_today(cid)).isoformat() if not isinstance(today, str) else today
     wins, _days, _values, _contacts = clinics._marketing(cid, value_mode, start)
     saved = src.load(cid)
     known, chans = (saved.get("sources") or {}), (saved.get("channels") or {})

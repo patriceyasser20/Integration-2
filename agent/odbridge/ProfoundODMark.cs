@@ -387,6 +387,8 @@ namespace Profound
 
         static bool markMode, probeMode, pressMode, bookMode, saved;
         static int daysAhead;
+        static DateTime jobDay = DateTime.MinValue;      // a job's own day; the tests count from today (daysAhead)
+        static DateTime MarkDate() { return jobDay > DateTime.MinValue ? jobDay : DateTime.Today.AddDays(daysAhead); }
         static DateTime expectedStart;
         static long expectedChair;
 
@@ -878,13 +880,13 @@ namespace Profound
             reportName = newPatMode ? "Profound Open Dental new patient" : bookMode ? "Profound Open Dental booking" : pressMode ? "Profound Open Dental select patient" : probeMode ? "Profound Open Dental double-click" : "Profound Open Dental mark";
             markMode = true;
             Say(newPatMode ? "Profound: a NEW made-up patient (" + bookName + ") through Open Dental's own windows, from a double-click on "
-                    + DateTime.Today.AddDays(daysAhead).ToString("ddd MMM d", CultureInfo.InvariantCulture)
+                    + MarkDate().ToString("ddd MMM d", CultureInfo.InvariantCulture)
                     + (bookMode ? "; the appointment Open Dental opens for them is booked (Exam, Save)" : "; the appointment Open Dental opens for them is closed as Cancel")
-                : bookMode ? "Profound: a REAL booking for " + bookName + " (" + bookPat + ") on " + DateTime.Today.AddDays(daysAhead).ToString("ddd MMM d", CultureInfo.InvariantCulture) + ", through Open Dental's own windows, read back from the database"
+                : bookMode ? "Profound: a REAL booking for " + bookName + " (" + bookPat + ") on " + MarkDate().ToString("ddd MMM d", CultureInfo.InvariantCulture) + ", through Open Dental's own windows, read back from the database"
                 : pressMode ? "Profound: double-click a free spot, test lewis (90), OK, Create New Appt; Edit Appointment is closed as Cancel"
                 : probeMode ? "Profound: a double-click on a free spot of Open Dental's schedule; whatever opens is closed as Cancel (nothing saved)"
                           : "Profound: where a free half hour is on Open Dental's schedule, marked on a picture (no clicks, nothing changed)");
-            try { markDay = Day.Read(DateTime.Today.AddDays(daysAhead)); }
+            try { markDay = Day.Read(MarkDate()); }
             catch (Stop e) { Say("STOPPED: " + e.Message); Save(); return 1; }
             catch (Exception e) { Say("FAILED reading the schedule: " + e.GetType().Name + ": " + e.Message); Save(); return 1; }
             Say("OK   0. Read " + (daysAhead == 0 ? "today's" : "the") + " schedule from the database (" + markDay.Date.ToString("ddd MMM d", CultureInfo.InvariantCulture) + "): "

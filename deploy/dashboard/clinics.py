@@ -11,6 +11,8 @@ import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
+import clinic_time
+import problem_help
 from .store import DATA_ROOT
 
 SYSTEMS = {"oryx": "Oryx", "opendental": "Open Dental", "ghl_only": "Booking-only"}   # ghl_only: no practice system
@@ -132,7 +134,7 @@ def bookings(cid):
     except (OSError, ValueError):
         rows = []
     rows = [dict(r) for r in rows if isinstance(r, dict) and isinstance(r.get("when"), str)] if isinstance(rows, list) else []
-    now = time.strftime("%Y-%m-%dT%H:%M")
+    now = clinic_now(cid).strftime("%Y-%m-%dT%H:%M")
     coming = sorted((r for r in rows if r["when"] >= now), key=lambda r: r["when"])
     past = sorted((r for r in rows if r["when"] < now), key=lambda r: r["when"], reverse=True)
     for r in coming + past:
@@ -144,6 +146,21 @@ def load_json(cid, name):
     """A small JSON file from the clinic's folder ({} if missing)."""
     v = _load(cid, name)
     return v if isinstance(v, dict) else {}
+
+
+def clinic_now(cid=None):
+    """The clinic's time now, by its own time zone (Dec 23: the server is on UTC, where Toronto's evening is already
+    tomorrow). Without a clinic, or when its settings can't be read: the zone the clinics share."""
+    name = ""
+    try:
+        name = str(setting(info(cid), "GHL_TIMEZONE") or "").strip('" ') if cid else ""
+        return clinic_time.now(name or clinic_time.shared())
+    except Exception:
+        return clinic_time.now(clinic_time.DEFAULT)
+
+
+def clinic_today(cid=None):
+    return clinic_now(cid).date()
 
 
 def setting(c, name):
@@ -177,7 +194,7 @@ def value_chart(months, minimum=6):
     the integration started), y-axis steps, and each bar's height in percent."""
     from . import ui
     bars = [dict(m, pre=False) for m in months]
-    first = months[0]["month"] if months else f"{date.today().year:04d}-{date.today().month:02d}"
+    first = months[0]["month"] if months else clinic_today().strftime("%Y-%m")
     y, mo = int(first[:4]), int(first[5:7])
     while len(bars) < minimum:
         mo -= 1
@@ -257,7 +274,7 @@ def results(cid, value_mode="fees", today=None, start=None):
     after it count (Patrice, Nov 15: leads from before the integration aren't shown at all, nor their value). A win's
     date is its GHL lead date from win_dates.json (win_dates.py) when that is earlier than the day the sync linked it. Without the setting,
     the start is guessed from the sync's files (and can be too early)."""
-    today = today or date.today()
+    today = today or clinic_today(cid)
     start_day = _day(start)
     wins, _days, values, contacts = _marketing(cid, value_mode, start)
     by_m = defaultdict(lambda: {"wins": 0, "lead_first": 0, "value": 0.0, "visits": 0})
@@ -342,7 +359,7 @@ def _month_start(d, back=0):
 def date_range(choice, frm, to, start, today=None):
     """(from, to, choice) for the Numbers page. A ready-made choice gives its own dates; dates typed in (different
     from the choice's own) win and make it "custom"; unreadable ones fall back to "all" (since the start)."""
-    today = today or date.today()
+    today = today or clinic_today()
     first = _day(start) or _month_start(today, 5).isoformat()
     first = first[:8] + "01"
     presets = {
@@ -380,7 +397,7 @@ def numbers(cid, value_mode="fees", start=None, frm=None, to=None, group="month"
     group = group if group in dict(GROUPS) else "month"
     f, t = _day(frm), _day(to)
     if not f or not t:
-        f, t, _choice = date_range("all", "", "", start)
+        f, t, _choice = date_range("all", "", "", start, clinic_today(cid))
     if group == "day" and (date.fromisoformat(t) - date.fromisoformat(f)).days >= MAX_DAY_ROWS:
         group = "week"
     p = production(cid)
@@ -419,7 +436,7 @@ def appointments(cid, today=None, back_weeks=12, ahead_weeks=4):
     cancelled. Counts only, from the sync's apt_map.json and the sources read from GHL (sources.py): no names."""
     from datetime import timedelta
     from . import sources as src
-    today = today or date.today()
+    today = today or clinic_today(cid)
     monday = today - timedelta(days=today.weekday())
     weeks = [(monday + timedelta(weeks=i)) for i in range(-back_weeks + 1, ahead_weeks + 1)]
     known = (src.load(cid).get("sources") or {})
@@ -929,18 +946,12 @@ def _chips(picked, hide_empty):
     return out
 
 
-PROBLEM_KINDS = {"no_details": "Missing phone & email",
+PROBLEM_KINDS = {"no_details": "Missing phone & email",      # the counts above the list; each problem has its own words (problem_help.py)
                  "refused_detail": "Invalid phone/email",
-                 "failed": "Sync failed",
+                 "failed": "Changes not copied",
                  "waiting": "Online booking waiting",
                  "waited_taken": "Online booking cancelled",
                  "move_stuck": "Move not finished"}
-PROBLEM_HELP = {"no_details": "The patient has no phone and no email, so GHL can't take them. Add one in the practice system.",
-                "refused_detail": "GHL refused the phone or email (a typo?). Fix it in the practice system.",
-                "failed": "A change didn't go through, even after retrying (its details say which side refused). It's tried again at the patient's next change.",
-                "waiting": "The patient is booked (it's in GHL), but Open Dental can't be written right now. It's added to Open Dental automatically as soon as it can be. If you enter it by hand, use the same time and chair so it isn't added twice.",
-                "waited_taken": "While the booking waited, someone took that time in Open Dental, so the online booking was cancelled. Please call the patient to book another time.",
-                "move_stuck": "The appointment was being moved to a new time, and it stopped halfway. It's on Open Dental's Unscheduled List now. Please put it back on the schedule at the right time (see the details), or delete it if the patient isn't coming."}
 PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber", "waiting": "amber",
                     "waited_taken": "red", "move_stuck": "red"}
 
@@ -973,6 +984,20 @@ def mark_resolved(cid, key, last):
     os.replace(tmp, _resolved_file())
 
 
+def _computer_now(cid):
+    """What keeps the clinic's computer from taking changes right now, for the waiting ones: {"off": why} or
+    {"opendental": state}; {} when it's fine or the clinic has none."""
+    try:
+        st = agent_status(cid)
+        if not st or st["route"] == "cloud":
+            return {}
+        if not st["online"]:
+            return {"off": offline_reason(cid, st)}
+        return {"opendental": (st.get("health") or {}).get("opendental")}
+    except Exception:
+        return {}
+
+
 def problems(cid, names=False):
     """The sync's open problems, newest first. Patient names only when names=True (the caller checks the role)."""
     rows = []
@@ -984,15 +1009,23 @@ def problems(cid, names=False):
     for pat, contact_id in _load(cid, "oryx_contacts_done.json").items():
         if contact_id and contact_id != "created":
             contact_of.setdefault(str(pat), str(contact_id))
-    loc = setting(info(cid), "GHL_LOCATION_ID")
+    c = info(cid)
+    loc, pms = setting(c, "GHL_LOCATION_ID"), c.get("system") if c.get("system_key") in ("opendental", "oryx") else ""
+    now, computer = clinic_now(cid).strftime("%Y-%m-%d %H:%M"), _computer_now(cid)
     for key, e in _load(cid, "problems.json").items():
         if not isinstance(e, dict) or (key in done and done[key] == e.get("last")):
             continue
         p = e.get("patient") or {}
-        contact = contact_of.get(str(p.get("pat_num"))) if p.get("pat_num") not in (None, "") else None
-        rows.append({"key": key, "kind": e.get("kind", ""), "text": e.get("text", ""), "first": e.get("first", ""),
+        about = e.get("about") if isinstance(e.get("about"), dict) else {}
+        contact = about.get("contact") or (contact_of.get(str(p.get("pat_num"))) if p.get("pat_num") not in (None, "") else None)
+        h = problem_help.explain(e, pms=pms or "the practice system", now=now, computer=computer)
+        raw = str(e.get("text") or "") + (f" ({about['said']})" if about.get("said") else "")
+        rows.append({"key": key, "kind": e.get("kind", ""), "first": e.get("first", ""),
+                     "text": raw if names else problem_help.hide_names(raw, p.get("name")),
+                     "title": h["title"], "what": h["what"], "why": h["why"], "todo": h["todo"], "who": h["who"],
+                     "who_label": problem_help.WHO.get(h["who"], ""), "tech": h["tech"],
                      "last": e.get("last", ""), "count": e.get("count", 1),
-                     "severity": PROBLEM_SEVERITY.get(e.get("kind"), "amber"), "help": PROBLEM_HELP.get(e.get("kind"), ""),
+                     "severity": "amber" if h["who"] == "itself" else PROBLEM_SEVERITY.get(e.get("kind"), "amber"),
                      "ghl_url": f"https://app.gohighlevel.com/v2/location/{loc}/contacts/detail/{contact}" if contact and loc else "",
                      "patient": (p.get("name") or "") if names else ("hidden" if p else ""),
                      "pat_num": p.get("pat_num") if names else None,

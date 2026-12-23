@@ -55,8 +55,10 @@ import requests
 from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
 
+import clinic_time
 import config
 import pms_health
+import problem_help
 import envconfig
 envconfig.apply()   # CFG_<NAME> environment variables override config.py (how a host like Render is set up)
 import booking_card
@@ -222,6 +224,14 @@ def computer_back(why=""):
 BACK_TRY = -1        # a write tried because the computer is back: on failure it keeps waiting, no new timer
 
 
+def _whose_waits(kind, key):
+    try:
+        patient, about = _whose(kind, key)
+        return {"patient": patient, "about": dict(about, job=kind)}
+    except Exception:
+        return {"about": {"job": kind}}
+
+
 def _change_waiting(kind, key):
     """A change made in GHL that Open Dental can't take right now, on the Problems screen. A new online booking already
     has its own entry (calendar_sync: the patient's name and phone): kept as it is."""
@@ -234,7 +244,47 @@ def _change_waiting(kind, key):
             "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL",
             "ghl_details": "A phone number or email added in GHL"}[kind]
     problems.record("waiting", f"{what} isn't in Open Dental yet (Open Dental can't be written right now). It's "
-                               f"added automatically when it can be.", key=f"waiting:{key}")
+                               f"added automatically when it can be.", key=f"waiting:{key}", **_whose_waits(kind, key))
+
+
+def _whose(kind, key):
+    """(patient, about) of a change, from the sync's own notes: whose it is and which appointment (best effort)."""
+    m, key = handlers.load_map(), str(key)
+    entry, contact, when = {}, "", ""
+    if kind.startswith("od_"):
+        entry = m.get(key) or {}
+    elif kind == "ghl_appt":
+        link = (calendar_sync._state().get("ghl") or {}).get(key) or {}
+        entry, when = m.get(str(link.get("apt_num"))) or {}, str(link.get("start") or "")
+    elif kind == "ghl_opp":
+        entry = m.get(handlers._current_key(m, key)) or {}
+    elif kind in ("ghl_contact", "ghl_details"):
+        contact = key
+    contact = contact or entry.get("contact_id") or ""
+    c = handlers.load_contacts().get(contact) or {}
+    name = c.get("name") if isinstance(c.get("name"), list) else []
+    return ({"pat_num": entry.get("pat_num") or c.get("pat_num"), "name": " ".join(str(x) for x in name if x)},
+            {"when": (handlers._entry_dt(entry) or when)[:16], "contact": contact})
+
+
+def gave_up(kind, key, e):
+    """A change failed after every try: on the Problems screen with what's needed to say what happened, why and what to do
+    (Dec 23: problem_help.py), and in the log in the same words."""
+    b = getattr(e, "booking", None) or {}         # a new online booking (calendar_sync): when, and whose
+    patient, about = b.get("patient"), {"when": b.get("when"), "new": True, "contact": b.get("contact")}
+    if not b:
+        try:
+            patient, about = _whose(kind, key)
+        except Exception:
+            patient, about = None, {}
+    about.update(job=kind, etype=type(e).__name__, said=problem_help.said_by(e))
+    text = f"{kind} {key}: {str(e)[:300]}"
+    problems.record("failed", text, key=f"failed:{kind}:{key}", patient=patient, about=about)
+    h = problem_help.explain({"kind": "failed", "text": text, "about": about}, pms=PMS.label,
+                             now=clinic_time.now().strftime("%Y-%m-%d %H:%M"))
+    log(f"GAVE UP on {kind} {key}: {e}")
+    log((f"  -> {h['what']} {h['why']} What to do: {h['todo']}" + (f" For Profound: {h['tech']}" if h["tech"] else "")
+         ).replace("›", ">"))                     # plain characters only: a Windows console may not know the others
 
 
 def worker(q):
@@ -298,6 +348,7 @@ def worker(q):
                 problems.resolve(f"waiting:{key}")       # it waited for Open Dental: written now
             if kind in GHL_WRITES:
                 _waits(kind, key, False)
+                problems.resolve(f"failed:{kind}:{key}")  # it failed before, and went through now
         except Exception as e:
             if od_unavailable(e):
                 if kind in GHL_WRITES and attempt == 1:
@@ -330,8 +381,7 @@ def worker(q):
                     RETRY_DELAY_SECONDS, enqueue, args=(kind, key, attempt + 1)
                 ).start()
             else:
-                log(f"GAVE UP on {kind} {key}: {e}")
-                problems.record("failed", f"{kind} {key}: {str(e)[:200]}", key=f"failed:{kind}:{key}")
+                gave_up(kind, key, e)
         finally:
             q.task_done()
 
@@ -810,7 +860,8 @@ def agent_move():
     problems.record("move_stuck", f"Moving appointment {apt} from {_plain_time(body.get('from'))} to "
                                   f"{_plain_time(body.get('to'))} stopped halfway: it's on Open Dental's Unscheduled "
                                   f"List.", key=f"move_stuck:{apt}",
-                    patient={"pat_num": p.get("pat_num"), "name": str(p.get("name") or "")[:80]})
+                    patient={"pat_num": p.get("pat_num"), "name": str(p.get("name") or "")[:80]},
+                    about={"frm": _plain_time(body.get("from")), "to": _plain_time(body.get("to"))})
     return jsonify(ok=True)
 
 

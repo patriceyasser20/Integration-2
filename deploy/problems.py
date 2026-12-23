@@ -4,7 +4,8 @@
            patient={"pat_num": 123, "name": "Jane Doe"})
     resolve("no_details:123")          # it got fixed (e.g. the clinic added a phone): the entry goes away
 
-One entry per problem (key), with when it was first and last seen and how often. The patient's name is kept apart
+problem_help.py turns an entry into what happened, why and what to do (the dashboard, the alert emails, the log); "about" holds
+what it needs for that. One entry per problem (key), with when it was first and last seen and how often. The patient's name is kept apart
 from the text, so the dashboard can show it only to the people allowed to see it. Entries not seen for 30 days are
 dropped; at most 1000 are kept. Never raises into the sync.
 """
@@ -47,7 +48,9 @@ def _save(data):
     os.replace(tmp, FILE)
 
 
-def record(kind, text, key=None, patient=None):
+def record(kind, text, key=None, patient=None, about=None):
+    """about: what problem_help.explain needs to say what happened and what to do ({"job", "new", "when", "contact", "said", ...}):
+    never a patient's name (that's `patient`)."""
     try:
         key = key or f"{kind}:{text}"[:200]
         with LOCK:
@@ -56,6 +59,8 @@ def record(kind, text, key=None, patient=None):
             e.update(kind=kind, text=str(text)[:300], last=_now(), count=int(e.get("count") or 0) + 1)
             if patient:
                 e["patient"] = {k: v for k, v in patient.items() if v not in (None, "")}
+            if about:
+                e["about"] = {k: v for k, v in about.items() if v not in (None, "")}
             data[key] = e
             cutoff = (datetime.now() - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
             data = {k: v for k, v in data.items() if str(v.get("last") or "") >= cutoff}

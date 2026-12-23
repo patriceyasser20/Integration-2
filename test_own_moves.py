@@ -346,7 +346,7 @@ c.post("/agent/move", json={"state": "done", "apt": 1}, headers=H)
 check("fixed: the problem goes away", "move_stuck:1" not in problems._load())
 from dashboard import clinics  # noqa: E402
 check("the dashboard knows it: a name, what to do, red", "move_stuck" in clinics.PROBLEM_KINDS
-      and "Unscheduled List" in clinics.PROBLEM_HELP.get("move_stuck", "")
+      and "Unscheduled List" in __import__("problem_help").explain(e)["todo"] and "11:00 AM" in __import__("problem_help").explain(e)["what"]
       and clinics.PROBLEM_SEVERITY.get("move_stuck") == "red" and "move_stuck" in problems.KINDS)
 
 print("\nALL OWN-MOVE TESTS PASSED" if not failed else f"\n{failed} FAILED")

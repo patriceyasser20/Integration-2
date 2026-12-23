@@ -13,6 +13,16 @@ namespace Profound
     {
         public const int MaxDays = 300;           // the day label has no year, so never near a year ahead
         public const int MaxBack = 60;            // No Show is marked on the day or soon after
+
+        // Days a job may work on. Only the day counts, never "is this time over?": Dec 23, a 3:30 PM booking was refused as "in the
+        // past" because this computer's clock said 5:50 PM (it's in another time zone than the clinic), and a booking that waited
+        // while the computer was off can be over too. The server decides what is booked; the patient was told "booked".
+        public static bool DayInReach(DateTime day, DateTime today)
+        {
+            int days = (day.Date - today.Date).Days;
+            return days >= -MaxBack && days <= MaxDays;
+        }
+
         static string bookLF = "lewis, test";     // how "Appointments for ..." names the patient (bookName: Edit Appointment)
 
         static string Spaced(string s) { return s == "" || s.EndsWith(" ") ? s : s + " "; }

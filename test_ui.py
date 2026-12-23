@@ -100,8 +100,10 @@ assert b.get("/dashboard/opendental/welland/config").status_code == 200   # hidd
 # Problems: plain labels, severity, Mark resolved (hidden until it happens again)
 d = login("desk@welland.ca")
 page = d.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
-assert "Sync failed" in page and "Invalid phone/email" in page and 'class="sev red"' in page and "Open in GHL" in page
-assert "Show details" in page and "400 Client Error" in page.split("Show details")[1]       # raw text behind the toggle
+assert "Changes not copied" in page and "GHL refused the email" in page and 'prob sev red' in page and "Open in GHL" in page
+assert "What to do" in page and "Show details" not in page and "400 Client Error" not in page   # a clinic: plain words only (Dec 23)
+own = b.get("/dashboard/opendental/welland/problems").get_data(as_text=True)
+assert "Show details" in own and "400 Client Error" in own.split("Show details")[1]         # Profound: the raw text behind the toggle
 tok = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
 r = d.post("/dashboard/opendental/welland/problems/resolve", data={"csrf": tok, "key": "failed:1", "last": stamp(600)})
 assert r.status_code == 302

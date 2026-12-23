@@ -5,8 +5,8 @@ Moved out of handlers.py unchanged. handlers.contact_status, handlers.remember_s
 handlers.load_contacts, ...) is looked up at the moment it is used, so a test or the server that replaces one of them
 is still followed.
 """
-from datetime import datetime
 
+import clinic_time
 import config
 import handlers
 
@@ -73,7 +73,7 @@ def contact_status(ghl, contact_id, tags=None):
     if merged and merged != local:
         known["status"] = merged
         if merged == "new":
-            known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))   # the day we learned it's a win
+            known.setdefault("since", clinic_time.day())   # the day we learned it's a win
         contacts[contact_id] = known
         handlers.save_contacts(contacts)
         handlers.log(f"Contact {contact_id}: status restored from GHL -> {merged} (the server's notes said {local or 'nothing'}).")

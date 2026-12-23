@@ -144,11 +144,7 @@ namespace Profound
             if (Get(j, "gender") != "" && Get(j, "gender") != "Male" && Get(j, "gender") != "Female") return "gender must be Male or Female";
             string b = Get(j, "birthdate");
             if (b != "" && (!DateTime.TryParseExact(b, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out birth) || birth.Year < 1890 || birth > DateTime.Today)) return "birthdate isn't right";
-            if (what == "book" || what == "new_patient")
-            {
-                int days = (when.Date - DateTime.Today).Days;
-                if (when < DateTime.Now || days > MaxDays) return "the time is in the past or more than " + MaxDays + " days ahead";
-            }
+            if (timed && !DayInReach(when, DateTime.Today)) return "the day must be from " + MaxBack + " days ago up to " + MaxDays + " days ahead";
             return null;
         }
 
@@ -207,6 +203,7 @@ namespace Profound
                 string before = PatientState(pat, last, first);
                 Attach = what != "details";              // that one needs the Family module: its own copy of Open Dental
                 string chair = Num(j, "chair") > 0 ? "#" + Num(j, "chair") : null;
+                jobDay = when.Date;                      // the day itself, not "so many days from today": midnight can't move it
                 int code = 1, days = (when.Date - DateTime.Today).Days, at = when.Hour * 60 + when.Minute;
                 bool? isNew = Get(j, "new") == "" ? (bool?)null : Get(j, "new") == "yes";
                 if (what == "book") code = Wants(Num(j, "prov"), isNew, Get(j, "pattern"), Get(j, "codes")) ? BookLook(folder, args, days, pat, at, chair) : 1;

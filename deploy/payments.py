@@ -5,8 +5,9 @@ handlers.check_leads still work for every caller (handlers.py itself, webhook_se
 comes from the rest of handlers (handlers.log, handlers.LOCK, handlers.od_appointment_event, ...) is looked up at the
 moment it is used, so a test or the server that replaces one of them is still followed.
 """
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+import clinic_time
 import config
 import handlers
 
@@ -81,8 +82,8 @@ def check_leads(od, ghl):
     leads = [cid for cid, c in handlers.load_contacts().items() if c.get("status") == "lead"]
     if not leads:
         return
-    start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    end = (datetime.now() + timedelta(days=90)).strftime("%Y-%m-%d")
+    start = (clinic_time.today() - timedelta(days=1)).isoformat()
+    end = (clinic_time.today() + timedelta(days=90)).isoformat()
     appts = None
     for cid in leads:
         try:

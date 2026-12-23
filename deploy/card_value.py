@@ -9,6 +9,7 @@ followed. The two constants APT_FMT and STAGE_SETTINGS stay in handlers.py: othe
 import sys
 from datetime import datetime, timedelta
 
+import clinic_time
 import config
 import handlers
 
@@ -27,11 +28,11 @@ def _arrived_total_from_od(od, m, opp_id, opp):
     try:
         date.fromisoformat(since)
     except ValueError:
-        since = (date.today() - timedelta(days=365)).isoformat()
+        since = (clinic_time.today() - timedelta(days=365)).isoformat()
     linked = [str(handlers._entry_dt(e))[:10] for _, e in handlers._entries(m, opp_id) if handlers._entry_dt(e)]
     if linked and min(linked) < since:
         since = min(linked)   # a visit already linked to this card always counts, whatever the card's date
-    until = (date.today() + timedelta(days=400)).isoformat()
+    until = (clinic_time.today() + timedelta(days=400)).isoformat()
     try:
         seen, total = set(), 0.0
         for pat in pats:
@@ -168,7 +169,7 @@ def _in_lead_stage(ghl, opp):
 
 def _is_past(entry):
     dt = handlers._entry_dt(entry)
-    return bool(dt) and dt < datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return bool(dt) and dt < clinic_time.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _apt_span(a):

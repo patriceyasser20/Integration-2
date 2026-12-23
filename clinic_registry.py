@@ -20,6 +20,7 @@ import secrets
 import threading
 import time
 
+import clinic_time
 import vault
 
 REG = ("_registry", "clinics")
@@ -107,7 +108,7 @@ def add(cid, name, pms, plain, secret, who):
     # app events passed on to it (a new clinic has no sync workflows in GHL)
     # ...and its own booking-form details (its name), so config.py's (Demo Dental's) are never shown for it
     settings = {"CFG_PMS": pms, "CFG_GHL_AUTH": "app", "CFG_GHL_EVENTS": "app", "CFG_CALENDAR_MAP": "[]",
-                "CFG_INTEGRATION_START": time.strftime("%Y-%m-%d"),
+                "CFG_INTEGRATION_START": clinic_time.day(clinic_time.shared()),   # (the server is on UTC)
                 "CFG_SCHEDULER_CLINIC": json.dumps({"name": str(name or "").strip()[:80]})}
     settings.update({k: str(v).strip() for k, v in plain.items() if str(v or "").strip()})
     if pms == "opendental" and not str(secret.get("OPENDENTAL_CUSTOMER_KEY") or "").strip():

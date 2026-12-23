@@ -422,6 +422,54 @@ clinic.appts[900] = {"AptNum": 900, "PatNum": 77, "AptDateTime": f"{D} 16:00:00"
 cs.ghl_appointment_event("E6", ghl, od)
 check("tried again: the slot is seen as taken and the GHL booking yields", ghl.events["E6"]["appointmentStatus"] == "cancelled")
 
+print("--- 8b. (Dec 23) a booking Open Dental refuses every time: on the Problems screen with the patient, until it's in")
+import queue  # noqa: E402
+
+ghl.contacts["CR"] = {"firstName": "Rita", "lastName": "Refused", "email": "r@x.com", "phone": "+15553330000"}
+ws.RETRY_DELAY_SECONDS = 0.05
+q = queue.Queue()
+make, make_ghl = ws.pms.make_client, ws.GHLClient
+ws.pms.make_client, ws.GHLClient = (lambda: od), (lambda: ghl)
+enq, ws.enqueue = ws.enqueue, lambda kind, key, attempt=1: q.put((kind, key, attempt))
+threading.Thread(target=ws.worker, args=(q,), daemon=True).start()
+
+
+def refuse(c, f):
+    c.answer = refuse                      # every time
+    return {"result": "refused", "apt": 0, "pat": 0, "changed": False, "why": "no such chair"}
+
+
+end8 = datetime.strptime(f"{D} 18:30", "%Y-%m-%d %H:%M")
+ghl.events["E8"] = ev("CR", "CAL1", f"{D}T18:30:00+03:00", (end8 + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S+03:00"))
+clinic.answer = refuse
+q.put(("ghl_appt", "E8", 1))
+t8 = time.time()
+while "failed:ghl_appt:E8" not in problems._load() and time.time() - t8 < 10:
+    time.sleep(0.05)
+p8 = problems._load().get("failed:ghl_appt:E8") or {}
+import problem_help  # noqa: E402
+h8 = problem_help.explain(p8, now=f"{D} 10:00")
+check("it says who and how to reach them, when, why and what to do", (p8.get("patient") or {}).get("name") == "Rita Refused"
+      and "+15553330000" in p8["patient"].get("detail", "") and "6:30 PM" in h8["what"] and "online booking" in h8["what"]
+      and "chair" in h8["why"] and "Appointment Views" in h8["todo"] and p8["about"].get("contact") == "CR")
+check("...the patient's name isn't in the text (some roles don't see names)", "Rita" not in p8.get("text", "") and "555333" not in p8.get("text", ""))
+clinic.answer = None
+cs.catch_up_ghl(od, ghl)
+check("the catch-up writes it once it can be, and the problem goes away by itself",
+      "E8" in cs._state()["ghl"] and "failed:ghl_appt:E8" not in problems._load())
+clinic.answer = refuse
+ghl.events["E9"] = dict(ghl.events["E8"], id="E9", startTime=f"{D}T19:30:00+03:00", endTime=f"{D}T20:00:00+03:00")
+q.put(("ghl_appt", "E9", 1))
+t8 = time.time()
+while "failed:ghl_appt:E9" not in problems._load() and time.time() - t8 < 10:
+    time.sleep(0.05)
+clinic.answer = None
+ghl.events["E9"]["appointmentStatus"] = "cancelled"
+q.put(("ghl_appt", "E9", 1))
+q.join()
+check("cancelled in GHL instead: nothing left to fix, so it goes away too", "failed:ghl_appt:E9" not in problems._load())
+ws.pms.make_client, ws.GHLClient, ws.enqueue = make, make_ghl, enq
+
 print("--- 9. a move that stopped halfway goes on where it stopped")
 a3 = cs._state()["ghl"]["E3"]["apt_num"]
 clinic.appts[a3].update(Confirmed=21)
@@ -483,6 +531,16 @@ handlers._book_from_ghl(opp, ghl.contacts["CP"], "O1", "CP", f"{D} 09:00:00", od
 e = next((v for v in handlers.load_map().values() if v.get("opp_id") == "O1"), {})
 check("one job, and the card's entry says it was booked from GHL", [x["do"] for x in clinic.jobs] == ["new_patient"]
       and e.get("origin") == "ghl" and e.get("patient_status") == "new")
+
+print("--- 11b. (Dec 23) a job never asks this computer's clock whether a time is over")
+import re  # noqa: E402
+
+cs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent", "odbridge")
+src = {n: open(os.path.join(cs_dir, f"ProfoundOD{n}.cs"), encoding="utf-8").read() for n in ("Job", "Move", "Procs", "Break", "Confirm")}
+check("no appointment's time is compared with the clock (the computer can be in another time zone, or was off)",
+      not any(re.search(r"(when|moveTo|moveFrom)\s*[<>]=?\s*DateTime\.(Now|Today)|moveTo\.Date\s*<\s*DateTime\.Today", t) for t in src.values()))
+check("booking, moving and procedures only ask that the day is within reach",
+      all("DayInReach(" in src[n] for n in ("Job", "Move", "Procs")))
 
 print("--- 12. safety")
 r = agent.run_job({"id": "9", "method": "PUT", "path": "/appointments/5", "json": {"AptDateTime": "x"}})

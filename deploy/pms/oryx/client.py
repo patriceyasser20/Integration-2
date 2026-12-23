@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 
 import requests
 
+import clinic_time
 import config
 
 LOGIN_PATH = "/api/auth/dso/v1/login/"
@@ -746,7 +747,7 @@ class OryxClient:
         """Open Dental marks a missed / cancelled break with procedure D9986 / D9987. Oryx has statuses instead:
         today's No Show / Cancelled appointment of this patient is given as that procedure, so the shared No Show
         logic works unchanged."""
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = clinic_time.day()
         out = []
         for a in self._apts.values():
             if str(a.get("PatNum")) != str(pat_num) or a.get("AptStatus") != "Broken":

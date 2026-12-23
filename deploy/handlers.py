@@ -58,6 +58,7 @@ from datetime import datetime, timedelta
 
 import requests
 
+import clinic_time
 import config
 import problems
 import reverse_sync as rs
@@ -616,7 +617,7 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
     c = contacts.setdefault(contact_id, {})
     c.update(status=status, pat_num=pat_num)
     if status == "new":
-        c.setdefault("since", datetime.now().strftime("%Y-%m-%d"))
+        c.setdefault("since", clinic_time.day())
     save_contacts(contacts)
     remember_status(ghl, contact_id, status)
     return status
@@ -668,7 +669,7 @@ def _contact_without_refused(ghl, od, err, first, last, phone, email):
                         "another contact): the contact was made without it. Correct it in the practice system.",
                         key=f"refused_detail:{first} {last}".lower(),
                         patient={"name": f"{first} {last}".strip(), "detail": " / ".join(
-                            (phone if k == "phone" else email) for k in drop)})
+                            (phone if k == "phone" else email) for k in drop)}, about={"details": list(drop)})
         return res
     raise last_err
 
@@ -1110,9 +1111,9 @@ def _fire_cancelled(apt_num, ghl):
 
 
 def _started(entry):
-    """True once the appointment's start time has passed (server clock = Open Dental's clock)."""
+    """True once the appointment's start time has passed, by the clinic's clock."""
     dt = _norm_dt(entry.get("datetime"))
-    return bool(dt) and dt <= datetime.now().strftime(APT_FMT)
+    return bool(dt) and dt <= clinic_time.now().strftime(APT_FMT)
 
 
 def no_show_from_break(apt_num, od, ghl, final=False):
@@ -1135,7 +1136,7 @@ def no_show_from_break(apt_num, od, ghl, final=False):
         if not pat_num:
             return "unknown"
         used = {x.get("break_proc") for x in m.values() if x.get("break_proc")}
-        today = datetime.now().date()
+        today = clinic_time.today()
         found = None
         for p in od.get_patient_procedures(pat_num):
             code = _proc_code(p)
@@ -1368,7 +1369,7 @@ def _apply_ghl_changes(apt_key, entry, opp, contact, od, ghl, m):
                 appt = appt[0] if appt else {}
             pat_num = appt.get("PatNum")
             proc_date = (changed_dt or _norm_dt(entry.get("datetime")) or "")[:10] or \
-                datetime.now().strftime("%Y-%m-%d")
+                clinic_time.day()
 
             to_add = [c for c in g_codes if c not in od_codes]
             to_remove = [c for c in od_codes if c not in g_codes]
@@ -1721,7 +1722,7 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
         status = "new" if known.get("status") in ("lead", "new") or (lead_first and lead_first_is_win()) \
             else "existing"
         if status == "new" and known.get("status") != "new":
-            known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))   # payments before this aren't the win's
+            known.setdefault("since", clinic_time.day())   # payments before this aren't the win's
     else:
         extra = {k: v for k, v in (("birthdate", birthdate), ("gender", known.get("gender"))) if v}
         if whole_jobs(od) and not known.get("status"):
@@ -1731,7 +1732,7 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
             save_contacts(contacts)
         patient = od.create_patient(first, last, phone, email, **extra)
         pat_num, status, created = patient.get("PatNum"), "new", True
-        known.setdefault("since", datetime.now().strftime("%Y-%m-%d"))       # a lead booked: a new patient today
+        known.setdefault("since", clinic_time.day())       # a lead booked: a new patient today
     if found:
         _fill_birthdate(od, pat_num, birthdate)
     known.update(status=status, pat_num=pat_num, name=[str(first or "").strip(), str(last or "").strip()])
@@ -1768,7 +1769,7 @@ def _classify_contact(ghl, od, opp, contact, contact_id, field_ids):
         # win, counted like a new patient. Not the Existing Patient column: Appointment Booked once they have an
         # appointment, Treatment Started with its value when it is complete.
         contacts[contact_id] = {"status": "new", "pat_num": found.get("PatNum"), "lead_first": True,
-                                "since": datetime.now().strftime("%Y-%m-%d")}
+                                "since": clinic_time.day()}
         save_contacts(contacts)
         remember_status(ghl, contact_id, "new", contact.get("tags"))
         _sync_existing_checkbox(ghl, opp, opp_id, False, field_ids)
@@ -1810,8 +1811,8 @@ def _lead_first_win(opp):
 def _has_upcoming_appointment(od, pat_num):
     """The patient already has a real appointment from today on (best effort: False when it can't be read)."""
     try:
-        today = datetime.now().strftime("%Y-%m-%d")
-        later = (datetime.now() + timedelta(days=366)).strftime("%Y-%m-%d")
+        today = clinic_time.day()
+        later = (clinic_time.today() + timedelta(days=366)).isoformat()
         rows = od.get_appointments(date_start=today, date_end=later, pat_num=pat_num) or []
     except Exception:
         return False
@@ -1998,7 +1999,7 @@ def ghl_opportunity_event(opp_id, ghl, od):
             if tagged:
                 g_dt = _norm_dt(rs.get_appt_datetime_raw(opp, contact, field_ids))
                 last_dt = entry.get("ghl_dt") or _norm_dt(entry.get("datetime"))
-                now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                now = clinic_time.now().strftime("%Y-%m-%d %H:%M:%S")
                 # The current appointment is over and staff set a new future date:
                 # that's a NEW appointment for the same contact and the same card.
                 if g_dt and g_dt != last_dt and g_dt > now and _is_past(entry):

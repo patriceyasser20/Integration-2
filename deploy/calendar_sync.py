@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import clinic_time
 import config
 import handlers
 import problems
@@ -46,14 +47,7 @@ def _state():
 
 
 def _tz():
-    name = getattr(config, "GHL_TIMEZONE", "")
-    if name:  # e.g. "America/Toronto": follows daylight saving automatically
-        from zoneinfo import ZoneInfo
-        return ZoneInfo(name)
-    off = getattr(config, "GHL_TIMEZONE_OFFSET", "+00:00")
-    sign = -1 if off.startswith("-") else 1
-    h, _, m = off.lstrip("+-").partition(":")
-    return timezone(sign * timedelta(hours=int(h), minutes=int(m or 0)))
+    return clinic_time.zone()
 
 
 def _local(raw):
@@ -293,7 +287,7 @@ def od_overlap_guard(apt_num, od, ghl):
             start, end = _od_span(appt)
         except (KeyError, ValueError):
             return False
-        if end <= datetime.now() or handlers._trigger_reached(appt):
+        if end <= _now_local() or handlers._trigger_reached(appt):
             return False  # already over, or the patient is here: leave history alone
         rivals = [a for a in _active_overlaps(od, start, end, ignore_apt=apt_num)
                   if str(a.get("Op")) == str(appt.get("Op")) or str(a.get("PatNum")) == str(appt.get("PatNum"))]
@@ -368,8 +362,8 @@ def overlap_sweep(od, ghl, days=60):
     import chair_rules
     if not chair_rules.any_guarded():
         return 0
-    today = datetime.now().strftime("%Y-%m-%d")
-    end = (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+    now = _now_local()              # the clinic's clock (the server is on UTC): a double booking for later today counts too
+    today, end = now.strftime("%Y-%m-%d"), (now + timedelta(days=days)).strftime("%Y-%m-%d")
     act = []
     for a in _all_appointments(od, today, end):
         if a.get("AptStatus") != "Scheduled":
@@ -378,7 +372,7 @@ def overlap_sweep(od, ghl, days=60):
             s, e = _od_span(a)
         except (KeyError, ValueError):
             continue
-        if e > datetime.now():
+        if e > now:
             act.append((int(a.get("AptNum")), a, s, e))
     act.sort(key=lambda t: t[0])
     fixed = set()
@@ -940,7 +934,7 @@ def ghl_appointment_event(event_id, ghl, od):
         if twin:
             # The patient already has exactly this appointment in Open Dental (made by staff, or a
             # retry of this very booking): this GHL booking IS that appointment. No second one.
-            problems.resolve(f"waiting:{event_id}")
+            _booked_now(event_id)
             apt_num = twin.get("AptNum")
             _remove_block(str(apt_num), st, ghl)
             st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
@@ -967,9 +961,8 @@ def ghl_appointment_event(event_id, ghl, od):
                 problems.record("waited_taken", f"Online booking for {span[0][:16]} waited for Open Dental, and "
                                                 f"meanwhile that time was taken there: the online booking was "
                                                 f"cancelled. Please call the patient to book another time.",
-                                key=f"waited_taken:{event_id}",
-                                patient={"name": f"{first} {last}".strip(), "detail": " / ".join(
-                                    x for x in (contact.get("phone"), contact.get("email")) if x)})
+                                key=f"waited_taken:{event_id}", patient=_who(first, last, contact),
+                                about={"job": "ghl_appt", "new": True, "when": span[0][:16], "contact": contact_id})
             return
 
         # Link to the patient's record, or create it (only GHL bookings do this).
@@ -991,8 +984,10 @@ def ghl_appointment_event(event_id, ghl, od):
         except Exception as e:
             if _od_cannot_write(e):
                 _waiting(event_id, first, last, span[0][:16], contact)
+            else:                       # refused: if every try is, the Problems screen says whose booking it is
+                e.booking = {"when": span[0][:16], "patient": _who(first, last, contact), "contact": contact_id}
             raise
-        problems.resolve(f"waiting:{event_id}")
+        _booked_now(event_id)
         apt_num = appt.get("AptNum")
         st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
                                "start": span[0], "end": span[1], "status": status}
@@ -1026,13 +1021,24 @@ def _od_cannot_write(e):
     return False
 
 
+def _who(first, last, contact):
+    """The patient of an online booking for the Problems screen: name, and how to reach them."""
+    return {"name": f"{first} {last}".strip(), "detail": " / ".join(
+        x for x in (contact.get("phone"), contact.get("email")) if x)}
+
+
+def _booked_now(event_id):
+    """The online booking is in Open Dental: nothing left on the Problems screen about it."""
+    problems.resolve(f"waiting:{event_id}")
+    problems.resolve(f"failed:ghl_appt:{event_id}")
+
+
 def _waiting(event_id, first, last, when, contact):
     """The online booking is in GHL but can't be written into Open Dental yet: on the Problems screen (front desk)."""
     problems.record("waiting", f"Online booking for {when} is saved in GHL but isn't in Open Dental yet (Open Dental "
                                f"can't be written right now). It's added automatically when it can be.",
-                    key=f"waiting:{event_id}",
-                    patient={"name": f"{first} {last}".strip(), "detail": " / ".join(
-                        x for x in (contact.get("phone"), contact.get("email")) if x)})
+                    key=f"waiting:{event_id}", patient=_who(first, last, contact),
+                    about={"job": "ghl_appt", "new": True, "when": when, "contact": contact.get("id")})
 
 
 def _was_waiting(event_id):
@@ -1130,7 +1136,7 @@ def _ghl_cancelled(event_id, st, od, reason, ghl=None):
 # ── Catch-up: GHL bookings that never reached Open Dental ──────────
 
 def _now_local():
-    return datetime.now(_tz()).replace(tzinfo=None)
+    return clinic_time.now()
 
 
 def _our_blocks(events):
@@ -1227,7 +1233,7 @@ def catch_up_ghl(od, ghl, days=60):
     # Bookings already linked whose time or length drifted apart: make them match.
     with handlers.LOCK:
         st = _state()
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = clinic_time.day()
         for eid, v in list(st["ghl"].items()):
             e_ = handlers.load_map().get(str(v.get("apt_num")))
             if e_ and e_.get("noshow") and not v.get("noshow"):

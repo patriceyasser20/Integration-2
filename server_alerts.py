@@ -28,6 +28,8 @@ import threading
 import time
 from email.message import EmailMessage
 
+import problem_help
+
 LOCK = threading.Lock()
 SETTINGS = ("ALERT_EMAIL_TO", "ALERT_SMTP_USER", "ALERT_SMTP_PASSWORD", "ALERT_SMTP_HOST", "ALERT_SMTP_PORT",
             "ALERT_REPEAT_HOURS")
@@ -212,6 +214,19 @@ def _since(t):
 REFUSED_PER_HOUR = 5   # GHL app events refused for their signature
 
 
+def _reasons(entries, pms=""):
+    """Why the changes failed and what to do, each reason once, the most frequent first (never a patient's name)."""
+    seen = {}
+    for e in entries:
+        h = problem_help.explain(e, pms=pms or "the practice system")
+        seen.setdefault(h["why"], [0, h])[0] += 1
+    out = []
+    for n, h in sorted(seen.values(), key=lambda x: -x[0])[:5]:
+        out.append(f"{n} time{'s' if n > 1 else ''}: {h['what']} {h['why']}\nWhat to do: {h['todo']}"
+                   + (f"\nFor Profound: {h['tech']}" if h["tech"] else ""))
+    return "\n\n".join(out)
+
+
 def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
     """What's wrong right now: {key: (title, text)}. clinics: {id: launcher.Clinic}; audit: the dashboard's newest
     audit entries ({"at": ISO, "action"}); disk: (total, used) bytes of the data disk."""
@@ -222,8 +237,9 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
         folder = os.path.join(data_root, cid)
         if getattr(c, "problem", ""):
             out[f"stopped:{cid}"] = (f"{cid}: not started",
-                                     f"The clinic '{cid}' isn't running: {c.problem}\nNothing syncs for it until "
-                                     f"that's fixed in its settings.")
+                                     f"The clinic '{cid}' isn't running: {c.problem}\nNothing syncs for it.\n\n"
+                                     f"What to do: fix that setting (the clinic's Setup page, or Render for a clinic set up "
+                                     f"there), then start the clinic again.")
             continue
         hist = [x for x in _crash_log.get(cid, []) if now - x[0] <= CRASH_WINDOW_MIN * 60]
         restarts = int(getattr(c, "restarts", 0) or 0)
@@ -233,7 +249,9 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
         if restarts - hist[0][1] >= CRASHES:
             out[f"crash:{cid}"] = (f"{cid}: keeps crashing",
                                    f"The clinic '{cid}' restarted {restarts - hist[0][1]} times in the last "
-                                   f"{CRASH_WINDOW_MIN} minutes. The log shows why it stops.")
+                                   f"{CRASH_WINDOW_MIN} minutes.\n\nWhat to do: open the log on Render and look for "
+                                   f"'{cid}' just before each restart: the last lines say why it stops. If it began "
+                                   f"after a deploy, go back to the deploy before it (Render, Events, Rollback).")
         beat = _load(os.path.join(folder, "heartbeat.json")) or {}
         at = beat.get("at") if isinstance(beat.get("at"), (int, float)) else None
         running = c.running() if hasattr(c, "running") else True
@@ -241,7 +259,9 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
             out[f"silent:{cid}"] = (f"{cid}: the sync went quiet",
                                     f"The clinic '{cid}' hasn't reported in for "
                                     f"{'a long time' if at is None else str(int((now - at) // 60)) + ' minutes'} "
-                                    f"(last: {_since(at)}). It may be stuck.")
+                                    f"(last: {_since(at)}). It may be stuck: nothing syncs for it.\n\nWhat to do: restart "
+                                    f"the service on Render (Manual Deploy, Restart service). If it goes quiet again, the log "
+                                    f"shows the last thing it did.")
         down = beat.get("pms_down_since")
         agent = beat.get("agent") if isinstance(beat.get("agent"), dict) else None
         if agent and str(agent.get("route") or "cloud") == "agent" and (
@@ -251,46 +271,57 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
             pms = beat.get("pms") or "The practice system"
             out[f"pms:{cid}"] = (f"{cid}: {pms} isn't answering",
                                  f"{pms} hasn't answered the clinic '{cid}' since {_since(down)} "
-                                 f"({int((now - down) // 60)} minutes). Appointments aren't syncing. For Open Dental "
-                                 f"the office computer running the eConnector may be off.")
+                                 f"({int((now - down) // 60)} minutes). Appointments aren't syncing.\n\nWhat to do: "
+                                 + ("see if the clinic can open Oryx in a browser. If they can, check the Oryx sign-in the "
+                                    "dashboard has (its password may have changed)." if "oryx" in str(pms).lower() else
+                                    "ask the clinic if Open Dental opens on their computers, and if the computer that connects it "
+                                    "to us is on (the one with the Profound program, or with the eConnector).")
+                                 + " Nothing is lost: what was missed is caught up when it answers again.")
         h = agent.get("health") if agent and isinstance(agent.get("health"), dict) else None
         if h and isinstance(agent.get("last_seen"), (int, float)) and now - agent["last_seen"] < 180:
             # Dec 20: problems on the clinic's computer while it's on (never for a normal shutdown)
-            what = {"opendental": "Open Dental can't take new bookings and changes on the clinic's computer: "
-                                  + {"signin": "the user name and password it was given don't open it (changed in Open "
-                                               "Dental?). Open the Profound program on that computer to give them again.",
-                                     "start": "it doesn't open there.", "update": "it's being updated.",
-                                     "database": "its data doesn't answer."}.get(h.get("opendental"), "it isn't ready.")
-                                  + " Online bookings wait.",
-                    "database": "Open Dental's data on the clinic's computer can't be read by the Profound program.",
-                    "disk": f"The clinic's computer is almost out of disk space ({h.get('disk_free_gb')} GB free)."}
+            why, todo, _who = problem_help.COMPUTER.get(h.get("opendental"), ("Open Dental isn't ready there.", "Restart that "
+                              "computer. If it's still so after 10 minutes, look at its log (Clinic computer tab).", ""))
+            what = {"opendental": (f"Open Dental can't take new bookings and changes at this clinic. {why} Online bookings "
+                                   f"wait.", todo),
+                    "database": ("Open Dental's data on the clinic's computer can't be read by the Profound program.",
+                                 "check that Open Dental opens on that computer. If it does, open the Profound program there: it "
+                                 "sets the reading up again."),
+                    "disk": (f"The clinic's computer is almost out of disk space ({h.get('disk_free_gb')} GB free).",
+                             "ask the clinic (or their IT) to free some space on it: Open Dental itself stops working on a full "
+                             "disk.")}
             for name, since in (h.get("bad_since") or {}).items():
                 if name in what and isinstance(since, (int, float)) and now - since >= COMPUTER_BAD_MIN * 60:
                     out[f"computer:{cid}:{name}"] = (f"{cid}: a problem on the clinic's computer",
-                                                     f"{what[name]} Since {_since(since)}. The dashboard's Clinic "
-                                                     f"computer tab shows its checks.")
+                                                     f"{what[name][0]} Since {_since(since)}.\n\nWhat to do: {what[name][1]} "
+                                                     f"The dashboard's Clinic computer tab shows its checks.")
             off = h.get("clock_off")
             if isinstance(off, (int, float)) and abs(off) >= 300:
                 out[f"computer:{cid}:clock"] = (f"{cid}: the clinic computer's clock is wrong",
                                                 f"The clinic's computer is {abs(off) / 60:.0f} minutes "
                                                 f"{'ahead' if off > 0 else 'behind'}. Appointment times can be "
-                                                f"affected; set Windows to set the time automatically.")
+                                                f"affected.\n\nWhat to do: on that computer, open Windows Settings, Time & "
+                                                f"language, Date & time, turn on 'Set time automatically' and press 'Sync now'.")
         queued = beat.get("queued")
         if isinstance(queued, int) and queued > QUEUE_STUCK:
             out[f"queue:{cid}"] = (f"{cid}: work is piling up",
                                    f"The clinic '{cid}' has {queued} changes waiting to be copied (usually a "
-                                   f"handful). Something is slowing it down or failing.")
+                                   f"handful). Something is slowing it down or failing.\n\nWhat to do: look at the clinic's "
+                                   f"Problems page and at the last lines of the log on Render. If the number doesn't go down "
+                                   f"within an hour, restart the service on Render: nothing is lost.")
         auth = _load(os.path.join(folder, "ghl_auth.json")) or {}
         if auth.get("wanted") == "app" and auth.get("using") != "app":
             why = str(auth.get("error") or "not started yet")[:150]
             out[f"ghl:{cid}"] = (f"{cid}: GHL connection broken",
                                  f"The clinic '{cid}' can't use its GHL app connection ({why}). "
                                  f"{'Nothing reaches GHL.' if auth.get('using') == 'none' else 'It uses the old private token meanwhile.'} "
-                                 f"The clinic may need to click Connect GHL again.")
+                                 f"\n\nWhat to do: open the clinic's Setup page on the dashboard and press Connect GHL again "
+                                 f"(or send the clinic the link to do it).")
         probs = _load(os.path.join(folder, "problems.json")) or {}
         hour_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3600))
-        failed = sum(1 for e in probs.values() if isinstance(e, dict) and e.get("kind") == "failed"
-                     and str(e.get("last") or "") >= hour_ago)
+        failing = [e for e in probs.values() if isinstance(e, dict) and e.get("kind") == "failed"
+                   and str(e.get("last") or "") >= hour_ago]
+        failed = len(failing)
         long_ago = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - WAITING_MIN * 60))
         waiting = sum(1 for e in probs.values() if isinstance(e, dict) and e.get("kind") == "waiting"
                       and str(e.get("first") or "9") <= long_ago)
@@ -298,17 +329,18 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
             out[f"waiting:{cid}"] = (f"{cid}: online bookings waiting for the practice system",
                                      f"{waiting} online booking(s) at '{cid}' have waited more than {WAITING_MIN} "
                                      f"minutes to be written into the practice system (it can't be written right "
-                                     f"now: its API Service / eConnector, or the clinic's agent). Patients are booked "
-                                     f"in GHL; the bookings are added automatically when it can be written. The "
-                                     f"dashboard's Problems tab lists them.")
+                                     f"now). The patients are booked in GHL, and the bookings go in by themselves when it can "
+                                     f"be written.\n\nWhat to do: look at the clinic's Problems page: it says why they wait "
+                                     f"(usually the clinic's computer is off, or Open Dental doesn't open there) and what to do.")
         if failed >= FAILED_PER_HOUR:
             out[f"failed:{cid}"] = (f"{cid}: changes failing to sync",
-                                    f"{failed} changes failed after every retry in the last hour at '{cid}'. "
-                                    f"The dashboard's Problems tab lists them.")
+                                    f"{failed} changes failed after every retry in the last hour at '{cid}'.\n\n"
+                                    + _reasons(failing, str(beat.get("pms") or ""))
+                                    + "\n\nThe dashboard's Problems page lists them, with the patients.")
     if refused >= REFUSED_PER_HOUR:
         out["ghl_signature"] = ("GHL app events refused (signature)",
                                 f"{refused} events from Profound's GHL app were refused in the last hour: their "
-                                f"signature didn't match GHL's public key on the server. If GHL switched keys "
+                                f"signature didn't match GHL's public key on the server.\n\nWhat to do: if GHL switched keys "
                                 f"(Dec 21, 2026), put the new key in GHL_WEBHOOK_PUBLIC_KEY on Render (Environment) "
                                 f"and empty GHL_WEBHOOK_PUBLIC_KEY_2. Until then, clinics using the app's events "
                                 f"don't get GHL's changes.")
@@ -317,7 +349,8 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
         if total and used / total >= DISK_FULL:
             out["disk"] = ("The data disk is almost full",
                            f"The disk is {used / total:.0%} full ({used // 2**20} of {total // 2**20} MB). When it's "
-                           f"full the clinics can't save what they've synced. Make it bigger in Render (Disks).")
+                           f"full the clinics can't save what they've synced.\n\nWhat to do: make it bigger on Render "
+                           f"(the service, Disks).")
     if audit:
         cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - 15 * 60))
         bad = [e for e in audit if e.get("action") == "sign-in failed" and str(e.get("at") or "") >= cut]
@@ -325,7 +358,8 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
             who = len({e.get("who") for e in bad})
             out["signins"] = ("Many wrong dashboard passwords",
                               f"{len(bad)} wrong passwords in the last 15 minutes, for {who} account(s). Someone may "
-                              f"be guessing passwords. The dashboard's Activity log has the details.")
+                              f"be guessing passwords.\n\nWhat to do: look at the dashboard's Activity log for the "
+                              f"accounts. If it wasn't their owner, give them a new password (Admin, Accounts).")
     return out
 
 
@@ -367,7 +401,8 @@ def tick(clinics, data_root, now=None, audit=None, disk=None):
     for cid, e in new_errors(clinics, data_root):
         problem(f"error:{cid}:{e.get('type')}:{e.get('where')}", f"{cid}: a crash ({e.get('type')})",
                 f"A request to the clinic '{cid}' crashed at {e.get('at')} UTC.\nPage: {e.get('path')}\n"
-                f"Where: {e.get('where')}", now, kind="event")
+                f"Where: {e.get('where')}\n\nWhat to do: this is a mistake in our own program: send this email to whoever "
+                f"maintains the connector. The sync itself goes on.", now, kind="event")
     return wrong
 
 
