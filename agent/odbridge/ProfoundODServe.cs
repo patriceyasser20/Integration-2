@@ -71,10 +71,20 @@ namespace Profound
                 if (p.HasExited || !string.Equals(p.ProcessName, "OpenDental", StringComparison.OrdinalIgnoreCase)) return null;
                 // Windows reuses process numbers: the start time must match too, so the clinic's own Open Dental is
                 // never taken for ours (and closed)
-                if (parts.Length < 2 || p.StartTime.Ticks.ToString() != parts[1]) return null;
-                return p;
+                return parts.Length > 1 && SameStart(p, parts[1]) ? p : null;
             }
             catch { return null; }
+        }
+
+        // The start time is kept in UTC. Dec 23: it was kept in the computer's local time, the computer's time zone changed, and
+        // every job (a new program each time, so with the new zone) said "no Open Dental is kept running" while serve, started
+        // with the old zone, saw it running well: nothing was written any more.
+        static void Remember(Process p) { File.WriteAllText(StateFile, p.Id + " " + p.StartTime.ToUniversalTime().Ticks); }
+
+        static bool SameStart(Process p, string kept)
+        {
+            long t;
+            return long.TryParse(kept, out t) && Math.Abs(p.StartTime.ToUniversalTime().Ticks - t) < 2 * TimeSpan.TicksPerSecond;
         }
 
         // ---------------------------------------------------------------- a job on the kept copy
@@ -203,7 +213,7 @@ namespace Profound
                                 {
                                     failures = 0; refusals = 0; lastReady = 0;
                                     Problem("");
-                                    File.WriteAllText(StateFile, pid + " " + Process.GetProcessById(pid).StartTime.Ticks);
+                                    Remember(Process.GetProcessById(pid));
                                     Log("OK   Open Dental ready (" + pid + ")");
                                 }
                             }

@@ -182,6 +182,32 @@ COMPUTER = {   # the clinic's computer is on, but Open Dental can't be written t
 }
 
 
+# the computer is on and reports nothing wrong, but the last try said why it had to wait (about["reason"]):
+# (what the reason looks like, the reason in plain words, what to do now)
+WAITS = [
+    (r"no Open Dental sign-in", COMPUTER["signin"][0], COMPUTER["signin"][1], "clinic"),
+    (r"kept runni|hidden desktop|isn't idle|isn't answering; serve|Appointments module|main window",
+     "The program's own Open Dental on the clinic's computer wasn't running at the last try.",
+     "Nothing yet: the program starts it again by itself, usually within a few minutes.", "itself"),
+    (r"another job has been running|waited too long", "The program on the clinic's computer was busy with other changes.",
+     "Nothing yet: it's tried again by itself.", "itself"),
+    (r"didn't pick up|no answer within|is restarting|is stopping|restarted meanwhile|couldn't be reached",
+     "The program on the clinic's computer didn't answer at the last try.", "Nothing yet: it's tried again by itself.", "itself"),
+    (r"data can't be read|data on the clinic's computer couldn't|database", COMPUTER["database"][0], COMPUTER["database"][1], "clinic"),
+]
+TOO_LONG = 30           # minutes after which "it fixes itself" isn't an answer any more
+RESTART = ("On the clinic's computer, as administrator: Restart-Service ProfoundAgent. Its logs are in "
+           "C:\\ProgramData\\ProfoundAgent (agent.log, od\\odbridge_serve.log).")
+
+
+def _minutes_waited(entry):
+    try:
+        a, b = (datetime.fromisoformat(str(entry.get(k))[:19]) for k in ("first", "last"))
+        return (b - a).total_seconds() / 60
+    except ValueError:
+        return 0
+
+
 def plain_time(text):
     """"Wed Dec 23, 3:30 PM" from "2026-12-23 15:30..." ("" when it isn't a time)."""
     try:
@@ -192,7 +218,9 @@ def plain_time(text):
 
 
 def hide_names(text, name):
-    """The raw details without the patient's name, for someone who may not see names."""
+    """The raw details without the patient's name, for someone who may not see names. What a window showed (in quotes) can
+    hold anybody's: left out too."""
+    text = re.sub(r'"[^"]*"', '"…"', text)
     for word in sorted(re.findall(r"[^\s,]{2,}", str(name or "")), key=len, reverse=True):
         text = re.sub(re.escape(word), "…", text, flags=re.I)
     return text
@@ -251,7 +279,7 @@ def _failed(raw, about, pms, now):
     return title, what.replace("{at}", f" for {when}" if when else "").replace("{of}", f" ({when})" if when else ""), why, todo, who, tech
 
 
-def _waiting(text, about, computer):
+def _waiting(text, about, computer, waited=0):
     job, when = str(about.get("job") or "ghl_appt"), plain_time(about.get("when"))
     at = f" for {when}" if when else ""
     booking = bool(about.get("new")) or (job == "ghl_appt" and "nline booking" in text)
@@ -272,8 +300,17 @@ def _waiting(text, about, computer):
         why, todo, who = COMPUTER[computer["opendental"]]
         todo += then
     else:
-        why, todo, who = "{pms} can't take new entries right now.", "Nothing to do now: it's tried again every 15 minutes." + then, "itself"
-    return ("Booking waiting" if booking else "Change waiting"), what, why, todo, who, ""
+        why, todo, who = "{pms} can't take new entries right now.", "Nothing yet: it's tried again every 15 minutes.", "itself"
+        for pattern, w, t, p in WAITS:
+            if re.search(pattern, str(about.get("reason") or ""), re.I):
+                why, todo, who = w, t, p
+                break
+        todo += then
+    if who == "itself" and waited >= TOO_LONG and computer.get("opendental") != "update":
+        return (("Booking waiting" if booking else "Change waiting"), what, why,
+                "It has waited for more than half an hour, so it needs a hand. Restart the clinic's computer. If it's still waiting "
+                "15 minutes after that, tell Profound." + then, "clinic", RESTART)
+    return ("Booking waiting" if booking else "Change waiting"), what, why, todo, who, RESTART if about.get("reason") else ""
 
 
 def _other(kind, text, about):
@@ -319,7 +356,7 @@ def explain(entry, pms="Open Dental", now=None, computer=None):
     now = now or datetime.now().strftime("%Y-%m-%d %H:%M")      # (the callers give the clinic's own time)
     pms = str(pms or "the practice system")
     try:
-        got = (_failed(text, about, pms, now) if kind == "failed" else _waiting(text, about, computer) if kind == "waiting"
+        got = (_failed(text, about, pms, now) if kind == "failed" else _waiting(text, about, computer, _minutes_waited(entry)) if kind == "waiting"
                else _other(kind, text, about))
     except Exception:
         got = (OTHER[0], OTHER[1].replace("{of}", ""), UNKNOWN, OTHER[2], "clinic", SEND)

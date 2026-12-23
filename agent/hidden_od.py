@@ -33,6 +33,7 @@ class HiddenOD:
         self.exe = os.path.join(folder, EXE)
         self.lock = threading.Lock()                     # one job at a time; an update of the program takes it too
         self.proc = None                                 # the running "serve"
+        self.lost, self.healed_at = 0, 0                 # jobs in a row that didn't find a "ready" Open Dental (see _look_after)
 
     def _file(self, name):
         return os.path.join(self.folder, name)
@@ -149,6 +150,22 @@ class HiddenOD:
 
     def job(self, fields):
         """Runs one job; {"result", "apt", "pat", "changed", "why"} as ProfoundOD.exe answered it."""
+        answer = self._run(fields)
+        self._look_after(answer)
+        return answer
+
+    def _look_after(self, answer):
+        """Open Dental counts as ready, but two jobs in a row couldn't use it (Dec 23: the computer's time zone had changed,
+        and they didn't recognise it any more; nothing was written until somebody restarted the program). Whatever the reason
+        is, the keeper ends it and starts a new one; ready again = the server writes what waited. At most every 10 minutes."""
+        self.lost = self.lost + 1 if answer.get("result") == "retry" and self.state() == "ready" else 0
+        if self.lost >= 2 and time.time() - self.healed_at >= 600:
+            self.lost, self.healed_at = 0, time.time()
+            log.warning(f"The hidden Open Dental runs, but the jobs can't use it ({str(answer.get('why') or '')[:120]}): "
+                        f"starting it over.")
+            self.ask_to_stop()
+
+    def _run(self, fields):
         do = str(fields.get("do") or "")
         limit = LIMITS.get(do, LIMIT)
         name = self._file("job-" + uuid.uuid4().hex)

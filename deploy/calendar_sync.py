@@ -908,7 +908,7 @@ def ghl_appointment_event(event_id, ghl, od):
             # Dec 20: the clinic's computer is off, so even this first read fails: the booking still gets its own
             # Problems entry with the patient's name, phone and email (not the general "a change made in GHL").
             if _od_cannot_write(e):
-                _waiting(event_id, first, last, span[0][:16], contact)
+                _waiting(event_id, first, last, span[0][:16], contact, e)
             raise
         linked = {str(v.get("apt_num")) for v in st["ghl"].values()}
         twin = next((a for a in overlaps
@@ -983,7 +983,7 @@ def ghl_appointment_event(event_id, ghl, od):
                                              is_new_patient=(pstatus == "new"), **slot)
         except Exception as e:
             if _od_cannot_write(e):
-                _waiting(event_id, first, last, span[0][:16], contact)
+                _waiting(event_id, first, last, span[0][:16], contact, e)
             else:                       # refused: if every try is, the Problems screen says whose booking it is
                 e.booking = {"when": span[0][:16], "patient": _who(first, last, contact), "contact": contact_id}
             raise
@@ -1033,12 +1033,12 @@ def _booked_now(event_id):
     problems.resolve(f"failed:ghl_appt:{event_id}")
 
 
-def _waiting(event_id, first, last, when, contact):
+def _waiting(event_id, first, last, when, contact, why=""):
     """The online booking is in GHL but can't be written into Open Dental yet: on the Problems screen (front desk)."""
     problems.record("waiting", f"Online booking for {when} is saved in GHL but isn't in Open Dental yet (Open Dental "
                                f"can't be written right now). It's added automatically when it can be.",
                     key=f"waiting:{event_id}", patient=_who(first, last, contact),
-                    about={"job": "ghl_appt", "new": True, "when": when, "contact": contact.get("id")})
+                    about={"job": "ghl_appt", "new": True, "when": when, "contact": contact.get("id"), "reason": str(why)[:300]})
 
 
 def _was_waiting(event_id):

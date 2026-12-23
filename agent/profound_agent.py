@@ -53,7 +53,7 @@ try:
 except ImportError:
     from agent import hidden_od
 
-VERSION = "0.6.6"
+VERSION = "0.6.7"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 

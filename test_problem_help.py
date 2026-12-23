@@ -130,6 +130,16 @@ check("waiting, the computer is off: since when, turn it on, then by itself", "6
 sign = other("waiting", when="2026-12-23 15:30", job="ghl_appt", new=True, computer={"opendental": "signin"})
 check("waiting, Open Dental's password changed: enter it again in the Profound program", "password" in sign["why"]
       and "Profound program" in sign["todo"] and sign["who"] == "clinic" and plain(sign))
+for raw, words, who in [('(through the clinic\'s agent): Open Dental on the clinic\'s computer isn\'t ready (no Open Dental is kept running (start "ProfoundOD.exe serve"))', "own Open Dental", "itself"),
+                        ("the agent didn't pick up the request (is the clinic's computer on and the Profound Agent running?)", "didn't answer", "itself"),
+                        ("Open Dental on the clinic's computer isn't ready (no Open Dental sign-in on this computer yet)", "user name", "clinic"),
+                        ("Open Dental on the clinic's computer isn't ready (another job has been running for 5 minutes)", "busy", "itself")]:
+    h = other("waiting", when="2026-12-23 15:30", job="ghl_appt", new=True, computer={"opendental": "ready"}, reason=raw)
+    check(f"waiting, and the program said why: {h['why'][:80]}", words in h["why"] and h["who"] == who and plain(h))
+long = ph.explain({"kind": "waiting", "text": "x", "first": "2026-12-23 15:00:00", "last": "2026-12-23 15:31:00", "about": {
+    "job": "ghl_appt", "new": True, "when": "2026-12-23 16:30", "reason": "isn't ready (no Open Dental is kept running)"}}, now=NOW)
+check("more than half an hour: not 'it fixes itself' any more, but what to do", long["who"] == "clinic" and "estart" in long["todo"]
+      and "Restart-Service ProfoundAgent" in long["tech"] and plain(long))
 nob = other("waiting", when="2026-12-23 15:30", job="ghl_appt", new=True)
 check("waiting, nothing known: nothing to do yet", nob["who"] == "itself" and "by itself" in nob["todo"] and plain(nob))
 check("...a change (not a booking) that waits", "card" in other("waiting", job="ghl_opp")["what"].lower())
@@ -180,6 +190,8 @@ leak = said(STOP + "(Edit Appointment isn't for Jane Doe on 12/23/2026 (it says 
 check("the program's own words can hold one: not shown", "Jane" not in json.dumps({k: leak[k] for k in ("title", "what", "why", "todo")}))
 check("...and taken out of the details for those who may not see names",
       "Jane" not in ph.hide_names("for Jane Doe; Doe, Jane", "Jane Doe") and "Doe" not in ph.hide_names("Doe, Jane", "Jane Doe"))
+
+check("...also another patient's, in a window's title", "Smith" not in ph.hide_names('isn\'t idle (open: "Edit Appointment - Bob Smith")', "Jane Doe"))
 
 print("--- 8. the sync keeps what's needed: which change, whose, when, and what the other side said")
 TMP = tempfile.mkdtemp()
@@ -243,7 +255,8 @@ clinics.PROBE = lambda cid: {"system": "Open Dental", "system_key": "opendental"
                              "settings": {"GHL_LOCATION_ID": {"secret": False, "value": "LOC1"}}}
 problems.record("failed", "ghl_appt EV6: " + STOP + '(Edit Appointment is for "Doe, Jane")', key="failed:ghl_appt:EV6",
                 patient={"pat_num": 9, "name": "Jane Doe"}, about={"job": "ghl_appt"})
-cs._waiting("EV5", "Ann", "Lee", "2030-01-15 09:00", {"phone": "416-555-0100"})
+cs._waiting("EV5", "Ann", "Lee", "2030-01-15 09:00", {"phone": "416-555-0100"},
+            requests.ConnectionError("Open Dental (through the clinic's agent): isn't ready (no Open Dental is kept running)"))
 json.dump({"at": time.time(), "agent": {"route": "agent", "last_seen": time.time() - 7200}}, open(os.path.join(folder, "heartbeat.json"), "w"))
 for email, role, cl in (("boss@p.ca", "profound_admin", None), ("staff@p.ca", "profound_staff", None), ("desk@w.ca", "clinic_viewer", "welland")):
     store.add_user(email, role, cl)
@@ -265,6 +278,8 @@ def page(email):
 boss, staff, desk = page("boss@p.ca"), page("staff@p.ca"), page("desk@w.ca")
 words = lambda h: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"(?s)<(style|script).*?</\1>", " ", h.split("<main")[-1])))  # noqa: E731
 check("what happened, why and what to do, for everybody", all("What to do" in p and "Why" in p for p in (boss, staff, desk)))
+check("the sync keeps why it waits", "kept running" in (problems._load()["waiting:EV5"].get("about") or {}).get("reason", ""))
+check("...Profound can read it in the details", "kept running" in boss and "kept running" not in desk)
 check("the waiting booking says the computer is off", "computer is off" in words(desk) and "Tue Jan 15, 9:00 AM" in words(desk))
 check("the front desk sees the patient and how to reach them", "Ann Lee" in desk and "416-555-0100" in desk)
 check("...and nothing technical", not re.search(r"Client Error|leadconnectorhq|od_apt|ghl_appt|KeyError", words(desk)))

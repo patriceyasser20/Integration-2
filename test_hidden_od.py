@@ -37,6 +37,7 @@ here = os.path.dirname(os.path.abspath(sys.argv[0]))
 p = lambda n: os.path.join(here, n)
 if sys.argv[1] == "serve":
     open(p("starts"), "a").write("x")
+    if os.path.exists(p("odbridge_serve.stop")): os.remove(p("odbridge_serve.stop"))     # as the real one does
     if os.path.exists(p("refuse")): open(p("odbridge_serve.problem"), "w").write("signin")
     else: open(p("odbridge_serve.txt"), "w").write("1 1")
     while not os.path.exists(p("odbridge_serve.stop")) and not os.path.exists(p("die")): time.sleep(0.05)
@@ -47,6 +48,8 @@ elif sys.argv[1] == "job":
     open(p("seen"), "w", encoding="utf-8").write(text)
     if "do=hang" in text: time.sleep(60)
     if "do=silent" in text: sys.exit(1)
+    if os.path.exists(p("lost")):
+        open(sys.argv[5], "w").write(json.dumps({{"result": "retry", "apt": 0, "pat": 0, "changed": False, "why": "no Open Dental is kept running"}})); sys.exit(0)
     open(sys.argv[5], "w").write(json.dumps({{"result": "done", "apt": 5, "pat": 6, "changed": True, "why": ""}}))
 """
 
@@ -98,6 +101,24 @@ check("started by itself, and the server is told once when it's ready", wait(lam
 open(os.path.join(d, "die"), "w").write("x")
 check("it ended: started again, told again", wait(lambda: len(told) == 2)
       and len(open(os.path.join(d, "starts")).read()) == 2)
+print("--- 3b. Dec 23: it's there, but the jobs don't find it (the computer's time zone had changed): it starts over by itself")
+starts = lambda: len(open(os.path.join(d, "starts")).read())  # noqa: E731
+open(os.path.join(d, "lost"), "w").write("x")
+before = starts()
+check("once can happen (it was just closing): nothing yet", h.job({"do": "book"})["result"] == "retry" and h.state() == "ready"
+      and not wait(lambda: starts() > before, 0.6))
+check("twice in a row: a new one is started, and the server is told, so what waited is written at once",
+      h.job({"do": "book"})["result"] == "retry" and wait(lambda: starts() == before + 1 and len(told) == 3))
+h.job({"do": "book"}), h.job({"do": "book"}), h.job({"do": "book"})
+check("not again and again: at most every 10 minutes", not wait(lambda: starts() > before + 1, 0.8))
+os.remove(os.path.join(d, "lost"))
+h.healed_at = 0
+h.job({"do": "book"})
+open(os.path.join(d, "lost"), "w").write("x")
+h.job({"do": "book"})
+check("one that went well in between: counted from the start again", not wait(lambda: starts() > before + 1, 0.6))
+os.remove(os.path.join(d, "lost"))
+h.job({"do": "book"})
 stop.set()
 t.join(5)
 check("the program stops: Open Dental is closed too", wait(lambda: h.proc.poll() is not None))
@@ -109,6 +130,10 @@ check("a sign-in Open Dental refuses: said, and not \"ready\"", wait(lambda: h.s
 stop.set()
 t.join(5)
 os.remove(os.path.join(d, "refuse"))
+
+src = open(os.path.join(HERE, "agent", "odbridge", "ProfoundODServe.cs"), encoding="utf-8").read()
+check("Open Dental is recognised by its start time in UTC: another time zone on the computer changes nothing",
+      "StartTime.Ticks" not in src and "StartTime.ToUniversalTime()" in src)
 
 print("--- 4. a newer ProfoundOD.exe comes with a newer program")
 new = program(tempfile.mkdtemp(), SCRIPT + "# newer\n")

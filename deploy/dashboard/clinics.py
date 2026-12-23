@@ -1019,7 +1019,7 @@ def problems(cid, names=False):
         about = e.get("about") if isinstance(e.get("about"), dict) else {}
         contact = about.get("contact") or (contact_of.get(str(p.get("pat_num"))) if p.get("pat_num") not in (None, "") else None)
         h = problem_help.explain(e, pms=pms or "the practice system", now=now, computer=computer)
-        raw = str(e.get("text") or "") + (f" ({about['said']})" if about.get("said") else "")
+        raw = str(e.get("text") or "") + "".join(f" ({about[k]})" for k in ("said", "reason") if about.get(k))
         rows.append({"key": key, "kind": e.get("kind", ""), "first": e.get("first", ""),
                      "text": raw if names else problem_help.hide_names(raw, p.get("name")),
                      "title": h["title"], "what": h["what"], "why": h["why"], "todo": h["todo"], "who": h["who"],

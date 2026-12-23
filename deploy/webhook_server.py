@@ -224,15 +224,15 @@ def computer_back(why=""):
 BACK_TRY = -1        # a write tried because the computer is back: on failure it keeps waiting, no new timer
 
 
-def _whose_waits(kind, key):
+def _whose_waits(kind, key, why=""):
     try:
         patient, about = _whose(kind, key)
-        return {"patient": patient, "about": dict(about, job=kind)}
+        return {"patient": patient, "about": dict(about, job=kind, reason=str(why)[:300])}
     except Exception:
-        return {"about": {"job": kind}}
+        return {"about": {"job": kind, "reason": str(why)[:300]}}
 
 
-def _change_waiting(kind, key):
+def _change_waiting(kind, key, why=""):
     """A change made in GHL that Open Dental can't take right now, on the Problems screen. A new online booking already
     has its own entry (calendar_sync: the patient's name and phone): kept as it is."""
     try:
@@ -244,7 +244,7 @@ def _change_waiting(kind, key):
             "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL",
             "ghl_details": "A phone number or email added in GHL"}[kind]
     problems.record("waiting", f"{what} isn't in Open Dental yet (Open Dental can't be written right now). It's "
-                               f"added automatically when it can be.", key=f"waiting:{key}", **_whose_waits(kind, key))
+                               f"added automatically when it can be.", key=f"waiting:{key}", **_whose_waits(kind, key, why))
 
 
 def _whose(kind, key):
@@ -352,7 +352,7 @@ def worker(q):
         except Exception as e:
             if od_unavailable(e):
                 if kind in GHL_WRITES and attempt == 1:
-                    _change_waiting(kind, key)
+                    _change_waiting(kind, key, e)
                 if kind in GHL_WRITES:
                     _waits(kind, key, True)
                 if attempt == BACK_TRY:
