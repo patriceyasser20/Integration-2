@@ -1434,12 +1434,14 @@ def scheduler_book():
         contact_id = _contact(ghl, f, info=info)
         try:   # remembered for when the sync creates the patient in Open Dental
             contacts = handlers.load_contacts()
-            contacts.setdefault(contact_id, {})["gender"] = f["gender"]
+            contacts.setdefault(contact_id, {}).update(gender=f["gender"], typed=_typed_only(f, info))
             handlers.save_contacts(contacts)
         except Exception as e:
-            log(f"Scheduler: couldn't remember the gender: {e}")
+            log(f"Scheduler: couldn't remember the gender / phone: {e}")
         event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
         invalidate()
+    if event_id and _enqueue and not _oryx():
+        _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away: before the note and the fields below
     log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
     try:
         note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
@@ -1458,8 +1460,6 @@ def scheduler_book():
     if info.get("dup_name"):
         log(f"Scheduler: {f['first']} {f['last']} gave contact details that belong to {info['dup_name']} -> booked as "
             f"their own contact and flagged for the front desk.")
-    if event_id and _enqueue and not _oryx():
-        _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
     if event_id:
         _card_for_booking(ghl, contact_id, f, start, t["name"], event_id)
     ids, wf = _ghl_ids(f, info), _workflow_clinic()
@@ -1534,6 +1534,7 @@ def scheduler_book_many():
     results, booked, family, owners = [], [], [], {}   # family / owners: the confirmation for a shared email (Dec 4)
     wf = _workflow_clinic()   # (Dec 11) the clinic's GHL workflow sends its booking emails
     to_start = []   # (Dec 16) contacts the server puts into the booking-email workflow
+    after = []   # (Dec 23) the notes, contact fields and cards: once the sync may go on (it waits for the lock)
     lead, groups, done, gcals = {}, {}, {}, {}   # (Dec 11; Dec 17: each email's calendars) who is in whose family email; each booked patient's contact
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
@@ -1567,11 +1568,13 @@ def scheduler_book_many():
                     owners.setdefault(f["email"], info["email_owner"])
                 try:   # remembered for when the sync creates the patient in Open Dental
                     contacts = handlers.load_contacts()
-                    contacts.setdefault(contact_id, {})["gender"] = f["gender"]
+                    contacts.setdefault(contact_id, {}).update(gender=f["gender"], typed=_typed_only(f, info))
                     handlers.save_contacts(contacts)
                 except Exception as e:
-                    log(f"Scheduler: couldn't remember the gender: {e}")
+                    log(f"Scheduler: couldn't remember the gender / phone: {e}")
                 event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
+                if event_id and _enqueue and not _oryx():
+                    _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental as soon as the lock is free
                 row["ok"], row["ghl"] = True, _ghl_ids(f, info)
                 # (Dec 11, Patrice) one email for the family: a patient without a phone / email of their own (a kid
                 # sharing their mother's) goes in the email of the patient of this visit whose details they share
@@ -1611,32 +1614,17 @@ def scheduler_book_many():
                     log(f"Scheduler: {row['name']} gave contact details that belong to {info['dup_name']} -> booked "
                         f"as their own contact and flagged for the front desk.")
                 log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
-                try:
-                    note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
-                            f"Gender: {f['gender']}.")
-                    note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok"))
-                    if shares:
-                        note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
-                                 f"details: {f['phone']} {f['email']}")
-                    if info.get("dup_name"):
-                        note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact "
-                                 f"{info['dup_name']}, so this patient has a contact of their own: {f['phone']} {f['email']}")
-                    if f["notes"]:
-                        note += f"\nPatient's note: {f['notes']}"
-                    ghl.add_contact_note(contact_id, note)
-                except Exception as e:
-                    log(f"Scheduler: couldn't save the patient's note: {e}")
-                _write_booking_fields(ghl, contact_id, f, t["name"], start, info,   # (Dec 11) for the GHL workflow email
-                                      cal_id=cal["ghl_calendar_id"])
-                if event_id and _enqueue and not _oryx():
-                    _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away
-                if event_id:
-                    _card_for_booking(ghl, contact_id, f, start, t["name"], event_id)
+                after.append((contact_id, t, f, start, cal, event_id, info, shares))
             except Exception as e:
                 log(f"Scheduler: couldn't book {row['name']}: {e}")
                 row["error"] = "We couldn't book this one. Please call us."
             results.append(row)
         invalidate()
+    for one in after:
+        try:
+            _after_booking(ghl, *one)
+        except Exception as e:                        # the booking stands
+            log(f"Scheduler: couldn't finish a booking's note, fields or card in GHL ({e.__class__.__name__}: {str(e)[:120]})")
     for k, items in groups.items():   # the family's email: every appointment of it, on the one contact
         if len(items) > 1 and k in done:
             _write_fields(ghl, done[k]["contact"], dict(_family_fields(items), **_alert_fields(gcals.get(k, []))))
@@ -1657,6 +1645,30 @@ def scheduler_book_many():
     if not any(r["ok"] for r in results):
         return jsonify(error="We couldn't complete your booking. Please try again, or call us.", appointments=results), 502
     return jsonify(ok=True, appointments=results)
+
+
+def _after_booking(ghl, contact_id, t, f, start, cal, event_id, info, shares):
+    """What a booking of a visit still needs in GHL: the note, the contact's booking fields and, without a practice system,
+    the card. Nothing Open Dental waits for (Dec 23: it used to, for all of these)."""
+    try:
+        note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
+                f"Gender: {f['gender']}.")
+        note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok"))
+        if shares:
+            note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
+                     f"details: {f['phone']} {f['email']}")
+        if info.get("dup_name"):
+            note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact "
+                     f"{info['dup_name']}, so this patient has a contact of their own: {f['phone']} {f['email']}")
+        if f["notes"]:
+            note += f"\nPatient's note: {f['notes']}"
+        ghl.add_contact_note(contact_id, note)
+    except Exception as e:
+        log(f"Scheduler: couldn't save the patient's note: {e}")
+    _write_booking_fields(ghl, contact_id, f, t["name"], start, info,   # (Dec 11) for the GHL workflow email
+                          cal_id=cal["ghl_calendar_id"])
+    if event_id:
+        _card_for_booking(ghl, contact_id, f, start, t["name"], event_id)
 
 
 def _card_for_booking(ghl, contact_id, f, start=None, type_name="", event_id=""):
@@ -1847,6 +1859,13 @@ def _made_for_code(ghl, cid, phone, f):
     except Exception as e:
         log(f"Scheduler: couldn't rename the contact made for the code ({str(e)[:120]}).")
         return False
+
+
+def _typed_only(f, info):
+    """The phone / email typed on the form that the GHL contact couldn't get, because another contact has it (Dec 23: a new
+    patient sharing a phone came into Open Dental without one). The sync gives them to the patient, then forgets them."""
+    return {k: f[k] for k in ("phone", "email")
+            if f.get(k) and (info.get(f"{k}_kept") is False or k in (info.get("foreign") or ()))}
 
 
 def _contact(ghl, f, shares=None, info=None):

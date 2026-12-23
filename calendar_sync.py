@@ -845,6 +845,7 @@ def ghl_appointment_event(event_id, ghl, od):
     if not event_id:
         return
     with handlers.LOCK:
+        began = time.time()
         st = _state()
         if any(v.get("block_id") == event_id for v in st["od"].values()):
             return  # our own blocked slot echoing back
@@ -898,7 +899,7 @@ def ghl_appointment_event(event_id, ghl, od):
             log(f"Calendar: GHL booking {event_id} moved -> appointment {have['apt_num']} moved to {span[0]}.")
             return
 
-        contact = ghl.get_contact(contact_id)
+        contact = _with_typed(contact_id, ghl.get_contact(contact_id))
         first, last = contact.get("firstName", ""), contact.get("lastName", "")
         ids_all = handlers.get_field_ids(ghl)
         try:
@@ -934,7 +935,7 @@ def ghl_appointment_event(event_id, ghl, od):
         if twin:
             # The patient already has exactly this appointment in Open Dental (made by staff, or a
             # retry of this very booking): this GHL booking IS that appointment. No second one.
-            _booked_now(event_id)
+            _booked_now(event_id, contact_id)
             apt_num = twin.get("AptNum")
             _remove_block(str(apt_num), st, ghl)
             st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
@@ -975,7 +976,7 @@ def ghl_appointment_event(event_id, ghl, od):
             with booking(od, _fmt(start), codes=codes, **slot):
                 pat_num, pstatus, created = handlers._resolve_patient(
                     od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
-                    birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"),
+                    birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"), looked=not pat_known,
                 )
                 log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
                     else f"linked to their existing Open Dental record ({pstatus})."))
@@ -987,8 +988,9 @@ def ghl_appointment_event(event_id, ghl, od):
             else:                       # refused: if every try is, the Problems screen says whose booking it is
                 e.booking = {"when": span[0][:16], "patient": _who(first, last, contact), "contact": contact_id}
             raise
-        _booked_now(event_id)
+        _booked_now(event_id, contact_id)
         apt_num = appt.get("AptNum")
+        took = time.time() - began
         st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
                                "start": span[0], "end": span[1], "status": status}
         _save(BLOCKS_FILE, st)  # saved BEFORE procedures, so the Open Dental echo is recognised
@@ -1001,7 +1003,8 @@ def ghl_appointment_event(event_id, ghl, od):
             _card_after_booking(ghl, contact_id, pstatus, labels, start)
         except Exception as e:
             log(f"WARNING: couldn't move the card for {first} {last}: {e}")
-        log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in Open Dental.")
+        log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in Open Dental "
+            f"({took:.0f} s after the sync began).")
 
 
 _OD_OUTAGE_TEXTS = ("an unexpected error occurred", "econnector is not running", "unable to process request")
@@ -1027,8 +1030,20 @@ def _who(first, last, contact):
         x for x in (contact.get("phone"), contact.get("email")) if x)}
 
 
-def _booked_now(event_id):
-    """The online booking is in Open Dental: nothing left on the Problems screen about it."""
+def _with_typed(contact_id, contact):
+    """The contact, with the phone / email typed on the booking form where GHL has none: another contact (a family member)
+    has it, and GHL never saves one twice (scheduler._typed_only). What GHL does have always wins."""
+    typed = (handlers.load_contacts().get(contact_id) or {}).get("typed") or {}
+    return dict(contact or {}, **{k: v for k, v in typed.items() if v and not (contact or {}).get(k)})
+
+
+def _booked_now(event_id, contact_id=None):
+    """The online booking is in Open Dental: nothing left on the Problems screen about it, and what was typed on the form
+    isn't needed any more."""
+    contacts = handlers.load_contacts()
+    if contact_id and "typed" in (contacts.get(contact_id) or {}):
+        contacts[contact_id].pop("typed")
+        handlers.save_contacts(contacts)
     problems.resolve(f"waiting:{event_id}")
     problems.resolve(f"failed:ghl_appt:{event_id}")
 
@@ -1231,42 +1246,48 @@ def catch_up_ghl(od, ghl, days=60):
                 log(f"Calendar catch-up: GHL booking {eid} failed: {e}")
 
     # Bookings already linked whose time or length drifted apart: make them match.
-    with handlers.LOCK:
-        st = _state()
-        today = clinic_time.day()
-        for eid, v in list(st["ghl"].items()):
-            e_ = handlers.load_map().get(str(v.get("apt_num")))
-            if e_ and e_.get("noshow") and not v.get("noshow"):
-                try:  # missed before this version: the booking still needs its No Show status
-                    booking_missed(v["apt_num"], ghl)
-                except Exception as ex:
-                    log(f"Calendar catch-up: couldn't set No Show on booking {eid}: {ex}")
-            if v.get("start", "")[:10] < today:
-                continue
+    # One at a time, letting go of the lock in between: an online booking made meanwhile doesn't wait for all of them.
+    today = clinic_time.day()
+    for eid in list(_state()["ghl"]):
+        with handlers.LOCK:
+            v = _state()["ghl"].get(eid)
+            if v:                                    # (it can be gone by now)
+                _compare_linked(eid, v, today, od, ghl)
+
+
+def _compare_linked(eid, v, today, od, ghl):
+    e_ = handlers.load_map().get(str(v.get("apt_num")))
+    if e_ and e_.get("noshow") and not v.get("noshow"):
+        try:  # missed before this version: the booking still needs its No Show status
+            booking_missed(v["apt_num"], ghl)
+        except Exception as ex:
+            log(f"Calendar catch-up: couldn't set No Show on booking {eid}: {ex}")
+    if v.get("start", "")[:10] < today:
+        return
+    try:
+        ghl_appointment_event(eid, ghl, od)           # moved/resized in GHL -> Open Dental
+        _follow_od_change(str(v["apt_num"]), _state(), od, ghl)  # moved/resized in Open Dental -> GHL
+    except requests.HTTPError as e:
+        gone = False
+        if _is_404(e):
+            try:                       # which side said "not found"? ask Open Dental
+                od.get_appointment(v["apt_num"])
+            except requests.HTTPError as e2:
+                gone = _is_404(e2)
+        if gone:
+            # The Open Dental appointment was deleted while we weren't
+            # listening: free the GHL booking and update the card.
+            log(f"Calendar catch-up: appointment {v['apt_num']} no longer exists in "
+                f"Open Dental -> deleting GHL booking {eid}.")
             try:
-                ghl_appointment_event(eid, ghl, od)           # moved/resized in GHL -> Open Dental
-                _follow_od_change(str(v["apt_num"]), _state(), od, ghl)  # moved/resized in Open Dental -> GHL
-            except requests.HTTPError as e:
-                gone = False
-                if _is_404(e):
-                    try:                       # which side said "not found"? ask Open Dental
-                        od.get_appointment(v["apt_num"])
-                    except requests.HTTPError as e2:
-                        gone = _is_404(e2)
-                if gone:
-                    # The Open Dental appointment was deleted while we weren't
-                    # listening: free the GHL booking and update the card.
-                    log(f"Calendar catch-up: appointment {v['apt_num']} no longer exists in "
-                        f"Open Dental -> deleting GHL booking {eid}.")
-                    try:
-                        handlers.od_appointment_deleted(int(v["apt_num"]), ghl)
-                        od_block_deleted(v["apt_num"], ghl)
-                    except Exception as e3:
-                        log(f"Calendar catch-up: cleanup of booking {eid} failed: {e3}")
-                else:
-                    log(f"Calendar catch-up: couldn't compare booking {eid}: {e}")
-            except Exception as e:
-                log(f"Calendar catch-up: couldn't compare booking {eid}: {e}")
+                handlers.od_appointment_deleted(int(v["apt_num"]), ghl)
+                od_block_deleted(v["apt_num"], ghl)
+            except Exception as e3:
+                log(f"Calendar catch-up: cleanup of booking {eid} failed: {e3}")
+        else:
+            log(f"Calendar catch-up: couldn't compare booking {eid}: {e}")
+    except Exception as e:
+        log(f"Calendar catch-up: couldn't compare booking {eid}: {e}")
 
 
 # ── Startup catch-up ────────────────────────────────────────────────

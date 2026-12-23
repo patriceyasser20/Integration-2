@@ -342,6 +342,24 @@ check("one booking job for patient 10, not marked new",
       len(clinic.jobs) == 1 and clinic.jobs[0]["do"] == "book" and clinic.jobs[0]["pat"] == 10 and clinic.jobs[0]["new"] == "no")
 apt2 = cs._state()["ghl"]["E2"]["apt_num"]
 
+print("--- 3b. (Dec 23) a new patient sharing a family member's phone: GHL has it on the other contact only, Open Dental gets it")
+import scheduler  # noqa: E402
+form = {"phone": "+15551110001", "email": "sam@x.com"}
+check("kept only what the contact couldn't get", scheduler._typed_only(form, {"foreign": {"phone"}, "phone_kept": False, "email_kept": True}) == {"phone": "+15551110001"}
+      and scheduler._typed_only(form, {"foreign": set(), "phone_kept": True, "email_kept": True}) == {}
+      and scheduler._typed_only(form, {"phone_kept": False, "email_kept": False}) == form)
+ghl.contacts["CS"] = {"firstName": "Sam", "lastName": "Sharing", "email": "sam@x.com", "phone": ""}
+c_ = handlers.load_contacts()
+c_["CS"] = {"gender": "Male", "typed": {"phone": "+15551110001", "email": "other@x.com"}}
+handlers.save_contacts(c_)
+clinic.jobs.clear()
+book("ES", "CS", D, "07:00")
+check("a patient of their own, with the phone typed on the form; what GHL has (the email) wins",
+      [(x["do"], x.get("phone"), x.get("email"), x.get("first")) for x in clinic.jobs] == [("new_patient", "5551110001", "sam@x.com", "Sam")])
+sam = handlers.load_contacts()["CS"]
+check("linked to their own contact, and the typed phone is forgotten again", sam.get("pat_num") not in (None, 10) and "typed" not in sam)
+clinic.jobs.clear()
+
 print("--- 4. moved, confirmed and cancelled in GHL")
 clinic.jobs.clear()
 ghl.events["E2"].update(startTime=f"{D}T11:00:00+03:00", endTime=f"{D}T11:30:00+03:00")

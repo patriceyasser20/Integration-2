@@ -144,8 +144,9 @@ check("GHL refusing: None and a log line, never an error",
 check("no contact: nothing", booking_card.ensure_card(CardGHL(), "", "Ann") is None)
 import ast  # noqa: E402
 src = open(os.path.join(HERE, "scheduler.py"), encoding="utf-8").read()
+check("scheduler_book_many finishes each booking with _after_booking", "_after_booking(ghl, *one)" in src.split("def scheduler_book_many")[1].split("\ndef ")[0])
 tree = ast.parse(src)
-for fn in ("scheduler_book", "scheduler_book_many"):
+for fn in ("scheduler_book", "_after_booking"):      # _after_booking: what scheduler_book_many does for each booking
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn)
     check(f"{fn} makes the card for a booking-only clinic", "_card_for_booking(" in ast.get_source_segment(src, node))
 calls = []
@@ -190,7 +191,7 @@ finally:
     config.PMS = "ghl_only"
     booking_card.ensure_card = real
     os.chdir(here)
-for fn in ("scheduler_book", "scheduler_book_many"):
+for fn in ("scheduler_book", "_after_booking"):      # _after_booking: what scheduler_book_many does for each booking
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn)
     check(f"{fn} passes the time and the visit type for the list",
           "_card_for_booking(ghl, contact_id, f, start, t[\"name\"], event_id)" in ast.get_source_segment(src, node))

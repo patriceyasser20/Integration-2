@@ -378,13 +378,13 @@ class OpenDentalClient:
     def create_patient(self, first_name, last_name, phone, email, birthdate=None, gender=None):
         """Create a new patient record, or return the existing one if
         a match is found by phone/email (and name) first."""
+        if self.whole_jobs():      # the program on the clinic's computer looks for them itself, right before it adds them
+            return self._new_patient_job(first_name, last_name, phone, email, birthdate, gender)
         existing = self.find_patient_by_phone_or_email(
             phone=phone, email=email, first_name=first_name, last_name=last_name
         )
         if existing:
             return existing
-        if self.whole_jobs():
-            return self._new_patient_job(first_name, last_name, phone, email, birthdate, gender)
 
         payload = {
             "LName": last_name,

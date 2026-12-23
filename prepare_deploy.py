@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "deploy")
 
-PROGRAM_FILES = ["webhook_server.py", "clinic_time.py", "problem_help.py", "clinic_move.py", "scheduler.py", "phone_verify.py", "holidays.py", "chair_rules.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
+PROGRAM_FILES = ["webhook_server.py", "clinic_time.py", "fair_lock.py", "problem_help.py", "clinic_move.py", "scheduler.py", "phone_verify.py", "holidays.py", "chair_rules.py", "scheduler_widget.js", "calendar_sync.py", "handlers.py",
                  "reverse_sync.py", "opendental_client.py", "ghl_client.py", "envconfig.py", "launcher.py", "config.py",
                  "problems.py", "snapshots.py", "od_outage.py", "catchup.py",
                  "payments.py", "patient_status.py", "card_value.py", "production_job.py", "cohort_job.py", "booking_card.py", "error_page.py",

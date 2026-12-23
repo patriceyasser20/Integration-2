@@ -53,7 +53,6 @@ stops the two directions from echoing each other forever.
 import json
 import os
 import re
-import threading
 from datetime import datetime, timedelta
 
 import requests
@@ -62,11 +61,12 @@ import clinic_time
 import config
 import problems
 import reverse_sync as rs
+from fair_lock import FairRLock
 from pms.base import booking, whole_jobs
 
 MAP_FILE = "apt_map.json"
 CONTACTS_FILE = "contact_map.json"
-LOCK = threading.RLock()
+LOCK = FairRLock()      # first come, first served: a booking doesn't wait for a whole catch-up
 
 CANCELLED_APT_STATUSES = {"Broken", "UnschedList"}
 # Not visits at all: a treatment plan's planned appointment (no time yet, Open Dental shows it as 00:00) and patient
@@ -1682,13 +1682,15 @@ def _fill_birthdate(od, pat_num, birthdate):
         log(f"WARNING: couldn't set the birth date of patient {pat_num}: {e}")
 
 
-def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, ghl=None, tags=None, lead_first=False):
+def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, ghl=None, tags=None, lead_first=False,
+                     looked=False):
     """Find (or, for a GHL booking, create) the Open Dental patient for a
     contact. Returns (pat_num, status, created_now). Remembered per contact:
       "new"       a lead that became a patient through us (found because the
                   clinic added them, or created now): payments count
       "existing"  was already in Open Dental before the lead: no revenue
-    This is the ONLY place a patient is ever created in Open Dental."""
+    This is the ONLY place a patient is ever created in Open Dental.
+    looked: the caller has just searched for exactly this person and found nobody (each search is a trip to the clinic)."""
     birthdate = _birthdate(birthdate)
     if ghl is not None and contact_id:
         contact_status(ghl, contact_id, tags)   # the contact's tags restore what a restart made us forget
@@ -1712,7 +1714,7 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
             f"who has a different name -> not using that patient; looking for the right one.")
         known = {k: v for k, v in known.items() if k not in ("pat_num", "status")}
 
-    found = od.find_patient_by_phone_or_email(
+    found = None if looked and whole_jobs(od) else od.find_patient_by_phone_or_email(
         phone=phone, email=email, first_name=first, last_name=last
     )
     if found:
