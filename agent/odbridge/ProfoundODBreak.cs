@@ -190,8 +190,18 @@ namespace Profound
         }
 
         // Choose a round button: the screen-reader "select", else its press, else a click in its middle.
-        static string ChooseRadio(IntPtr win, IntPtr radio)
+        static string ChooseRadio(IntPtr win, IntPtr radio, IntPtr other)
         {
+            // First Windows' own "click" message (a WinForms round button chooses itself for it): no waiting for the
+            // screen-reader service. The caller checks again, both ways, which one is chosen.
+            Func<bool> chosen = delegate ()
+            {
+                if (RadioSelected(radio) == true) return true;
+                int[] dots = RadioDots(win, radio, other);
+                return dots != null && dots[0] >= dots[1] + 6;
+            };
+            PressButton(radio);
+            if (Until(0.8, chosen)) return "pressed (Windows' own click)";
             string err;
             IntPtr r = radio;
             string done = Uia.Timed(delegate ()
@@ -203,11 +213,10 @@ namespace Profound
                 if (Uia.Invoke(e)) return "pressed (screen-reader way)";
                 return null;
             }, 8, out err);
-            Thread.Sleep(800);
-            if (done != null && (RadioSelected(radio) == true)) return done;
+            if (done != null && Until(0.8, delegate () { return RadioSelected(radio) == true; })) return done;
             RECT rr; GetWindowRect(radio, out rr);
             ClickAt(radio, rr.Left + 9, (rr.Top + rr.Bottom) / 2);
-            Thread.Sleep(800);
+            Until(0.8, chosen);
             return (done ?? "screen-reader way not offered" + (err == null ? "" : " (" + err + ")")) + "; then clicked its circle";
         }
 
@@ -323,7 +332,7 @@ namespace Profound
                 IntPtr radio = ButtonCalled(win, breakType);
                 if (radio == IntPtr.Zero) { Say("STOPPED: no \"" + breakType + "\" choice"); PostMessage(win, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); return 1; }
                 IntPtr otherRadio = ButtonCalled(win, breakType == "Missed" ? "Cancelled" : "Missed");
-                string how = ChooseRadio(win, radio);
+                string how = ChooseRadio(win, radio, otherRadio);
                 Say("     choosing \"" + breakType + "\": " + how);
                 // Is it chosen? (Open Dental draws these itself, so Windows' own "checked" may stay off.) Two independent ways:
                 // the screen-reader "is selected", and the picture: a chosen round button has a filled dot.

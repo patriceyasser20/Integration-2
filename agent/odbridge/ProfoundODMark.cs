@@ -571,20 +571,19 @@ namespace Profound
             string err;
             var root = Uia.Timed(delegate () { return new AutomationElementRef(System.Windows.Automation.AutomationElement.FromHandle(win)); }, 10, out err);
             if (root == null) { Say("--   Couldn't read Select Patient: " + err); return false; }
-            var box = Uia.Timed(delegate () { var f = Uia.Find(root.E, "textPatNum"); return f == null ? null : new AutomationElementRef(Uia.Find(f, "textBox")); }, 10, out err);
-            var search = Uia.Timed(delegate () { return new AutomationElementRef(Uia.Find(root.E, "butSearch")); }, 10, out err);
-            var ok = Uia.Timed(delegate () { return new AutomationElementRef(Uia.Find(root.E, "butOK")); }, 10, out err);
-            if (box == null || box.E == null || search == null || search.E == null || ok == null || ok.E == null)
+            var parts = PartsWithBoxes(root.E, "textPatNum", "textLName", "butSearch", "butOK");
+            AutomationElementRef box = new AutomationElementRef(parts["textPatNum"]), search = new AutomationElementRef(parts["butSearch"]),
+                                 ok = new AutomationElementRef(parts["butOK"]), lastName = new AutomationElementRef(parts["textLName"]);
+            if (box.E == null || search.E == null || ok.E == null)
             { Say("STOPPED: Select Patient's Patient Number box, Search or OK wasn't found"); return false; }
-            Say("     what they offer: Patient Number box: " + Uia.Timed(delegate () { return Uia.Patterns(box.E); }, 10, out err)
+            if (Details) Say("     what they offer: Patient Number box: " + Uia.Timed(delegate () { return Uia.Patterns(box.E); }, 10, out err)
                 + "; Search: " + Uia.Timed(delegate () { return Uia.Patterns(search.E); }, 10, out err)
                 + "; OK: " + Uia.Timed(delegate () { return Uia.Patterns(ok.E); }, 10, out err));
 
             // Open Dental opens this window with the last name of the patient already selected typed in, and that patient
             // in the list (FrmPatientSelect_Loaded, PatNumInitial). So: that name out; a number nobody has, until the list
             // is empty; then ours. Going from 0 records to 1 proves the one shown is the answer to our number.
-            var lastName = WpfBox(root, "textLName");
-            if (lastName == null || lastName.E == null) { Say("STOPPED: Select Patient's Last Name box wasn't found"); return false; }
+            if (lastName.E == null) { Say("STOPPED: Select Patient's Last Name box wasn't found"); return false; }
             string records = "";
             PutAll(new List<AutomationElement> { box.E, lastName.E }, new List<string> { "999999999", "" });
             string leftName = Uia.Timed(delegate () { return Uia.GetText(lastName.E); }, 10, out err);

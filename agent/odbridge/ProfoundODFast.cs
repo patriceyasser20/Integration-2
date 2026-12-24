@@ -68,6 +68,30 @@ namespace Profound
             return d.Error;
         }
 
+        // Is the cursor in one of these boxes? (Typing into a box the screen-reader way puts it there by itself.)
+        static bool CursorIn(List<AutomationElement> boxes)
+        {
+            string err;
+            return Uia.Timed(delegate () { foreach (AutomationElement b in boxes) if (b.Current.HasKeyboardFocus) return true; return false; }, 10, out err);
+        }
+
+        // The text boxes inside these named parts of a WPF window (its other parts as they are), in one look; null where missing
+        static Dictionary<string, AutomationElement> PartsWithBoxes(AutomationElement root, params string[] ids)
+        {
+            Dictionary<string, AutomationElement> d = Parts(root, ids);
+            string err;
+            Uia.Timed(delegate ()
+            {
+                foreach (string id in ids)
+                {
+                    if (!d.ContainsKey(id)) d[id] = null;
+                    else if (id.StartsWith("text")) d[id] = Uia.Find(d[id], "textBox");
+                }
+                return true;
+            }, 15, out err);
+            return d;
+        }
+
         // Several parts of a window in one look through it
         static Dictionary<string, AutomationElement> Parts(AutomationElement root, params string[] ids)
         {

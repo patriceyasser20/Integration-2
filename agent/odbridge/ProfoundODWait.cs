@@ -32,9 +32,11 @@ namespace Profound
         {
             var w = System.Diagnostics.Stopwatch.StartNew();
             string last = null;
+            // The newer (WPF) windows still fill their boxes after they answer (Select Patient's last name): longer looks there
+            int pause = ClassOf(win).StartsWith("HwndWrapper") ? 250 : 120;
             while (w.Elapsed.TotalSeconds < 6)
             {
-                Thread.Sleep(250);
+                Thread.Sleep(pause);
                 if (!TopWindows(currentDesk, (uint)currentPid).Contains(win)) return;     // closed again
                 string now = Answers(win) ? WindowText(win) + "|" + Children(win, false).Count : null;
                 if (now != null && now == last) return;

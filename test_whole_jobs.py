@@ -555,6 +555,7 @@ import re  # noqa: E402
 
 cs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent", "odbridge")
 src = {n: open(os.path.join(cs_dir, f"ProfoundOD{n}.cs"), encoding="utf-8").read() for n in ("Job", "Move", "Procs", "Break", "Confirm")}
+new_pat = open(os.path.join(cs_dir, "ProfoundODNewPat.cs"), encoding="utf-8").read()
 check("Break: only a line as tall as the whole toolbar is a button's side, not an upright line inside an icon (today's "
       "appointments couldn't be cancelled at 100% screen size)", "tall[x] < whole - 1" in src["Break"]
       and "ButtonsBetween(ToolbarEdges(main, bar), br.Left, br.Right)" in src["Break"])
@@ -564,6 +565,13 @@ check("no appointment's time is compared with the clock (the computer can be in 
       not any(re.search(r"(when|moveTo|moveFrom)\s*[<>]=?\s*DateTime\.(Now|Today)|moveTo\.Date\s*<\s*DateTime\.Today", t) for t in src.values()))
 check("booking, moving and procedures only ask that the day is within reach",
       all("DayInReach(" in src[n] for n in ("Job", "Move", "Procs")))
+
+started = new_pat[new_pat.index("static bool AddPtStarted"):]
+started = started[:started.index("static extern")]
+check("Add Pt is never pressed a second time once Open Dental has written the new patient, or when that can't be told",
+      new_pat.index("if (there && AddPtStarted(win))") < new_pat.index('Cursor(parts["textLName"])')
+      and "if (!Answers(win)) return true;" in started and "catch (Exception) { return true; }" in started
+      and "PatNum>" in started)
 
 print("--- 11c. (Dec 23) which steps took the time: in the program's own log, not sent to the server")
 import logging  # noqa: E402

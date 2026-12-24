@@ -62,41 +62,64 @@ namespace Profound
             if (root == null) { Say("--   Couldn't read Select Patient: " + err); return false; }
             string birth = npBirth.ToString(CultureInfo.CurrentCulture.DateTimeFormat.ShortDatePattern, CultureInfo.CurrentCulture);
             var boxes = new List<AutomationElement>(); var texts = new List<string>();
+            var parts = PartsWithBoxes(root.E, "textPatNum", "textLName", "textFName", "textBirthdate", "butAddPatient");
             foreach (string[] f in new[] { new[] { "textPatNum", "", "" }, new[] { "textLName", npLast, "Last Name" }, new[] { "textFName", npFirst, "First Name" },
                                            new[] { "textBirthdate", birth, "Birthdate" } })
             {
                 if (f[2] == "Birthdate" && NoBirthdate) { Say("OK   N3. Birthdate left empty (--no-birthdate)"); continue; }
-                AutomationElementRef b = WpfBox(root, f[0]);
-                if (b == null || b.E == null) { if (f[2] == "") continue; Say("STOPPED: Select Patient's " + f[2] + " box wasn't found"); return false; }
-                boxes.Add(b.E); texts.Add(f[1]);
+                AutomationElement b = parts[f[0]];
+                if (b == null) { if (f[2] == "") continue; Say("STOPPED: Select Patient's " + f[2] + " box wasn't found"); return false; }
+                boxes.Add(b); texts.Add(f[1]);
             }
             if (!PutAll(boxes, texts)) { Say("STOPPED: couldn't put the new patient's name and birthdate in Select Patient"); return false; }
             Say("OK   N1-N3. Last Name, First Name" + (NoBirthdate ? "" : ", Birthdate") + " are in");
             // its list follows what's typed: until it's done
             string list = null;
             Until(1.5, delegate () { string now = Records(root); bool same = now == list; list = now; if (!same) Thread.Sleep(150); return same; });
-            var add = Uia.Timed(delegate () { return new AutomationElementRef(Uia.Find(root.E, "butAddPatient")); }, 10, out err);
-            if (add == null || add.E == null) { Say("STOPPED: there's no Add Pt button (Open Dental hides it when patients can't be added here)"); return false; }
+            AutomationElement add = parts["butAddPatient"];
+            if (add == null) { Say("STOPPED: there's no Add Pt button (Open Dental hides it when patients can't be added here)"); return false; }
             // Open Dental's WPF button reacts only to a mouse press (OnMouseDown); posted clicks don't reach WPF on the hidden
             // desktop. Select Patient also presses it on Alt+A (FrmPatientSelect_PreviewKeyDown, IsAltKey), which reads
-            // Windows' real Alt state. So: the cursor in Last Name, Alt held in Open Dental's own key state, Alt+A.
-            bool invoked = Uia.Timed(delegate () { return Uia.Invoke(add.E); }, 10, out err);
+            // Windows' real Alt state. So: the cursor in one of its boxes, Alt held in Open Dental's own key state, Alt+A.
+            bool invoked = Uia.Timed(delegate () { return Uia.Invoke(add); }, 10, out err);
             IntPtr edit = IntPtr.Zero;
             if (invoked) { Say("OK  N4. Pressed Add Pt (the screen-reader way)"); edit = WaitTitled(known, "Edit Patient Information", 15); }
             else
             {
-                var last = WpfBox(root, "textLName");
-                err = Cursor(last.E);
-                Say(err == null ? "OK  N4. Cursor put in Last Name" : "--  N4. Couldn't put the cursor in Last Name: " + err);
-                string how = AltKeyHeld(win, 'A');
-                Say((how == null ? "OK  N4. Sent Alt+A with Alt held" : "--  N4. Alt+A with Alt held: " + how));
-                edit = WaitTitled(known, "Edit Patient Information", 15);
+                bool there = CursorIn(boxes);           // typing put it there already: placing it again takes about 2.5 s
+                if (there) Say("OK  N4. The cursor is in Select Patient already");
+                for (int go = there ? 0 : 1; go < 2 && edit == IntPtr.Zero; go++)
+                {
+                    if (go == 1)
+                    {
+                        // A second time only when the first Alt+A surely did nothing: Add Pt writes the patient at once
+                        if (there && AddPtStarted(win)) { edit = WaitTitled(known, "Edit Patient Information", 11); break; }
+                        err = Cursor(parts["textLName"]);
+                        Say(err == null ? "OK  N4. Cursor put in Last Name" : "--  N4. Couldn't put the cursor in Last Name: " + err);
+                    }
+                    string how = AltKeyHeld(win, 'A');
+                    Say((how == null ? "OK  N4. Sent Alt+A with Alt held" : "--  N4. Alt+A with Alt held: " + how));
+                    edit = WaitTitled(known, "Edit Patient Information", go == 0 ? 4 : 15);
+                }
             }
             if (edit == IntPtr.Zero) { Say("STOPPED: Edit Patient Information didn't open (Add Pt wasn't pressed, so nothing was added)"); return false; }
             if (ClassOf(edit) == "#32770") { Say("--  N5. Open Dental asked something after Add Pt (see the next window)"); return true; }
             newPatAdded = true;
             Say("OK  N5. \"Edit Patient Information\" opened");
             return true;
+        }
+
+        // Did Add Pt do anything? Open Dental writes the new patient (as "deleted") before it opens Edit Patient. Also true
+        // while it's busy, or when that can't be told: then it's never pressed twice.
+        static bool AddPtStarted(IntPtr win)
+        {
+            if (!Answers(win)) return true;
+            try
+            {
+                using (IDbConnection con = OwnLogin.OpenDatabase())
+                    return Convert.ToInt64(OwnLogin.Scalar(con, "SELECT COUNT(*) FROM patient WHERE PatNum>" + npMaxPatBefore + " AND LName=" + Quote(npLast) + " AND FName=" + Quote(npFirst))) > 0;
+            }
+            catch (Exception) { return true; }
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
