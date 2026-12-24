@@ -52,8 +52,12 @@ try:
     import hidden_od
 except ImportError:
     from agent import hidden_od
+try:
+    import notice
+except ImportError:
+    from agent import notice
 
-VERSION = "0.6.11"
+VERSION = "0.7.0"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -203,6 +207,8 @@ class Agent:
         self._updating_to = ""            # the version being downloaded (update progress)
         self.moves = own_moves.OwnMoves(os.path.join(HERE, own_moves.FILE))   # the program's own moves (Dec 22)
         self.hidden = hidden_od.HiddenOD(os.path.join(HERE, "od"), bundled=_packed(hidden_od.EXE))
+        self.notices = notice.Notices(notice.home(), bundled=_packed(notice.EXE), read=self._read_for_notice,
+                                      times_file=os.path.join(HERE, "notice_times.json"))     # the countdown on the screen (Dec 24)
         self.job_pool = ThreadPoolExecutor(max_workers=1)         # those jobs, in the order they came
         self.back_at = 0.0
         self.update_now = threading.Event()   # set when the server says a newer program is waiting (Dec 20)
@@ -245,6 +251,10 @@ class Agent:
         return {"id": jid, "status": status, "text": json.dumps(data),
                 "headers": {"Content-Type": "application/json; charset=utf-8"}}
 
+    def _read_for_notice(self, path):
+        status, data = self.reader.answer("GET", path) if self.reader else (0, None)
+        return data if status == 200 else None
+
     def read_appointment(self, apt):
         """The appointment now, or None when it's deleted. Raises when Open Dental can't be read."""
         if not self.reader:
@@ -265,6 +275,7 @@ class Agent:
             if self.stop.is_set():
                 return {"id": jid, "error": "the program on the clinic's computer is stopping"}
             began = time.time()
+            shown = self.notices.begin(f) if self.hidden.enabled() else None      # on the clinic's screen, beside the job
             try:
                 if not self.hidden.enabled():
                     a = {"result": "retry", "apt": 0, "pat": 0, "changed": False, "why": "no Open Dental sign-in on this computer yet"}
@@ -284,6 +295,7 @@ class Agent:
                 a = {"result": "refused", "apt": f.get("apt"), "pat": 0, "changed": False, "why": str(e)}
             except Exception as e:                                # before anything was opened
                 a = {"result": "retry", "apt": 0, "pat": 0, "changed": False, "why": f"{type(e).__name__}"}
+            self.notices.end(shown, a)
         finally:
             self.hidden.lock.release()
         good, slow = a.get("result") in ("done", "already"), a.pop("slow", "")      # slow: for this log only

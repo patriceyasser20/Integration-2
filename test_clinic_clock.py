@@ -97,6 +97,8 @@ if LIKE_RENDER:
     check("(the test's own times: later at the clinic, already over on this computer's clock)",
           now + timedelta(hours=4) < datetime.now())
 soon = now + timedelta(hours=3)
+if (soon + timedelta(minutes=10)).date() != soon.date():
+    soon += timedelta(minutes=30)          # not across midnight there: no clinic books that (it failed 10 minutes a day)
 od = OD(apt(1, soon, 1), apt(2, soon + timedelta(minutes=10), 2))
 check("made in Open Dental for 3 hours from now, on a taken time: sent to the Unscheduled List",
       cs.od_overlap_guard(2, od, None) is True and od.broken == [2])
