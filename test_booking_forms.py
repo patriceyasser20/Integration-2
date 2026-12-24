@@ -142,8 +142,8 @@ check("booking on the emergency form: its calendar, its team member",
       r.status_code == 200 and ghl.created and ghl.created[-1][:2] == ("CAL-EM", "U-EM"))
 code, em = times("emergency", "emergency")
 code2, sv = times("services", "consult")
-check("the emergency booking takes 9 AM from the emergency form only",
-      em == ["08:00", "10:00"] and sv == ["13:00", "14:00", "15:00", "16:00"])
+check("the emergency booking takes 9 AM from the emergency form only (and 9:30, right after it, is offered there)",
+      em == ["08:00", "09:30", "10:00"] and sv == ["13:00", "14:00", "15:00", "16:00"])
 r = c.post("/scheduler/book", json=dict(BODY, form="services", type="consult", date=TUE.isoformat(), time="14:00"))
 check("booking one patient on the services form: its calendar", r.status_code == 200 and ghl.created[-1][:2] == ("CAL-SV", "U-SV"))
 rows = json.load(open("bookings.json"))

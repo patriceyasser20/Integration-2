@@ -4,8 +4,8 @@ clinic's GHL number (GHL texts a contact, so the contact with that number is use
 code: the number is verified and the booking's note says so. No tags anywhere (Patrice, 1:16 PM). If GHL
 can't send the text, the patient can still book; the booking says "Phone not verified". The server never says
 verified without the right code.
-Dec 15, 1:49 PM (Patrice): only Demo Dental's forms (bk514768, od230196) until it's proven; CFG_PHONE_VERIFY
-true / false on a clinic overrides that. Off: no Verify, no texts, no note line: the form as before."""
+Dec 23 (Patrice): off for every clinic for now (before: only Demo Dental's forms); CFG_PHONE_VERIFY true on a clinic
+turns it on. Off: no Verify, no texts, no note line: the form as before."""
 import json
 import os
 import time
@@ -77,6 +77,7 @@ check("a proof lasts 4 hours", pv.read(pv.token(P, True, now=0), P, now=4 * 3600
 print("--- the server")
 os.chdir(tempfile.mkdtemp())
 config.PMS = "ghl_only"
+config.PHONE_VERIFY = "true"          # off everywhere by default since Dec 23
 config.GHL_TIMEZONE = "America/Chicago"
 config.SCHEDULER_TYPES = [{"id": "consult", "name": "Consultation", "minutes": 30, "icon": "clipboard"}]
 config.SCHEDULER_HOURS = {1: [("13:00", "17:00")]}
@@ -313,10 +314,11 @@ check("...the second gets a contact of their own, without the phone, tagged as s
 check("...and the note is used up", pv.claim(first_id, "+12267741474") is False)
 scheduler._clients = lambda: (None, ghl)
 scheduler._hits.clear()   # (many test bookings from one address: the per-hour limit isn't what's tested here)
-print("--- only Demo Dental's forms (until it's proven)")
-check("Demo Dental (bk514768): on, the form is told so", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
-os.environ["CLINIC_ID"] = "od230196"
-check("Demo Dental's Open Dental test clinic (od230196): on", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
+print("--- off for now, for every clinic (Patrice, Dec 23: 'remove the verify option for now')")
+del config.PHONE_VERIFY
+for cid_ in ("bk514768", "od230196"):
+    os.environ["CLINIC_ID"] = cid_
+    check(f"Demo Dental ({cid_}): off, no Verify button", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is False)
 os.environ["CLINIC_ID"] = "aroma"
 check("any other clinic: off", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is False)
 n, m = len(ghl.sms), len(ghl.made)
@@ -330,7 +332,7 @@ config.PHONE_VERIFY = "true"
 check("CFG_PHONE_VERIFY true turns it on for another clinic", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is True)
 os.environ["CLINIC_ID"] = "bk514768"
 config.PHONE_VERIFY = "false"
-check("...and false turns it off even for Demo Dental", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is False)
+check("...and false turns it off again", c.get("/scheduler/config?form=main").get_json().get("phone_verify") is False)
 del config.PHONE_VERIFY
 
 print("\n" + ("all passed" if not failed else f"{failed} FAILED"))

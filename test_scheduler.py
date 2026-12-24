@@ -281,6 +281,57 @@ assert "14:50" in _fam, _fam
 config.SCHEDULER_GAP_MINUTES = 0
 od.appts.clear()
 
+print("--- 18b. no gap between visits: the time right after the last one ends is offered too (Dec 23, Patrice)")
+def _od(n, at, mins, op=12): od.appts[n] = {"AptNum": n, "AptDateTime": f"{D4} {at}:00", "Op": op, "Pattern": "X" * (mins // 5), "AptStatus": "Scheduled"}
+_od(93, "10:20", 20)                                          # 10:20 - 10:40, like a visit moved by hand in Open Dental
+got = _t()
+assert "10:40" in got and got.index("10:40") < got.index("11:00") and "10:30" not in got and "10:00" not in got, got
+assert "11:10" not in got and "09:50" not in got, ("only right after a visit", got)
+_od(94, "11:00", 20)                                          # 10:40 - 11:00 is too short for 30 minutes
+got = _t()
+assert "10:40" not in got and "11:20" in got, got
+_od(94, "11:00", 25)                                          # ends 11:25: Open Dental's schedule goes in steps
+got = _t()
+assert "11:25" not in got and "11:30" in got, got
+_od(94, "11:00", 35)
+got = _t()
+assert "11:35" not in got and "11:40" in got, got
+_od(94, "11:00", 45)
+got = _t()
+assert "11:45" in got, ("a schedule in steps of 15 minutes", got)
+del od.appts[94]
+scheduler._hits.clear(); ghl.events.clear(); scheduler._busy_cache.clear()
+r = book(type="emergency", date=D4, time="10:50")
+assert r.status_code == 409, "a minute that isn't offered is refused"
+r = book(type="emergency", date=D4, time="10:40")
+assert r.status_code == 200, r.get_json()
+ghl.events.clear()
+print("    ... never past closing time")
+od.appts.clear()
+_last = _t()[-1]
+_end = datetime.strptime(_last, "%H:%M") + timedelta(minutes=30)
+_od(95, (_end - timedelta(minutes=50)).strftime("%H:%M"), 30)       # 20 minutes left before closing
+assert _t()[-1] < _last, _t()
+od.appts.clear()
+print("    ... with two chairs: only when it's that chair's visit that ends (a chair that's free all day adds no odd times)")
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22}, {"ghl_calendar_id": "TWO", "op": 13, "prov": 22}]
+_od(96, "10:20", 20, op=13)
+got = _t()
+assert "10:40" not in got and "10:30" in got, got
+_od(97, "10:20", 30, op=12)                                   # both busy at 10:30; chair 13 is free first
+got = _t()
+assert "10:40" in got and "10:30" not in got, got
+config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22}]
+od.appts.clear()
+print("    ... a family visit: the next patient right after the first one")
+_fam = c.get(f"/scheduler/availability?type=emergency&hold={D4} 14:00|20").get_json()["days"][D4]
+assert "14:20" in _fam and "14:00" not in _fam, _fam
+_od(93, "10:20", 20)
+config.SCHEDULER_START_AFTER_GAP = False
+assert "10:40" not in _t(), "switched off for a clinic: only the every-30-minutes times"
+del config.SCHEDULER_START_AFTER_GAP
+od.appts.clear(); scheduler._hits.clear()
+
 print("--- 19. SCHEDULER_OD_SCHEDULE_DAYS: a Saturday is offered only when Open Dental has a provider scheduled, at those hours")
 class _R:
     def __init__(self, code, data): self.status_code, self._d = code, data

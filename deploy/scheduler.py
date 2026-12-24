@@ -27,7 +27,10 @@ All settings are optional and live in config.py (defaults are used when missing)
     SCHEDULER_START_AFTER_GAP  True    with a gap, two more start times around each appointment, not only the
                                        every-30-minutes ones: the first minute the chair is free again (end + gap,
                                        e.g. 10:30 + 20 = 10:50) and the latest start that still ends a gap before it
-                                       (e.g. a 30-min visit before a 10:00 appointment: 9:10)
+                                       (e.g. a 30-min visit before a 10:00 appointment: 9:10).
+                                       Without a gap (Dec 23): the time right after a visit ends in that chair (a
+                                       visit until 6:40 -> 6:40), rounded up to a step of 10 or 15 minutes. False:
+                                       only the every-30-minutes times
     SCHEDULER_OD_SCHEDULE_DAYS []      weekdays (0 = Monday ... 5 = Saturday, or "all") whose opening hours come from
                                        the Open Dental schedule instead of SCHEDULER_HOURS: the day is offered only
                                        when a provider is scheduled in Open Dental, during those hours (e.g. [5] for
@@ -630,12 +633,28 @@ def _gap_minutes():
     return max(0, int(_cfg("SCHEDULER_GAP_MINUTES", 0) or 0))
 
 
+def _right_after(end):
+    """The start time offered right after a visit that ends at `end` (no gap): the same minute, or the next one that fits
+    a schedule in steps of 10 or 15 minutes (Open Dental refuses a start between its steps): 6:40 -> 6:40, 6:35 -> 6:40."""
+    t = end.replace(second=0, microsecond=0)
+    if t < end:
+        t += timedelta(minutes=1)
+    while t.minute % 10 and t.minute % 15:
+        t += timedelta(minutes=1)
+    return t
+
+
+def _chair_just_freed(cal, start, busy):
+    """Does a visit in this chair end right before `start`? Only then is an odd time like 6:40 offered."""
+    return any(_right_after(e) == start for _, e in busy.get(cal["ghl_calendar_id"], []))
+
+
 def _candidates(day, minutes, earliest, busy=None):
     """Every start time the clinic offers on `day` for an appointment of `minutes` (naive datetimes).
     With SCHEDULER_GAP_MINUTES and `busy` ({calendar: [(start, end)]}), two more start times per appointment
     (SCHEDULER_START_AFTER_GAP, on by default): the minute right after its gap (10:30 + 20 = 10:50), and the latest
-    start that ends a gap before it (a 30-min visit before 10:00: 9:10). Whether a chair is really free then is
-    still checked by _free_calendar."""
+    start that ends a gap before it (a 30-min visit before 10:00: 9:10). Without a gap: the time right after each
+    appointment ends (_right_after). Whether a chair is really free then is still checked by _free_calendar."""
     if day.isoformat() in _cfg("SCHEDULER_CLOSED_DATES", []):
         return []
     import holidays   # (Dec 17) the holidays the clinic closes on (SCHEDULER_HOLIDAYS: its region and which ones)
@@ -652,7 +671,7 @@ def _candidates(day, minutes, earliest, busy=None):
                 out.append(s)
             t += step
     gap = _gap_minutes()
-    if busy and gap and _cfg("SCHEDULER_START_AFTER_GAP", True):
+    if busy and _cfg("SCHEDULER_START_AFTER_GAP", True):
         extra = set()
         # only the chairs the form books into: an appointment in a chair that isn't bookable online (or in another
         # chair) says nothing about when THIS chair is free, so it adds no odd times like 10:50
@@ -661,7 +680,8 @@ def _candidates(day, minutes, earliest, busy=None):
             if cal_id not in bookable and cal_id != "(same visit)":
                 continue
             for st, e in spans:
-                for t in (e + timedelta(minutes=gap), st - timedelta(minutes=gap + minutes)):   # after it, before it
+                for t in ((e + timedelta(minutes=gap), st - timedelta(minutes=gap + minutes)) if gap   # after it, before it
+                          else (_right_after(e),)):
                     if t.date() != day or t < earliest:
                         continue
                     m = t.hour * 60 + t.minute
@@ -966,7 +986,7 @@ def scheduler_config():
         thank_you_url=_thank_you_url(f),
         timezone=_cfg("GHL_TIMEZONE", ""),
         provider=_cfg("SCHEDULER_PROVIDER_NAME", ""),
-        phone_verify=_phone_verify_on(),   # (Dec 15) the cell number checked by a texted code (Demo Dental only, for now)
+        phone_verify=_phone_verify_on(),   # (Dec 15) the cell number checked by a texted code (off for now, Dec 23)
     )
 
 
@@ -1015,12 +1035,14 @@ def scheduler_availability():
             pass
     version = _version[0]   # read BEFORE looking at the schedule: a change meanwhile just causes one more refresh
     busy = _with_holds(_busy(first, last), _parse_holds(request.args.get("hold")), t.get("op"), t["id"])
-    days = {}
+    days, gap = {}, _gap_minutes()
     d = first
     while d <= last:
         free = []
+        usual = set(_candidates(d, t["minutes"], earliest))
         for s in _candidates(d, t["minutes"], earliest, busy):
-            if _free_calendar(busy, s, s + timedelta(minutes=t["minutes"]), t.get("op"), t["id"]):
+            cal = _free_calendar(busy, s, s + timedelta(minutes=t["minutes"]), t.get("op"), t["id"])
+            if cal and (gap or s in usual or _chair_just_freed(cal, s, busy)):
                 free.append(s.strftime("%H:%M"))
         days[d.isoformat()] = free
         d += timedelta(days=1)
@@ -1311,12 +1333,12 @@ def _validate(data):
 # ── (Dec 15) The cell number check: a 6-digit code texted through the clinic's GHL ────────────
 
 NO_SMS = "We couldn't text this number just now. You can still book; the clinic will confirm your number."
-PHONE_VERIFY_TRIAL = ("bk514768", "od230196")   # Demo Dental's forms only, until it's proven (Patrice, Dec 15)
+PHONE_VERIFY_TRIAL = ()   # on for no clinic for now (Patrice, Dec 23); it was Demo Dental's two: "bk514768", "od230196"
 
 
 def _phone_verify_on():
-    """Whether this clinic's form checks the cell number by text. CFG_PHONE_VERIFY true / false decides when set;
-    otherwise only Demo Dental's clinics (the trial)."""
+    """Whether this clinic's form checks the cell number by text (the Verify button). CFG_PHONE_VERIFY true / false decides
+    when set; otherwise off, but for the clinics in PHONE_VERIFY_TRIAL (none for now)."""
     v = _cfg("PHONE_VERIFY", None)
     if v not in (None, ""):
         return str(v).strip().lower() in ("1", "true", "yes", "on")
