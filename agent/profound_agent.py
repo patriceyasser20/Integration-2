@@ -57,7 +57,7 @@ try:
 except ImportError:
     from agent import notice
 
-VERSION = "0.7.0"
+VERSION = "0.7.2"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -208,7 +208,9 @@ class Agent:
         self.moves = own_moves.OwnMoves(os.path.join(HERE, own_moves.FILE))   # the program's own moves (Dec 22)
         self.hidden = hidden_od.HiddenOD(os.path.join(HERE, "od"), bundled=_packed(hidden_od.EXE))
         self.notices = notice.Notices(notice.home(), bundled=_packed(notice.EXE), read=self._read_for_notice,
-                                      times_file=os.path.join(HERE, "notice_times.json"))     # the countdown on the screen (Dec 24)
+                                      times_file=os.path.join(HERE, "notice_times.json"),      # the countdown on the screen (Dec 24)
+                                      link=f"{cfg['server'].rstrip('/')}/dashboard/opendental/{cfg.get('clinic') or ''}/problems",
+                                      help_file=_packed("problem_help.py"))
         self.job_pool = ThreadPoolExecutor(max_workers=1)         # those jobs, in the order they came
         self.back_at = 0.0
         self.update_now = threading.Event()   # set when the server says a newer program is waiting (Dec 20)

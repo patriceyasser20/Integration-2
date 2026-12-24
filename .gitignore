@@ -63,6 +63,8 @@ last_schedule.json.tmp
 waiting_writes.json
 agent/od/
 agent/odbridge/*.exe
+agent/screen/*.exe
+agent/notice_times.json
 agent/odbridge/*.dat
 agent/odbridge/requests/
 agent/odbridge/results/

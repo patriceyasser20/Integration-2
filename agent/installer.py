@@ -541,5 +541,10 @@ def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
             from agent import hidden_od
         hidden_od.HiddenOD(os.path.join(install_dir, "od")).end_old_keeper()   # the hidden Open Dental closes first
     shutil.rmtree(install_dir, ignore_errors=True)
+    try:
+        import notice
+    except ImportError:
+        from agent import notice
+    notice.remove()                              # the message on the screen
     say("The Profound program was removed from this computer.")
     return True
