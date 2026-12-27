@@ -466,6 +466,17 @@ namespace Profound
         static bool timeTaken;            // the booking's time isn't free (any more): the job's answer is "taken"
 
         // The last look before Save. When it can't be read, Save goes on: the server looks once more afterwards.
+        // The looks while the booking is being made: before a patient is added or picked, before anything is filled in, right
+        // before Save. The earlier it's seen, the sooner the front desk is told (Dec 27).
+        static bool JustTaken()
+        {
+            if (!TakenNow(expectedStart, expectedChair)) return false;
+            timeTaken = true;
+            Say("STOPPED: " + expectedStart.ToString("h:mm tt", CultureInfo.InvariantCulture) + " in " + ChairName(expectedChair) + " isn't free for " + bookMinutes
+                + " minutes any more: somebody saved an appointment there meanwhile; not saving");
+            return true;
+        }
+
         static bool TakenNow(DateTime start, long chair)
         {
             try { using (IDbConnection con = OwnLogin.OpenDatabase()) return Day.TakenBySomebodyElse(con, start, bookMinutes, chair, bookPat); }
@@ -705,9 +716,9 @@ namespace Profound
             for (int round = 0; round < (newPatMode ? 9 : 6); round++)
             {
                 IntPtr found = IntPtr.Zero;
-                if (editSaved)      // Edit Appointment is saved and closed: only what Open Dental still opens by itself
+                if (editSaved || timeTaken)      // saved and closed, or given up: only what Open Dental still opens by itself
                 {
-                    found = AnythingMore(main, known, 10);
+                    found = AnythingMore(main, known, timeTaken ? 2 : 10);
                     if (found == IntPtr.Zero) break;
                 }
                 var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -775,13 +786,9 @@ namespace Profound
                         foreach (IntPtr h in Children(found, false))
                             if (ClassOf(h).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0 && ScreenText(h).Replace("&", "") == "Save") save = h;
                         if (save == IntPtr.Zero) Say("STOPPED: no Save button in Edit Appointment");
+                        else if (JustTaken()) { }
                         else if (!FillAppointment(found, true)) Say("     not saved");
-                        else if (TakenNow(expectedStart, expectedChair))
-                        {
-                            timeTaken = true;
-                            Say("STOPPED: " + expectedStart.ToString("h:mm tt", CultureInfo.InvariantCulture) + " in " + ChairName(expectedChair) + " isn't free for " + bookMinutes
-                                + " minutes any more: somebody saved an appointment there while this one was being filled in; not saving");
-                        }
+                        else if (JustTaken()) { }
                         else
                         {
                             Say("== Edit Appointment is for " + bookName + " on " + d1 + " " + t1 + ": Save");
@@ -803,7 +810,8 @@ namespace Profound
                     createPressed = PressCreateNew(found);
                     if (createPressed) continue;      // don't close it: Edit Appointment opens from it
                 }
-                if (newPatMode && !pressed && WindowText(found) == "Select Patient")
+                if (bookMode && !pressed && WindowText(found) == "Select Patient" && JustTaken()) newPatStopped = newPatMode;      // closed below as Cancel
+                if (!timeTaken && newPatMode && !pressed && WindowText(found) == "Select Patient")
                 {
                     Say("");
                     Say("== In Select Patient: a new made-up patient, then Add Pt");
@@ -811,7 +819,7 @@ namespace Profound
                     if (pressed) continue;       // don't close it: Edit Patient Information opened from it
                     newPatStopped = true;
                 }
-                if (pressMode && !newPatMode && !pressed && WindowText(found) == "Select Patient")
+                if (!timeTaken && pressMode && !newPatMode && !pressed && WindowText(found) == "Select Patient")
                 {
                     Say("");
                     Say("== In Select Patient: patient " + bookPat + " only, then OK");
@@ -834,7 +842,7 @@ namespace Profound
                         }
                     }
                 }
-                if (bookMode && !Details) Describe(found, r, dir, opened);       // not expected here: keep what it was
+                if (bookMode && !Details && !timeTaken) Describe(found, r, dir, opened);       // not expected here: keep what it was
                 PostMessage(found, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 var w2 = System.Diagnostics.Stopwatch.StartNew();
                 while (w2.Elapsed.TotalSeconds < 8 && TopWindows(currentDesk, (uint)currentPid).Contains(found)) System.Threading.Thread.Sleep(50);
@@ -844,11 +852,13 @@ namespace Profound
             foreach (IntPtr h in TopWindows(currentDesk, (uint)currentPid))
                 if (h != main && known.Contains(h) && !probeStart.Contains(h))
                 {
-                    PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                    System.Threading.Thread.Sleep(1500);
+                    IntPtr one = h;
+                    PostMessage(one, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    Until(5, delegate () { return !TopWindows(currentDesk, (uint)currentPid).Contains(one); });
                     Say("OK   Closed \"" + WindowText(h) + "\" (as Cancel)");
                 }
             if (bookMode && saved) Until(8, delegate () { return AppointmentsNow()[0] > before[0]; });
+            else if (timeTaken) Until(5, delegate () { return IsWindowEnabled(main) && AppointmentsNow()[0] == before[0]; });     // Cancel takes back what Open Dental had made
             else System.Threading.Thread.Sleep(2000);
             List<string> left = NewAppointments(before[1]);
             bool npOk = !newPatMode || NewPatReadBack(before[0], before[1]);

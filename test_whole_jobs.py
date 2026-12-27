@@ -468,11 +468,21 @@ od.break_appointment(900, send_to_unscheduled_list=True, because="taken")
 check("why an appointment is taken off goes along, for the screen message", clinic.jobs[-1].get("because") == "taken")
 mark = open(os.path.join("agent", "odbridge", "ProfoundODMark.cs"), encoding="utf-8").read()
 save = mark.index("PressButton(save);")
-look = mark.rindex("TakenNow(expectedStart, expectedChair)", 0, save)
+look = mark.rindex("JustTaken()", 0, save)
 check("the program's last look comes after filling in, right before Save", mark.rindex("FillAppointment(found, true)", 0, save) < look and save - look < 900)
 sql = mark[mark.index("static bool TakenBySomebodyElse"):]
 sql = sql[:sql.index("return false;")]
 check("it asks the database for other patients' real appointments in that chair", "AND Op=" in sql and "PatNum<>" in sql and "AptStatus IN (1,2,4)" in sql)
+
+# (Dec 27) "it took too much time in almost there phase": 10 s for a window that never came, and more
+steps = mark[mark.index("for (int round = 0; round <"):mark.index("List<string> left = NewAppointments(before[1]);")]
+check("a taken time is noticed before a patient is added or picked, and before anything is filled in",
+      steps.index('"Select Patient" && JustTaken()) newPatStopped = newPatMode;') < min(steps.index("AddNewTestPatient("), steps.index("SelectTestPatient("))
+      and "!timeTaken && newPatMode && !pressed" in steps and "!timeTaken && pressMode && !newPatMode && !pressed" in steps
+      and steps.rindex("JustTaken()", 0, steps.index("FillAppointment(found, true)")) > steps.index('StartsWith("Edit Appointment")'))
+check("then it ends quickly: no long wait for another window, no reading of the closed one, no fixed pause",
+      "if (editSaved || timeTaken)" in steps and "timeTaken ? 2 : 10" in steps and "if (bookMode && !Details && !timeTaken) Describe(" in steps
+      and "else if (timeTaken) Until(" in steps and "Sleep(1500);\n                    Say(\"OK   Closed" not in steps)
 
 print("--- 8b. (Dec 23) a booking Open Dental refuses every time: on the Problems screen with the patient, until it's in")
 import queue  # noqa: E402
