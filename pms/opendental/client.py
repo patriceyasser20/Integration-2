@@ -74,7 +74,7 @@ class OpenDentalClient:
             a = relay.program_job(job)
         except requests.HTTPError as e:
             a = getattr(e, "answer", None) or {}
-            if not a.get("pat"):
+            if not a.get("pat") or a.get("result") == "taken":     # taken: its time is gone, there's nothing to try again
                 raise
             # The patient is there but not the appointment: said, so the caller remembers the patient; its
             # create_appointment then books it (or says why it can't).
@@ -543,21 +543,23 @@ class OpenDentalClient:
         self._raise_for_status(resp)
         return resp.json()
 
-    def break_appointment(self, apt_num, send_to_unscheduled_list=None, break_type=None):
+    def break_appointment(self, apt_num, send_to_unscheduled_list=None, break_type=None, because=None):
         """Cancel (break) an appointment. Open Dental REQUIRES the sendToUnscheduledList field:
           True  -> the appointment leaves the schedule and goes to the
                    Unscheduled List (ready to be rebooked)
           False -> it is marked broken and stays where it was on the schedule,
                    drawn with a cross through it
         break_type: "Missed" or "Cancelled" (the two Break Appointment choices in Open Dental).
+        because="taken": only for the message on the clinic's screen (whole jobs): an online booking gives way.
         Default for the first comes from config.OPENDENTAL_BREAK_SEND_TO_UNSCHEDULED (True)."""
         if send_to_unscheduled_list is None:
             send_to_unscheduled_list = bool(
                 getattr(config, "OPENDENTAL_BREAK_SEND_TO_UNSCHEDULED", True)
             )
         if self.whole_jobs():
-            return relay.program_job({"do": "break", "apt": apt_num, "type": break_type or "Cancelled",
-                                      "then": "unscheduled" if send_to_unscheduled_list else "leave"})
+            return relay.program_job(dict({"do": "break", "apt": apt_num, "type": break_type or "Cancelled",
+                                           "then": "unscheduled" if send_to_unscheduled_list else "leave"},
+                                          **({"because": because} if because else {})))
         body = {"sendToUnscheduledList": send_to_unscheduled_list}
         if break_type:
             body["breakType"] = break_type

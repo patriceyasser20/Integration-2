@@ -11,7 +11,9 @@
 // OUT: one line of JSON: { "result", "apt", "pat", "changed", "why" }
 //   done        it's in Open Dental as asked, read back
 //   already     it was so before: nothing was opened (a job sent twice changes nothing the second time)
-//   refused     it can't be done as asked (the time is taken, no such chair, ...); nothing was changed
+//   refused     it can't be done as asked (a blockout, no such chair, ...); nothing was changed
+//   taken       a booking whose time isn't free, or was taken while it was being filled in: no appointment was made. A new
+//               patient can be in Open Dental already ("pat"); booking them again uses that one
 //   retry       Open Dental wasn't ready; nothing was changed
 //   failed      stopped on the way; the database shows nothing was changed
 //   unfinished  stopped on the way and something was changed: somebody must look ("why" says where it stopped)
@@ -242,7 +244,7 @@ namespace Profound
                     pat = Convert.ToInt64(OwnLogin.Scalar(con, "SELECT COALESCE(MAX(PatNum),0) FROM patient WHERE PatStatus<>4 AND PatNum>" + npMaxPatBefore + " AND LName=" + Quote(last) + " AND FName=" + Quote(first)));
                 if (apt == 0 && (what == "book" || what == "new_patient") && pat > 0) using (IDbConnection con = OwnLogin.OpenDatabase())
                     apt = Convert.ToInt64(OwnLogin.Scalar(con, "SELECT COALESCE(MAX(AptNum),0) FROM appointment WHERE PatNum=" + pat + " AND AptStatus=1 AND AptDateTime='" + when.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "'"));
-                result = code == 0 ? (changed ? "done" : "already") : changed ? "unfinished" : code == 3 ? "retry" : touched ? "failed" : "refused";
+                result = code == 0 ? (changed ? "done" : "already") : timeTaken && apt == 0 ? "taken" : changed ? "unfinished" : code == 3 ? "retry" : touched ? "failed" : "refused";
             }
             catch (Stop e) { trouble = "STOPPED: " + e.Message; result = touched ? "unfinished" : "retry"; }
             catch (Exception e) { if (trouble == "") trouble = "FAILED: " + e.GetType().Name + ": " + e.Message; result = touched ? "unfinished" : "retry"; }

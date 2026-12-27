@@ -363,6 +363,22 @@ namespace Profound
             return d;
         }
 
+        // Has somebody else got this time in this chair by now? (Dec 26: the front desk can save an appointment while the program
+        // is filling in its own; Open Dental itself doesn't mind two at once.) Only real appointments (scheduled, complete, ASAP):
+        // a blockout, a note or a broken one isn't somebody else's booking. Open Dental sometimes writes a new appointment when
+        // its Edit Appointment window opens, before Save, so `pat`'s own isn't counted.
+        public static bool TakenBySomebodyElse(IDbConnection con, DateTime start, int minutes, long chair, long pat)
+        {
+            string day = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), next = start.Date.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            foreach (object[] r in OwnLogin.Rows(con, "SELECT AptDateTime, CHAR_LENGTH(Pattern) FROM appointment WHERE AptDateTime>='" + day + "' AND AptDateTime<'" + next
+                                                      + "' AND Op=" + chair + " AND PatNum<>" + pat + " AND AptStatus IN (1,2,4)"))
+            {
+                DateTime s = Convert.ToDateTime(r[0]), e = s.AddMinutes(Math.Max(5, Convert.ToInt32(r[1]) * 5));
+                if (s < start.AddMinutes(minutes) && start < e) return true;
+            }
+            return false;
+        }
+
         static int Minutes(object v)
         {
             if (v is TimeSpan) return (int)((TimeSpan)v).TotalMinutes;
@@ -447,6 +463,15 @@ namespace Profound
         }
 
         // Press a button: the screen-reader way (Invoke) when offered, else a click in its middle.
+        static bool timeTaken;            // the booking's time isn't free (any more): the job's answer is "taken"
+
+        // The last look before Save. When it can't be read, Save goes on: the server looks once more afterwards.
+        static bool TakenNow(DateTime start, long chair)
+        {
+            try { using (IDbConnection con = OwnLogin.OpenDatabase()) return Day.TakenBySomebodyElse(con, start, bookMinutes, chair, bookPat); }
+            catch (Exception) { return false; }
+        }
+
         static bool Press(IntPtr hwnd, AutomationElementRef b, string what)
         {
             string err;
@@ -751,6 +776,12 @@ namespace Profound
                             if (ClassOf(h).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0 && ScreenText(h).Replace("&", "") == "Save") save = h;
                         if (save == IntPtr.Zero) Say("STOPPED: no Save button in Edit Appointment");
                         else if (!FillAppointment(found, true)) Say("     not saved");
+                        else if (TakenNow(expectedStart, expectedChair))
+                        {
+                            timeTaken = true;
+                            Say("STOPPED: " + expectedStart.ToString("h:mm tt", CultureInfo.InvariantCulture) + " in " + ChairName(expectedChair) + " isn't free for " + bookMinutes
+                                + " minutes any more: somebody saved an appointment there while this one was being filled in; not saving");
+                        }
                         else
                         {
                             Say("== Edit Appointment is for " + bookName + " on " + d1 + " " + t1 + ": Save");
@@ -889,6 +920,7 @@ namespace Profound
                 string no = bookChair < 0 ? "there's no chair called \"" + bookChairName + "\""
                     : bookAt % markDay.MinutesPerIncrement != 0 ? at + " isn't on Open Dental's " + markDay.MinutesPerIncrement + "-minute steps" : null;
                 if (no == null) foreach (int[] b in markDay.BusyByChair[bookChair]) if (b[0] < bookAt + bookMinutes && bookAt < b[1]) no = at + " in " + ChairName(bookChair) + " isn't free for " + bookMinutes + " minutes";
+                if (no != null && bookChair >= 0) timeTaken = TakenNow(markDay.Date.AddMinutes(bookAt), bookChair);     // by an appointment, not a blockout
                 if (no != null) { Say("STOPPED: " + no); Save(); return 1; }
                 Say("OK   0b. " + at + " in " + ChairName(bookChair) + " is free for " + bookMinutes + " minutes");
             }

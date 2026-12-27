@@ -329,8 +329,11 @@ def _other(kind, text, about):
                 f"Correct the {got} of the patient in {{pms}}. If it's right, look for another contact with it in GHL.", "clinic", "")
     if kind == "waited_taken":
         return ("Booking cancelled", f"The online booking{f' for {when}' if when else ''} was cancelled.",
-                "It was waiting to go into {pms}, and meanwhile someone else got that time there.",
-                "Please call the patient to agree on another time: they think they are booked.", "clinic", "")
+                {"just": "That time was just taken in {pms}, while the booking was being added.",
+                 "both": "That time was just taken in {pms}, by an appointment saved at the same moment. That one stays."}.get(
+                    str(about.get("how")), "It was waiting to go into {pms}, and meanwhile someone else got that time there."),
+                "Please call the patient to book another time: they think they are booked."
+                + (" Their appointment is on {pms}'s Unscheduled List." if about.get("how") == "both" else ""), "clinic", "")
     if kind == "move_stuck":
         frm, to = str(about.get("frm") or ""), str(about.get("to") or "")
         span = f" from {frm} to {to}" if frm and to else ""

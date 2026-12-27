@@ -440,6 +440,40 @@ clinic.appts[900] = {"AptNum": 900, "PatNum": 77, "AptDateTime": f"{D} 16:00:00"
 cs.ghl_appointment_event("E6", ghl, od)
 check("tried again: the slot is seen as taken and the GHL booking yields", ghl.events["E6"]["appointmentStatus"] == "cancelled")
 
+print("--- 8a. (Dec 26) the front desk saves an appointment at that time while the program is adding the online one")
+
+
+def desk_first(c, f):
+    """The rules of ProfoundODJob.cs: the last look before Save sees it. A new patient is in Open Dental already by then."""
+    pat = 0
+    if f["do"] == "new_patient":
+        c.n += 1
+        pat = c.n
+        c.pats[pat] = {"PatNum": pat, "FName": f["first"], "LName": f["last"], "Email": f.get("email", ""), "WirelessPhone": f.get("phone", ""),
+                       "HmPhone": "", "WkPhone": "", "Birthdate": "0001-01-01"}
+    return {"result": "taken", "apt": 0, "pat": pat, "changed": bool(pat), "why": "4:30 PM in Operatory 1 isn't free for 30 minutes any more"}
+
+
+ghl.contacts["CT"] = {"firstName": "Tess", "lastName": "Taken", "email": "tess@x.com", "phone": "+15553330011"}
+clinic.answer = desk_first
+clinic.jobs.clear()
+n = len(clinic.appts)
+book("E6b", "CT", D, "17:00")
+check("no error, one job only (nothing is tried again), no appointment", [x["do"] for x in clinic.jobs] == ["new_patient"] and len(clinic.appts) == n)
+check("the GHL booking is cancelled and the clinic is told", ghl.events["E6b"]["appointmentStatus"] == "cancelled" and "E6b" not in cs._state()["ghl"]
+      and cs.problems._load()["waited_taken:E6b"]["about"]["how"] == "just")
+check("the agent passes this answer on", "taken" in hidden_od.RESULTS)
+clinic.jobs.clear()
+od.break_appointment(900, send_to_unscheduled_list=True, because="taken")
+check("why an appointment is taken off goes along, for the screen message", clinic.jobs[-1].get("because") == "taken")
+mark = open(os.path.join("agent", "odbridge", "ProfoundODMark.cs"), encoding="utf-8").read()
+save = mark.index("PressButton(save);")
+look = mark.rindex("TakenNow(expectedStart, expectedChair)", 0, save)
+check("the program's last look comes after filling in, right before Save", mark.rindex("FillAppointment(found, true)", 0, save) < look and save - look < 900)
+sql = mark[mark.index("static bool TakenBySomebodyElse"):]
+sql = sql[:sql.index("return false;")]
+check("it asks the database for other patients' real appointments in that chair", "AND Op=" in sql and "PatNum<>" in sql and "AptStatus IN (1,2,4)" in sql)
+
 print("--- 8b. (Dec 23) a booking Open Dental refuses every time: on the Problems screen with the patient, until it's in")
 import queue  # noqa: E402
 

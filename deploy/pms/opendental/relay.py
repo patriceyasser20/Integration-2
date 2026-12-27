@@ -104,9 +104,9 @@ def program_job(fields):
     if a["result"] == "retry":
         raise _fail("POST", url, f"Open Dental on the clinic's computer isn't ready ({str(a.get('why') or '')[:200]})")
     if a["result"] not in ("done", "already"):
-        what = {"refused": "it can't be done as asked", "failed": "it stopped, nothing was changed",
+        what = {"refused": "it can't be done as asked", "taken": "it can't be done as asked", "failed": "it stopped, nothing was changed",
                 "unfinished": "it stopped halfway"}.get(a["result"], a["result"])
-        res = AgentResponse(409 if a["result"] == "refused" else 500, _json.dumps(a), {}, url)
+        res = AgentResponse(409 if a["result"] in ("refused", "taken") else 500, _json.dumps(a), {}, url)
         e = requests.HTTPError(f"Open Dental on the clinic's computer: {what} ({str(a.get('why') or '')[:200]})", response=res)
         e.answer = a
         raise e

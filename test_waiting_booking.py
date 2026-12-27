@@ -278,12 +278,12 @@ check("'waiting' replaced by 'cancelled: please call the patient', with the pati
       "waiting:W3" not in probs and probs.get("waited_taken:W3", {}).get("patient", {}).get("name") == "Tia Taken"
       and "call the patient" in probs["waited_taken:W3"]["text"])
 
-print("--- 6. a booking that never waited and finds its time taken: as before, no new entry")
+print("--- 6. a booking that never waited and finds its time taken: the front desk is told too (Dec 26)")
 ghl.contacts["CZ"] = {"firstName": "Zed", "lastName": "Zero", "email": "z@x.com", "phone": "4165550144"}
 ghl.events["W4"] = ev("CZ", "CAL1", "2027-02-03T14:00:00+03:00", "2027-02-03T15:00:00+03:00")
 cs.ghl_appointment_event("W4", ghl, od)
-check("cancelled as before, nothing on the Problems screen", ghl.events["W4"]["appointmentStatus"] == "cancelled"
-      and "waited_taken:W4" not in problems._load())
+check("cancelled as before, and on the Problems screen: call the patient", ghl.events["W4"]["appointmentStatus"] == "cancelled"
+      and problems._load().get("waited_taken:W4", {}).get("patient", {}).get("name") == "Zed Zero")
 
 print("--- 7. a real error (not an outage) is not shown as 'waiting'")
 
@@ -384,6 +384,109 @@ for eid, status in (("X4", "Broken"), ("X5", "UnschedList"), ("X6", "Complete"))
 od3 = StubbornOD()
 n3, raised = cancel("X7", od3, times=1, why=http404())
 check("X7: deleted in Open Dental: nothing left to cancel", raised is None and "X7" not in cs._state()["ghl"])
+
+print("--- 10. (Dec 26) the front desk saves an appointment at the same time while the online booking is going in: the front desk wins")
+
+
+class BusyDesk(StubbornOD):
+    """The front desk presses Save while the program is adding (or moving) the online booking."""
+    desk = None
+    def _desk(self):
+        if self.desk: self.appts[self.desk["AptNum"]], self.desk = self.desk, None
+    def create_appointment(self, *a, **k):
+        self._desk()
+        return super().create_appointment(*a, **k)
+    def update_appointment(self, *a, **k):
+        self._desk()
+        return super().update_appointment(*a, **k)
+
+
+def desk_appt(day, op=1, pat=777, at="10:00", num=9001):
+    return {"AptNum": num, "PatNum": pat, "AptDateTime": f"{day} {at}:00", "Op": op, "Pattern": "XXXXXX", "AptStatus": "Scheduled", "ProvNum": 1}
+
+
+def online(eid, day, at="10:00", to="10:30"):
+    ghl.contacts["C" + eid] = {"id": "C" + eid, "firstName": "Olive", "lastName": "Online" + eid, "phone": "+15550004444", "email": f"{eid}@x.com"}
+    ghl.events[eid] = ev("C" + eid, "CAL1", f"{day}T{at}:00+03:00", f"{day}T{to}:00+03:00")
+
+
+def told(eid):
+    return problems._load().get(f"waited_taken:{eid}") or {}
+
+
+od4 = BusyDesk(); online("Y1", "2027-07-05"); od4.desk = desk_appt("2027-07-05")
+check("Y1: no error", again("Y1", od4) is None)
+mine = next(n for n in od4.appts if n != 9001)
+check("Y1: the online one is taken off, the front desk's stays", od4.appts[mine]["AptStatus"] != "Scheduled" and od4.appts[9001]["AptStatus"] == "Scheduled")
+check("Y1: its GHL booking is cancelled and forgotten", ghl.events["Y1"]["appointmentStatus"] == "cancelled" and "Y1" not in cs._state()["ghl"])
+check("Y1: the clinic is told to call the patient", told("Y1").get("patient", {}).get("name") == "Olive OnlineY1" and told("Y1")["about"]["how"] == "both")
+check("Y1: the front desk's appointment, heard about later, isn't touched", cs.od_overlap_guard(9001, od4, ghl) is False and od4.appts[9001]["AptStatus"] == "Scheduled")
+
+od4 = BusyDesk(); online("Y2", "2027-07-06"); od4.desk = desk_appt("2027-07-06"); od4.times, od4.why = 1, said_no("it stopped")
+first_try = again("Y2", od4)
+mine = next(n for n in od4.appts if n != 9001)
+check("Y2: taking it off fails the first time: tried again", first_try is od4.why and "Y2" in cs._state()["ghl"])
+check("Y2: meanwhile the front desk's is heard about: still the online one goes", cs.od_overlap_guard(9001, od4, ghl) is False
+      and od4.appts[9001]["AptStatus"] == "Scheduled" and od4.appts[mine]["AptStatus"] != "Scheduled")
+check("Y2: ...and the clinic is told", told("Y2").get("patient", {}).get("name") == "Olive OnlineY2")
+check("Y2: the server's own retry finds nothing left to do", again("Y2", od4) is None and od4.appts[9001]["AptStatus"] == "Scheduled")
+od4 = BusyDesk(); online("Y3", "2027-07-07"); od4.desk = desk_appt("2027-07-07"); od4.times, od4.why = 1, said_no("it stopped")
+again("Y3", od4)
+mine = next(n for n in od4.appts if n != 9001)
+check("Y3: or the retry does it", again("Y3", od4) is None and od4.appts[mine]["AptStatus"] != "Scheduled" and od4.appts[9001]["AptStatus"] == "Scheduled")
+
+od4 = BusyDesk(); online("Y4", "2027-07-08"); again("Y4", od4)
+mine = next(iter(od4.appts))
+check("Y4: nobody in between: booked as always, no message", od4.appts[mine]["AptStatus"] == "Scheduled" and not told("Y4")
+      and not cs._state()["ghl"]["Y4"].get("yields"))
+od4.appts[9001] = desk_appt("2027-07-08")
+check("Y4: a double booking made LATER still yields itself, not the patient who was there first", cs.od_overlap_guard(9001, od4, ghl) is True
+      and od4.appts[mine]["AptStatus"] == "Scheduled")
+od4.appts[9002] = desk_appt("2027-07-08", at="10:30", num=9002)
+check("Y4: right after it is fine", cs.od_overlap_guard(9002, od4, ghl) is False)
+
+od4 = BusyDesk(); online("Y5", "2027-07-09"); again("Y5", od4)
+mine = next(iter(od4.appts))
+online("Y5", "2027-07-09", "14:00", "14:30"); od4.desk = desk_appt("2027-07-09", at="14:00")
+again("Y5", od4)
+check("Y5: the same while a booking is being MOVED", od4.appts[mine]["AptStatus"] != "Scheduled" and od4.appts[9001]["AptStatus"] == "Scheduled"
+      and ghl.events["Y5"]["appointmentStatus"] == "cancelled" and told("Y5").get("about", {}).get("when") == "2027-07-09 14:00")
+
+od4 = BusyDesk(); online("Y6", "2027-07-12"); od4.desk = desk_appt("2027-07-12", op=2)
+again("Y6", od4)
+check("Y6: the same time in another chair is no problem", all(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) and not told("Y6"))
+config.DOUBLE_BOOK_OPS = [1]
+od4 = BusyDesk(); online("Y7", "2027-07-13"); od4.desk = desk_appt("2027-07-13")
+again("Y7", od4)
+check("Y7: a chair that allows double booking keeps both", all(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) and not told("Y7")
+      and not cs._state()["ghl"]["Y7"].get("yields"))
+del config.DOUBLE_BOOK_OPS
+
+od4 = BusyDesk(); online("Y8", "2027-07-14"); od4.appts[9001] = desk_appt("2027-07-14")
+again("Y8", od4)
+check("Y8: taken before it began: no appointment made, GHL cancelled, and now the clinic is told too", list(od4.appts) == [9001]
+      and ghl.events["Y8"]["appointmentStatus"] == "cancelled" and told("Y8").get("about", {}).get("how") == "just")
+
+class TakenOD(OD):
+    def create_appointment(self, *a, **k):
+        e = said_no("Open Dental on the clinic's computer: it can't be done as asked (10:00 AM in Operatory 1 isn't free for 30 minutes any more)", 409)
+        e.answer = {"result": "taken", "apt": 0, "pat": 5}
+        raise e
+
+
+od4 = TakenOD(); online("Y9", "2027-07-15")
+check("Y9: the program saw it right before Save: no error, no retry", again("Y9", od4) is None and not od4.appts)
+check("Y9: GHL cancelled and the clinic told", ghl.events["Y9"]["appointmentStatus"] == "cancelled" and told("Y9").get("about", {}).get("how") == "just"
+      and "Y9" not in cs._state()["ghl"])
+
+od4 = BusyDesk(); online("Y10", "2027-07-16")
+od4.patients.append({"PatNum": 4242, "FName": "Olive", "LName": "OnlineY10", "WirelessPhone": "5550004444", "Email": "Y10@x.com"})
+od4.desk = desk_appt("2027-07-16", pat=4242)
+again("Y10", od4)
+pats = {a["PatNum"] for a in od4.appts.values()}
+check("Y10: the front desk booked this very patient at that time: one appointment stays, linked to the GHL booking, nobody is called",
+      pats == {4242} and sorted(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) == [False, True] and od4.appts[9001]["AptStatus"] == "Scheduled"
+      and cs._state()["ghl"]["Y10"]["apt_num"] == 9001 and ghl.events["Y10"]["appointmentStatus"] != "cancelled" and not told("Y10"))
 
 print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402

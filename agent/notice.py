@@ -28,6 +28,7 @@ WORDS = {"new_patient": ("New appointment", "Added to Open Dental", "Couldn't be
          "book": ("New appointment", "Added to Open Dental", "Couldn't be added to Open Dental"),
          "move": ("Appointment moving", "Moved in Open Dental", "Couldn't be moved in Open Dental"),
          "break": ("Cancellation", "Cancelled in Open Dental", "Couldn't be cancelled in Open Dental")}
+TAKEN = "That time was just taken in Open Dental. Call the patient to book another time."
 USUAL = {"new_patient": 13, "book": 15, "move": 14, "break": 8}      # seconds, until this computer has its own times
 KEEP_TIMES = 7
 
@@ -61,7 +62,7 @@ class Notices:
         do = str(fields.get("do") or "")
         if do not in WORDS or not self.folder or not self.bundled:
             return None
-        note = {"do": do, "started": time.time(), "fields": {k: fields.get(k) for k in ("apt", "date", "time", "chair")}}
+        note = {"do": do, "started": time.time(), "fields": {k: fields.get(k) for k in ("apt", "date", "time", "chair", "because")}}
         self._beside(self._begin, note)
         return note
 
@@ -104,7 +105,8 @@ class Notices:
         # the same job tried again = the same message, which starts over
         key = f"{do if apt else 'new'}|{apt}|" + ("" if do == "break" else f"{date}|{clock}|{chair}")
         note["id"] = hashlib.sha256(key.encode()).hexdigest()[:16]
-        self._write(note, "working", WORDS[do][0], "")
+        note["gives_way"] = do == "break" and f.get("because") == "taken"      # an online booking leaves its time to the front desk's
+        self._write(note, "working", "Online booking coming off" if note["gives_way"] else WORDS[do][0], "")
         self._send(note)
 
     def _send(self, note):
@@ -117,7 +119,11 @@ class Notices:
         if "id" not in note:
             return                           # it never got on the screen
         going, good, bad = WORDS[note["do"]]
-        if result in ("done", "already"):
+        if result == "taken" or (note["gives_way"] and result in ("done", "already")):
+            # (Dec 26) not a success for whoever reads it: the patient thinks they are booked
+            self._write(note, "failed", "Online booking taken off the schedule" if note["gives_way"] else bad, TAKEN)
+            self._send(note)
+        elif result in ("done", "already"):
             self._write(note, "done", good, "")
             if result == "done":
                 self._remember(note["do"], took)

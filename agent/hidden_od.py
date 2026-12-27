@@ -23,7 +23,7 @@ EXE = "ProfoundOD.exe"
 SIGN_INS = ("odbridge_login.dat", "odbridge_user.dat")
 LIMITS = {"details": 300}        # seconds a job may take (details opens an Open Dental of its own)
 LIMIT = 240
-RESULTS = ("done", "already", "refused", "retry", "failed", "unfinished")
+RESULTS = ("done", "already", "refused", "taken", "retry", "failed", "unfinished")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 

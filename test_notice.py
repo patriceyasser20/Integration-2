@@ -172,6 +172,22 @@ check(f"every reason is short enough for the card {long or ''}", not long)
 n.help, n.help_file = None, "/nowhere"
 check("without the explanations it still says something", n._why("failed", "x") == "It didn't go through.")
 
+note = n.begin(BOOK)
+wait(n)
+n.end(note, {"result": "taken", "why": "4:00 PM in Operatory 1 isn't free for 20 minutes any more"})
+wait(n)
+s = shown(n, note)
+check("the front desk took the time meanwhile: call the patient", s["state"] == "failed" and s["title"] == "Couldn't be added to Open Dental"
+      and s["note"] == "That time was just taken in Open Dental. Call the patient to book another time." and s["link"] == LINK)
+note = n.begin({"do": "break", "apt": 5, "type": "Cancelled", "because": "taken"})
+wait(n)
+going = shown(n, note)
+n.end(note, {"result": "done"})
+wait(n)
+s = shown(n, note)
+check("both were saved and the online one is taken off: red too, not 'Cancelled'", going["state"] == "working" and going["title"] == "Online booking coming off"
+      and s["state"] == "failed" and s["title"] == "Online booking taken off the schedule" and s["note"] == notice.TAKEN)
+
 print("--- 5. the countdown learns how long this computer takes")
 n = fresh()
 for sec in (20, 22, 90, 21, 20):
