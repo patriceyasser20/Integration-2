@@ -116,6 +116,7 @@ class Reader:
 CFG = dict(pa.DEFAULTS, server=BASE, clinic=CID, agent_token=TOKEN, _path="t")
 check("the program's settings need no Open Dental key", "customer_key" not in pa.REQUIRED and "customer_key" not in pa.DEFAULTS)
 agent = pa.Agent(CFG)
+agent.agent_headers["X-Agent-Computer"] = "FRONT-DESK"
 agent.reader = Reader()
 
 
@@ -153,12 +154,41 @@ check("connected again with the new one only", TOKEN != OLD and launcher.CONNECT
       and until(lambda: ask(CID, "/agent/hello", token=TOKEN).status_code == 200) and ask(CID, "/agent/hello", token=OLD).status_code == 401)
 agent.agent_headers["X-Agent-Token"] = TOKEN
 
+from dashboard import clinics as dcl  # noqa: E402
+dcl.DATA_ROOT = ROOT
+
+
+def shown():
+    return dcl.agent_status(CID) or {}
+
+
+def never_lost(what, seconds=12):
+    """Dec 27 (Patrice: the page said "isn't connected yet" on a connected clinic): asked all the time around a start."""
+    lost, end = [], time.time() + seconds
+    while time.time() < end:
+        st = shown()
+        if not st.get("online") or st.get("computer") != "FRONT-DESK":
+            lost.append((round(end - time.time(), 1), st.get("online"), st.get("computer")))
+        time.sleep(0.1)
+    check(what, not lost or print(len(lost), lost[:2]))
+
+
+def hello():
+    return ask(CID, "/agent/hello", token=TOKEN, headers={"X-Agent-Version": "0.7.6", "X-Agent-Computer": "FRONT-DESK"})
+
+
+print("--- 4b. Dec 27: the pages say Connected as soon as the computer is, and keep saying it")
+hello()
+check("the computer says hello: shown as Connected within seconds, not at the next minute",
+      until(lambda: shown().get("online") and shown().get("computer") == "FRONT-DESK", 5))
+
 print("--- 5. started: the same computer goes on, with the whole program")
 n = len(Reader.asked)
 setup_proc = launcher.CONNECTING[CID].proc
 reg.update_settings(CID, {"GHL_LOCATION_ID": "L", "GHL_PIPELINE_ID": "P", "GHL_STAGE_ID_NEW_APPOINTMENT": "S"})
 why = reg.start(CID)
 check("it starts without any Open Dental key" + (f" ({why})" if why else ""), why == "" and reg.running(CID))
+never_lost("...the pages keep saying Connected while it starts (they said 'isn't connected yet' for a minute)")
 check("...the small one was ended first", CID not in launcher.CONNECTING and setup_proc.poll() is not None)
 check("...its computer is accepted", until(lambda: ask(CID, "/agent/hello", token=TOKEN).status_code == 200))
 check("...the rest of the program answers now", ask(CID, "/ghl", "POST").status_code != 503)
@@ -167,6 +197,21 @@ check("...without the token it's refused", ask(CID, "/opendental", "POST", json=
 check("...an empty key doesn't let anyone in",
       all(ask(CID, "/opendental", "POST", json=[], headers={"Authorization": a}).status_code == 401 for a in ("", "ODFHIR ", "ODFHIR /", "ODFHIR")))
 check("...the sync reads through its computer", until(lambda: len(Reader.asked) > n, 20))
+
+print("--- 5b. a Save on Setup restarts the clinic")
+check("restarted", reg.apply(CID) == (True, ""))
+never_lost("...still Connected after a Save")
+
+print("--- 5c. a new token: the computer with the old one isn't called connected")
+reg.new_agent_token(CID, "t")
+reg.apply(CID)
+time.sleep(4)
+check("new install files made: not shown as Connected until the computer has them",
+      not shown().get("online") and not shown().get("last_seen") or print(shown()))
+TOKEN = reg.agent_token(CID)
+agent.agent_headers["X-Agent-Token"] = TOKEN
+hello()
+check("...and Connected once it has them", until(lambda: shown().get("online"), 5))
 
 print("--- 6. stopped and removed")
 run_proc = launcher.CLINICS[CID].proc
