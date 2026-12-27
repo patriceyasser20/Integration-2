@@ -24,7 +24,9 @@ Calendar sync: GHL calendar <-> Open Dental schedule.
 State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end}},
                         "ghl": {event_id: {apt_num, calendar_id, start, end,
                                            yields, contact (only while giving way),
-                                           drop (ours, while it must still come off)}}}
+                                           drop (ours, while it must still come off)}},
+                        "zone": the time zone its GHL times were written in,
+                        "shift": what a change of zone still has to put right (_put_zone_right)}
 """
 
 import math
@@ -67,6 +69,94 @@ def _local(raw):
 
 def _iso(dt):
     return dt.replace(tzinfo=_tz()).isoformat()  # offset is looked up for that date
+
+
+# ── The clinic's time zone was changed (Dec 27) ─────────────────────
+# Open Dental and our notes keep clock times ("9:30"); GHL keeps moments. After a change of zone the same 9:30 is another
+# moment, so everything the sync put on the GHL calendar is an hour or more off. The clock times are the clinic's own and
+# stay: GHL is put right. Before this, a GHL booking looked like it had been moved in GHL and its appointment was moved in
+# Open Dental, and the busy times stayed wrong. block_map.json: "zone" = the zone its GHL times were written in,
+# "shift" = what still has to be put right ({"od": {apt: old zone}, "ghl": {event: old zone}}), kept until GHL took it.
+
+def _zone_text():
+    return str(getattr(config, "GHL_TIMEZONE", "") or getattr(config, "GHL_TIMEZONE_OFFSET", "+00:00"))
+
+
+def _moment(text, zone_text):
+    """A noted clock time as the moment it was in that zone."""
+    dt = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    if zone_text[:1] in "+-":
+        return datetime.fromisoformat(f"{dt.isoformat()}{zone_text}")
+    return dt.replace(tzinfo=clinic_time.zone(zone_text))
+
+
+def _put_zone_right(ghl, apt=None, event_id=None):
+    """Puts what's on the GHL calendar at the clinic's clock times after a change of zone. With apt / event_id: only that
+    one, now, and an error is raised (the caller must not go on with a time read in the wrong zone)."""
+    with handlers.LOCK:
+        st, now = _state(), _zone_text()
+        was = st.get("zone")
+        if was != now:
+            if was:
+                shift, today = st.setdefault("shift", {}), clinic_time.day()
+                for kind in ("od", "ghl"):
+                    left = shift.setdefault(kind, {})
+                    for k, v in st[kind].items():
+                        if k not in left and str(v.get("start", ""))[:10] >= today:
+                            left[k] = was
+                log(f"Calendar: the clinic's time zone changed ({was} -> {now}): {len(shift['od'])} busy time(s) and "
+                    f"{len(shift['ghl'])} booking(s) on the GHL calendar are put at the clinic's clock times. "
+                    f"Nothing is moved in the practice system.")
+            st["zone"] = now
+            _save(BLOCKS_FILE, st)
+        shift = st.get("shift") or {}
+        if not any(shift.values()):
+            return
+        todo = [(kind, k) for kind in ("od", "ghl") for k in list(shift.get(kind) or {})]
+        one = apt is not None or event_id is not None
+        if one:
+            todo = [(kind, k) for kind, k in todo if (k == str(apt) if kind == "od" else k == event_id or (
+                apt is not None and str((st["ghl"].get(k) or {}).get("apt_num")) == str(apt)))]
+    for kind, k in todo:                       # (the lock is let go in between: a booking doesn't wait for all of them)
+        with handlers.LOCK:
+            st = _state()
+            old = ((st.get("shift") or {}).get(kind) or {}).get(k)
+            if old is None:
+                continue
+            try:
+                _shift_one(kind, k, old, st, ghl)
+            except Exception as e:
+                if one:
+                    raise
+                log(f"Calendar: {kind} {k} couldn't be put at the clinic's clock time yet ({str(e)[:120]}); tried again.")
+                continue
+            st["shift"][kind].pop(k, None)
+            _save(BLOCKS_FILE, st)
+
+
+def _shift_one(kind, k, old, st, ghl):
+    v = st[kind].get(k)
+    if not v or _moment(v["start"], old) == _moment(v["start"], _zone_text()):
+        return                                 # gone meanwhile, or the same moment (Toronto / New York)
+    start, end = (datetime.strptime(v[x], "%Y-%m-%d %H:%M:%S") for x in ("start", "end"))
+    cal = calendar_by_id(v.get("calendar_id")) or {}
+    try:
+        if kind == "od":
+            ghl.update_block_slot(v["block_id"], v["calendar_id"], _iso(start), _iso(end), v.get("title") or BLOCK_TITLE,
+                                  user_id=cal.get("ghl_user_id"))
+            return
+        ev = ghl.get_calendar_appointment(k)
+        raw = datetime.fromisoformat(str(ev["startTime"]).replace("Z", "+00:00"))
+        if raw.tzinfo is None:
+            raw = raw.replace(tzinfo=_moment(v["start"], old).tzinfo)
+        if _event_status(ev) in ("cancelled", "canceled", "invalid") or raw != _moment(v["start"], old):
+            return                             # cancelled, or really moved in GHL meanwhile: handled as always
+        ghl.update_calendar_appointment_time(k, v["calendar_id"], _iso(start), _iso(end), user_id=cal.get("ghl_user_id"))
+    except requests.HTTPError as e:
+        if not _is_404(e):
+            raise
+        if kind == "od":
+            st["od"].pop(k, None)              # removed in GHL: made again by the check of its appointment
 
 
 PROVIDER_PREFIX = "provider:"   # Op of a provider-calendar copy of an appointment (Oryx): "provider:13"
@@ -664,6 +754,7 @@ def _booking_of_patient(ghl, od, cal, appt, start, end, st):
 def od_block_event(apt_num, od, ghl):
     """An Open Dental appointment was added/changed: keep its blocked slot in step."""
     with handlers.LOCK:
+        _put_zone_right(ghl, apt=apt_num)
         st = _state()
         key = str(apt_num)
         if any(str(v.get("apt_num")) == key for v in st["ghl"].values()):
@@ -983,6 +1074,7 @@ def ghl_appointment_event(event_id, ghl, od):
         return
     with handlers.LOCK:
         began = time.time()
+        _put_zone_right(ghl, event_id=event_id)
         st = _state()
         if any(v.get("block_id") == event_id for v in st["od"].values()):
             return  # our own blocked slot echoing back
@@ -1382,6 +1474,7 @@ def catch_up_ghl(od, ghl, days=60):
     retry) and book them. Runs at startup and on the light timer."""
     if not config.CALENDAR_MAP:
         return
+    _put_zone_right(ghl)
     now = datetime.now(timezone.utc)
     start_ms = (now - timedelta(hours=12)).timestamp() * 1000
     end_ms = (now + timedelta(days=days)).timestamp() * 1000
@@ -1465,6 +1558,7 @@ def catch_up(od, ghl, days=60):
     if not config.CALENDAR_MAP:
         log("Calendar catch-up skipped: CALENDAR_MAP in config.py is empty.")
         return
+    _put_zone_right(ghl)
     start = _now_local().strftime("%Y-%m-%d")                      # the CLINIC's today (the host runs in UTC)
     end = (_now_local() + timedelta(days=days)).strftime("%Y-%m-%d")
     appts = od.get_appointments(date_start=start, date_end=end)    # an error stops here: nothing is cleaned
