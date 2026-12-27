@@ -124,7 +124,7 @@ def _session_rules():
             store.audit(session.get("email"), "signed out (inactive)")
             session.clear()
             flash("You were signed out after a while without activity.")
-        elif request.endpoint != "dashboard.activity_new":     # the live log asking for lines isn't activity
+        elif request.endpoint != "dashboard.activity_new" and request.args.get("details") != "status":   # a page asking by itself isn't activity
             session["last"] = time.time()
     session.setdefault("csrf", secrets.token_urlsafe(24))
     if request.method == "POST" and request.form.get("csrf") != session.get("csrf"):
@@ -170,6 +170,9 @@ def _static_version(endpoint, values):
 
 @bp.after_request
 def _headers(resp):
+    dl = request.form.get("dl", "") if request.method == "POST" else ""   # Dec 27: tells the page its file has come (ux.js)
+    if dl.isdigit() and len(dl) <= 20 and "attachment" in resp.headers.get("Content-Disposition", ""):
+        resp.set_cookie("dl", dl, max_age=120, path="/", samesite="Lax", secure=request.is_secure)
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers.setdefault("Referrer-Policy", "same-origin")      # the key guide page sets no-referrer itself
@@ -938,7 +941,8 @@ def agent_page(system, cid):
         pass
     if request.method == "GET" and request.args.get("details") == "status":   # the page asks while it waits
         return jsonify(waiting=asked_at is not None, asked_at=asked_at,
-                       received_at=(details or {}).get("at"), online=bool(st and st["online"]))
+                       received_at=(details or {}).get("at"), online=bool(st and st["online"]),
+                       computer=(st or {}).get("computer") or "")
     return render_template("agent.html", c=c, tab="agent", st=st, a=settings,
                            routes=reg.AGENT_ROUTES, prefix=reg._prefix(cid), note=note, error=error,
                            ago=_ago_seconds, events=clinics.agent_events(cid), checks=clinics.sync_checks(cid, st) if st and st.get("health") else [],
@@ -2236,6 +2240,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
         c = None
     return render_template("clinic_setup.html", tab="setup", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
                            computer=clinics.agent_status(cid) if is_od and not _registry().needs_key(cid) else None,
+                           ago_text=_ago_seconds,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
                            stage_fields=STAGE_FIELDS, guess=guess, missing=missing, is_running=reg.running(cid), was_stopped=reg.stopped(cid),

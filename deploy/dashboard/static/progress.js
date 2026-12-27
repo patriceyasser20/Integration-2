@@ -60,3 +60,22 @@
       }).catch(function () {});
   }, 3000);
 })();
+/* Dec 27 (Patrice: "it keeps loading even after installing the program"): while the clinic's computer isn't connected,
+   the page asks every 5 seconds and shows it as Connected by itself. It stops after 30 minutes (the idle sign-out must
+   still come), and never takes the page away while something is being typed. */
+(function () {
+  if (!document.querySelector('#agent-status[data-wait]')) return;
+  var n = 0, timer = setInterval(function () {
+    if (++n > 360) { clearInterval(timer); return; }
+    if (document.hidden) return;
+    fetch(location.pathname + '?details=status', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var on = document.activeElement;
+        if (!d || !d.online || (on && /^(INPUT|SELECT|TEXTAREA)$/.test(on.tagName))) return;
+        clearInterval(timer);
+        if (window.keepPlace) window.keepPlace();
+        location.replace(location.pathname + '?connected=1');
+      }).catch(function () {});
+  }, 5000);
+})();

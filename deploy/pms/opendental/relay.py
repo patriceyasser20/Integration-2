@@ -284,10 +284,12 @@ def _through_agent(method, url, path, kw, cloud_if_untaken):
 
 # ── The agent side: what webhook_server.py's /agent addresses call ──
 
+on_connect = None   # Dec 27: called when the computer is heard from and wasn't connected (webhook_server: the dashboard's file)
 on_back = None      # Dec 20: called when the computer is heard from after being off (webhook_server.computer_back)
 
 
 def seen(version="", host=""):
+    connecting = not agent_online() or bool(host and str(host)[:80] != _state["host"])
     was_off = bool(_state["last_seen"]) and time.time() - _state["last_seen"] >= OFFLINE_AFTER_SECONDS
     _state["last_seen"] = time.time()
     if was_off and on_back:
@@ -299,6 +301,11 @@ def seen(version="", host=""):
         _state["version"] = str(version)[:40]
     if host:
         _state["host"] = str(host)[:80]
+    if connecting and on_connect:
+        try:
+            on_connect()
+        except Exception:
+            pass
 
 
 def take_jobs(wait=LONG_POLL_SECONDS):

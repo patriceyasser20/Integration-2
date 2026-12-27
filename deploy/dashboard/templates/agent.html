@@ -91,7 +91,7 @@
 {% elif seen %}{% set kind, state = ('closed' if 'properly' in reason else 'off'), 'Not connected' %}
 {% else %}{% set kind, state = 'wait', 'Not installed yet' %}{% endif %}
 
-<section class="cc-hero {{ kind }}" id="agent-status" aria-label="The clinic's computer">
+<section class="cc-hero {{ kind }}" id="agent-status"{{ ' data-wait="1"'|safe if has and not online }} aria-label="The clinic's computer">
   <svg class="cc-pc" viewBox="0 0 84 72" aria-hidden="true">
     <rect class="screen" x="9" y="9" width="66" height="40" rx="5"/>
     <rect class="frame" x="4" y="4" width="76" height="50" rx="9"/>
@@ -120,7 +120,7 @@
   </div>
   {% elif has and not seen %}
   <div class="cc-act">
-    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download">Download the install files</button></form>
+    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download" data-download>Download the install files</button></form>
     <ol>
       <li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
       <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
@@ -175,7 +175,7 @@
     </div>
     <div>
       {% if details and not details_wanted %}
-      <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="details_file">Download the details received {{ details_when }}</button></form>
+      <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="details_file" data-download>Download the details received {{ details_when }}</button></form>
       {% endif %}
       <form method="post" action="#agent-details" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="details" {{ 'disabled' if details_wanted }}>{{ 'Asked, waiting for the computer' if details_wanted else ('Ask again' if details else 'Send details to Profound') }}</button></form>
     </div>
@@ -195,7 +195,7 @@
         <li>Wait for <b>Done</b>.</li>
       </ol>
     </div>
-    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="download">Download the install files</button></form>
+    <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="download" data-download>Download the install files</button></form>
   </div>
   {% endif %}
 

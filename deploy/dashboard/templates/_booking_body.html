@@ -58,7 +58,7 @@
 </style>
 <p class="sub">What patients can book on the clinic's website. <span class="info" tabindex="0" aria-label="More about this page">i<span class="tip">When the clinic is open, which visits people can book and how long each takes. {% if registered %}Saving applies the changes right away.{% elif session_role == 'profound_admin' %}This clinic is set up on Render: saving shows the exact settings to put there (nothing is changed here).{% else %}Saving sends your changes to Profound, who put them live.{% endif %}</span></span></p>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
-{% if note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif note %}<div class="card" style="border-color:var(--accent)">{{ note }}</div>{% endif %}
+{% if note == 'Saved' %}<div class="saved" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</div>{% elif note %}<div class="flash" role="status">{{ note }}</div>{% endif %}
 {% if paste %}
 <div class="card"><h3 style="margin:0 0 8px">Settings to put on Render</h3>
 <p class="small muted" style="margin:0 0 8px">Render → Profound-Connector → Environment: add or change each name with its value (copy the whole value), Save, then Manual Deploy.</p>

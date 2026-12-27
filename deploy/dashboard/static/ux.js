@@ -105,8 +105,28 @@ document.addEventListener("submit", function (e) {
     if (e.defaultPrevented || !btn) return;
     btn.classList.add("busy");
     btn.setAttribute("aria-busy", "true");
+    if (btn.hasAttribute && btn.hasAttribute("data-download")) untilDownloaded(e.target, btn);
   }, 0);
 });
+// Dec 27 (Patrice: "it keeps loading even after installing the program"): a button that downloads a file (data-download)
+// gets no new page to stop its spinner. The server answers the file with a small cookie holding the form's number.
+document.addEventListener("submit", function (e) {
+  var btn = e.submitter;
+  if (!btn || !btn.hasAttribute || !btn.hasAttribute("data-download")) return;
+  var i = e.target.querySelector("input[name=dl]") || e.target.appendChild(document.createElement("input"));
+  i.type = "hidden"; i.name = "dl"; i.value = String(Date.now()) + Math.floor(Math.random() * 1000);
+});
+function untilDownloaded(form, btn) {
+  var want = "dl=" + form.querySelector("input[name=dl]").value, n = 0;
+  var t = setInterval(function () {
+    if (("; " + document.cookie + ";").indexOf("; " + want + ";") < 0 && ++n < 480) return;   // (two minutes at most)
+    clearInterval(t);
+    document.cookie = "dl=; path=/; max-age=0";
+    btn.classList.remove("busy"); btn.removeAttribute("aria-busy");
+    var bar = document.getElementById("loadbar");
+    if (bar) { bar.classList.add("done"); bar.classList.remove("on"); }
+  }, 250);
+}
 if (typeof window.addEventListener === "function") window.addEventListener("pageshow", function () {
   if (typeof document.querySelectorAll !== "function") return;
   Array.prototype.forEach.call(document.querySelectorAll("button.busy"), function (b) { b.classList.remove("busy"); b.removeAttribute("aria-busy"); });
@@ -137,4 +157,117 @@ if (typeof window.addEventListener === "function") window.addEventListener("page
     if (box) refresh(box);
   });
   if (typeof document.querySelectorAll === "function") Array.prototype.forEach.call(document.querySelectorAll("[data-hol]"), refresh);
+})();
+
+// Dec 27 (Patrice: "when i click on preview the first start or any other button that will load something, bring me back
+// to this section"): a button (or a filter link) that loads the page again leaves you at the section it's in, and the
+// page's message is shown there instead of only at the top. The same when the page refreshes by itself while something
+// runs. Kept for this tab only, used once; it holds numbers made from the titles (never a name or a message).
+(function () {
+  if (typeof document.querySelectorAll !== "function" || typeof location === "undefined" || typeof sessionStorage === "undefined"
+      || typeof window.scrollTo !== "function") return;
+  var KEY = "keep:place", CARDS = "main .card, main section[id], main [data-fold]", MSG = ".err, .saved, .flash";
+  var each = function (list, f) { Array.prototype.forEach.call(list, f); };
+  var going = false;
+  function num(t) { var h = 5381, i; t = String(t || "").replace(/\s+/g, " ").trim(); for (i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) % 4294967296; return h; }
+  function headNum(c) { var h = c.querySelector("h2, h3"); return h ? num(h.textContent) : 0; }
+  function formNum(f) { return num(String(f.getAttribute("action") || "").split("#")[0].split("?")[0]); }
+  function inSight() {   // the section being read: the first one that reaches below the top of the window
+    var hit = null;
+    each(document.querySelectorAll(CARDS), function (c) { var r = c.getBoundingClientRect(); if (!hit && r.height && r.bottom > 120 && r.top < window.innerHeight) hit = c; });
+    return hit;
+  }
+  function save(card, form, kind) {
+    var top = card ? card.getBoundingClientRect().top : 0;
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({at: Date.now(), kind: kind, path: location.pathname, title: num(document.title), hash: location.hash,
+        y: window.pageYOffset, id: card && card.id || "", head: card ? headNum(card) : 0, top: top,
+        form: form ? formNum(form) : 0, formTop: form ? form.getBoundingClientRect().top : 0}));
+    } catch (e) {}
+  }
+  function forget() { try { sessionStorage.removeItem(KEY); } catch (e) {} }
+  window.keepPlace = function () { going = true; save(inSight(), null, "refresh"); };
+
+  document.addEventListener("submit", function (e) {
+    var f = e.target, by = e.submitter || f;
+    setTimeout(function () {
+      if (e.defaultPrevented || (by.hasAttribute && by.hasAttribute("data-download"))) return;
+      going = true;
+      save(by.closest && by.closest(CARDS), f, "press");
+    }, 0);
+  });
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (a.target && a.target !== "_self")) return;
+    if (a.pathname === location.pathname && a.search === location.search && a.hash) return;   // a jump on this page
+    going = true;
+    if (a.closest("main") && a.host === location.host && a.pathname === location.pathname && a.search !== location.search && !a.hash) save(a.closest(CARDS), null, "press");
+    else forget();
+  });
+  var opened = Date.now();
+  window.addEventListener("pagehide", function () {   // the page's own refresh: nothing was pressed, and its time was up
+    var m = document.querySelector('meta[http-equiv="refresh"]');
+    if (!going && m && Date.now() - opened > (parseInt(m.getAttribute("content"), 10) - 2) * 1000) save(inSight(), null, "refresh");
+  });
+  window.addEventListener("pageshow", function (e) { going = false; if (e.persisted) forget(); });
+
+  var was = null;
+  try { was = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (e) {}
+  forget();
+  if (!was || Date.now() - was.at > (was.kind === "press" ? 180000 : 60000)) return;
+  if (was.path !== location.pathname && was.title !== num(document.title)) return;       // another page came
+  if (location.hash && !(was.kind === "refresh" && was.hash === location.hash)) return;   // the server chose the place
+
+  var card = was.id ? document.getElementById(was.id) : null, form = null, msg = null;
+  if (!card && was.head) each(document.querySelectorAll(CARDS), function (c) { if (!card && headNum(c) === was.head) card = c; });
+  if (was.form) each((card || document).querySelectorAll("form"), function (f) { if (!form && formNum(f) === was.form) form = f; });
+  if (was.kind === "press" && was.y > 0) {
+    each(document.querySelectorAll("main .err, main .saved, main .flash"), function (m) {
+      if (m.hidden || m.closest(".card") || (!form && !card)) return;   // (one inside a section is already in its place)
+      if (card && !m.classList.contains("err") && card.querySelector(".runbox")) return;   // ("Working on it..." says it there)
+      msg = m;
+      if (form) form.parentNode.insertBefore(m, form);
+      else if (card) { var h = card.querySelector(":scope > h2, :scope > h3, :scope > .shead"); card.insertBefore(m, h ? h.nextSibling : card.firstChild); }
+    });
+    if (!msg && card) msg = card.querySelector(MSG);
+    if (msg && card && card.contains(msg)) { card.classList.remove("folded"); }
+  }
+  function go(y) { window.scrollTo({top: Math.max(0, y), behavior: "instant"}); }
+  function place() {
+    var spot = was.kind === "press" && form && form.getBoundingClientRect().height ? form : card;
+    if (spot) go(window.pageYOffset + spot.getBoundingClientRect().top - (spot === form ? was.formTop : was.top));
+    else go(was.y);
+    if (!msg) return;
+    var r = msg.getBoundingClientRect();
+    if (r.height && (r.top < 80 || r.bottom > window.innerHeight - 20)) go(window.pageYOffset + r.top - 110);
+  }
+  var moved = false;
+  ["wheel", "touchstart", "keydown", "mousedown"].forEach(function (t) { window.addEventListener(t, function () { moved = true; }, {passive: true}); });
+  place();
+  window.addEventListener("load", function () { if (!moved) setTimeout(function () { if (!moved) place(); }, 0); });   // the fonts may have moved things
+})();
+
+/* Dec 27: the Setup page's step 1 changes to connected by itself (as the Clinic computer page does, progress.js), but only its line changes: the page may hold things not saved yet. */
+(function () {
+  if (typeof document.getElementById !== 'function') return;
+  var line = document.getElementById('pc-line');
+  if (!line || !line.dataset.ask) return;
+  var n = 0, timer = setInterval(function () {
+    if (++n > 360) { clearInterval(timer); return; }
+    if (document.hidden) return;
+    fetch(line.dataset.ask, {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.online) return;
+        clearInterval(timer);
+        line.textContent = "The clinic's computer is connected" + (d.computer ? ' (' + d.computer + ')' : '') + '.';
+        [line, line.parentNode.querySelector('h3')].forEach(function (x) {
+          var dot = x && x.querySelector('.dot');
+          if (!dot) { dot = document.createElement('span'); x.insertBefore(dot, x.firstChild); }
+          dot.className = 'dot green';
+        });
+        var b = document.getElementById('pc-button');
+        if (b) { b.textContent = "See the clinic's computer"; b.className = 'ghost'; }
+      }).catch(function () {});
+  }, 5000);
 })();

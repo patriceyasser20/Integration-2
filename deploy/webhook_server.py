@@ -37,6 +37,7 @@ RUN
   python webhook_server.py
 """
 
+import hashlib
 import hmac
 import json
 import os
@@ -1058,6 +1059,7 @@ def _agent_beat():
             return None
         st = relay.status()
         beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs", "update")}
+        beat["of"] = hashlib.sha256(relay.token().encode()).hexdigest()[:12]   # whose contact this is (not the token)
         h = st.get("health")
         if isinstance(h, dict):   # Dec 20: the computer's checks, for the dashboard and the daytime alerts
             beat["health"] = {k: h.get(k) for k in ("opendental", "database", "disk_free_gb", "disk_free_pct",
@@ -1069,13 +1071,35 @@ def _agent_beat():
         return None
 
 
+_beat_now = threading.Event()
+
+
+def _last_contact(agent, old):
+    """Dec 27: this copy of the program has just started (Start, a Save, a deploy) and its computer hasn't called it yet.
+    The contact the copy before it wrote is kept, else the dashboard says "isn't connected yet" of a connected computer.
+    It ages like any other: a computer that is really off is shown as off 3 minutes after its last contact. Not kept
+    after new install files (another token)."""
+    if agent.get("last_seen") or not isinstance(old, dict) or not old.get("last_seen") or old.get("of") != agent.get("of"):
+        return agent
+    return dict(agent, **{k: old.get(k) for k in ("last_seen", "version", "computer", "health") if old.get(k)})
+
+
 def start_heartbeat():
     """Every minute: heartbeat.json in the clinic's folder says this copy of the sync is alive. The dashboard's
     Overview shows green / amber / red from it. No patient data in it."""
     import json
+    try:
+        with open("heartbeat.json") as f:
+            before = json.load(f).get("agent")
+    except (OSError, ValueError, AttributeError):
+        before = None
+    if PMS.has_pms:
+        from pms.opendental import relay
+        relay.on_connect = _beat_now.set      # its computer connects: written now, not at the next minute
 
     def loop():
         while True:
+            _beat_now.clear()
             try:
                 beat = {"at": time.time(), "pms": PMS.label, "queued": work.qsize() + slow_work.qsize(),
                         "pms_down_since": pms_health.down_since()}   # Dec 4: for the alert email
@@ -1083,13 +1107,13 @@ def start_heartbeat():
                     beat["setup"] = True    # not started yet: the dashboard doesn't call it running
                 agent = _agent_beat()
                 if agent:
-                    beat["agent"] = agent   # Dec 15: the dashboard's "Agent online / last seen" and its alert
+                    beat["agent"] = _last_contact(agent, before)   # Dec 15: the dashboard's "Agent online / last seen" and its alert
                 with open("heartbeat.json.tmp", "w") as f:
                     json.dump(beat, f)
                 os.replace("heartbeat.json.tmp", "heartbeat.json")
             except Exception:
                 pass
-            time.sleep(60)
+            _beat_now.wait(60)
     threading.Thread(target=loop, name="heartbeat", daemon=True).start()
 
 
