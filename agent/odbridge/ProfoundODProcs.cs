@@ -213,7 +213,7 @@ namespace Profound
                 IntPtr sched; View view;
                 Grid g = Show(main, markDay, moveFrom, moveFromChair, moveMinutes, out sched, out view);
                 if (g == null) return 1;
-                int[] pt = PointFor(g, view, moveFrom, moveFromChair, moveMinutes);
+                int[] pt = PointOf(main, sched, g, view, markDay, moveFrom, moveFromChair, moveMinutes);
                 if (pt == null) return 1;
                 string err;
                 Func<string, IntPtr> open = delegate (string step)

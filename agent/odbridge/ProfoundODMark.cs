@@ -59,6 +59,24 @@ namespace Profound
 
         public float ChairLeft(int i) { return Left + i * ColumnWidth - HScroll; }
 
+        // Two appointments at once (Open Dental's ControlApptPanel.PlaceAppointments, HitTestAppt): it draws them side by side,
+        // and keeps 3 pixels at the chair's right edge free. A double-click there is always a NEW appointment.
+        public int NewSpotX(int i) { return (int)Math.Ceiling(ChairLeft(i + 1)) - 2; }
+
+        // Where the appointment can be when `others` share its time: the middles of the halves, thirds, ... (more parts than
+        // appointments happen when those overlap others again). Which one it is, only a click tells.
+        public List<int> SharedX(int i, int others)
+        {
+            var list = new List<int>();
+            for (int parts = others + 1; parts <= others + 3; parts++)
+                for (int k = 0; k < parts; k++)
+                {
+                    int x = (int)Math.Round(ChairLeft(i) + (ColumnWidth - 3) * (k + 0.5f) / parts);
+                    if (!list.Contains(x)) list.Add(x);
+                }
+            return list;
+        }
+
         // Open Dental's YPosToTime, then RoundTimeDown to the increment (what a double-click books)
         public TimeSpan TimeAt(int y)
         {
@@ -261,6 +279,7 @@ namespace Profound
         public int MinutesPerIncrement;
         public Dictionary<long, string> ChairName = new Dictionary<long, string>();
         public Dictionary<long, List<int[]>> BusyByChair = new Dictionary<long, List<int[]>>();
+        public Dictionary<long, List<int[]>> BlockedByChair = new Dictionary<long, List<int[]>>();      // the blockouts only
         public List<View> Views = new List<View>();
         public List<string> Skipped = new List<string>();
         public int Appointments, Blockouts;
@@ -303,6 +322,7 @@ namespace Profound
                     order.Add(n);
                     d.ChairName[n] = Convert.ToString(r[1]);
                     d.BusyByChair[n] = new List<int[]>();
+                    d.BlockedByChair[n] = new List<int[]>();
                 }
                 var none = new View { Name = "None (all chairs)" };
                 none.Chairs.AddRange(order);
@@ -357,6 +377,7 @@ namespace Profound
                     long op = Convert.ToInt64(r[0]);
                     if (!d.BusyByChair.ContainsKey(op)) continue;
                     d.BusyByChair[op].Add(new[] { Minutes(r[1]), Minutes(r[2]) });
+                    d.BlockedByChair[op].Add(new[] { Minutes(r[1]), Minutes(r[2]) });
                     d.Blockouts++;
                 }
             }
@@ -463,6 +484,29 @@ namespace Profound
         }
 
         // Press a button: the screen-reader way (Invoke) when offered, else a click in its middle.
+        // The clinic lets this chair hold two appointments at once (the dashboard's "Allow double booking", the job's double=yes).
+        // Open Dental's own setting can forbid it: then it's a chair like any other.
+        static bool bookDouble;
+
+        static void MayDouble(bool wanted)
+        {
+            bookDouble = wanted;
+            if (!wanted) return;
+            using (IDbConnection con = OwnLogin.OpenDatabase())
+                bookDouble = Convert.ToString(OwnLogin.Scalar(con, "SELECT ValueString FROM preference WHERE PrefName='ApptsAllowOverlap'")) != "0";
+            Say(bookDouble ? "     this chair may hold two appointments at once" : "--   This chair may hold two at once, but Open Dental is set not to allow that");
+        }
+
+        // Edit Appointment's title ends with the chair's short name ("... 9:00:00 AM | OP-1"). The click for a double booking is at
+        // the chair's very edge, so this is looked at before Save.
+        static bool RightChair(string title)
+        {
+            int i = title.LastIndexOf(" | ");
+            if (i < 0) return true;
+            using (IDbConnection con = OwnLogin.OpenDatabase())
+                return title.Substring(i + 3).Trim().StartsWith(Convert.ToString(OwnLogin.Scalar(con, "SELECT Abbrev FROM operatory WHERE OperatoryNum=" + expectedChair)).Trim());
+        }
+
         static bool timeTaken;            // the booking's time isn't free (any more): the job's answer is "taken"
 
         // The last look before Save. When it can't be read, Save goes on: the server looks once more afterwards.
@@ -479,6 +523,7 @@ namespace Profound
 
         static bool TakenNow(DateTime start, long chair)
         {
+            if (bookDouble) return false;
             try { using (IDbConnection con = OwnLogin.OpenDatabase()) return Day.TakenBySomebodyElse(con, start, bookMinutes, chair, bookPat); }
             catch (Exception) { return false; }
         }
@@ -780,6 +825,7 @@ namespace Profound
                     var tb = new StringBuilder(512); GetWindowText(found, tb, tb.Capacity); title = tb.ToString();
                     if (!HasDate(title, expectedStart) || !HasTime(title, expectedStart) || !IsEditFor(title))
                         Say("STOPPED: Edit Appointment isn't for " + bookName + " on " + d1 + " " + t1 + " (it says \"" + title + "\"); not saving");
+                    else if (bookDouble && !RightChair(title)) Say("STOPPED: Edit Appointment isn't for " + ChairName(expectedChair) + " (it says \"" + title + "\"); not saving");
                     else
                     {
                         IntPtr save = IntPtr.Zero;
@@ -810,7 +856,7 @@ namespace Profound
                     createPressed = PressCreateNew(found);
                     if (createPressed) continue;      // don't close it: Edit Appointment opens from it
                 }
-                if (bookMode && !pressed && WindowText(found) == "Select Patient" && JustTaken()) newPatStopped = newPatMode;      // closed below as Cancel
+                if (bookMode && !pressed && JustTaken()) newPatStopped = newPatMode;      // closed below as Cancel (the click can also have opened the front desk's own)
                 if (!timeTaken && newPatMode && !pressed && WindowText(found) == "Select Patient")
                 {
                     Say("");
@@ -929,7 +975,7 @@ namespace Profound
                 string at = markDay.Date.AddMinutes(bookAt).ToString("h:mm tt", CultureInfo.InvariantCulture);
                 string no = bookChair < 0 ? "there's no chair called \"" + bookChairName + "\""
                     : bookAt % markDay.MinutesPerIncrement != 0 ? at + " isn't on Open Dental's " + markDay.MinutesPerIncrement + "-minute steps" : null;
-                if (no == null) foreach (int[] b in markDay.BusyByChair[bookChair]) if (b[0] < bookAt + bookMinutes && bookAt < b[1]) no = at + " in " + ChairName(bookChair) + " isn't free for " + bookMinutes + " minutes";
+                if (no == null) foreach (int[] b in (bookDouble ? markDay.BlockedByChair : markDay.BusyByChair)[bookChair]) if (b[0] < bookAt + bookMinutes && bookAt < b[1]) no = at + " in " + ChairName(bookChair) + " isn't free for " + bookMinutes + " minutes";
                 if (no != null && bookChair >= 0) timeTaken = TakenNow(markDay.Date.AddMinutes(bookAt), bookChair);     // by an appointment, not a blockout
                 if (no != null) { Say("STOPPED: " + no); Save(); return 1; }
                 Say("OK   0b. " + at + " in " + ChairName(bookChair) + " is free for " + bookMinutes + " minutes");
@@ -1112,7 +1158,7 @@ namespace Profound
                 expectedChair = shown.Chairs[chair];
                 float top = g.Y(t), bottom = g.Y(t.Add(TimeSpan.FromMinutes(30)));
                 float left = g.ChairLeft(chair), right = g.ChairLeft(chair + 1);
-                int clickX = (int)Math.Round(left + g.ColumnWidth / 2), clickY = (int)Math.Round(top + g.RowHeight / 2);
+                int clickX = bookDouble ? g.NewSpotX(chair) : (int)Math.Round(left + g.ColumnWidth / 2), clickY = (int)Math.Round(top + g.RowHeight / 2);
                 TimeSpan back = g.TimeAt(clickY);
                 int backChair = g.ChairAt(clickX);
                 bool roundTrip = back == t && backChair == chair;

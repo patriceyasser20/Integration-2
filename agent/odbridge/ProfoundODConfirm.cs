@@ -133,7 +133,7 @@ namespace Profound
                 IntPtr sched; View view;
                 Grid g = Show(main, markDay, moveFrom, moveFromChair, moveMinutes, out sched, out view);
                 if (g == null) return 1;
-                int[] p = PointFor(g, view, moveFrom, moveFromChair, moveMinutes);
+                int[] p = PointOf(main, sched, g, view, markDay, moveFrom, moveFromChair, moveMinutes);
                 if (p == null) return 1;
                 if (g.TimeAt(p[1]) != TimeSpan.FromMinutes(moveFrom.Hour * 60 + moveFrom.Minute)) { Say("STOPPED: the click point isn't on the appointment's start"); return 1; }
 

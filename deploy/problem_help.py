@@ -75,6 +75,8 @@ REASONS = [
     (r"isn't free for|time is taken|already occupied|isn't free\b.*minutes", "That time isn't free in {pms} for the whole appointment.",
      "Look at that time in {pms}. If this patient is already there, press Mark resolved. If someone else is, call the patient to "
      "agree on another time.", "clinic", "", False),
+    (r"can't be told apart", "The patient is in {pms} twice at that time, in the same chair, so the program can't tell the two apart.",
+     "Look at that time in {pms} and take one of the two off by hand. Keep the one with the right details.", "clinic", "", False),
     (r"on the Unscheduled List: say", "The appointment is on Open Dental's Unscheduled List, without a chair.",
      "Put it back on the schedule in Open Dental by hand.", "clinic", "", False),
     (r"no chair|no such chair|chair called|chair isn't shown|isn't in the view shown|line up with the picture|show different chairs|which chair",
@@ -330,10 +332,11 @@ def _other(kind, text, about):
     if kind == "waited_taken":
         return ("Booking cancelled", f"The online booking{f' for {when}' if when else ''} was cancelled.",
                 {"just": "That time was just taken in {pms}, while the booking was being added.",
-                 "both": "That time was just taken in {pms}, by an appointment saved at the same moment. That one stays."}.get(
+                 "both": "That time was just taken in {pms}, by an appointment saved at the same moment. That one stays.",
+                 "moved": "It was moved in GHL to a time that's already taken in {pms}."}.get(
                     str(about.get("how")), "It was waiting to go into {pms}, and meanwhile someone else got that time there."),
                 "Please call the patient to book another time: they think they are booked."
-                + (" Their appointment is on {pms}'s Unscheduled List." if about.get("how") == "both" else ""), "clinic", "")
+                + (" Their appointment is on {pms}'s Unscheduled List." if about.get("how") in ("both", "moved") else ""), "clinic", "")
     if kind == "move_stuck":
         frm, to = str(about.get("frm") or ""), str(about.get("to") or "")
         span = f" from {frm} to {to}" if frm and to else ""

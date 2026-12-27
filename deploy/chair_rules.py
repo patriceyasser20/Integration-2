@@ -2,6 +2,8 @@
 
 DOUBLE_BOOK_OPS: the chairs (Open Dental operatory numbers / Oryx calendar ids) where two appointments may share a time.
 On those chairs the booking form still offers a taken time, and a double booking made in Open Dental is left as it is.
+Dec 27: an online booking (or a move in GHL) onto a taken time is written there too; before, the sync cancelled it again.
+Only another appointment of the same patient at that time still stops it.
 Every other chair: a taken time isn't offered, and a double booking made in Open Dental goes to the Unscheduled List.
 Not set at all (a clinic not saved since): the clinic's old one switch, PREVENT_DOUBLE_BOOKING (False = every chair).
 """
@@ -29,6 +31,12 @@ def double_ok(op):
     if ops is None:
         return getattr(config, "PREVENT_DOUBLE_BOOKING", True) is False
     return str(op) in ops
+
+
+def any_double():
+    """True when at least one chair may hold two appointments at once."""
+    ops = allowed_ops()
+    return getattr(config, "PREVENT_DOUBLE_BOOKING", True) is False if ops is None else bool(ops)
 
 
 def any_guarded():

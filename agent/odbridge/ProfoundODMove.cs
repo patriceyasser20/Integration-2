@@ -114,7 +114,7 @@ namespace Profound
             moveSame = !moveResume && moveTo == moveFrom && moveToChair == moveFromChair;
             if (!moveResume && !to.ChairName.ContainsKey(moveFromChair)) { Say("STOPPED: the appointment's chair isn't shown in Open Dental"); return false; }
             int s = moveTo.Hour * 60 + moveTo.Minute;
-            foreach (int[] b in to.BusyByChair[moveToChair])
+            foreach (int[] b in (bookDouble ? to.BlockedByChair : to.BusyByChair)[moveToChair])
             {
                 bool itself = !moveResume && moveTo.Date == moveFrom.Date && moveToChair == moveFromChair && b[0] == moveFrom.Hour * 60 + moveFrom.Minute;
                 if (!itself && b[0] < s + moveMinutes && s < b[1])
@@ -237,6 +237,58 @@ namespace Profound
             return new[] { x, y };
         }
 
+        // Where to click the appointment itself (moveApt). Alone in its time: the middle of its chair. When others share it, Open
+        // Dental draws them side by side, and the middle can be somebody else's: each place it can be is clicked (which only
+        // selects) until Open Dental's own title names this patient. Not found, or it can't be told apart: stop, nothing changed.
+        static int[] PointOf(IntPtr main, IntPtr sched, Grid g, View v, Day day, DateTime start, long chair, int minutes)
+        {
+            int[] p = PointFor(g, v, start, chair, minutes);
+            if (p == null) return null;
+            int others = 0;
+            using (IDbConnection con = OwnLogin.OpenDatabase())
+            {
+                object[] me = OwnLogin.Rows(con, "SELECT LName, FName FROM patient WHERE PatNum=" + bookPat)[0];
+                foreach (object[] r in OwnLogin.Rows(con, "SELECT a.PatNum, p.LName, p.FName, a.AptDateTime, CHAR_LENGTH(a.Pattern) FROM appointment a JOIN patient p ON p.PatNum=a.PatNum WHERE a.AptDateTime>='"
+                                                          + start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "' AND a.AptDateTime<'" + start.Date.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                                                          + "' AND a.Op=" + chair + " AND a.AptNum<>" + moveApt + " AND a.AptStatus IN (1,2,4,5,7,8)"))
+                {
+                    DateTime s = Convert.ToDateTime(r[3]), e = s.AddMinutes(Math.Max(5, Convert.ToInt32(r[4]) * 5));
+                    if (s >= start.AddMinutes(minutes) || start >= e) continue;
+                    others++;
+                    if (Convert.ToInt64(r[0]) == bookPat || (Convert.ToString(r[1]) == Convert.ToString(me[0]) && Convert.ToString(r[2]) == Convert.ToString(me[1])))
+                    { Say("STOPPED: two appointments of the same patient (or of the same name) share that time and chair; they can't be told apart"); return null; }
+                }
+            }
+            if (others == 0) return p;
+            Say("     " + others + " other appointment(s) share its time in " + ChairName(chair) + ": Open Dental draws them side by side");
+            IntPtr scroll, list = FindConfirmList(main, out scroll);
+            if (list == IntPtr.Zero) { Say("STOPPED: the Confirmation Status list wasn't found"); return null; }
+            RECT lr; GetWindowRect(list, out lr);
+            int bar = 0;
+            if (scroll != IntPtr.Zero) { RECT sr; GetWindowRect(scroll, out sr); bar = sr.Right - sr.Left; }
+            foreach (int x in g.SharedX(v.Chairs.IndexOf(chair), others))
+            {
+                ClearSelection(sched, g, v, day);
+                if (!Until(3, delegate () { return !HasInk(main, lr, bar + 4); })) continue;      // greyed out: nothing selected
+                IntPtr at = Pos(x, p[1]);
+                PostMessage(sched, WM_MOUSEMOVE, IntPtr.Zero, at);
+                PostMessage(sched, WM_LBUTTONDOWN, new IntPtr(1), at);
+                PostMessage(sched, WM_LBUTTONUP, IntPtr.Zero, at);
+                if (!Until(3, delegate () { return HasInk(main, lr, bar + 4); })) continue;       // an empty spot
+                if (!Until(1.5, delegate () { return NamesPatient(FullTitle(main), bookLF); })) continue;      // somebody else's
+                Say("OK   It's the one at (" + x + ", " + p[1] + "): Open Dental's title names the patient");
+                return new[] { x, p[1] };
+            }
+            Say("STOPPED: the appointment wasn't found among the ones that share its time");
+            return null;
+        }
+
+        // "Open Dental {Admin} - raul, yasmani - 89 - ...": the patient of the selected appointment
+        public static bool NamesPatient(string title, string nameLF)
+        {
+            return nameLF.Trim() != "" && (title + " - ").IndexOf(" - " + nameLF.Trim() + " - ", StringComparison.Ordinal) >= 0;
+        }
+
         // Clears the selection with one click on an empty spot (selects nothing, changes nothing). Open Dental turns its
         // buttons on only when a DIFFERENT appointment gets selected (contrApptPanel_SelectedApptChanged: AptNumNew !=
         // AptNumOld); on the kept copy the job before may have left this same appointment selected.
@@ -342,7 +394,7 @@ namespace Profound
             IntPtr sched; View view;
             Grid g = Show(main, markDay, moveFrom, moveFromChair, moveMinutesNow, out sched, out view);
             if (g == null) return 1;
-            int[] p = PointFor(g, view, moveFrom, moveFromChair, moveMinutesNow);
+            int[] p = PointOf(main, sched, g, view, markDay, moveFrom, moveFromChair, moveMinutesNow);
             if (p == null) return 1;
             IntPtr at = Pos(p[0], p[1]);
             PostMessage(sched, WM_MOUSEMOVE, IntPtr.Zero, at);
@@ -402,7 +454,7 @@ namespace Profound
                 markDay = fromDay;
                 g = Show(main, fromDay, moveFrom, moveFromChair, moveMinutes, out sched, out view);
                 if (g == null) return 1;
-                p = PointFor(g, view, moveFrom, moveFromChair, moveMinutesNow);
+                p = PointOf(main, sched, g, view, fromDay, moveFrom, moveFromChair, moveMinutesNow);
                 if (p == null) return 1;
                 if (g.TimeAt(p[1]) != TimeSpan.FromMinutes(moveFrom.Hour * 60 + moveFrom.Minute)) { Say("STOPPED: the click point isn't on the appointment's start"); return 1; }
                 at = Pos(p[0], p[1]);
@@ -445,6 +497,7 @@ namespace Profound
                 if (g == null) return 1;
                 p = PointFor(g, view, moveTo, moveToChair, moveMinutes);
                 if (p == null) return 1;
+                if (bookDouble) p[0] = g.NewSpotX(view.Chairs.IndexOf(moveToChair));      // another one can be there already
                 at = Pos(p[0], p[1]);
                 PostMessage(sched, WM_MOUSEMOVE, IntPtr.Zero, at);
                 PostMessage(sched, WM_LBUTTONDOWN, new IntPtr(1), at);

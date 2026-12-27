@@ -19,6 +19,7 @@ import threading
 from contextlib import contextmanager
 
 import requests
+import chair_rules
 import config
 
 from pms.opendental import relay
@@ -61,7 +62,8 @@ class OpenDentalClient:
     def _slot(when, prov, op, pattern, codes):
         pattern = pattern or getattr(config, "OPENDENTAL_DEFAULT_APPT_PATTERN", "//XXXXXXXX//")
         return {"date": str(when)[:10], "time": str(when)[11:16], "prov": prov, "chair": op, "pattern": pattern,
-                "codes": " ".join(codes or [str(config.OPENDENTAL_DEFAULT_PROC_CODE)])}
+                "codes": " ".join(codes or [str(config.OPENDENTAL_DEFAULT_PROC_CODE)]),
+                "double": "yes" if chair_rules.double_ok(op) else ""}        # this chair may hold two at once
 
     def _new_patient_job(self, first_name, last_name, phone, email, birthdate, gender):
         b = _booking.now
@@ -528,8 +530,9 @@ class OpenDentalClient:
         """Move an existing appointment to a new date/time (and, if `pattern`
         is given, change its length: one character = 5 minutes)."""
         if self.whole_jobs():
+            double = chair_rules.any_double() and chair_rules.double_ok((self.get_appointment(apt_num) or {}).get("Op"))
             relay.program_job({"do": "move", "apt": apt_num, "date": str(apt_datetime)[:10],
-                               "time": str(apt_datetime)[11:16], "pattern": pattern or ""})
+                               "time": str(apt_datetime)[11:16], "pattern": pattern or "", "double": "yes" if double else ""})
             return self.get_appointment(apt_num)
         body = {"AptDateTime": apt_datetime}
         if pattern:

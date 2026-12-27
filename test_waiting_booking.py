@@ -488,6 +488,111 @@ check("Y10: the front desk booked this very patient at that time: one appointmen
       pats == {4242} and sorted(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) == [False, True] and od4.appts[9001]["AptStatus"] == "Scheduled"
       and cs._state()["ghl"]["Y10"]["apt_num"] == 9001 and ghl.events["Y10"]["appointmentStatus"] != "cancelled" and not told("Y10"))
 
+print("--- 11. (Dec 27) the same, when something also fails halfway")
+
+
+def fresh(num, **how):
+    """A clinic of its own, with appointment numbers no other test has (as in real life)."""
+    o_ = BusyDesk()
+    o_.n = num
+    for k_, v_ in how.items(): setattr(o_, k_, v_)
+    return o_
+
+
+def standing(o_, n): return o_.appts[n]["AptStatus"] == "Scheduled"
+
+
+for eid, first_heard in (("Z1", False), ("Z2", True)):
+    day_ = f"2027-08-0{eid[1]}"
+    od4 = fresh(200000 + 100 * int(eid[1]), times=1, why=said_no("it stopped"))
+    online(eid, day_)
+    od4.patients.append({"PatNum": 4242, "FName": "Olive", "LName": "Online" + eid, "WirelessPhone": "5550004444", "Email": f"{eid}@x.com"})
+    od4.desk = desk_appt(day_, pat=4242)
+    again(eid, od4)
+    mine = next(n for n in od4.appts if n != 9001)
+    if first_heard: cs.od_overlap_guard(9001, od4, ghl)
+    again(eid, od4)
+    check(f"{eid}: the booking's own next try takes ours off", not standing(od4, mine) and standing(od4, 9001))
+    cs.od_overlap_guard(9001, od4, ghl)
+    check(f"{eid}: the front desk booked this very patient, and taking ours off failed once: theirs stays, ours goes, still booked in GHL",
+          standing(od4, 9001) and not standing(od4, mine) and ghl.events[eid]["appointmentStatus"] == "confirmed"
+          and cs._state()["ghl"][eid]["apt_num"] == 9001 and "drop" not in cs._state()["ghl"][eid] and not told(eid))
+
+
+class LostAnswer(BusyDesk):
+    """Saved in Open Dental, but the program's answer never arrived."""
+    lost = True
+    def create_appointment(self, *a, **k):
+        r = super().create_appointment(*a, **k)
+        if self.lost:
+            self.lost = False
+            raise said_no("it stopped halfway")
+        return r
+
+
+od4 = LostAnswer(); od4.n = 200300; online("Z3", "2027-08-03"); od4.desk = desk_appt("2027-08-03")
+again("Z3", od4)
+mine = next(n for n in od4.appts if n != 9001)
+again("Z3", od4)
+cs.od_overlap_guard(9001, od4, ghl)
+check("Z3: ours was saved, its answer got lost, and the front desk took the time: theirs stays, the clinic is told",
+      standing(od4, 9001) and not standing(od4, mine) and ghl.events["Z3"]["appointmentStatus"] == "cancelled" and told("Z3").get("about", {}).get("how") == "both")
+od4 = LostAnswer(); od4.n = 200400; online("Z4", "2027-08-04"); again("Z4", od4)
+check("Z4: ...and nobody took it: found again, booked once", again("Z4", od4) is None and len(od4.appts) == 1
+      and ghl.events["Z4"]["appointmentStatus"] == "confirmed" and not told("Z4"))
+
+od4 = fresh(200500); online("Z5", "2027-08-05"); od4.desk = desk_appt("2027-08-05")
+works = ghl.set_calendar_appointment_status
+def ghl_down(*a): raise said_no("GHL is down")
+ghl.set_calendar_appointment_status = ghl_down
+stopped = again("Z5", od4)
+ghl.set_calendar_appointment_status = works
+check("Z5: GHL doesn't answer when the booking must be cancelled there: tried again, and the clinic knows already", stopped is not None and bool(told("Z5")))
+check("Z5: the next try cancels it in GHL", again("Z5", od4) is None and ghl.events["Z5"]["appointmentStatus"] == "cancelled"
+      and "Z5" not in cs._state()["ghl"] and standing(od4, 9001))
+
+od4 = fresh(200550); online("Z7", "2027-08-09"); od4.desk = desk_appt("2027-08-09")
+ghl.set_calendar_appointment_status = ghl_down
+for _ in range(4): again("Z7", od4)
+ghl.set_calendar_appointment_status = works
+cs._compare_linked("Z7", cs._state()["ghl"]["Z7"], "2027-01-01", od4, ghl)
+check("Z7: every quick try failed: the regular catch-up finishes it", ghl.events["Z7"]["appointmentStatus"] == "cancelled" and "Z7" not in cs._state()["ghl"])
+
+od4 = fresh(200600); online("Z6", "2027-08-06"); again("Z6", od4)
+od4.appts[9001] = desk_appt("2027-08-06", at="14:00"); online("Z6", "2027-08-06", "14:00", "14:30")
+again("Z6", od4)
+check("Z6: moved in GHL to a time that's taken: cancelled as before, and now the clinic is told", ghl.events["Z6"]["appointmentStatus"] == "cancelled"
+      and standing(od4, 9001) and told("Z6").get("about", {}).get("how") == "moved" and told("Z6")["patient"]["name"] == "Olive OnlineZ6")
+
+print("--- 12. (Dec 27) chairs that allow double booking, and the front desk taking its own copy off")
+config.DOUBLE_BOOK_OPS = [1]
+od4 = fresh(200700); online("Z8", "2027-08-10"); od4.appts[9001] = desk_appt("2027-08-10")
+again("Z8", od4)
+check("Z8: the time has one already: the online booking is added next to it, nobody is called", len(od4.appts) == 2
+      and all(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) and ghl.events["Z8"]["appointmentStatus"] == "confirmed" and not told("Z8"))
+od4.appts[9002] = desk_appt("2027-08-10", at="14:00", num=9002); online("Z8", "2027-08-10", "14:00", "14:30"); again("Z8", od4)
+check("Z8: moved in GHL onto another one: both stay", od4.appts[cs._state()["ghl"]["Z8"]["apt_num"]]["AptDateTime"].endswith("14:00:00")
+      and all(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) and not told("Z8"))
+od4 = fresh(200800); online("Z9", "2027-08-11")
+od4.patients.append({"PatNum": 4242, "FName": "Olive", "LName": "OnlineZ9", "WirelessPhone": "5550004444", "Email": "Z9@x.com"})
+od4.appts[9001] = desk_appt("2027-08-11", op=2, pat=4242)
+again("Z9", od4)
+check("Z9: this very patient has another appointment then: still not twice", ghl.events["Z9"]["appointmentStatus"] == "cancelled" and len(od4.appts) == 1)
+config.DOUBLE_BOOK_OPS = [2]
+od4 = fresh(200900); online("Z10", "2027-08-12"); od4.appts[9001] = desk_appt("2027-08-12"); again("Z10", od4)
+check("Z10: only another chair allows it: cancelled and told, as before", ghl.events["Z10"]["appointmentStatus"] == "cancelled" and bool(told("Z10")))
+del config.DOUBLE_BOOK_OPS
+
+od4 = fresh(201000, times=1, why=said_no("the two can't be told apart", 409)); online("Z11", "2027-08-13")
+od4.patients.append({"PatNum": 4242, "FName": "Olive", "LName": "OnlineZ11", "WirelessPhone": "5550004444", "Email": "Z11@x.com"})
+od4.desk = desk_appt("2027-08-13", pat=4242)
+again("Z11", od4)
+mine = next(n for n in od4.appts if n != 9001)
+od4.appts[9001]["AptStatus"] = "Broken"
+again("Z11", od4)
+check("Z11: the same patient twice, and the front desk takes THEIR one off: ours is the booking again", standing(od4, mine)
+      and cs._state()["ghl"]["Z11"]["apt_num"] == mine and "drop" not in cs._state()["ghl"]["Z11"] and ghl.events["Z11"]["appointmentStatus"] == "confirmed")
+
 print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402
 sys.exit(1 if failed else 0)

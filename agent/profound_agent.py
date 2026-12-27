@@ -57,7 +57,7 @@ try:
 except ImportError:
     from agent import notice
 
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 

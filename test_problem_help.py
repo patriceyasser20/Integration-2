@@ -150,6 +150,8 @@ for kind, words in [("waited_taken", "call the patient"), ("move_stuck", "Unsche
 both, just = (other("waited_taken", when="2026-12-23 15:30", how=x) for x in ("both", "just"))
 check("its time was just taken: says so, and where the appointment is when it was in already", plain(both) and plain(just)
       and "just taken" in both["why"] and "just taken" in just["why"] and "Unscheduled List" in both["todo"] and "Unscheduled" not in just["todo"])
+moved = other("waited_taken", when="2026-12-23 15:30", how="moved")
+check("moved in GHL to a taken time: says that", plain(moved) and "moved" in moved["why"] and "Unscheduled List" in moved["todo"])
 check("the stuck move names both times", "9:00 AM" in other("move_stuck", frm="Wed Jan 13, 9:00 AM", to="Wed Jan 13, 11:00 AM")["what"])
 check("GHL refused only the email: it says the email", "email" in other("refused_detail", details=["email"])["what"]
       and "phone" not in other("refused_detail", details=["email"])["what"])

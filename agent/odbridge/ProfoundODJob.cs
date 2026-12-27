@@ -226,6 +226,7 @@ namespace Profound
                 jobDay = when.Date;                      // the day itself, not "so many days from today": midnight can't move it
                 int code = 1, days = (when.Date - DateTime.Today).Days, at = when.Hour * 60 + when.Minute;
                 bool? isNew = Get(j, "new") == "" ? (bool?)null : Get(j, "new") == "yes";
+                if (what == "book" || what == "new_patient" || what == "move") MayDouble(Get(j, "double") == "yes");
                 if (what == "book") code = Wants(Num(j, "prov"), isNew, Get(j, "pattern"), Get(j, "codes")) ? BookLook(folder, args, days, pat, at, chair) : 1;
                 else if (what == "new_patient")
                 {

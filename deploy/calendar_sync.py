@@ -23,7 +23,8 @@ Calendar sync: GHL calendar <-> Open Dental schedule.
 
 State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end}},
                         "ghl": {event_id: {apt_num, calendar_id, start, end,
-                                           yields, contact (only while giving way)}}}
+                                           yields, contact (only while giving way),
+                                           drop (ours, while it must still come off)}}}
 """
 
 import math
@@ -299,6 +300,13 @@ def od_overlap_guard(apt_num, od, ghl):
                   if str(a.get("Op")) == str(appt.get("Op")) or str(a.get("PatNum")) == str(appt.get("PatNum"))]
         # (Dec 26) An online booking that was saved while the front desk took its time gives way, whichever of the two is
         # heard about first: the front desk's appointment stays.
+        extra = _drops()
+        if str(apt_num) in extra:              # ours, next to the front desk's own for the same patient: that one is the booking
+            _drop(extra[str(apt_num)], od)
+            return True
+        for a in [a for a in rivals if str(a.get("AptNum")) in extra]:
+            _drop(extra[str(a.get("AptNum"))], od)
+            rivals.remove(a)
         giving_way = _gives_way(apt_num)
         if not giving_way:
             rivals = [a for a in rivals if not (_gives_way(a.get("AptNum")) and od_overlap_guard(a.get("AptNum"), od, ghl))]
@@ -320,17 +328,52 @@ def od_overlap_guard(apt_num, od, ghl):
         _remove_block(str(apt_num), st, ghl)
         for ev_id, v in list(st["ghl"].items()):
             if str(v.get("apt_num")) == str(apt_num):
-                try:
-                    ghl.set_calendar_appointment_status(ev_id, "cancelled")
-                except requests.HTTPError as e:
-                    if not _is_404(e):
-                        raise
-                st["ghl"].pop(ev_id)
-                _save(BLOCKS_FILE, st)
-                log(f"Calendar: GHL booking {ev_id} cancelled (its slot was already taken).")
-                if giving_way:
-                    _tell_taken(ev_id, v.get("start"), "both", ghl=ghl, contact_id=v.get("contact"))
+                _cancel_in_ghl(ev_id, v, st, ghl, giving_way)
         return True
+
+
+def _cancel_in_ghl(ev_id, v, st, ghl, giving_way):
+    """The appointment of this GHL booking left the schedule because its time was taken: the booking goes too. The clinic is
+    told first: when GHL doesn't answer, they know already, and the rest is tried again (_give_way)."""
+    if giving_way:
+        _tell_taken(ev_id, v.get("start"), "both", ghl=ghl, contact_id=v.get("contact"))
+    try:
+        ghl.set_calendar_appointment_status(ev_id, "cancelled")
+    except requests.HTTPError as e:
+        if not _is_404(e):
+            raise
+    st["ghl"].pop(ev_id, None)
+    _save(BLOCKS_FILE, st)
+    log(f"Calendar: GHL booking {ev_id} cancelled (its slot was already taken).")
+
+
+def _drops():
+    """{appointment: GHL booking} of our own appointments that must still be taken off, because the front desk booked the same
+    patient at the same time and theirs is the booking now."""
+    return {str(v["drop"]): ev_id for ev_id, v in _state()["ghl"].items() if v.get("drop")}
+
+
+def _drop(event_id, od):
+    st = _state()
+    v = st["ghl"].get(event_id) or {}
+    apt = v.get("drop")
+    if not apt:
+        return
+    if _over_already(od, v["apt_num"]) and not _over_already(od, apt):      # the front desk took their own off: ours is the one
+        v["apt_num"] = v.pop("drop")
+        _save(BLOCKS_FILE, st)
+        return
+    m = handlers.load_map()
+    if str(apt) in m:
+        m[str(apt)]["overlap_broken"] = True      # saved first: it isn't a "no show"
+        handlers.save_map(m)
+    try:
+        od.break_appointment(int(apt), send_to_unscheduled_list=True)
+    except requests.HTTPError as e:
+        if not (_is_404(e) or _over_already(od, apt)):
+            raise                                 # tried again, by the booking's retry or when either is heard about
+    v.pop("drop")
+    _save(BLOCKS_FILE, st)
 
 
 def _gives_way(apt_num):
@@ -347,6 +390,9 @@ def _give_way(event_id, contact_id, od, ghl):
     st = _state()
     v = st["ghl"].get(event_id)
     if not v:
+        return False
+    if v.get("drop"):
+        _drop(event_id, od)
         return False
     apt = int(v["apt_num"])
     if not v.get("yields"):
@@ -368,18 +414,21 @@ def _give_way(event_id, contact_id, od, ghl):
         same = next((a for a in rivals if str(a.get("PatNum")) == str(mine.get("PatNum")) and str(a.get("Op")) == str(mine.get("Op"))
                      and _od_span(a)[0] == start), None)
         if same:                               # the front desk booked this very patient there: that IS the booking
-            v["apt_num"] = same.get("AptNum")
+            v.update(apt_num=same.get("AptNum"), drop=apt)      # kept until ours is off: a failure is tried again
             _save(BLOCKS_FILE, st)
             log(f"Calendar: the front desk booked the same patient at that time too: GHL booking {event_id} is now appointment "
                 f"{same.get('AptNum')}, and {apt} is taken off.")
-            od.break_appointment(apt, send_to_unscheduled_list=True)
+            _drop(event_id, od)
             return False
         v.update(yields=True, contact=contact_id)      # kept: if taking it off fails, it's tried again
         _save(BLOCKS_FILE, st)
     if od_overlap_guard(apt, od, ghl):
         return True
-    st = _state()                              # nobody is there any more: it stays
-    if event_id in st["ghl"]:
+    st = _state()
+    if event_id in st["ghl"] and _over_already(od, apt):      # off the schedule already, only GHL is left (it didn't answer)
+        _cancel_in_ghl(event_id, st["ghl"][event_id], st, ghl, True)
+        return True
+    if event_id in st["ghl"]:                  # nobody is there any more: it stays
         st["ghl"][event_id].pop("yields", None)
         _save(BLOCKS_FILE, st)
     return False
@@ -388,7 +437,7 @@ def _give_way(event_id, contact_id, od, ghl):
 def _tell_taken(event_id, when, how, ghl=None, contact_id=None, contact=None):
     """The Problems screen: an online booking lost its time to an appointment in Open Dental, and the patient thinks they are
     booked. how: "waited" (while it waited for Open Dental), "just" (it didn't get in), "both" (it was in and was taken off:
-    it's on the Unscheduled List)."""
+    it's on the Unscheduled List), "moved" (it was in, and was moved in GHL to a time that's taken: on that list too)."""
     problems.resolve(f"waiting:{event_id}")
     problems.resolve(f"failed:ghl_appt:{event_id}")
     if contact is None:
@@ -398,7 +447,8 @@ def _tell_taken(event_id, when, how, ghl=None, contact_id=None, contact=None):
             log(f"WARNING: couldn't read the patient of GHL booking {event_id}: {e}")
             contact = {}
     when = str(when)[:16]
-    what = "waited for Open Dental, and meanwhile that time was taken there" if how == "waited" else "lost its time: it was just taken in Open Dental"
+    what = {"waited": "waited for Open Dental, and meanwhile that time was taken there",
+            "moved": "was moved in GHL to that time, which is taken in Open Dental"}.get(how, "lost its time: it was just taken in Open Dental")
     problems.record("waited_taken", f"Online booking for {when} {what}: the online booking was cancelled. Please call the patient "
                                     f"to book another time.", key=f"waited_taken:{event_id}",
                     patient=_who(contact.get("firstName") or "", contact.get("lastName") or "", contact),
@@ -928,6 +978,7 @@ def _same_person(od, appt, first, last):
 
 def ghl_appointment_event(event_id, ghl, od):
     """A GHL calendar appointment was booked, moved or cancelled."""
+    import chair_rules
     if not event_id:
         return
     with handlers.LOCK:
@@ -967,13 +1018,14 @@ def ghl_appointment_event(event_id, ghl, od):
         have = st["ghl"].get(event_id)
 
         if have:  # already booked in Open Dental: maybe it was moved in GHL
-            if have.get("yields") and _give_way(event_id, contact_id, od, ghl):
+            if (have.get("yields") or have.get("drop")) and _give_way(event_id, contact_id, od, ghl):
                 return    # its time was taken by the front desk, and taking it off had failed before
             if (have["start"], have["end"]) == span:
                 return
-            if not is_free(od, cal["op"], start, end, ignore_apt=have["apt_num"]):
+            if not chair_rules.double_ok(cal["op"]) and not is_free(od, cal["op"], start, end, ignore_apt=have["apt_num"]):
                 ghl.set_calendar_appointment_status(event_id, "cancelled")
                 log(f"Calendar: GHL booking {event_id} moved to a time that's taken in Open Dental -> cancelled.")
+                _tell_taken(event_id, span[0], "moved", ghl=ghl, contact_id=contact_id)
                 return _ghl_cancelled(event_id, st, od, "new time not free")
             old_len = (datetime.strptime(have["end"], "%Y-%m-%d %H:%M:%S")
                        - datetime.strptime(have["start"], "%Y-%m-%d %H:%M:%S"))
@@ -1030,6 +1082,8 @@ def ghl_appointment_event(event_id, ghl, od):
             st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
                                    "start": span[0], "end": span[1], "status": status}
             _save(BLOCKS_FILE, st)
+            if _give_way(event_id, contact_id, od, ghl):
+                return          # saved by an earlier try whose answer got lost, and the front desk took the time meanwhile
             pat_num, pstatus, _c = handlers._resolve_patient(
                 od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
                 birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"))
@@ -1040,13 +1094,14 @@ def ghl_appointment_event(event_id, ghl, od):
             log(f"Calendar: {first} {last} booked {span[0]} in GHL -> that is already appointment {apt_num} "
                 f"in Open Dental: linked, no second appointment made.")
             return
-        if overlaps and (any(str(a.get("Op")) == str(cal["op"]) for a in overlaps)
+        chair_taken = not chair_rules.double_ok(cal["op"]) and any(str(a.get("Op")) == str(cal["op"]) for a in overlaps)
+        if overlaps and (chair_taken
                          or (pat_known and any(str(a.get("PatNum")) == str(pat_known) for a in overlaps))):
             ghl.set_calendar_appointment_status(event_id, "cancelled")
             log(f"Calendar: {first} {last} booked {span[0]} but the slot is taken in Open Dental "
                 f"(same chair or the patient already has an appointment then) -> GHL booking cancelled.")
             # Its time was taken while it waited (Open Dental couldn't be written) or just now: the front desk calls.
-            if _was_waiting(event_id) or any(str(a.get("Op")) == str(cal["op"]) for a in overlaps):
+            if _was_waiting(event_id) or chair_taken:
                 _tell_taken(event_id, span[0], "waited" if _was_waiting(event_id) else "just", contact_id=contact_id, contact=contact)
             return
 

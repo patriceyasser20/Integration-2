@@ -195,8 +195,8 @@ class Clinic:
                      and a["Op"] == int(f["chair"]) and a["AptStatus"] == "Scheduled"]
             if there:
                 return ans("already", there[0]["AptNum"], pat)
-            if any(a["Op"] == int(f["chair"]) and a["AptDateTime"] == when and a["AptStatus"] == "Scheduled"
-                   for a in self.appts.values()):
+            if f.get("double") != "yes" and any(a["Op"] == int(f["chair"]) and a["AptDateTime"] == when and a["AptStatus"] == "Scheduled"
+                                                for a in self.appts.values()):
                 return ans("refused", why="that time is taken")
             if not pat:
                 self.n += 1
@@ -477,12 +477,38 @@ check("it asks the database for other patients' real appointments in that chair"
 # (Dec 27) "it took too much time in almost there phase": 10 s for a window that never came, and more
 steps = mark[mark.index("for (int round = 0; round <"):mark.index("List<string> left = NewAppointments(before[1]);")]
 check("a taken time is noticed before a patient is added or picked, and before anything is filled in",
-      steps.index('"Select Patient" && JustTaken()) newPatStopped = newPatMode;') < min(steps.index("AddNewTestPatient("), steps.index("SelectTestPatient("))
+      steps.index('if (bookMode && !pressed && JustTaken()) newPatStopped = newPatMode;') < min(steps.index("AddNewTestPatient("), steps.index("SelectTestPatient("))
       and "!timeTaken && newPatMode && !pressed" in steps and "!timeTaken && pressMode && !newPatMode && !pressed" in steps
       and steps.rindex("JustTaken()", 0, steps.index("FillAppointment(found, true)")) > steps.index('StartsWith("Edit Appointment")'))
 check("then it ends quickly: no long wait for another window, no reading of the closed one, no fixed pause",
       "if (editSaved || timeTaken)" in steps and "timeTaken ? 2 : 10" in steps and "if (bookMode && !Details && !timeTaken) Describe(" in steps
       and "else if (timeTaken) Until(" in steps and "Sleep(1500);\n                    Say(\"OK   Closed" not in steps)
+
+print("--- 8c. (Dec 27) a chair where the clinic allows double booking")
+ghl.contacts["CD"] = {"firstName": "Dana", "lastName": "Double", "email": "dana@x.com", "phone": "+15553330022"}
+clinic.appts[901] = {"AptNum": 901, "PatNum": 77, "AptDateTime": f"{D} 08:00:00", "Op": 1, "Pattern": "XXXXXX", "AptStatus": "Scheduled"}
+config.DOUBLE_BOOK_OPS = [1]
+clinic.jobs.clear()
+book("E6c", "CD", D, "08:00")
+link = cs._state()["ghl"].get("E6c") or {}
+check("the online booking is written next to the one that's there, and both stay", clinic.jobs[-1].get("double") == "yes"
+      and clinic.appts.get(link.get("apt_num"), {}).get("AptDateTime") == f"{D} 08:00:00" and clinic.appts[901]["AptStatus"] == "Scheduled"
+      and ghl.events["E6c"]["appointmentStatus"] != "cancelled")
+clinic.jobs.clear()
+od.update_appointment(link["apt_num"], f"{D} 08:30:00")
+check("a move there says it too", clinic.jobs[-1]["do"] == "move" and clinic.jobs[-1].get("double") == "yes")
+config.DOUBLE_BOOK_OPS = [2]
+od.update_appointment(link["apt_num"], f"{D} 08:00:00")
+check("another chair's switch doesn't count", clinic.jobs[-1]["do"] == "move" and "double" not in clinic.jobs[-1])
+del config.DOUBLE_BOOK_OPS
+move_cs = open(os.path.join("agent", "odbridge", "ProfoundODMove.cs"), encoding="utf-8").read()
+check("a new one next to another is made at the chair's edge, which Open Dental keeps free, never in the middle",
+      "bookDouble ? g.NewSpotX(chair)" in mark and "if (bookDouble) p[0] = g.NewSpotX(" in move_cs and "ApptsAllowOverlap" in mark)
+check("blockouts still count", mark.count("bookDouble ? markDay.BlockedByChair") == 1 and move_cs.count("bookDouble ? to.BlockedByChair") == 1)
+every = {n: open(os.path.join("agent", "odbridge", f"ProfoundOD{n}.cs"), encoding="utf-8").read() for n in ("Break", "Confirm", "Move", "Procs")}
+check("an appointment that shares its time is only touched once Open Dental's title names its patient",
+      all("PointFor(g, view, moveFrom" not in t for t in every.values()) and sum(t.count(" = PointOf(") for t in every.values()) == 5
+      and "NamesPatient(FullTitle(main), bookLF)" in move_cs and "can't be told apart" in move_cs)
 
 print("--- 8b. (Dec 23) a booking Open Dental refuses every time: on the Problems screen with the patient, until it's in")
 import queue  # noqa: E402
