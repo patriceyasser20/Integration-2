@@ -2620,17 +2620,37 @@ def clinic_remove(cid):
         res = golive.od_events(cid, "drop", golive.public_base(request))
         if not res.get("own_computer"):
             store.audit(current_user()["email"], "removed Open Dental events", f"{cid}: {'ok' if not res.get('error') else 'failed'}")
-    why = reg.remove(cid)
+    # Dec 27: the program on its computer goes too (agent_removal). Noted before its token is deleted; taken back when the
+    # clinic stays.
+    import agent_removal
+    note, computer = "", clinics.agent_status(cid) or {}
+    if request.form.get("program_shown") and request.form.get("program") and not reg.running(cid):
+        note = agent_removal.ask(cid, reg.get(cid).get("name") or cid, reg.agent_token(cid), current_user()["email"],
+                                 computer.get("computer") or "", computer.get("version") or "")
+    try:
+        why = reg.remove(cid)
+    except Exception:
+        if note:
+            agent_removal.cancel(note)
+        raise
     if why:
+        if note:
+            agent_removal.cancel(note)
         return _setup_page(cid, error=f"Not removed: {why}.")
     clinics._cache.pop(cid, None)
     golive.reset(cid)
     if keylinks.cancel(cid):                     # its key link stops at once (an id is never reused while it could work)
         store.audit(current_user()["email"], "cancelled a key link", f"{cid} (clinic removed)")
-    store.audit(current_user()["email"], "removed clinic", cid)
+    store.audit(current_user()["email"], "removed clinic", cid + (" (and the program on its computer)" if note else ""))
+    more = ""
+    if note and computer.get("last_seen"):
+        more = (" The Profound program on its computer is too old to remove itself: take it off there by hand." if
+                agent_removal.too_old(computer.get("version")) else
+                " The Profound program on its computer removes itself in a few minutes, or when that computer is on again. "
+                "You can follow it on the Clinic program page.")
     return render_template("message.html", title="Clinic removed",
                            text=f"{cid} was removed: its settings, keys and GHL connection are deleted. Its saved files "
-                                f"on the server's disk are kept.", back=url_for("dashboard.clinic_new"))
+                                f"on the server's disk are kept." + more, back=url_for("dashboard.clinic_new"))
 
 
 @bp.route("/clinics/<cid>/new-secret", methods=["POST"])
@@ -2850,7 +2870,9 @@ def clinic_program():
                      "up": clinics.update_state(c["id"], st, rel["version"] if rel else "")})
     if request.args.get("status"):            # Dec 20: the page's progress lines ask every few seconds
         return jsonify(rows=[{"id": r["id"], "version": r["version"] or "?", **r["up"]} for r in rows])
-    return render_template("clinic_program.html", rel=rel, rows=rows, note=note, error=error)
+    import agent_removal
+    gone = [dict(e, when=clinics.local_time(e["done_at"] or e["asked_at"])) for e in agent_removal.rows()]
+    return render_template("clinic_program.html", rel=rel, rows=rows, note=note, error=error, gone=gone)
 
 
 @bp.route("/users", methods=["GET", "POST"])

@@ -175,6 +175,9 @@ app can only be added to sub-accounts in Profound's agency. A sub-account that a
 <p class="small muted" style="margin:0 0 8px">Deletes its settings, keys and GHL connection (for a test, or a clinic added by mistake). Type its id to confirm.</p>
 <form method="post" action="{{ url_for('dashboard.clinic_remove', cid=cid) }}" class="inline">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="{{ cid|upper }}" autocomplete="off">
-<button class="ghost">Remove</button></form></div>
+<button class="ghost">Remove</button>
+{% if e.pms == 'opendental' %}<input type="hidden" name="program_shown" value="1">
+<label class="small" style="display:block;margin-top:10px"><input type="checkbox" name="program" value="1" checked> Also remove the Profound program from the clinic's computer. When that computer is off, it happens once it's on again.</label>{% endif %}
+</form></div>
 {% endif %}
 {% endblock %}

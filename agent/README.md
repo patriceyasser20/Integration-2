@@ -102,6 +102,12 @@ The tab then shows **Connected**. Double-clicking a newer `ProfoundAgent.exe` (o
 and keeps the database user. To remove it, in an administrator Command Prompt:
 `C:\ProgramData\ProfoundAgent\ProfoundAgent.exe uninstall`.
 
+**A clinic removed in the dashboard (Dec 27, 0.7.6):** with "Also remove the Profound program" ticked, the program removes
+itself within a few minutes, or when the computer is on again. The server answers it 410 (`agent_removal.py`), it asks once
+more, and hands over to a Windows task ("Profound Agent Removal", a copy of the program in `Program Files`), which stops the
+service, deletes everything and then itself. A clinic that still exists, or a program installed later, is never touched. The
+two database users (`profound_ro`, `profound_od`) stay in Open Dental's database: removing them needs its admin login.
+
 `build.cmd` downloads WinSW v2.12.0 (`WinSW-x64.exe`, which runs the agent as a service) once and packs it inside
 `ProfoundAgent.exe`.
 

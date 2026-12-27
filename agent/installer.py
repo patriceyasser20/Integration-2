@@ -13,6 +13,7 @@
   7. checks it reached Profound's server, and says in plain words what's done and what isn't
 
 Running it again updates the program (the read-only database user is kept). "ProfoundAgent.exe uninstall" removes it.
+A clinic removed in the dashboard: the program removes itself (Dec 27, remove_later and uninstall_removed below).
 Every Windows action goes through `System`, so tests run it on any computer with a stand-in.
 """
 import glob
@@ -350,6 +351,8 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
         return False
     say("Profound Agent - installing")
     say("")
+    # a removal that waited for the next start of Windows is about the program before this one
+    system.run(["schtasks", "/delete", "/tn", REMOVAL_TASK, "/f"])
 
     front.step("copy", "working")
     refused = (system.read_text(os.path.join(install_dir, "od", "odbridge_serve.problem")) or "").strip() == "signin"
@@ -547,4 +550,146 @@ def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
         from agent import notice
     notice.remove()                              # the message on the screen
     say("The Profound program was removed from this computer.")
+    return True
+
+
+# ── The clinic was removed in the dashboard: the program takes itself off (Dec 27) ───────────────────────────────────────
+# A running service can't delete itself, and what it starts is ended with it. So a copy of the program does it, started by
+# Windows' own task scheduler: at once, and again at every start of Windows until it worked. That task and the copy delete
+# themselves at the end. The task carries the fingerprint of the token of the program it's for: a program installed since
+# then (another clinic, or this one added again) has another token and is never touched.
+
+REMOVAL_TASK = "Profound Agent Removal"
+REMOVAL_DIR = os.path.join(os.environ.get("ProgramFiles") or r"C:\Program Files", "Profound Agent Removal")   # only administrators can write there
+
+TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Removes the Profound program of a clinic that was removed. Deletes itself afterwards.</Description></RegistrationInfo>
+  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{cmd}</Command><Arguments>{args}</Arguments><WorkingDirectory>{cwd}</WorkingDirectory></Exec></Actions>
+</Task>
+"""
+
+
+def fingerprint(token):
+    """The same as the server's agent_removal.fingerprint."""
+    import hashlib
+    return hashlib.sha256(str(token or "").strip().encode()).hexdigest()
+
+
+def _sha_file(path):
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def remove_later(token, exe=None, system=None, folder=None):
+    """Called by the running program itself. True when Windows took the task over; this program is then stopped by it."""
+    from xml.sax.saxutils import escape
+    system, exe, folder = system or System(), exe or sys.executable, folder or REMOVAL_DIR
+    if os.path.lexists(folder):
+        shutil.rmtree(folder)
+    os.mkdir(folder)                             # never a folder somebody else made
+    if not system.lock_folder(folder):
+        return False
+    copy = os.path.join(folder, "ProfoundAgent.exe")
+    shutil.copyfile(exe, copy)
+    if _sha_file(copy) != _sha_file(exe):
+        return False
+    windows = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32")
+    # only when it says it's finished (0) do the copy and the task go; otherwise the next start of Windows tries again. The
+    # task goes last: switched off in between, the next start finds no copy and only deletes the task
+    line = (f'/d /s /c "(if exist "{copy}" "{copy}" uninstall --removed {fingerprint(token)}) '
+            f'&& (ping -n 3 127.0.0.1 >nul & rd /s /q "{folder}" & schtasks /delete /tn "{REMOVAL_TASK}" /f)"')
+    xml = os.path.join(folder, "task.xml")
+    with open(xml, "w", encoding="utf-16") as f:
+        f.write(TASK_XML.format(cmd=escape(os.path.join(windows, "cmd.exe")), args=escape(line), cwd=escape(windows)))
+    if system.run(["schtasks", "/create", "/tn", REMOVAL_TASK, "/xml", xml, "/f"])[0] != 0:
+        return False
+    return system.run(["schtasks", "/run", "/tn", REMOVAL_TASK])[0] == 0
+
+
+def _tell_removed(cfg):
+    """The dashboard's "Removed clinics" list. When it can't be told, it sees that the computer has gone silent."""
+    import requests
+    for wait in (0, 5, 20):
+        time.sleep(wait)
+        try:
+            r = requests.post(f"{cfg['server'].rstrip('/')}/c/{cfg['clinic']}/agent/removed", json={}, timeout=20,
+                              headers={"X-Agent-Token": cfg["agent_token"]})
+            if r.status_code == 200:
+                return True
+        except requests.RequestException:
+            pass
+    return False
+
+
+def uninstall_removed(mark, system=None, install_dir=INSTALL_DIR, tell=_tell_removed, tries=30):
+    """The task's part. True = finished (removed, or there's nothing of that clinic here): don't come back."""
+    system = system or System()
+    if not system.is_admin() or not mark:
+        return False
+    settings = os.path.join(install_dir, "agent.json")
+    if not os.path.exists(settings):
+        return True                              # it goes last: nothing of it is left here
+    try:
+        with open(settings, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if fingerprint(cfg.get("agent_token")) != mark:
+        return True                              # another program was installed since: it stays
+    winsw = os.path.join(install_dir, WINSW)
+    for n in range(tries):
+        state = system.service_state(SERVICE)
+        if not state:
+            break
+        if state != "STOPPED":
+            system.run([winsw, "stop"], cwd=install_dir)
+        system.run([winsw, "uninstall"] if n < 5 else ["sc", "delete", SERVICE], cwd=install_dir)
+        if not system.service_state(SERVICE):
+            break
+        system.sleep(2)
+    else:
+        return False
+    try:
+        import hidden_od
+        import notice
+    except ImportError:
+        from agent import hidden_od, notice
+    if os.path.isdir(os.path.join(install_dir, "od")):
+        hidden_od.HiddenOD(os.path.join(install_dir, "od")).end_old_keeper()   # the hidden Open Dental closes first
+    notice.remove()                              # the message on the screen
+    for _ in range(tries):                       # a file can stay in use for a moment
+        for name in os.listdir(install_dir):
+            path = os.path.join(install_dir, name)
+            if name == "agent.json":
+                continue
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        if os.listdir(install_dir) == ["agent.json"]:
+            break
+        system.sleep(2)
+    else:
+        return False                             # the settings are still there: the next start of Windows goes on
+    shutil.rmtree(install_dir, ignore_errors=True)
+    if os.path.exists(settings):
+        return False
+    tell(cfg)
     return True

@@ -26,7 +26,7 @@ PROGRAM_FILES = ["webhook_server.py", "clinic_time.py", "fair_lock.py", "problem
                  "problems.py", "snapshots.py", "od_outage.py", "catchup.py",
                  "payments.py", "patient_status.py", "card_value.py", "production_job.py", "cohort_job.py", "booking_card.py", "error_page.py",
                  "pms_health.py", "server_alerts.py", "send_test_alert.py", "booking_bcc.py", "email_sender.py",
-                 "agent_release.py"]
+                 "agent_release.py", "agent_removal.py"]
 # whole folders: the practice-system adapters (pms/opendental, pms/oryx, ...)
 PROGRAM_DIRS = ["pms", "dashboard", "tools"]   # dashboard/: the Profound dashboard (pages + templates)
 # copied when they exist; the program runs fine without them (the Oryx files and the clinic alert are optional)

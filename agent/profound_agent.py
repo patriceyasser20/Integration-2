@@ -57,7 +57,7 @@ try:
 except ImportError:
     from agent import notice
 
-VERSION = "0.7.5"
+VERSION = "0.7.6"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -183,6 +183,10 @@ def _remove_quietly(path):
 def _short(text, n=120):
     """The first words of a message, for the log."""
     return " ".join(str(text or "").split())[:n]
+
+
+class ClinicRemoved(Exception):
+    """The server says this clinic was removed in the dashboard (its agent_removal.py)."""
 
 
 class Agent:
@@ -323,6 +327,7 @@ class Agent:
     def jobs_once(self, wait=20):
         r = self.http.get(self.server + "/agent/jobs", params={"wait": wait}, headers=self.agent_headers,
                           timeout=wait + 15)
+        self.still_there(r)
         if r.status_code == 401:
             raise PermissionError("the server refused the agent token (agent_token in agent.json, AGENT_TOKEN on "
                                   "the server)")
@@ -340,10 +345,54 @@ class Agent:
         what waited for Open Dental at once. Raises when the server can't be reached (said again on the next try)."""
         self.back_at = time.time()
         r = self.http.post(self.server + "/agent/back", json={"why": why}, headers=self.agent_headers, timeout=10)
+        self.still_there(r)
         if r.status_code == 404:
             return                             # an older server: it notices by itself
         r.raise_for_status()
         log.info(f"Told the server this computer is back ({why}).")
+
+    def still_there(self, r):
+        """Raises ClinicRemoved for the server's exact answer about THIS clinic, and nothing else: an error page, a refused
+        token or a server that's away never counts."""
+        if r.status_code != 410:
+            return
+        try:
+            said = r.json()
+        except ValueError:
+            return
+        mine = str(self.cfg.get("clinic") or "").strip().lower()
+        if isinstance(said, dict) and said.get("removed") is True and mine and str(said.get("clinic") or "").lower() == mine:
+            raise ClinicRemoved(mine)
+
+    def take_off(self, wait=20, system=None):
+        """The clinic was removed in the dashboard (Dec 27): asks once more, then hands over to Windows, which stops this
+        service and deletes the program (installer.remove_later). True when that was started."""
+        self.stop.wait(wait)
+        try:
+            self.still_there(self.http.get(self.server + "/agent/hello", headers=self.agent_headers, timeout=20))
+        except ClinicRemoved:
+            pass
+        else:
+            log.warning("The server said this clinic was removed, and then not any more: nothing is done.")
+            return False
+        if not self.installed():
+            log.warning("This clinic was removed in the dashboard. This copy isn't the installed one: it stays.")
+            return False
+        try:
+            import installer
+        except ImportError:
+            from agent import installer
+        if not self.hidden.lock.acquire(timeout=400):        # a job in Open Dental is finished first; none starts after it
+            return False
+        try:
+            if installer.remove_later(self.cfg["agent_token"], system=system):
+                log.info("This clinic was removed in the dashboard: the program is taking itself off this computer.")
+                return True
+            log.warning("The program couldn't start its own removal; tried again later.")
+        except Exception as e:
+            log.warning(f"The program couldn't start its own removal ({type(e).__name__}); tried again later.")
+        self.hidden.lock.release()
+        return False
 
     def hidden_ready(self):
         """Open Dental is ready for jobs: what waited for it is written now. The server hears one "back" in 20 seconds."""
@@ -366,6 +415,11 @@ class Agent:
             except PermissionError as e:
                 log.error(str(e))
                 self.stop.wait(60)
+            except ClinicRemoved:
+                going = self.take_off()
+                self.stop.wait(1800 if going else 300)       # it's stopped from outside long before that
+                if going and not self.stop.is_set():
+                    self.hidden.lock.release()               # it wasn't: once more
             except (requests.RequestException, ValueError) as e:
                 if self.health:
                     self.health.net_failed()
@@ -894,6 +948,7 @@ def main(argv=None):
     p.add_argument("--config", help="path to agent.json (default: next to the program)")
     p.add_argument("--from", dest="src", help=argparse.SUPPRESS)       # the installer, restarted as administrator
     p.add_argument("--here", action="store_true", help=argparse.SUPPRESS)        # install even if the data is elsewhere
+    p.add_argument("--removed", help=argparse.SUPPRESS)      # uninstall: started by Windows after the clinic was removed
     p.add_argument("--text", action="store_true", help="install: ask in this window, not in one of its own")
     a = p.parse_args(argv)
     if a.command is None:
@@ -909,6 +964,11 @@ def main(argv=None):
             import installer
         except ImportError:
             from agent import installer
+        if a.command == "uninstall" and a.removed is not None:       # nobody is there to read or press anything
+            try:
+                return 0 if installer.uninstall_removed(a.removed) else 1
+            except Exception:
+                return 1
         try:
             if a.command == "install" and not a.text and getattr(sys, "frozen", False):
                 window = None

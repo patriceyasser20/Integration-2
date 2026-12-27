@@ -44,4 +44,15 @@ tr[data-state=failed] .cp-text,tr[data-state=stuck] .cp-text{color:var(--red)}
 </style>
 <script src="{{ url_for('dashboard.static', filename='progress.js') }}"></script>
 {% endif %}
+{% if gone %}
+<div class="card" id="removed"><h3 style="margin:0 0 4px">Removed clinics</h3>
+<p class="small muted" style="margin:0 0 8px">The program takes itself off the computer of a clinic that was removed.</p>
+<table><tr><th>Clinic</th><th>Computer</th><th>Program</th></tr>
+{% for g in gone %}<tr><td>{{ g.name }}</td><td>{{ g.computer or 'Not known' }}</td><td>
+{%- if g.state == 'gone' %}<span class="dot green"></span>Removed {{ g.when }}
+{%- elif g.state == 'going' %}<span class="dot amber"></span>Being removed now
+{%- elif g.state == 'old' %}<span class="dot red"></span>Too old to remove itself: take it off that computer by hand
+{%- else %}<span class="dot amber"></span>Waiting for that computer, since {{ g.when }}{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
 {% endblock %}

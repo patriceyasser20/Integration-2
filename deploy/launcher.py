@@ -366,6 +366,12 @@ def forward(cid, path):
     if (clinic is None or clinic.problem) and cid in CONNECTING:
         clinic = CONNECTING[cid]           # only its computer gets an answer there (webhook_server, CONNECT_ONLY)
     if clinic is None:
+        import agent_removal
+        gone = agent_removal.answer(cid, path, request.headers.get("X-Agent-Token", ""),      # Dec 27: removed in the
+                                    request.headers.get("X-Agent-Version", "")[:20],          # dashboard: its program goes too
+                                    request.headers.get("X-Agent-Computer", "")[:60])
+        if gone:
+            return jsonify(gone[0]), gone[1]
         return _unavailable(404, f"no clinic called '{cid}'")
     if clinic.problem:
         return _unavailable(503, f"clinic '{cid}' is not set up: {clinic.problem}")
