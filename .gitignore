@@ -69,3 +69,5 @@ agent/odbridge/*.dat
 agent/odbridge/requests/
 agent/odbridge/results/
 agent/odbridge/jobs/
+# which code a built program came from (agent/unchanged.py)
+*.exe.built
