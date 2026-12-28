@@ -705,13 +705,41 @@
   function times(type, hold) {
     return fetch(API + "/availability?type=" + encodeURIComponent(type.id) + (hold ? "&hold=" + encodeURIComponent(hold) : "") +
       (FORM ? "&form=" + encodeURIComponent(FORM) : ""))
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Couldn't load times."); return j; }); });
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Couldn't load times."); j.got = Date.now(); return j; }); });
+  }
+
+  /* (Dec 28) The minimum notice moves on while the form is open: a time offered at 5:58 can be too soon at 6:03. The
+     server says the earliest time it offers; the minutes passed since then (never the patient's own clock, which can be
+     another time zone) are added here, with nothing asked of the server. A time already picked stays: the server still
+     takes it for a while. */
+  function cutoff(j) {
+    var m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)$/.exec((j && j.earliest) || "");
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + Date.now() - j.got).toISOString().slice(0, 16).replace("T", " ") : "";
+  }
+  function inTime(j) {   // j's times without the ones that are too soon by now
+    var cut = cutoff(j), out = {};
+    Object.keys(j.days).forEach(function (d) {
+      out[d] = j.days[d].filter(function (t) { return d + " " + t >= cut; });
+      if (d === S.date && S.time && d + " " + S.time < cut && out[d].indexOf(S.time) < 0) out[d] = out[d].concat(S.time).sort();
+    });
+    return out;
+  }
+  function dropTooSoon() {
+    if (!S.src || !S.days) return;
+    var days = inTime(S.src);
+    if (JSON.stringify(days) === JSON.stringify(S.days)) return;
+    S.days = days;
+    if (S.date && !has(S.date)) {   // that day's last time is gone: the next day that has some
+      S.date = nextAvail(S.date) || null;
+      if (S.date) { S.weekStart = sundayOf(parse(S.date)); S.month = parse(S.date); S.anim = true; }
+    }
+    render();
   }
   function preload() {
     (S.cfg.types || []).forEach(function (t) { PRE[t.id] = times(t, ""); PRE[t.id].catch(function () { delete PRE[t.id]; }); });
   }
   function shown(j) {   // a fresh list of times for the chosen type: on screen, first bookable day chosen
-    S.ver = j.version; S.days = j.days; S.loading = false; S.error = ""; S.notice = "";
+    S.ver = j.version; S.src = j; S.days = inTime(j); S.loading = false; S.error = ""; S.notice = "";
     var first = Object.keys(j.days).sort().filter(has)[0];
     if (first) { S.date = first; S.weekStart = sundayOf(parse(first)); S.month = parse(first); S.anim = true; }
     else { S.weekStart = sundayOf(parse(firstDay())); S.month = parse(firstDay()); }
@@ -728,8 +756,10 @@
         if (S.type !== type) return;
         S.ver = j.version;
         if (silent) {   // a quiet refresh: keep the patient's day, drop their time only if it was just taken
-          if (JSON.stringify(S.days) === JSON.stringify(j.days)) return;
-          S.days = j.days;
+          var days = inTime(j);
+          S.src = j;
+          if (JSON.stringify(S.days) === JSON.stringify(days)) return;
+          S.days = days;
           if (S.time && (S.days[S.date] || []).indexOf(S.time) < 0) { S.time = null; S.notice = "That time was just taken. Please pick another one."; }
           render(); return;
         }
@@ -742,6 +772,7 @@
      are on screen we check that number every few seconds (a tiny request) and reload the times when it moves. */
   function tick() {
     if (document.hidden || S.step !== 0 || !S.type || S.loading || S.ver == null) return;
+    dropTooSoon();
     fetch(API + "/version", { cache: "no-store" }).then(function (r) { return r.json(); })
       .then(function (j) { if (j && j.v != null && j.v !== S.ver && S.step === 0 && !S.loading) load(true); })
       .catch(function () {});

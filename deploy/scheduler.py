@@ -20,7 +20,8 @@ All settings are optional and live in config.py (defaults are used when missing)
     SCHEDULER_TYPES            [{"id","name","minutes","icon"}, ...]   (see DEFAULT_TYPES)
     SCHEDULER_HOURS            {0: [("08:30","17:00")], ... 4: [...]}  0 = Monday; missing day = closed
     SCHEDULER_STEP_MINUTES     30      start times are offered every 30 minutes
-    SCHEDULER_MIN_NOTICE_HOURS 4       nobody can book a time that is closer than this
+    SCHEDULER_MIN_NOTICE_HOURS 4       no time closer than this is offered. One that was offered can still be booked for
+                                       BOOK_GRACE_MINUTES more, while the patient fills in the form (Dec 28)
     SCHEDULER_WINDOW_DAYS      60      how far ahead people can book
     SCHEDULER_CLOSED_DATES     ["2026-12-25"]
     SCHEDULER_GAP_MINUTES      0       free minutes kept before and after every appointment in the chair (e.g. 20)
@@ -691,6 +692,24 @@ def _candidates(day, minutes, earliest, busy=None):
     return out
 
 
+BOOK_GRACE_MINUTES = 15   # (Dec 28) offered at 5:58 with 4 hours' notice, 10:00 can still be booked until 6:15
+
+
+def _earliest(now):
+    """The first moment offered: the minimum notice from now."""
+    return now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
+
+
+def _not_offered(start, minutes, now, busy):
+    """Why `start` can't be booked (the patient's message), or None. The notice counts from when the form showed the
+    time, so it may be up to BOOK_GRACE_MINUTES short here; never a time that has passed."""
+    if start in _candidates(start.date(), minutes, max(now, _earliest(now) - timedelta(minutes=BOOK_GRACE_MINUTES)), busy):
+        return None
+    if start in _candidates(start.date(), minutes, datetime.min, busy):   # only the notice is in the way
+        return "That time is too soon to book online. Please pick another one."
+    return "That time isn't available any more. Please pick another one."
+
+
 # ── What is already taken (Open Dental + GHL calendar) ──────────────
 
 def _ms(dt):
@@ -1023,7 +1042,7 @@ def scheduler_availability():
     if not config.CALENDAR_MAP:
         return jsonify(error="Online booking isn't set up yet."), 503
     now = _now()
-    earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
+    earliest = _earliest(now)
     first = now.date()
     last = first + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60)))
     _last_seen[0] = time.time()
@@ -1046,7 +1065,8 @@ def scheduler_availability():
                 free.append(s.strftime("%H:%M"))
         days[d.isoformat()] = free
         d += timedelta(days=1)
-    return jsonify(days=days, minutes=t["minutes"], version=version)
+    return jsonify(days=days, minutes=t["minutes"], version=version,
+                   earliest=earliest.strftime("%Y-%m-%d %H:%M"))   # the form drops the times this passes while it's open
 
 
 @bp.get("/scheduler/version")
@@ -1441,10 +1461,11 @@ def scheduler_book():
     minutes = t["minutes"]
     end = start + timedelta(minutes=minutes)
     now = _now()
-    earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
-    if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))) \
-            or start not in _candidates(start.date(), minutes, earliest, _busy(start.date(), start.date())):
+    if start.date() > now.date() + timedelta(days=int(_cfg("SCHEDULER_WINDOW_DAYS", 60))):
         return jsonify(error="That time isn't available any more. Please pick another one.", taken=True), 409
+    why = _not_offered(start, minutes, now, _busy(start.date(), start.date()))
+    if why:
+        return jsonify(error=why, taken=True), 409
 
     od, ghl = _clients()
     taken = jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True), 409
@@ -1528,7 +1549,6 @@ def scheduler_book_many():
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_PATIENTS:
         return jsonify(error=f"Please choose between 1 and {MAX_PATIENTS} appointments."), 400
     now = _now()
-    earliest = now + timedelta(hours=float(_cfg("SCHEDULER_MIN_NOTICE_HOURS", 4)))
     parsed = []
     for i, it in enumerate(items):
         it = it if isinstance(it, dict) else {}
@@ -1549,8 +1569,9 @@ def scheduler_book_many():
     for i, (t, f, start, end) in enumerate(parsed):
         seen = {k: list(v) for k, v in _busy(start.date(), start.date()).items()}
         seen["(same visit)"] = [(p[2], p[3]) for j, p in enumerate(parsed) if j != i]   # the times the page held
-        if start not in _candidates(start.date(), t["minutes"], earliest, seen):
-            return jsonify(error="That time isn't available any more. Please pick another one.", taken=True, index=i), 409
+        why = _not_offered(start, t["minutes"], now, seen)
+        if why:
+            return jsonify(error=why, taken=True, index=i), 409
 
     od, ghl = _clients()
     results, booked, family, owners = [], [], [], {}   # family / owners: the confirmation for a shared email (Dec 4)
