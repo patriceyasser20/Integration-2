@@ -882,7 +882,8 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
     chair when none is picked. No preferred chair ("Any chair"): any free chair, as before. A preferred chair that
     isn't bookable online any more (left the map, "online": false): any free chair too, so the service never
     vanishes from the form. The clinic's "Allow double booking" (PREVENT_DOUBLE_BOOKING False): when no chair is
-    free, the time is still booked, into the first chair it may use (its preferred one).
+    free, the time is still booked, into the first chair it may use (its preferred one), unless that chair only offers
+    free times online (ONLINE_FREE_OPS, Dec 28).
     type_id: the service being booked. On a booking-only clinic's form a service can have its own GHL calendar
     ("svc_calendars", Dec 3): it books there only, else into the form's calendar."""
     gap = timedelta(minutes=_gap_minutes())
@@ -918,7 +919,7 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
             return cal
     if usable and chairs_form:   # (Dec 17) per chair: the first chair it may use that allows two at once
         import chair_rules
-        return next((cal for cal in usable if chair_rules.double_ok(cal.get("op"))), None)
+        return next((cal for cal in usable if chair_rules.online_double_ok(cal.get("op"))), None)
     return None
 
 

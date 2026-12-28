@@ -34,7 +34,7 @@ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
 NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
          "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS", "PREVENT_DOUBLE_BOOKING",
-         "GHL_TIMEZONE", "SCHEDULER_HOLIDAYS", "DOUBLE_BOOK_OPS")
+         "GHL_TIMEZONE", "SCHEDULER_HOLIDAYS", "DOUBLE_BOOK_OPS", "ONLINE_FREE_OPS")
 # (Dec 16) the clinic's time zone (GHL_TIMEZONE): the whole clinic's, not only the booking form's. Names follow daylight
 # saving on their own (never a fixed offset). The shared default is Eastern (config_defaults: America/Toronto).
 TIMEZONES = [("America/Toronto", "Eastern Time"), ("America/Chicago", "Central Time"),
@@ -214,6 +214,8 @@ def current(c):
             "holidays": val("SCHEDULER_HOLIDAYS", None) if isinstance(val("SCHEDULER_HOLIDAYS", None), dict) else None,
             # (Dec 17) the chairs that allow double booking; None = the clinic's one old switch decides
             "dbl_ops": _dbl_ops(val("DOUBLE_BOOK_OPS", None)),
+            # (Dec 28) of those, the chairs where the online form still only offers free times
+            "free_ops": _dbl_ops(val("ONLINE_FREE_OPS", None)) or [],
             "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
                          if isinstance(x, dict) and "op" in x and str(x.get("op")) != "*" and x.get("online") is not False]}
 

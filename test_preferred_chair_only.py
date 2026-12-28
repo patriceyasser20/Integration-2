@@ -90,9 +90,67 @@ try:
     config.PMS = "ghl_only"
     scheduler._cur_form = lambda: {"id": "bk", "calendar": {"ghl_calendar_id": "CB"}, "types": ["x"]}
     check("its form's own calendar, whatever the service says", cal_of({}, s, e, want_op="2") == "CB")
+
+    print("--- (Dec 28, Aroma) the chair's second switch: patients only see free times (ONLINE_FREE_OPS)")
+    config.PMS = "opendental"
+    config.CALENDAR_MAP = [{"op": n, "ghl_calendar_id": f"OP{n}"} for n in (1, 2, 3)]
+    scheduler._cur_form = lambda: {"id": "main", "ops": [], "types": "*"}
+    config.SCHEDULER_TYPES = [{"id": "emergency", "name": "Dental Emergency", "minutes": 30, "op": 2,
+                               "op_only": False, "op_else": 3}, {"id": "strict", "name": "Exam", "minutes": 30, "op": 2}]
+    config.PREVENT_DOUBLE_BOOKING, config.DOUBLE_BOOK_OPS = False, None
+    check("not set: a taken time is still offered, as before", cal_of(op2_busy, s, e, "2", "strict") == "OP2")
+    config.ONLINE_FREE_OPS = ["2"]
+    check("on for chair 2: its taken time is not offered or booked online", cal_of(op2_busy, s, e, "2", "strict") is None)
+    check("...a free time is, as always", cal_of({}, s, e, "2", "strict") == "OP2")
+    check("...a visit that touches only part of the time is taken too",
+          cal_of({"OP2": [(s - timedelta(minutes=20), s + timedelta(minutes=5))]}, s, e, "2", "strict") is None)
+    check("...another chair keeps offering taken times", cal_of({"OP1": [(s, e)]}, s, e, "1", "x") == "OP1")
+    check("...chair 2 busy, may move to chair 3: chair 3 when it's free", cal_of(op2_busy, s, e, "2", "emergency") == "OP3")
+    config.ONLINE_FREE_OPS = '["2", "3"]'
+    check("...both on (as text): both busy = not offered",
+          cal_of({"OP2": [(s, e)], "OP3": [(s, e)]}, s, e, "2", "emergency") is None)
+    config.ONLINE_FREE_OPS = [2]
+    config.DOUBLE_BOOK_OPS = ["2"]
+    import chair_rules
+    check("the front desk's double booking in chair 2 stays allowed (the sync leaves it alone)", chair_rules.double_ok(2))
+    check("...and with the chair's own list too, online only free times", cal_of(op2_busy, s, e, "2", "strict") is None)
+    from flask import Flask
+    app = Flask("t")
+    app.register_blueprint(scheduler.bp)
+    day = datetime.now().date() + timedelta(days=5)
+    ten = datetime.combine(day, datetime.min.time()) + timedelta(hours=10)
+    kept = {k: getattr(scheduler, k) for k in ("_busy", "_open_windows", "_clients")}
+    scheduler._busy = lambda *x, **k: {"OP2": [(ten, ten + timedelta(minutes=30))]}
+    scheduler._open_windows = lambda d: [(9 * 60, 12 * 60)]
+    scheduler._clients = lambda: (None, None)
+
+    def offered():
+        j = app.test_client().get("/scheduler/availability?type=strict").get_json()
+        return "10:00" in j["days"][day.isoformat()], "11:00" in j["days"][day.isoformat()]
+
+    def booked():   # the whole answer, so a wrong field in here isn't mistaken for a refusal
+        r = app.test_client().post("/scheduler/book", json={
+            "type": "strict", "date": day.isoformat(), "time": "10:00", "first_name": "A", "last_name": "B", "phone": "18325550123",
+            "email": "a@b.co", "birth_date": "1990-01-01", "gender": "Female", "existing": "no"})
+        return r.status_code
+    try:
+        check("the form itself: 10:00 is taken, so it isn't shown; 11:00 is", offered() == (False, True))
+        made = []
+        scheduler._contact = lambda *x, **k: made.append(1) or "c"
+        check("...and a page still open that tries it is refused (409), with nothing made in GHL",
+              (booked(), made) == (409, []))
+        config.ONLINE_FREE_OPS = None
+        check("...switched off: 10:00 is shown again", offered() == (True, True))
+    finally:
+        for k, v in kept.items():
+            setattr(scheduler, k, v)
+    config.ONLINE_FREE_OPS = "not a list"
+    check("an unreadable setting: as if not set", cal_of(op2_busy, s, e, "2", "strict") == "OP2")
+    config.DOUBLE_BOOK_OPS = config.ONLINE_FREE_OPS = None
 finally:
     config.CALENDAR_MAP, config.PMS, scheduler._cur_form = saved
     config.PREVENT_DOUBLE_BOOKING = saved_dbl
+    config.DOUBLE_BOOK_OPS = config.ONLINE_FREE_OPS = None
 
 print("--- the form editor's wording")
 html = open(os.path.join(HERE, "dashboard", "templates", "booking_form.html"), encoding="utf-8").read()

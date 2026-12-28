@@ -80,11 +80,14 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 .fch{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 10px}
 .fch-top{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin:0 0 4px}.fch-top b{font-size:15px}.fch-top .ghl{font-size:12px;color:var(--muted)}
 .fch-top .dbl{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+/* Dec 28: only matters while the chair allows double booking */
+.fch .freeonly{display:none;margin:10px 0 0;text-align:right}.fch:has(.dbl input:checked) .freeonly{display:block}
+.fch .freeonly label{display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}.fch .freeonly p{margin:4px 0 0}
 .fch .em{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 14px;align-items:start;margin-top:10px}
 .fch .em .lbl{font-size:13px;font-weight:600;padding-top:9px}.fch .em .lbl small{display:block;font-weight:400;color:var(--muted)}
 .fch .to{display:inline-flex;align-items:center;padding:8px 14px;border-radius:999px;background:var(--accent-soft);font-size:14px;overflow-wrap:anywhere}
 .fch .to.none{background:transparent;border:1px dashed var(--line);color:var(--muted)}
-@media (max-width:700px){.fch .em{grid-template-columns:1fr}.fch .em .lbl{padding-top:0}.fch-top .dbl{margin-left:0}}
+@media (max-width:700px){.fch .em{grid-template-columns:1fr}.fch .em .lbl{padding-top:0}.fch-top .dbl{margin-left:0}.fch .freeonly{text-align:left}}
 </style>
 {% macro picker(name, cur, label) %}<details class="icpick"><summary aria-label="{{ label }}: icon ({{ dict(icons).get(cur, 'Tooth') }})" title="Icon">{{ icon_svg(cur)|safe }}<span class="car" aria-hidden="true">▾</span></summary>
 <div class="icmenu" role="radiogroup" aria-label="{{ label }}: icon">{% for k, lbl in icons %}<label><input type="radio" name="{{ name }}" value="{{ k }}" {{ 'checked' if cur == k }}><span>{{ icon_svg(k)|safe }}<em>{{ lbl }}</em></span></label>{% endfor %}</div></details>{% endmacro %}
@@ -210,10 +213,12 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 
 {% if frows or chairs_mode %}<section class="card fsec" id="femails" data-fold="emails"><div class="shead"><div><h3>{{ 'Chairs and booking emails' if chairs_mode else 'Booking emails' }}</h3>
 <p class="small muted">{% if chairs_mode %}Each {{ 'calendar' if oryx else 'chair' }} this form books into. When someone books on this form, its email goes To the {{ 'calendar' if oryx else "chair" }}'s team member, with these CC (everyone sees who else got it) and BCC (hidden copies). The patient also gets an email with their appointment's details. Double booking is the {{ 'calendar' if oryx else 'chair' }}'s own setting: it's the same on every form.{% else %}The GHL calendars this form's services book into. When someone books on this form, its email goes To the calendar's team member, with these CC (everyone sees who else got it) and BCC (hidden copies). The patient also gets an email with their appointment's details.{% endif %}</p></div></div>
-<input type="hidden" name="falerts_shown" value="1">{% if chairs_mode %}<input type="hidden" name="dbl_shown" value="1">{% endif %}
+<input type="hidden" name="falerts_shown" value="1">{% if chairs_mode %}<input type="hidden" name="dbl_shown" value="1"><input type="hidden" name="free_shown" value="1">{% endif %}
 {% for r in frows %}<div class="fch">
 <div class="fch-top"><b>{{ r.name }}</b>{% if r.ghl %}<span class="ghl">GHL: {{ r.ghl }}</span>{% endif %}
 {% if chairs_mode and r.op is not none %}<label class="dbl"><input type="checkbox" name="dbl_{{ r.op }}" value="1" {{ 'checked' if (f.get('dbl_' ~ r.op) if f else r.dbl) }} aria-label="{{ r.name }}: allow double booking">Allow double booking</label>{% endif %}</div>
+{% if chairs_mode and r.op is not none %}<div class="freeonly"><label><input type="checkbox" name="free_{{ r.op }}" value="1" {{ 'checked' if (f.get('free_' ~ r.op) if f else r.free) }} aria-label="{{ r.name }}: patients only see free times">Patients only see free times</label>
+<p class="small muted">On: only the front desk can double book. Off: patients can also pick a time that's already taken.</p></div>{% endif %}
 {% if r.key %}<div class="em"><div class="lbl">To<small>team member</small></div>
 <div>{% if r.to %}<span class="to">{{ r.to }}</span>{% else %}<span class="to none">Its team member (couldn't be read from GHL)</span>{% endif %}</div>
 <div class="lbl">CC<small>others to tell</small></div>

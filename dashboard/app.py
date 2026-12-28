@@ -1768,11 +1768,12 @@ def _od_form_edit(system, cid, fid, c, reg, s):
                     others.append(x)
                 forms = others
         rows = _form_chairs(c, cid, old, True, cur) if not err else []
-        dbl = None
+        dbl = free = None
         if not err:   # (Dec 17) the form's booking emails and its chairs' double booking
             try:
                 rec["alerts"] = _form_alerts_input(rows, request.form, old)
                 dbl = _form_dbl_input(c, rows, request.form, cur)
+                free = _form_free_input(c, rows, request.form, cur)
             except ValueError as ex:
                 err = str(ex)
         if changed and not err and booking.overridden(cid, ("SCHEDULER_TYPES",)):
@@ -1785,6 +1786,10 @@ def _od_form_edit(system, cid, fid, c, reg, s):
                 reg.update_settings(cid, {"CFG_DOUBLE_BOOK_OPS": json.dumps(dbl)})
                 store.audit(current_user()["email"], "chairs that allow double booking",
                             f"{cid}: {', '.join(dbl) or 'none'}")
+            if free is not None and free != cur["free_ops"]:
+                reg.update_settings(cid, {"CFG_ONLINE_FREE_OPS": json.dumps(free)})
+                store.audit(current_user()["email"], "chairs where patients only see free times",
+                            f"{cid}: {', '.join(free) or 'none'}")
             clinics._cache.pop(cid, None)
             store.audit(current_user()["email"], "saved booking form", f"{cid}: {rec['name']} ({rec['id']})"
                         + (" and its visit types" if changed else ""))
@@ -1810,7 +1815,7 @@ def _od_form_edit(system, cid, fid, c, reg, s):
 
 def _form_chairs(c, cid, form, chairs_mode, cur=None, catalog=None):
     """(Dec 17) The form page's "Chairs and booking emails" rows: [{"key" (GHL calendar id), "name", "op", "to",
-    "cc", "bcc", "dbl"}]. An Open Dental / Oryx form: every chair bookable online (the form books into any of them);
+    "cc", "bcc", "dbl", "free"}]. An Open Dental / Oryx form: every chair bookable online (the form books into any of them);
     a booking-only form: the GHL calendars its services book into. cc / bcc: the form's own lists, else the
     calendar's (as every form had them before Dec 17)."""
     own = (form or {}).get("alerts") if isinstance((form or {}).get("alerts"), dict) else {}
@@ -1824,7 +1829,7 @@ def _form_chairs(c, cid, form, chairs_mode, cur=None, catalog=None):
         for op in cur["bookable"]:
             k = ids.get(op) or ""
             rows.append({"key": k, "op": op, "name": names.get(op, f"Chair {op}"), "ghl": ghl_names.get(k, ""),
-                         "dbl": booking.dbl_now(cur, op)})
+                         "dbl": booking.dbl_now(cur, op), "free": op in cur["free_ops"]})
     else:
         for cal in booking_forms.calendars_of(form or {}):
             rows.append({"key": cal["ghl_calendar_id"], "op": None, "name": cal.get("name") or cal["ghl_calendar_id"],
@@ -1870,6 +1875,16 @@ def _form_dbl_input(c, rows, data, cur):
             now.add(r["op"])
         else:
             now.discard(r["op"])
+    return sorted(now, key=lambda x: (len(x), x))
+
+
+def _form_free_input(c, rows, data, cur):
+    """(Dec 28) The chairs where patients only see free times, after this form page's switches (a list of ops), or None
+    when the page had none. A chair not on the page keeps what it has."""
+    if "free_shown" not in data or c.get("system_key") not in ("opendental", "oryx"):
+        return None
+    shown = {r["op"] for r in rows if r["op"] is not None}
+    now = (set(cur["free_ops"]) - shown) | {op for op in shown if data.get(f"free_{op}")}
     return sorted(now, key=lambda x: (len(x), x))
 
 

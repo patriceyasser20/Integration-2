@@ -289,6 +289,35 @@ check("a clinic still on its one old switch (on): every chair shown allowed",
       re.search(r'name="dbl_3" value="1" checked', ed) is not None and re.search(r'name="dbl_2" value="1" checked', ed) is not None)
 post(FP, FORM + [("dbl_shown", "1"), ("dbl_2", "1")])
 check("...saving switches one off: the others keep it", json.loads(st()["CFG_DOUBLE_BOOK_OPS"]) == ["2"])
+
+def on(html, name):
+    return re.search(r'name="%s" value="1" checked' % name, html) is not None
+
+
+print("--- (Dec 28, Aroma) the chair's second switch: patients only see free times")
+ed = a.get(FP).get_data(as_text=True)
+check("each chair has it, off until somebody switches it on", 'name="free_2"' in ed and 'name="free_3"' in ed
+      and 'name="free_shown" value="1"' in ed and not on(ed, "free_2") and not on(ed, "free_3")
+      and "CFG_ONLINE_FREE_OPS" not in st())
+post(FP, FORM + [("dbl_shown", "1"), ("dbl_2", "1"), ("free_shown", "1")])
+check("a Save without touching it changes nothing", not json.loads(st().get("CFG_ONLINE_FREE_OPS") or "null"))
+post(FP, FORM + [("dbl_shown", "1"), ("dbl_2", "1"), ("free_shown", "1"), ("free_2", "1")])
+check("switched on: saved for the clinic, double booking kept", json.loads(st()["CFG_ONLINE_FREE_OPS"]) == ["2"]
+      and json.loads(st()["CFG_DOUBLE_BOOK_OPS"]) == ["2"])
+ed = a.get(FP).get_data(as_text=True)
+check("...shown back on that chair only", on(ed, "free_2") and not on(ed, "free_3"))
+post(FP, FORM + [("dbl_shown", "1"), ("dbl_2", "1")])
+check("...an older page without the switch leaves it", json.loads(st()["CFG_ONLINE_FREE_OPS"]) == ["2"])
+r = post(FP, FORM + [("falerts_shown", "1"), ("fcc_CAL-3", "not-an-email"), ("dbl_shown", "1"), ("free_shown", "1"), ("free_3", "1")])
+body = r.get_data(as_text=True)
+check("...a page that is refused: nothing saved, what was switched is kept on the page",
+      r.status_code == 200 and json.loads(st()["CFG_ONLINE_FREE_OPS"]) == ["2"] and on(body, "free_3") and not on(body, "free_2"))
+post(FP, FORM + [("dbl_shown", "1"), ("dbl_2", "1"), ("free_shown", "1")])
+check("...switched off again", json.loads(st()["CFG_ONLINE_FREE_OPS"]) == [])
+import dashboard.booking as dbk  # noqa: E402
+check("a value also set on Render is noticed, like the other booking settings", "ONLINE_FREE_OPS" in dbk.NAMES)
+check("the activity log names it", __import__("dashboard.ui", fromlist=["x"]).setting_label("ONLINE_FREE_OPS")
+      == "Chairs where patients only see free times")
 check("the activity log names the new settings", __import__("dashboard.ui", fromlist=["x"]).setting_label(
       "DOUBLE_BOOK_OPS") == "Chairs that allow double booking" and __import__("dashboard.ui", fromlist=["x"]).setting_label(
       "SCHEDULER_HOLIDAYS") == "Holidays")
