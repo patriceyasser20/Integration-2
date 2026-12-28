@@ -53,7 +53,7 @@ stops the two directions from echoing each other forever.
 import json
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -594,12 +594,45 @@ def _opportunity_for_contact(ghl, m, contact_id):
     return None
 
 
-def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
+def _booked_online_first(od, ghl, contact_id, pat_num):
+    """(Dec 28, Aroma) The day somebody's GHL contact was made ("2026-12-26") when they booked online before the clinic had
+    them as a patient: they came through us, a marketing win, also when the front desk added them by hand (their booking was
+    cancelled, or was still waiting). "" when they were the clinic's patient first, never booked online, or when either side
+    doesn't say when. The same day counts as online first when the practice system only gives the day (Open Dental).
+    GHL not answering is raised: nothing may be decided for good on a guess."""
+    if ghl is None or not contact_id or not hasattr(od, "patient_created_at"):
+        return ""
+    try:
+        c = ghl.get_contact(contact_id) or {}
+    except requests.HTTPError as e:
+        if _is_404(e):
+            return ""
+        raise
+    if ONLINE_BOOKING_TAG not in {str(t).strip().lower() for t in c.get("tags") or []}:
+        return ""
+    entered, zone = str(od.patient_created_at(pat_num) or "").strip(), clinic_time.zone()
+    try:
+        booked = datetime.fromisoformat(str(c.get("dateAdded")).replace("Z", "+00:00"))
+        added = datetime.fromisoformat(entered.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    booked = (booked if booked.tzinfo else booked.replace(tzinfo=timezone.utc)).astimezone(zone)
+    added = added.astimezone(zone) if added.tzinfo else added.replace(tzinfo=zone)
+    only_day = len(entered) <= 10 or entered[11:19] == "00:00:00"
+    first = booked.date() <= added.date() if only_day else booked <= added
+    return booked.date().isoformat() if first else ""
+
+
+ONLINE_BOOKING_TAG = "online booking"      # the booking form's tag on the contact (scheduler._contact)
+
+
+def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None, od=None):
     """lead / new / existing for an appointment created in Open Dental.
     Remembered per contact.
       known "lead"            the clinic has now added them -> "new"
       known "new"/"existing"  unchanged
       unknown, has a GHL card a lead we hadn't classified yet -> "new"
+      unknown, booked online  before the clinic had them as a patient -> "new" (Dec 28)
       unknown, no GHL history already a patient before any lead -> "existing"
     """
     if ghl is not None and contact_id:
@@ -614,7 +647,13 @@ def _od_contact_status(contact_id, pat_num, appt, has_card=False, ghl=None):
     # a contact we only know by its link name (no status: e.g. the contacts import's contact, just linked) is not a
     # lead: only a known LEAD or a GHL card makes them "new"
     status = "new" if ((known and known.get("status") == "lead") or has_card) else "existing"
+    online = _booked_online_first(od, ghl, contact_id, pat_num) if status == "existing" else ""
     c = contacts.setdefault(contact_id, {})
+    if online:
+        status = "new"
+        c["since"] = online
+        log(f"Contact {contact_id} booked online on {online}, before the clinic added them as patient {pat_num} -> "
+            f"marketing win.")
     c.update(status=status, pat_num=pat_num)
     if status == "new":
         c.setdefault("since", clinic_time.day())
@@ -861,7 +900,7 @@ def _od_appointment_core(apt_num, od, ghl, contact_id=None):
 
         # One opportunity per contact: attach to theirs if they already have one.
         opp = _opportunity_for_contact(ghl, m, contact_id)
-        patient_status = _od_contact_status(contact_id, pat_num, appt, has_card=bool(opp and opp.get("id")), ghl=ghl)
+        patient_status = _od_contact_status(contact_id, pat_num, appt, has_card=bool(opp and opp.get("id")), ghl=ghl, od=od)
         _store_link_name(contact_id, first, last, pat_num=pat_num)
         is_new_flag = patient_status == "new"
 
@@ -1723,6 +1762,9 @@ def _resolve_patient(od, contact_id, first, last, phone, email, birthdate=None, 
         # nothing about who is already a patient is "existing".
         status = "new" if known.get("status") in ("lead", "new") or (lead_first and lead_first_is_win()) \
             else "existing"
+        online = _booked_online_first(od, ghl, contact_id, pat_num) if status == "existing" and not known.get("status") else ""
+        if online:              # added by hand while their online booking waited
+            status, known["since"] = "new", online
         if status == "new" and known.get("status") != "new":
             known.setdefault("since", clinic_time.day())   # payments before this aren't the win's
     else:
