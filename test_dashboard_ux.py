@@ -84,11 +84,13 @@ config.DOUBLE_BOOK_OPS = None
 check("not set: the clinic's one old switch (on = no chair)", not chair_rules.double_ok(3) and chair_rules.any_guarded())
 config.PREVENT_DOUBLE_BOOKING = False
 check("...the old switch off: every chair", chair_rules.double_ok(3) and chair_rules.double_ok("2"))
+_map, config.CALENDAR_MAP = config.CALENDAR_MAP, [{"op": 2, "ghl_calendar_id": "A"}, {"op": 3, "ghl_calendar_id": "B"}]
 config.DOUBLE_BOOK_OPS = ["3"]
-check("a list: only those chairs (whatever the old switch says)", chair_rules.double_ok(3) and not chair_rules.double_ok(2))
+check("a list: of the chairs on the form page, only those (whatever the old switch says)", chair_rules.double_ok(3) and not chair_rules.double_ok(2))
 config.DOUBLE_BOOK_OPS = '["2"]'
 check("...also as text (JSON)", chair_rules.double_ok(2) and not chair_rules.double_ok(3))
 config.DOUBLE_BOOK_OPS, config.PREVENT_DOUBLE_BOOKING = None, True
+config.CALENDAR_MAP = _map
 
 import calendar_sync  # noqa: E402
 
@@ -266,6 +268,8 @@ main = next(x for x in forms if x["id"] == "main")
 check("saved on the form: each calendar's CC / BCC (empty boxes ignored, lower-case)", r.status_code == 302
       and main.get("alerts") == {"CAL-3": {"cc": ["front@welland.ca"], "bcc": ["boss@x.ca"]}, "CAL-2": {"cc": [], "bcc": []}})
 check("the chairs that allow double booking: saved for the clinic", json.loads(st()["CFG_DOUBLE_BOOK_OPS"]) == ["3"])
+check("...with the chairs the page showed, so every other chair keeps the clinic's own switch (Dec 28)",
+      json.loads(st()["CFG_DOUBLE_BOOK_CHAIRS"]) == ["2", "3"])
 check("the calendars' own lists (for the workflow's custom values until it reads the booking's): this form's",
       json.loads(st()["CFG_GHL_BOOKING_ALERTS"]).get("CAL-3") == ["front@welland.ca"]
       and json.loads(st()["CFG_GHL_BOOKING_BCC"]).get("CAL-3") == ["boss@x.ca"] and ("CAL-3", ["front@welland.ca"]) in applied

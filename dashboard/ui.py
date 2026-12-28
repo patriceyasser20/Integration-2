@@ -170,6 +170,7 @@ SETTING_LABELS = {
     "SCHEDULER_GAP_MINUTES": "Booking form: gap between appointments",
     "PREVENT_DOUBLE_BOOKING": "Double booking not allowed",
     "DOUBLE_BOOK_OPS": "Chairs that allow double booking",
+    "DOUBLE_BOOK_CHAIRS": "Chairs whose double booking was chosen",
     "ONLINE_FREE_OPS": "Chairs where patients only see free times", "SCHEDULER_HOLIDAYS": "Holidays",
 }
 _PREFIXES = (("GHL_STAGE_ID_", "Column: "), ("GHL_CUSTOM_FIELD_", "Custom field: "), ("GHL_TAG_", "Tag: "),

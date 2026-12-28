@@ -34,7 +34,7 @@ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}$")
 NAMES = ("SCHEDULER_CLINIC", "SCHEDULER_HOURS", "SCHEDULER_CLOSED_DATES", "SCHEDULER_TYPES", "SCHEDULER_STEP_MINUTES",
          "SCHEDULER_MIN_NOTICE_HOURS", "SCHEDULER_WINDOW_DAYS", "SCHEDULER_BREAKS", "PREVENT_DOUBLE_BOOKING",
-         "GHL_TIMEZONE", "SCHEDULER_HOLIDAYS", "DOUBLE_BOOK_OPS", "ONLINE_FREE_OPS")
+         "GHL_TIMEZONE", "SCHEDULER_HOLIDAYS", "DOUBLE_BOOK_OPS", "DOUBLE_BOOK_CHAIRS", "ONLINE_FREE_OPS")
 # (Dec 16) the clinic's time zone (GHL_TIMEZONE): the whole clinic's, not only the booking form's. Names follow daylight
 # saving on their own (never a fixed offset). The shared default is Eastern (config_defaults: America/Toronto).
 TIMEZONES = [("America/Toronto", "Eastern Time"), ("America/Chicago", "Central Time"),
@@ -214,6 +214,8 @@ def current(c):
             "holidays": val("SCHEDULER_HOLIDAYS", None) if isinstance(val("SCHEDULER_HOLIDAYS", None), dict) else None,
             # (Dec 17) the chairs that allow double booking; None = the clinic's one old switch decides
             "dbl_ops": _dbl_ops(val("DOUBLE_BOOK_OPS", None)),
+            # (Dec 28) the chairs somebody could switch when that was saved: any other chair follows the clinic's one switch
+            "dbl_chairs": _dbl_ops(val("DOUBLE_BOOK_CHAIRS", None)),
             # (Dec 28) of those, the chairs where the online form still only offers free times
             "free_ops": _dbl_ops(val("ONLINE_FREE_OPS", None)) or [],
             "bookable": [str(x.get("op")) for x in (cal if isinstance(cal, list) else [])
@@ -231,7 +233,10 @@ def _dbl_ops(v):
 
 def dbl_now(cur, op):
     """Whether a chair allows double booking now (its own setting, or the clinic's one old switch)."""
-    return str(op) in cur["dbl_ops"] if cur.get("dbl_ops") is not None else bool(cur.get("double"))
+    ops, seen = cur.get("dbl_ops"), cur.get("dbl_chairs")      # (the same rule as chair_rules.double_ok)
+    if ops is not None and (str(op) in ops or str(op) in (cur.get("bookable") if seen is None else seen)):
+        return str(op) in ops
+    return bool(cur.get("double"))
 
 
 def holiday_view(cur, region_guess=None):

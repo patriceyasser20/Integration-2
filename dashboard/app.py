@@ -1782,8 +1782,10 @@ def _od_form_edit(system, cid, fid, c, reg, s):
         if not err:
             forms = [rec if (old and x["id"] == old["id"]) else x for x in forms] if old else forms + [rec]
             reg.update_settings(cid, booking_forms.settings_for(forms, catalog if changed else [], chairs=True))
-            if dbl is not None and dbl != cur.get("dbl_ops"):
-                reg.update_settings(cid, {"CFG_DOUBLE_BOOK_OPS": json.dumps(dbl)})
+            chairs_seen = sorted(set(cur.get("dbl_chairs") or []) | {r["op"] for r in rows if r["op"] is not None},
+                                 key=lambda x: (len(x), x))
+            if dbl is not None and (dbl != cur.get("dbl_ops") or chairs_seen != cur.get("dbl_chairs")):
+                reg.update_settings(cid, {"CFG_DOUBLE_BOOK_OPS": json.dumps(dbl), "CFG_DOUBLE_BOOK_CHAIRS": json.dumps(chairs_seen)})
                 store.audit(current_user()["email"], "chairs that allow double booking",
                             f"{cid}: {', '.join(dbl) or 'none'}")
             if free is not None and free != cur["free_ops"]:
