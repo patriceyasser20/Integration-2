@@ -414,4 +414,37 @@ assert any(s.hour == 15 for s, e in _bz["ONLY"]), _bz
 scheduler._clients = _saved_clients
 config.CALENDAR_MAP = [{"ghl_calendar_id": "ONLY", "op": 12, "prov": 22}]
 
+print("--- 30. (Dec 29) the front desk takes the time while the patient's contact is being made: the form says it was just booked")
+config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1, "prov": 1}]
+_up = ghl.upsert_contact
+def _desk_meanwhile(day_, at, after=0):
+    left = [after]
+    def up(*a, **k):
+        if left[0] == 0:
+            od.appts[900] = {"AptNum": 900, "AptDateTime": f"{day_} {at}:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
+        left[0] -= 1
+        return _up(*a, **k)
+    ghl.upsert_contact = up
+D30 = (d + timedelta(days=21)).isoformat()
+def _start():
+    od.appts.clear(); scheduler._busy_cache.clear(); scheduler._hits.clear(); queued.clear(); ghl.events.clear()
+    return len(ghl.created)
+n = _start(); _desk_meanwhile(D30, "09:00")
+r = book(date=D30); j = r.get_json()
+assert r.status_code == 409 and j["taken"] and "just booked" in j["error"] and len(ghl.created) == n and not queued, j
+n = _start(); _desk_meanwhile(D30, "09:00")
+r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=D30)]}); j = r.get_json()
+assert r.status_code == 409 and j["taken"] and j["index"] == 0 and "just booked" in j["error"] and len(ghl.created) == n and not queued, j
+n = _start(); _desk_meanwhile(D30, "11:00", after=1)      # a visit of two: the second one's time goes, the first is booked already
+r = c.post("/scheduler/book_many", json={"appointments": [dict(BODY, date=D30), dict(BODY, date=D30, time="11:00", first_name="Second", email="s@t.com", phone="14165550122")]})
+j = r.get_json(); assert r.status_code == 200 and [a["ok"] for a in j["appointments"]] == [True, False] and "just booked" in j["appointments"][1]["error"], j
+assert len(ghl.created) == n + 1 and len(queued) == 1
+config.PREVENT_DOUBLE_BOOKING = False                     # the chair allows double booking: as before, both
+n = _start(); _desk_meanwhile(D30, "09:00")
+assert book(date=D30).get_json()["ok"] and len(ghl.created) == n + 1
+config.PREVENT_DOUBLE_BOOKING = True
+n = _start(); _desk_meanwhile(D30, "13:00")
+assert book(date=D30).get_json()["ok"] and len(ghl.created) == n + 1, "another time was taken: booked"
+ghl.upsert_contact = _up
+
 print("\nSCHEDULER TESTS PASSED")

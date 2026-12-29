@@ -24,6 +24,7 @@ KINDS = {
     "failed": "A change failed after every retry",
     "waiting": "Online booking not in the practice system yet (added automatically when it can be written)",
     "waited_taken": "Online booking cancelled: its time was taken in the practice system",
+    "double_booked": "An online booking shares its time and chair with another appointment (both stay)",
     "move_stuck": "A move in Open Dental stopped halfway: the appointment is on its Unscheduled List",
 }
 

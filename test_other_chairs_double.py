@@ -75,7 +75,8 @@ check("...the same once the form page also saves which chairs it showed", chair_
 print("--- one online chair switched off on the form")
 setting(["3"], chairs=["2", "3"])
 od = OD(2, 3, 5)
-check("only that chair is cleaned up", cs.overlap_sweep(od, None) == 1 and od.gone == [101])
+check("only that chair is looked at, and nothing is taken off there either (test_clinic_appointments_stay.py)",
+      cs.overlap_sweep(od, None) == 0 and od.gone == [] and not chair_rules.double_ok(2) and chair_rules.double_ok(5))
 setting(["3"])
 check("...also with a list saved before today", not chair_rules.double_ok(2) and chair_rules.double_ok(3) and chair_rules.double_ok(5)
       and chair_rules.any_guarded())
@@ -88,7 +89,7 @@ MAP[2]["online"] = False
 
 print("--- the clinic doesn't allow double booking")
 setting(["3"], allowed=False, chairs=["2", "3"])
-check("its other chairs are cleaned up as before; the chair switched on isn't",
+check("its other chairs are looked at as before; the chair switched on isn't",
       not chair_rules.double_ok(5) and not chair_rules.double_ok(2) and chair_rules.double_ok(3) and chair_rules.any_guarded())
 setting(None, allowed=False)
 check("no list: no chair", not chair_rules.double_ok(3) and chair_rules.any_guarded() and not chair_rules.any_double())

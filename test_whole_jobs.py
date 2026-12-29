@@ -462,6 +462,31 @@ book("E6b", "CT", D, "17:00")
 check("no error, one job only (nothing is tried again), no appointment", [x["do"] for x in clinic.jobs] == ["new_patient"] and len(clinic.appts) == n)
 check("the GHL booking is cancelled and the clinic is told", ghl.events["E6b"]["appointmentStatus"] == "cancelled" and "E6b" not in cs._state()["ghl"]
       and cs.problems._load()["waited_taken:E6b"]["about"]["how"] == "just")
+
+
+def by_hand(eid, contact, d, hour):
+    """Somebody of the clinic books it on GHL's own calendar page."""
+    end = datetime.strptime(f"{d} {hour}", "%Y-%m-%d %H:%M") + timedelta(minutes=30)
+    ghl.events[eid] = dict(ev(contact, "CAL1", f"{d}T{hour}:00+03:00", end.strftime("%Y-%m-%dT%H:%M:%S+03:00")),
+                           createdBy={"userId": "U1", "source": "calendar_page"})
+    cs.ghl_appointment_event(eid, ghl, od)
+
+
+for k_, c_ in (("CS1", "Sara"), ("CS2", "Stella")):
+    ghl.contacts[k_] = {"firstName": c_, "lastName": "Staffbooked", "email": f"{k_}@x.com", "phone": "+155533300" + str(20 + len(c_))}
+clinic.jobs.clear()
+by_hand("E6s", "CS1", D, "16:00")
+check("(Dec 29) booked by hand in GHL on a taken time: it goes in next to the other one, and the program is told it may",
+      clinic.jobs[-1].get("double") == "yes" and "E6s" in cs._state()["ghl"] and ghl.events["E6s"]["appointmentStatus"] != "cancelled")
+clinic.answer = desk_first
+clinic.jobs.clear()
+by_hand("E6t", "CS2", D, "17:00")
+made = [x for x in clinic.jobs if x["do"] in ("new_patient", "book")]
+check("...also when the time was taken while the program was adding it: tried once more right away, one patient record",
+      [x.get("double") for x in made] == [None, "yes"] and "E6t" in cs._state()["ghl"] and "waited_taken:E6t" not in cs.problems._load()
+      and sum(p_["FName"] == "Stella" for p_ in clinic.pats.values()) == 1)
+for eid_ in ("E6s", "E6t"):
+    clinic.appts.pop(cs._state()["ghl"][eid_]["apt_num"], None)
 check("the agent passes this answer on", "taken" in hidden_od.RESULTS)
 clinic.jobs.clear()
 od.break_appointment(900, send_to_unscheduled_list=True, because="taken")
@@ -499,7 +524,11 @@ od.update_appointment(link["apt_num"], f"{D} 08:30:00")
 check("a move there says it too", clinic.jobs[-1]["do"] == "move" and clinic.jobs[-1].get("double") == "yes")
 config.DOUBLE_BOOK_OPS = [2]
 od.update_appointment(link["apt_num"], f"{D} 08:00:00")
-check("another chair's switch doesn't count", clinic.jobs[-1]["do"] == "move" and "double" not in clinic.jobs[-1])
+check("(Dec 29) onto a taken time in a chair that doesn't allow it: the move says it may too", clinic.jobs[-1]["do"] == "move" and clinic.jobs[-1].get("double") == "yes")
+od.update_appointment(link["apt_num"], f"{D} 08:30:00")
+check("...but not to a free time", clinic.jobs[-1]["do"] == "move" and "double" not in clinic.jobs[-1])
+od.update_appointment(link["apt_num"], f"{D} 07:30:00", pattern="X" * 12)
+check("...the new length counts", clinic.jobs[-1].get("double") == "yes")
 del config.DOUBLE_BOOK_OPS
 move_cs = open(os.path.join("agent", "odbridge", "ProfoundODMove.cs"), encoding="utf-8").read()
 check("a new one next to another is made at the chair's edge, which Open Dental keeps free, never in the middle",

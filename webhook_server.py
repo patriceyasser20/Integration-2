@@ -296,7 +296,7 @@ def worker(q):
             pending.discard((kind, key))
         try:
             if kind == "od_apt":
-                # First: is the slot already taken? Then this appointment yields (never two in one slot).
+                # First: an online booking of ours that must leave its time to the front desk's goes (nothing else is moved).
                 if calendar_sync.od_overlap_guard(int(key), od, ghl):
                     continue
                 # The calendar slot next: that is the part people watch for in GHL.
@@ -342,7 +342,7 @@ def worker(q):
                     handlers.check_all_payments(od, ghl)
                     calendar_sync.catch_up_ghl(od, ghl)  # GHL bookings still missing in Open Dental
                     try:
-                        calendar_sync.overlap_sweep(od, ghl)  # two appointments in one slot: the later one yields
+                        calendar_sync.overlap_sweep(od, ghl)  # online bookings that still have to give way
                     except Exception as e2:
                         log(f"Overlap sweep failed: {e2}")
             if kind in GHL_WRITES and (attempt > 1 or attempt == BACK_TRY):

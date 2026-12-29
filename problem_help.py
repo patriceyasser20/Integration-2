@@ -329,6 +329,10 @@ def _other(kind, text, about):
         return (f"GHL refused the {got.replace('phone number', 'phone')}", f"GHL didn't accept the patient's {got}. The contact was made without it.",
                 "It has a typo, or another contact in GHL already has it.",
                 f"Correct the {got} of the patient in {{pms}}. If it's right, look for another contact with it in GHL.", "clinic", "")
+    if kind == "waited_taken" and about.get("how") == "same":
+        return ("Booking cancelled", f"The online booking{f' for {when}' if when else ''} was cancelled.",
+                "The patient already has an appointment at that time in {pms}, so it wasn't added a second time.",
+                "If it's the same visit, there's nothing to do: click Mark resolved. If not, call the patient to agree on a time.", "clinic", "")
     if kind == "waited_taken":
         return ("Booking cancelled", f"The online booking{f' for {when}' if when else ''} was cancelled.",
                 {"just": "That time was just taken in {pms}, while the booking was being added.",
@@ -337,6 +341,10 @@ def _other(kind, text, about):
                     str(about.get("how")), "It was waiting to go into {pms}, and meanwhile someone else got that time there."),
                 "Please call the patient to book another time: they think they are booked."
                 + (" Their appointment is on {pms}'s Unscheduled List." if about.get("how") in ("both", "moved") else ""), "clinic", "")
+    if kind == "double_booked":
+        return ("Two at one time", f"The online booking{f' for {when}' if when else ''} shares its time and chair with another appointment in {{pms}}.",
+                "This chair is set to one appointment at a time. Both are still on the schedule: nothing was moved.",
+                "If it's on purpose, there's nothing to do: click Mark resolved. If not, move one of the two in {pms}.", "clinic", "")
     if kind == "move_stuck":
         frm, to = str(about.get("frm") or ""), str(about.get("to") or "")
         span = f" from {frm} to {to}" if frm and to else ""

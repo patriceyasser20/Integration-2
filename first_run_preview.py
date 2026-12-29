@@ -305,9 +305,7 @@ def main():
         if rs.has_sync_tag(full_o, ct) and rs.get_appt_datetime_raw(full_o, ct, field_ids):
             tagged_book += 1
     line(tagged_book, f"card(s) tagged '{config.GHL_SYNC_TAG}' with an Appointment Date Time -> booked in Open Dental")
-    line(0, "appointments moved to the Unscheduled List (PREVENT_DOUBLE_BOOKING is off)"
-         if not getattr(config, "PREVENT_DOUBLE_BOOKING", True) else
-         "!! PREVENT_DOUBLE_BOOKING is ON: overlapping appointments WOULD be moved to the Unscheduled List")
+    line(0, "appointments moved to the Unscheduled List (the clinic's own appointments are never moved)")
 
     # ── F. tags ──────────────────────────────────────────────────────
     section("F. Tags added to contacts (each one can trigger a GHL workflow)")

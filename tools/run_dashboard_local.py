@@ -149,7 +149,9 @@ def sample_problems(cid):
             "move_stuck:5": {"kind": "move_stuck", "text": "stuck", "first": seen, "last": seen, "count": 1, "patient": p("Seven"),
                              "about": {"frm": "Wed Jan 13, 9:00 AM", "to": "Wed Jan 13, 11:00 AM"}},
             "waited_taken:6": {"kind": "waited_taken", "text": "taken", "first": seen, "last": seen, "count": 1, "about": new,
-                               "patient": p("Eight")}}
+                               "patient": p("Eight")},
+            "double_booked:7": {"kind": "double_booked", "text": "shares", "first": seen, "last": seen, "count": 1,
+                                "about": {"when": soon}, "patient": p("Nine")}}
 
 
 def sample_form(app):

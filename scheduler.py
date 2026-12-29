@@ -923,6 +923,21 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
     return None
 
 
+def _taken_now(cal, start, end):
+    """(Dec 29, Patrice) The last look, right before the booking is made: did the front desk take this time while the patient's
+    contact was being made? Then the form says so. Only for an Open Dental chair that doesn't allow double booking. Taken even
+    later: the sync sees it (calendar_sync._give_way), and the clinic is told to call the patient."""
+    import chair_rules
+    if _oryx() or cal.get("op") in (None, "") or str(cal.get("op")) == cs.ANY_CHAIR or chair_rules.double_ok(cal.get("op")):
+        return False
+    try:
+        busy = _busy(start.date(), start.date(), fresh=True).get(cal["ghl_calendar_id"], [])
+    except Exception as e:
+        log(f"Scheduler: the last look at the schedule failed ({e.__class__.__name__}); booking as it was.")
+        return False
+    return any(start < e and end > s for s, e in busy)
+
+
 # ── Small protections for a public form ─────────────────────────────
 
 def _client_ip():
@@ -1482,6 +1497,9 @@ def scheduler_book():
             handlers.save_contacts(contacts)
         except Exception as e:
             log(f"Scheduler: couldn't remember the gender / phone: {e}")
+        if _taken_now(cal, start, end):
+            invalidate()
+            return taken
         event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
         invalidate()
     if event_id and _enqueue and not _oryx():
@@ -1616,6 +1634,13 @@ def scheduler_book_many():
                     handlers.save_contacts(contacts)
                 except Exception as e:
                     log(f"Scheduler: couldn't remember the gender / phone: {e}")
+                if _taken_now(cal, start, end):
+                    if not any(r["ok"] for r in results):   # nothing is booked yet: back to the times
+                        invalidate()
+                        return jsonify(error="Sorry, that time was just booked. Please pick another one.", taken=True, index=i), 409
+                    row["error"] = "Sorry, that time was just booked. Please book this one again, or call us."
+                    results.append(row)
+                    continue
                 event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
                 if event_id and _enqueue and not _oryx():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental as soon as the lock is free

@@ -951,9 +951,10 @@ PROBLEM_KINDS = {"no_details": "Missing phone & email",      # the counts above 
                  "failed": "Changes not copied",
                  "waiting": "Online booking waiting",
                  "waited_taken": "Online booking cancelled",
+                 "double_booked": "Two at one time",
                  "move_stuck": "Move not finished"}
 PROBLEM_SEVERITY = {"failed": "red", "refused_detail": "amber", "no_details": "amber", "waiting": "amber",
-                    "waited_taken": "red", "move_stuck": "red"}
+                    "waited_taken": "red", "move_stuck": "red", "double_booked": "amber"}
 
 
 def _resolved_file():

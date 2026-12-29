@@ -439,9 +439,11 @@ od4 = BusyDesk(); online("Y4", "2027-07-08"); again("Y4", od4)
 mine = next(iter(od4.appts))
 check("Y4: nobody in between: booked as always, no message", od4.appts[mine]["AptStatus"] == "Scheduled" and not told("Y4")
       and not cs._state()["ghl"]["Y4"].get("yields"))
+check("Y4: one our server made is marked as ours", cs._state()["ghl"]["Y4"].get("ours") is True)
 od4.appts[9001] = desk_appt("2027-07-08")
-check("Y4: a double booking made LATER still yields itself, not the patient who was there first", cs.od_overlap_guard(9001, od4, ghl) is True
-      and od4.appts[mine]["AptStatus"] == "Scheduled")
+check("Y4: (Dec 28) a double booking the front desk makes LATER: both stay, and the Problems page says so", cs.od_overlap_guard(9001, od4, ghl) is False
+      and od4.appts[mine]["AptStatus"] == od4.appts[9001]["AptStatus"] == "Scheduled" and ghl.events["Y4"]["appointmentStatus"] == "confirmed"
+      and "double_booked:Y4" in problems._load())
 od4.appts[9002] = desk_appt("2027-07-08", at="10:30", num=9002)
 check("Y4: right after it is fine", cs.od_overlap_guard(9002, od4, ghl) is False)
 
@@ -449,8 +451,9 @@ od4 = BusyDesk(); online("Y5", "2027-07-09"); again("Y5", od4)
 mine = next(iter(od4.appts))
 online("Y5", "2027-07-09", "14:00", "14:30"); od4.desk = desk_appt("2027-07-09", at="14:00")
 again("Y5", od4)
-check("Y5: the same while a booking is being MOVED", od4.appts[mine]["AptStatus"] != "Scheduled" and od4.appts[9001]["AptStatus"] == "Scheduled"
-      and ghl.events["Y5"]["appointmentStatus"] == "cancelled" and told("Y5").get("about", {}).get("when") == "2027-07-09 14:00")
+check("Y5: (Dec 29) a booking MOVED in GHL while the front desk takes that time: the clinic's move counts, both stay",
+      od4.appts[mine]["AptStatus"] == od4.appts[9001]["AptStatus"] == "Scheduled" and od4.appts[mine]["AptDateTime"] == "2027-07-09 14:00:00"
+      and ghl.events["Y5"]["appointmentStatus"] == "confirmed" and not told("Y5"))
 
 od4 = BusyDesk(); online("Y6", "2027-07-12"); od4.desk = desk_appt("2027-07-12", op=2)
 again("Y6", od4)
@@ -487,6 +490,8 @@ pats = {a["PatNum"] for a in od4.appts.values()}
 check("Y10: the front desk booked this very patient at that time: one appointment stays, linked to the GHL booking, nobody is called",
       pats == {4242} and sorted(a["AptStatus"] == "Scheduled" for a in od4.appts.values()) == [False, True] and od4.appts[9001]["AptStatus"] == "Scheduled"
       and cs._state()["ghl"]["Y10"]["apt_num"] == 9001 and ghl.events["Y10"]["appointmentStatus"] != "cancelled" and not told("Y10"))
+
+check("Y10: (Dec 28) ...and that one is the clinic's, not ours", "ours" not in cs._state()["ghl"]["Y10"])
 
 print("--- 11. (Dec 27) the same, when something also fails halfway")
 
@@ -530,13 +535,14 @@ class LostAnswer(BusyDesk):
         return r
 
 
-od4 = LostAnswer(); od4.n = 200300; online("Z3", "2027-08-03"); od4.desk = desk_appt("2027-08-03")
+od4 = LostAnswer(); od4.n = 200300; online("Z3", "2027-08-03"); od4.desk = desk_appt("2027-08-03", num=9101)
 again("Z3", od4)
-mine = next(n for n in od4.appts if n != 9001)
+mine = next(n for n in od4.appts if n != 9101)
 again("Z3", od4)
-cs.od_overlap_guard(9001, od4, ghl)
-check("Z3: ours was saved, its answer got lost, and the front desk took the time: theirs stays, the clinic is told",
-      standing(od4, 9001) and not standing(od4, mine) and ghl.events["Z3"]["appointmentStatus"] == "cancelled" and told("Z3").get("about", {}).get("how") == "both")
+cs.od_overlap_guard(9101, od4, ghl)
+check("Z3: ours was saved, its answer got lost, and the front desk took the time: (Dec 28) it can't be known to be ours, so both stay "
+      "and the clinic is told", standing(od4, 9101) and standing(od4, mine) and ghl.events["Z3"]["appointmentStatus"] == "confirmed"
+      and "double_booked:Z3" in problems._load() and not told("Z3"))
 od4 = LostAnswer(); od4.n = 200400; online("Z4", "2027-08-04"); again("Z4", od4)
 check("Z4: ...and nobody took it: found again, booked once", again("Z4", od4) is None and len(od4.appts) == 1
       and ghl.events["Z4"]["appointmentStatus"] == "confirmed" and not told("Z4"))
@@ -561,8 +567,11 @@ check("Z7: every quick try failed: the regular catch-up finishes it", ghl.events
 od4 = fresh(200600); online("Z6", "2027-08-06"); again("Z6", od4)
 od4.appts[9001] = desk_appt("2027-08-06", at="14:00"); online("Z6", "2027-08-06", "14:00", "14:30")
 again("Z6", od4)
-check("Z6: moved in GHL to a time that's taken: cancelled as before, and now the clinic is told", ghl.events["Z6"]["appointmentStatus"] == "cancelled"
-      and standing(od4, 9001) and told("Z6").get("about", {}).get("how") == "moved" and told("Z6")["patient"]["name"] == "Olive OnlineZ6")
+mine = cs._state()["ghl"]["Z6"]["apt_num"]
+cs.od_overlap_guard(mine, od4, ghl); cs.overlap_sweep(od4, ghl, days=3000)
+check("Z6: (Dec 29) moved in GHL to a time that's taken: it moves in Open Dental too, both stay, nothing is cancelled",
+      ghl.events["Z6"]["appointmentStatus"] == "confirmed" and standing(od4, 9001) and standing(od4, mine)
+      and od4.appts[mine]["AptDateTime"] == "2027-08-06 14:00:00" and not told("Z6"))
 
 print("--- 12. (Dec 27) chairs that allow double booking, and the front desk taking its own copy off")
 config.DOUBLE_BOOK_OPS = [1]
@@ -592,6 +601,78 @@ od4.appts[9001]["AptStatus"] = "Broken"
 again("Z11", od4)
 check("Z11: the same patient twice, and the front desk takes THEIR one off: ours is the booking again", standing(od4, mine)
       and cs._state()["ghl"]["Z11"]["apt_num"] == mine and "drop" not in cs._state()["ghl"]["Z11"] and ghl.events["Z11"]["appointmentStatus"] == "confirmed")
+
+print("--- 13. (Dec 28) an appointment the front desk typed in for an online booking is the clinic's own: never taken off")
+
+
+def typed_in(eid, num, day_):
+    """The front desk typed the online patient's appointment in by hand, next to another patient's."""
+    o_ = fresh(num); online(eid, day_)
+    o_.patients.append({"PatNum": 4242, "FName": "Olive", "LName": "Online" + eid, "WirelessPhone": "5550004444", "Email": f"{eid}@x.com"})
+    o_.appts[num + 1], o_.appts[num + 2] = desk_appt(day_, pat=4242, num=num + 1), desk_appt(day_, num=num + 2)
+    return o_
+
+
+od4 = typed_in("W20", 202000, "2027-08-16")
+err = again("W20", od4)
+for n_ in (202002, 202001): cs.od_overlap_guard(n_, od4, ghl)
+cs.overlap_sweep(od4, ghl, days=3000)
+check("W20: linked to it; both of the front desk's appointments stay, and the booking isn't cancelled", err is None
+      and cs._state()["ghl"]["W20"]["apt_num"] == 202001 and len(od4.appts) == 2 and standing(od4, 202001) and standing(od4, 202002)
+      and ghl.events["W20"]["appointmentStatus"] == "confirmed" and "double_booked:W20" in problems._load() and not told("W20"))
+put = []
+ghl.update_calendar_appointment_time = lambda e_, cal_, s_, x_, user_id=None: (put.append(s_), ghl.events[e_].update(startTime=s_, endTime=x_))
+od4 = typed_in("W21", 202100, "2027-08-17"); del od4.appts[202102]; again("W21", od4)
+od4.appts[202103] = desk_appt("2027-08-17", at="14:00", num=202103); online("W21", "2027-08-17", "14:00", "14:30")
+err = again("W21", od4)
+cs.od_overlap_guard(202101, od4, ghl); cs.overlap_sweep(od4, ghl, days=3000)
+check("W21: moved in GHL to a taken time: it moves in Open Dental too, both stay", err is None and od4.appts[202101]["AptDateTime"] == "2027-08-17 14:00:00"
+      and standing(od4, 202101) and standing(od4, 202103) and ghl.events["W21"]["appointmentStatus"] == "confirmed" and not told("W21"))
+check("W21: ...and the Problems page says they share that time", (problems._load().get("double_booked:W21") or {}).get("about", {}).get("when") == "2027-08-17 14:00")
+od4 = fresh(202300); online("W23", "2027-08-19"); again("W23", od4)
+mine = cs._state()["ghl"]["W23"]["apt_num"]
+st_ = cs._state(); st_["ghl"]["W23"].update(yields=True, contact="C"); cs._save(cs.BLOCKS_FILE, st_)
+od4.appts[202399] = desk_appt("2027-08-19", num=202399); online("W23", "2027-08-19", "15:00", "15:30")
+err = again("W23", od4)
+check("W23: it still had to give way when the clinic gave it another time in GHL: it moves there instead of being cancelled", err is None
+      and standing(od4, mine) and od4.appts[mine]["AptDateTime"] == "2027-08-19 15:00:00" and "yields" not in cs._state()["ghl"]["W23"]
+      and ghl.events["W23"]["appointmentStatus"] == "confirmed" and not told("W23"))
+check("Z11: ours, taken back as the booking, is ours again", cs._state()["ghl"]["Z11"].get("ours") is True)
+od4 = typed_in("W22", 202200, "2027-08-18"); od4.appts[202202]["PatNum"] = 4242
+err = again("W22", od4)
+cs.overlap_sweep(od4, ghl, days=3000)
+check("W22: the front desk typed the same visit in twice: that's theirs to clean up, both stay", err is None and standing(od4, 202201) and standing(od4, 202202)
+      and "drop" not in cs._state()["ghl"]["W22"])
+
+print("--- 14. (Dec 29) who booked it: a patient gives way to the front desk, the clinic's own booking in GHL never does (no double booking here)")
+
+
+def source(eid, src, user=None):
+    ghl.events[eid]["createdBy"] = {"userId": user, "source": src}
+
+
+for k_, (src, stays) in enumerate([("calendar_page", True), ("appointments_page", True), ("mobile_app", True), ("third_party", False),
+                                   ("booking_widget", False), ("workflow", False), ("google_calendar", False), ("", False)]):
+    e_, day_ = f"S{k_}", f"2027-09-{k_ + 1:02d}"
+    od4 = fresh(203000 + 100 * k_); online(e_, day_); source(e_, src, "U1")
+    od4.appts[9500 + k_] = desk_appt(day_, num=9500 + k_)
+    again(e_, od4)
+    in_ = e_ in cs._state()["ghl"]
+    check(f"on a taken time, booked from {src or '(not said)'}: " + ("both stay" if stays else "cancelled, and the clinic calls"), in_ is stays
+          and standing(od4, 9500 + k_) and (ghl.events[e_]["appointmentStatus"] == "cancelled") is (not stays) and bool(told(e_)) is (not stays))
+od4 = fresh(204000); online("S9", "2027-09-20"); source("S9", "calendar_page", "U1"); od4.desk = desk_appt("2027-09-20", num=9600)
+again("S9", od4)
+mine = cs._state()["ghl"]["S9"]["apt_num"]
+for n_ in (9600, mine): cs.od_overlap_guard(n_, od4, ghl)
+cs.overlap_sweep(od4, ghl, days=3000)
+check("S9: the clinic's own GHL booking, and its time is taken while it's saved: both stay, the Problems page says so", standing(od4, 9600)
+      and standing(od4, mine) and ghl.events["S9"]["appointmentStatus"] == "confirmed" and not told("S9") and "double_booked:S9" in problems._load())
+od4 = fresh(204100); online("S10", "2027-09-21"); source("S10", "calendar_page", "U1")
+od4.patients.append({"PatNum": 4343, "FName": "Olive", "LName": "OnlineS10", "WirelessPhone": "5550004444", "Email": "S10@x.com"})
+od4.appts[9700] = dict(desk_appt("2027-09-21", at="10:15", pat=4343, num=9700))
+again("S10", od4)
+check("S10: the same patient isn't booked twice at one time, and the clinic is told why", ghl.events["S10"]["appointmentStatus"] == "cancelled"
+      and told("S10").get("about", {}).get("how") == "same" and len(od4.appts) == 1)
 
 print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402

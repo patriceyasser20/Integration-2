@@ -2,7 +2,7 @@
 
 A 3:30 PM booking in Toronto was refused as "in the past" because the computer doing it was on Cairo time. The server had
 the same mistake the other way round: it runs on UTC, 4 or 5 hours ahead of Toronto, so an appointment in the next hours
-counted as over (a double booking made for this afternoon wasn't caught, one broken without a label before its time was a
+counted as over (an online booking on a taken time this afternoon wasn't caught, one broken without a label before its time was a
 No Show, a card's new date booked a second appointment instead of moving the first), and after 7 or 8 PM "today" was
 already tomorrow. Everything asks clinic_time now.
 
@@ -91,7 +91,20 @@ def apt(n, start, pat=1, op=1):
     return {"AptNum": n, "PatNum": pat, "AptDateTime": text(start), "Op": op, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
 
 
-print("--- 1. a double booking for later today is caught (it was only caught from tomorrow on)")
+print("--- 1. an online booking that must leave its time to the front desk's, for later today (it was only seen from tomorrow on)")
+
+
+class Quiet:
+    def set_calendar_appointment_status(self, *a): pass
+    def get_contact(self, c): return {}
+
+
+def ours_gives_way():
+    """Appointment 2 is an online booking of ours, and the front desk took its time while it was being saved."""
+    cs._save(cs.BLOCKS_FILE, {"od": {}, "ghl": {"E": {"apt_num": 2, "calendar_id": "C", "start": "", "end": "", "ours": True, "yields": True}}})
+
+
+ours_gives_way()
 now = clinic_in(BEHIND)
 if LIKE_RENDER:
     check("(the test's own times: later at the clinic, already over on this computer's clock)",
@@ -100,12 +113,14 @@ soon = now + timedelta(hours=3)
 if (soon + timedelta(minutes=10)).date() != soon.date():
     soon += timedelta(minutes=30)          # not across midnight there: no clinic books that (it failed 10 minutes a day)
 od = OD(apt(1, soon, 1), apt(2, soon + timedelta(minutes=10), 2))
-check("made in Open Dental for 3 hours from now, on a taken time: sent to the Unscheduled List",
-      cs.od_overlap_guard(2, od, None) is True and od.broken == [2])
+check("3 hours from now: sent to the Unscheduled List",
+      cs.od_overlap_guard(2, od, Quiet()) is True and od.broken == [2])
 od = OD(apt(1, soon, 1), apt(2, soon, 2))
-check("the 15-minute check finds it too", cs.overlap_sweep(od, None) == 1 and od.broken == [2])
+ours_gives_way()
+check("the 15-minute check finds it too", cs.overlap_sweep(od, Quiet()) == 1 and od.broken == [2])
 check("...asking from the clinic's own today", od.asked[0][0] == now.strftime("%Y-%m-%d"))
 over = now - timedelta(hours=3)
+ours_gives_way()
 od = OD(apt(1, over, 1), apt(2, over, 2))
 check("one that is over stays as it is", cs.od_overlap_guard(2, od, None) is False and cs.overlap_sweep(od, None) == 0
       and od.broken == [])

@@ -313,20 +313,19 @@ ghl.events["E18d"]["appointmentStatus"] = "cancelled"
 cs.ghl_appointment_event("E18d", ghl, od)
 assert od.breaks[-1] == (a18d, None, "Cancelled"), od.breaks[-1]
 
-print("--- 19. never two appointments in one slot: a newcomer on a taken chair yields (Unscheduled List)")
+print("--- 19. (Dec 28) the clinic's own appointment on a taken chair stays where it is")
 od.appts[701] = {"AptNum": 701, "PatNum": 10, "AptDateTime": "2028-06-01 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
 assert cs.od_overlap_guard(701, od, ghl) is False
 cs.od_block_event(701, od, ghl)
 od.appts[702] = {"AptNum": 702, "PatNum": 11, "AptDateTime": "2028-06-01 09:30:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
-assert cs.od_overlap_guard(702, od, ghl) is True
-assert ("break", 702) in od.calls and od.appts[701]["AptStatus"] == "Scheduled"
-assert cs.od_overlap_guard(702, od, ghl) is False, "already handled"
+assert cs.od_overlap_guard(702, od, ghl) is False
+assert ("break", 702) not in od.calls and od.appts[701]["AptStatus"] == od.appts[702]["AptStatus"] == "Scheduled"
 od.appts[704] = {"AptNum": 704, "PatNum": 11, "AptDateTime": "2028-06-01 10:00:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
 assert cs.od_overlap_guard(704, od, ghl) is False, "back-to-back is fine"
 
-print("--- 19b. the SAME patient in another chair at the same time yields too")
+print("--- 19b. the SAME patient in another chair at the same time stays too")
 od.appts[703] = {"AptNum": 703, "PatNum": 10, "AptDateTime": "2028-06-01 09:15:00", "Op": 2, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
-assert cs.od_overlap_guard(703, od, ghl) is True and ("break", 703) in od.calls
+assert cs.od_overlap_guard(703, od, ghl) is False and ("break", 703) not in od.calls
 
 print("--- 19c. the guard can be switched off")
 config.PREVENT_DOUBLE_BOOKING = False
@@ -460,7 +459,7 @@ ghl.events["E26b"] = ev("CN2", "CAL2", "2027-07-01T09:10:00+03:00", "2027-07-01T
 cs.ghl_appointment_event("E26b", ghl, od)
 assert {k: o["pipelineStageId"] for k, o in ghl.opps.items()} == before
 
-print("--- 27. a double booking that was already there is resolved by the sweep: the later one yields")
+print("--- 27. (Dec 28) double bookings of the clinic that were already there: the sweep changes nothing, and each has its slot in GHL")
 od.appts[801] = {"AptNum": 801, "PatNum": 10, "AptDateTime": "2028-09-01 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}
 od.appts[802] = {"AptNum": 802, "PatNum": 11, "AptDateTime": "2028-09-01 09:30:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}
 od.appts[803] = {"AptNum": 803, "PatNum": 10, "AptDateTime": "2028-09-01 09:10:00", "Op": 2, "Pattern": "X" * 6, "AptStatus": "Scheduled"}   # same patient as 801, other chair
@@ -468,12 +467,9 @@ od.appts[804] = {"AptNum": 804, "PatNum": 11, "AptDateTime": "2028-09-01 11:00:0
 od.appts[805] = {"AptNum": 805, "PatNum": 10, "AptDateTime": "2020-01-01 09:00:00", "Op": 1, "Pattern": "X" * 12, "AptStatus": "Scheduled"}   # long past
 od.appts[806] = {"AptNum": 806, "PatNum": 11, "AptDateTime": "2020-01-01 09:30:00", "Op": 1, "Pattern": "X" * 6, "AptStatus": "Scheduled"}    # long past, overlaps 805
 for n in (801, 802, 803, 804): cs.od_block_event(n, od, ghl)
-_r = cs.overlap_sweep(od, ghl, days=3000); assert _r >= 2  # (an overlap left by an earlier test, 705, is also resolved)
-assert od.appts[801]["AptStatus"] == "Scheduled" and od.appts[804]["AptStatus"] == "Scheduled"
-assert od.appts[802]["AptStatus"] == "Broken" and od.appts[803]["AptStatus"] == "Broken"
-assert od.appts[805]["AptStatus"] == "Scheduled" and od.appts[806]["AptStatus"] == "Scheduled", "history is left alone"
-assert "802" not in cs._state()["od"] and "803" not in cs._state()["od"] and "801" in cs._state()["od"]
-k = len(od.calls); assert cs.overlap_sweep(od, ghl, days=3000) == 0 and len(od.calls) == k, "second run changes nothing"
+k = len(od.calls); assert cs.overlap_sweep(od, ghl, days=3000) == 0 and len(od.calls) == k
+assert all(od.appts[n]["AptStatus"] == "Scheduled" for n in (801, 802, 803, 804, 805, 806))
+assert all(str(n) in cs._state()["od"] for n in (801, 802, 803, 804))
 
 print("--- 28. a wiped list / two servers at once never leave a duplicate blocked slot")
 from datetime import datetime as _dt

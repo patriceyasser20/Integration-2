@@ -17,6 +17,7 @@ you were doing earlier):
 import re
 import threading
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 
 import requests
 import chair_rules
@@ -42,13 +43,14 @@ class OpenDentalClient:
             apt = od.create_appointment(...)        # already there then; for a known patient: the booking, with its codes
             od.attach_procedure(...)                # already on it
 
+    beside=True: the time has an appointment already, and this one goes next to it (Dec 29).
     Through the API nothing changes: booking() only remembers."""
 
     @contextmanager
-    def booking(self, apt_datetime, prov_num=None, op=None, pattern=None, codes=()):
+    def booking(self, apt_datetime, prov_num=None, op=None, pattern=None, codes=(), beside=False):
         before, _booking.now = _booking.now, {"when": str(apt_datetime), "prov": prov_num, "op": op, "pattern": pattern,
                                               "codes": list(dict.fromkeys(str(c) for c in codes or ())), "apt": None,
-                                              "pat": None}
+                                              "pat": None, "beside": beside}
         try:
             yield
         finally:
@@ -63,7 +65,7 @@ class OpenDentalClient:
         pattern = pattern or getattr(config, "OPENDENTAL_DEFAULT_APPT_PATTERN", "//XXXXXXXX//")
         return {"date": str(when)[:10], "time": str(when)[11:16], "prov": prov, "chair": op, "pattern": pattern,
                 "codes": " ".join(codes or [str(config.OPENDENTAL_DEFAULT_PROC_CODE)]),
-                "double": "yes" if chair_rules.double_ok(op) else ""}        # this chair may hold two at once
+                "double": "yes" if chair_rules.double_ok(op) or (_booking.now or {}).get("beside") else ""}   # next to another one
 
     def _new_patient_job(self, first_name, last_name, phone, email, birthdate, gender):
         b = _booking.now
@@ -526,11 +528,34 @@ class OpenDentalClient:
         self._raise_for_status(resp)
         return resp.json()
 
+    def _taken(self, appt, when, pattern=None):
+        """Is another appointment in this one's chair at that time? The clinic may move it there all the same (Dec 29)."""
+        def span(start, p):
+            start = datetime.strptime(str(start)[:16].replace("T", " "), "%Y-%m-%d %H:%M")
+            return start, start + timedelta(minutes=5 * len(p or "") or 60)
+        s1, e1 = span(when, pattern or appt.get("Pattern"))
+        offset, seen = 0, set()
+        while True:
+            rows = self.get_appointments(date_start=when[:10], date_end=when[:10], offset=offset, op=appt.get("Op"))
+            new = [a for a in rows or [] if a.get("AptNum") not in seen]
+            for a in new:
+                seen.add(a.get("AptNum"))
+                if (str(a.get("AptNum")) == str(appt.get("AptNum")) or str(a.get("Op")) != str(appt.get("Op"))
+                        or a.get("AptStatus") not in ("Scheduled", "Complete", "ASAP")):
+                    continue
+                s2, e2 = span(a.get("AptDateTime"), a.get("Pattern"))
+                if s1 < e2 and e1 > s2:
+                    return True
+            if not new:
+                return False
+            offset += len(rows)
+
     def update_appointment(self, apt_num, apt_datetime, pattern=None):
         """Move an existing appointment to a new date/time (and, if `pattern`
         is given, change its length: one character = 5 minutes)."""
         if self.whole_jobs():
-            double = chair_rules.any_double() and chair_rules.double_ok((self.get_appointment(apt_num) or {}).get("Op"))
+            a = self.get_appointment(apt_num) or {}
+            double = chair_rules.double_ok(a.get("Op")) or self._taken(a, str(apt_datetime), pattern)
             relay.program_job({"do": "move", "apt": apt_num, "date": str(apt_datetime)[:10],
                                "time": str(apt_datetime)[11:16], "pattern": pattern or "", "double": "yes" if double else ""})
             return self.get_appointment(apt_num)
@@ -678,4 +703,4 @@ class OpenDentalClient:
             )
         if resp.status_code >= 400:
             print(f"  DEBUG - Open Dental response body: {resp.text}")
-        resp.raise_for_status()
+        resp.raise_for_status()

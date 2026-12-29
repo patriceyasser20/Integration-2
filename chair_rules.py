@@ -4,8 +4,9 @@ DOUBLE_BOOK_OPS: the chairs (Open Dental operatory numbers / Oryx calendar ids) 
 On those chairs the booking form still offers a taken time, and a double booking made in Open Dental is left as it is.
 Dec 27: an online booking (or a move in GHL) onto a taken time is written there too; before, the sync cancelled it again.
 Only another appointment of the same patient at that time still stops it.
-Every other chair of the form page: a taken time isn't offered, and a double booking made in Open Dental goes to the
-Unscheduled List.
+Every other chair of the form page: a taken time isn't offered, and an online booking onto one is cancelled. The clinic's own
+appointments are never moved in any chair (Dec 28; before, a double booking made in Open Dental went to the Unscheduled List):
+where an online booking and another appointment share a time there, the Problems page says so (calendar_sync._tell_shared).
 A chair that was never on the form page (DOUBLE_BOOK_CHAIRS says which were; a list saved before Dec 28 has none: the
 chairs patients book online) keeps the clinic's one switch, PREVENT_DOUBLE_BOOKING. Dec 28, Aroma: saving the form listed
 its two online chairs, every other chair of the clinic silently stopped allowing it, and the front desk's own appointments
@@ -71,7 +72,7 @@ def any_double():
 
 
 def any_guarded():
-    """True when at least one chair keeps double bookings out (the Open Dental clean-up has work to do)."""
+    """True when at least one chair keeps double bookings out (calendar_sync.overlap_sweep has something to look at)."""
     ops = allowed_ops()
     if not _one_switch():
         return True   # (a list naming every chair still costs only a quick look)

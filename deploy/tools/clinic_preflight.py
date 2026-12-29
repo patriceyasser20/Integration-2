@@ -126,9 +126,9 @@ def check_settings():
         v = str(cfg(n, "") or "").strip()
         say(True if v else None, n, v or "not set: that part of the pipeline is skipped")
     dbl = cfg("PREVENT_DOUBLE_BOOKING", True)
-    say(True if not dbl else None, "PREVENT_DOUBLE_BOOKING",
-        "off (right for a live clinic)" if not dbl else "ON: the sync will move a clinic's own overlapping "
-        "appointments to the Unscheduled List")
+    say(True, "PREVENT_DOUBLE_BOOKING",
+        "off: patients may book a taken time (per chair on the form's page)" if not dbl else
+        "on: patients can't book a taken time. The clinic's own appointments are never moved")
     return kind
 
 

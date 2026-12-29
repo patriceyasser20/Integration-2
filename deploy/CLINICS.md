@@ -144,7 +144,7 @@ Write each setting as `<ID>__<NAME>` for one clinic, or `<NAME>` to set it for a
 | A custom chair name on the grey blocks | Add `"name": "Chair A"` to the entry. Without it, Open Dental's own chair name is used (Operatory 3, Hygiene Op 1). |
 | No chair name on the grey blocks | `SMILE__CFG_BLOCK_SHOW_OPERATORY = false` |
 | No patient names on the grey blocks (privacy) | `SMILE__CFG_BLOCK_DETAIL = minimal` (shows just "Busy (Open Dental) - Operatory 3") |
-| Double bookings allowed in Open Dental | `SMILE__CFG_PREVENT_DOUBLE_BOOKING = false` (the default `true` sends the later one to the Unscheduled List) |
+| Online bookings allowed on a time that's already taken | `SMILE__CFG_PREVENT_DOUBLE_BOOKING = false` (per chair: "Allow double booking" on the booking form's page). The clinic's own appointments are never moved, whatever this says |
 | Leftover grey blocks never removed | `SMILE__CFG_CLEAN_STRAY_BLOCKS = false` |
 | Clinic time zone | `SMILE__GHL_TIMEZONE = America/Vancouver` |
 

@@ -23,6 +23,9 @@ Calendar sync: GHL calendar <-> Open Dental schedule.
 
 State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end}},
                         "ghl": {event_id: {apt_num, calendar_id, start, end,
+                                           ours (our server made the appointment; the
+                                           clinic's own never has it),
+                                           staff (booked by hand in GHL: it never gives way),
                                            yields, contact (only while giving way),
                                            drop (ours, while it must still come off)}},
                         "zone": the time zone its GHL times were written in,
@@ -356,14 +359,17 @@ def _known_patient(od, contact_id, contact):
     return (found or {}).get("PatNum")
 
 
-# ── Never two appointments in one slot ──────────────────────────────
+# ── Two appointments at one time ────────────────────────────────────
+# (Dec 28, Aroma) The clinic's own appointments are never taken off its schedule, whatever the settings say. Only an online
+# booking that our server itself made can be ("ours" in block_map.json), and only when the front desk took its time while it
+# was being saved (_give_way). Before, the later-made of ANY two was sent to the Unscheduled List in a chair that doesn't
+# allow double booking, and one wrong setting took 40 of the clinic's appointments off.
 
 def od_overlap_guard(apt_num, od, ghl):
-    """An appointment was added or moved in Open Dental. If it lands on a slot that is already taken
-    (same chair, or the SAME PATIENT in any chair) it is sent to the Unscheduled List so the slot
-    stays single-booked, and the GHL side is tidied. Returns True if it did that.
-    Switch off with PREVENT_DOUBLE_BOOKING = False in config.py. Dec 17: per chair (chair_rules, DOUBLE_BOOK_OPS):
-    an appointment in a chair that allows double booking is left as it is."""
+    """An appointment was added or moved in Open Dental. Is an online booking of ours still waiting to give its time to the
+    front desk's (_give_way)? Then that one goes to the Unscheduled List now, and its GHL booking is cancelled. Every other
+    appointment stays where it is; an online booking that shares its time and chair with another one is said on the Problems
+    page. Returns True when THIS appointment was taken off. Chairs that allow double booking (chair_rules) aren't looked at."""
     import chair_rules
     if not chair_rules.any_guarded():
         return False
@@ -397,36 +403,75 @@ def od_overlap_guard(apt_num, od, ghl):
         for a in [a for a in rivals if str(a.get("AptNum")) in extra]:
             _drop(extra[str(a.get("AptNum"))], od)
             rivals.remove(a)
-        giving_way = _gives_way(apt_num)
-        if not giving_way:
+        if not _gives_way(apt_num):
             rivals = [a for a in rivals if not (_gives_way(a.get("AptNum")) and od_overlap_guard(a.get("AptNum"), od, ghl))]
+            online = _online()
+            for a in rivals:
+                if str(a.get("Op")) == str(appt.get("Op")):
+                    _tell_shared(appt, a, online, od)
+            return False
         if not rivals:
             return False
         r = rivals[0]
         why = ("the same patient already has appointment %s then" % r.get("AptNum")
                if str(r.get("PatNum")) == str(appt.get("PatNum"))
                else "chair %s is already booked by appointment %s" % (appt.get("Op"), r.get("AptNum")))
-        log(f"Calendar: appointment {apt_num} ({_fmt(start)}) overlaps a booked slot ({why}) "
-            f"-> sent to the Unscheduled List; the slot stays single-booked.")
+        log(f"Calendar: online booking {apt_num} ({_fmt(start)}) overlaps a booked slot ({why}) "
+            f"-> sent to the Unscheduled List; the front desk's appointment stays.")
         m = handlers.load_map()
         if str(apt_num) in m:
             m[str(apt_num)]["overlap_broken"] = True  # saved first: the break below is not a "no show"
             handlers.save_map(m)
         # (whole jobs: the clinic's screen then says why, not just "Cancellation")
-        od.break_appointment(int(apt_num), send_to_unscheduled_list=True, **({"because": "taken"} if giving_way and whole_jobs(od) else {}))
+        od.break_appointment(int(apt_num), send_to_unscheduled_list=True, **({"because": "taken"} if whole_jobs(od) else {}))
         st = _state()
         _remove_block(str(apt_num), st, ghl)
         for ev_id, v in list(st["ghl"].items()):
             if str(v.get("apt_num")) == str(apt_num):
-                _cancel_in_ghl(ev_id, v, st, ghl, giving_way)
+                _cancel_in_ghl(ev_id, v, st, ghl)
         return True
 
 
-def _cancel_in_ghl(ev_id, v, st, ghl, giving_way):
-    """The appointment of this GHL booking left the schedule because its time was taken: the booking goes too. The clinic is
+def _online():
+    """{appointment: GHL booking} of every appointment that is also a booking in GHL."""
+    return {str(v.get("apt_num")): ev_id for ev_id, v in _state()["ghl"].items()}
+
+
+def _tell_shared(a, b, online, od):
+    """The Problems page: an online booking and another appointment are in one chair at one time. Nothing is moved. Said once
+    per time (not every 15 minutes), so "Mark resolved" keeps it away. Returns the entry's key, or None (neither is online)."""
+    mine = next((x for x in (a, b) if str(x.get("AptNum")) in online), None)
+    if not mine:
+        return None
+    key, when = f"double_booked:{online[str(mine.get('AptNum'))]}", str(mine.get("AptDateTime"))[:16]
+    if ((problems._load().get(key) or {}).get("about") or {}).get("when") == when:
+        return key
+    patient = {"pat_num": mine.get("PatNum")}
+    try:
+        p = od.get_patient(mine.get("PatNum"))
+        p = (p[0] if p else {}) if isinstance(p, list) else (p or {})
+        patient["name"] = f"{p.get('FName') or ''} {p.get('LName') or ''}".strip()
+    except Exception as e:
+        log(f"WARNING: couldn't read the patient of appointment {mine.get('AptNum')}: {e}")
+    problems.record("double_booked", f"The online booking for {when} shares its time and chair with another appointment. Both stay "
+                                     f"on the schedule.", key=key, patient=patient, about={"when": when})
+    log(f"Calendar: appointments {a.get('AptNum')} and {b.get('AptNum')} share the time {when}: both stay, and the Problems page says so.")
+    return key
+
+
+def _shared_over(still, until=None):
+    """Entries of _tell_shared that aren't true any more go away. still: the keys that are; until: only up to this day was
+    looked at ("2027-02-26"; None = all of them)."""
+    for key, e in problems._load().items():
+        if isinstance(e, dict) and e.get("kind") == "double_booked" and key not in still \
+                and (until is None or str((e.get("about") or {}).get("when"))[:10] <= until):
+            problems.resolve(key)
+
+
+def _cancel_in_ghl(ev_id, v, st, ghl):
+    """This online booking gave way and its appointment left the schedule: the booking in GHL goes too. The clinic is
     told first: when GHL doesn't answer, they know already, and the rest is tried again (_give_way)."""
-    if giving_way:
-        _tell_taken(ev_id, v.get("start"), "both", ghl=ghl, contact_id=v.get("contact"))
+    _tell_taken(ev_id, v.get("start"), "both", ghl=ghl, contact_id=v.get("contact"))
     try:
         ghl.set_calendar_appointment_status(ev_id, "cancelled")
     except requests.HTTPError as e:
@@ -450,7 +495,7 @@ def _drop(event_id, od):
     if not apt:
         return
     if _over_already(od, v["apt_num"]) and not _over_already(od, apt):      # the front desk took their own off: ours is the one
-        v["apt_num"] = v.pop("drop")
+        v.update(apt_num=v.pop("drop"), ours=True)
         _save(BLOCKS_FILE, st)
         return
     m = handlers.load_map()
@@ -467,15 +512,15 @@ def _drop(event_id, od):
 
 
 def _gives_way(apt_num):
-    """Is this an online booking that must leave its time to the front desk's appointment (_give_way)?"""
-    return any(v.get("yields") and str(v.get("apt_num")) == str(apt_num) for v in _state()["ghl"].values())
+    """Is this an online booking of ours that must leave its time to the front desk's appointment (_give_way)?"""
+    return any(v.get("yields") and v.get("ours") and str(v.get("apt_num")) == str(apt_num) for v in _state()["ghl"].values())
 
 
 def _give_way(event_id, contact_id, od, ghl):
-    """(Dec 26, Patrice: "the front desk always wins") An online booking was just saved (or moved) in Open Dental. Did the
+    """(Dec 26, Patrice: "the front desk always wins") An online booking was just saved in Open Dental. Did the
     front desk save an appointment at that time while it was going in? Then the online one is taken off again, now, before
-    the front desk's own is looked at. Returns True when it was. Only for that moment: a double booking made later still
-    yields itself (od_overlap_guard)."""
+    the front desk's own is looked at. Returns True when it was. Only for that moment, and only an appointment our server
+    made: one the front desk typed in (the GHL booking was linked to it) stays, and so does any double booking made later."""
     import chair_rules
     st = _state()
     v = st["ghl"].get(event_id)
@@ -483,6 +528,8 @@ def _give_way(event_id, contact_id, od, ghl):
         return False
     if v.get("drop"):
         _drop(event_id, od)
+        return False
+    if not v.get("ours"):
         return False
     apt = int(v["apt_num"])
     if not v.get("yields"):
@@ -505,18 +552,21 @@ def _give_way(event_id, contact_id, od, ghl):
                      and _od_span(a)[0] == start), None)
         if same:                               # the front desk booked this very patient there: that IS the booking
             v.update(apt_num=same.get("AptNum"), drop=apt)      # kept until ours is off: a failure is tried again
+            v.pop("ours")
             _save(BLOCKS_FILE, st)
             log(f"Calendar: the front desk booked the same patient at that time too: GHL booking {event_id} is now appointment "
                 f"{same.get('AptNum')}, and {apt} is taken off.")
             _drop(event_id, od)
             return False
+        if v.get("staff"):
+            return False                       # the clinic booked it by hand in GHL: both stay
         v.update(yields=True, contact=contact_id)      # kept: if taking it off fails, it's tried again
         _save(BLOCKS_FILE, st)
     if od_overlap_guard(apt, od, ghl):
         return True
     st = _state()
     if event_id in st["ghl"] and _over_already(od, apt):      # off the schedule already, only GHL is left (it didn't answer)
-        _cancel_in_ghl(event_id, st["ghl"][event_id], st, ghl, True)
+        _cancel_in_ghl(event_id, st["ghl"][event_id], st, ghl)
         return True
     if event_id in st["ghl"]:                  # nobody is there any more: it stays
         st["ghl"][event_id].pop("yields", None)
@@ -527,7 +577,7 @@ def _give_way(event_id, contact_id, od, ghl):
 def _tell_taken(event_id, when, how, ghl=None, contact_id=None, contact=None):
     """The Problems screen: an online booking lost its time to an appointment in Open Dental, and the patient thinks they are
     booked. how: "waited" (while it waited for Open Dental), "just" (it didn't get in), "both" (it was in and was taken off:
-    it's on the Unscheduled List), "moved" (it was in, and was moved in GHL to a time that's taken: on that list too)."""
+    it's on the Unscheduled List), "same" (the patient already has an appointment then)."""
     problems.resolve(f"waiting:{event_id}")
     problems.resolve(f"failed:ghl_appt:{event_id}")
     if contact is None:
@@ -537,10 +587,10 @@ def _tell_taken(event_id, when, how, ghl=None, contact_id=None, contact=None):
             log(f"WARNING: couldn't read the patient of GHL booking {event_id}: {e}")
             contact = {}
     when = str(when)[:16]
-    what = {"waited": "waited for Open Dental, and meanwhile that time was taken there",
-            "moved": "was moved in GHL to that time, which is taken in Open Dental"}.get(how, "lost its time: it was just taken in Open Dental")
-    problems.record("waited_taken", f"Online booking for {when} {what}: the online booking was cancelled. Please call the patient "
-                                    f"to book another time.", key=f"waited_taken:{event_id}",
+    what = {"waited": "waited for Open Dental, and meanwhile that time was taken there"}.get(how, "lost its time: it was just taken in Open Dental")
+    text = ("wasn't added: the patient already has an appointment then in Open Dental. The online booking was cancelled." if how == "same"
+            else f"{what}: the online booking was cancelled. Please call the patient to book another time.")
+    problems.record("waited_taken", f"Online booking for {when} {text}", key=f"waited_taken:{event_id}",
                     patient=_who(contact.get("firstName") or "", contact.get("lastName") or "", contact),
                     about={"job": "ghl_appt", "new": True, "when": when, "contact": contact_id, "how": how})
 
@@ -580,42 +630,46 @@ def _all_appointments(od, start, end, op=None):
 
 
 def overlap_sweep(od, ghl, days=60):
-    """Safety net for anything the instant events missed (server was off, an event got lost, a double
-    booking that was already there): look at every coming appointment and, where two share a slot (same
-    chair, or the same patient in any chair), send the LATER-made one (higher number) to the Unscheduled
-    List, exactly like a double booking made live. Runs at startup and on the light timer. Appointments
-    that are over, or whose patient has arrived, are never touched. Dec 17: chairs that allow double booking skipped."""
+    """Runs at startup and every 15 minutes, for anything the instant events missed. An online booking of ours that still has
+    to give its time to the front desk's appointment does so now. Nothing else is moved: where an online booking shares its
+    time and chair with another appointment, the Problems page says so, until they don't any more. Returns how many of our own
+    bookings were taken off. Chairs that allow double booking are skipped (Dec 17)."""
     import chair_rules
     if not chair_rules.any_guarded():
+        _shared_over(())
         return 0
     now = _now_local()              # the clinic's clock (the server is on UTC): a double booking for later today counts too
     today, end = now.strftime("%Y-%m-%d"), (now + timedelta(days=days)).strftime("%Y-%m-%d")
     act = []
     for a in _all_appointments(od, today, end):
-        if a.get("AptStatus") != "Scheduled":
+        if a.get("AptStatus") != "Scheduled" or chair_rules.double_ok(a.get("Op")):
             continue
         try:
             s, e = _od_span(a)
         except (KeyError, ValueError):
             continue
         if e > now:
-            act.append((int(a.get("AptNum")), a, s, e))
-    act.sort(key=lambda t: t[0])
-    fixed = set()
-    for i, (n1, a, s1, e1) in enumerate(act):
-        if n1 in fixed:
+            act.append((a, s, e))
+    fixed, still, dropping = set(), set(), _drops()
+    for a, _s, _e in act:
+        n = str(a.get("AptNum"))
+        try:
+            if (n in dropping or _gives_way(n)) and od_overlap_guard(n, od, ghl):
+                fixed.add(n)
+        except Exception as ex:
+            log(f"Calendar sweep: couldn't take online booking {n} off: {ex}")
+    online = _online()
+    act = [t for t in act if str(t[0].get("AptNum")) not in fixed]
+    for a, s1, e1 in act:
+        if str(a.get("AptNum")) not in online:
             continue
-        for n2, b, s2, e2 in act[i + 1:]:
-            if n2 in fixed or not (s1 < e2 and e1 > s2):
-                continue
-            if str(a.get("Op")) == str(b.get("Op")) or str(a.get("PatNum")) == str(b.get("PatNum")):
-                try:
-                    if od_overlap_guard(n2, od, ghl):
-                        fixed.add(n2)
-                except Exception as ex:
-                    log(f"Calendar sweep: couldn't resolve overlapping appointment {n2}: {ex}")
+        for b, s2, e2 in act:
+            if b is not a and s1 < e2 and e1 > s2 and str(a.get("Op")) == str(b.get("Op")):
+                still.add(_tell_shared(a, b, online, od))
+                break
+    _shared_over(still, until=end)
     if fixed:
-        log(f"Calendar sweep: {len(fixed)} double booking(s) resolved ({sorted(fixed)}).")
+        log(f"Calendar sweep: {len(fixed)} online booking(s) gave their time to the front desk's ({sorted(fixed)}).")
     return len(fixed)
 
 
@@ -1049,6 +1103,15 @@ def _card_after_booking(ghl, contact_id, status, labels, start):
     log(f"Calendar: card {opp['id']} " + ("moved to Appointment Booked." if moved else "updated."))
 
 
+def _by_staff(ev):
+    """(Dec 29, Patrice: "if the clinic made it by hand, they want it that way") Did somebody of the clinic book this in GHL
+    (its calendar or another page, or GHL's phone app)? Not a patient (the booking form, GHL's own booking page) and not a
+    workflow. GHL says so on every booking: createdBy {source, userId}. Not said = not known = no."""
+    by = ev.get("createdBy") if isinstance(ev.get("createdBy"), dict) else {}
+    source = str(by.get("source") or "").strip().lower()
+    return source.endswith("_page") or source == "mobile_app"
+
+
 def _event_status(ev):
     return str(ev.get("appointmentStatus") or ev.get("status") or "").lower()
 
@@ -1110,15 +1173,15 @@ def ghl_appointment_event(event_id, ghl, od):
         have = st["ghl"].get(event_id)
 
         if have:  # already booked in Open Dental: maybe it was moved in GHL
+            moved = (have["start"], have["end"]) != span
+            if moved and have.pop("yields", None):
+                _save(BLOCKS_FILE, st)   # the clinic gave it another time: it doesn't have to leave the schedule any more
             if (have.get("yields") or have.get("drop")) and _give_way(event_id, contact_id, od, ghl):
                 return    # its time was taken by the front desk, and taking it off had failed before
-            if (have["start"], have["end"]) == span:
+            if not moved:
                 return
-            if not chair_rules.double_ok(cal["op"]) and not is_free(od, cal["op"], start, end, ignore_apt=have["apt_num"]):
-                ghl.set_calendar_appointment_status(event_id, "cancelled")
-                log(f"Calendar: GHL booking {event_id} moved to a time that's taken in Open Dental -> cancelled.")
-                _tell_taken(event_id, span[0], "moved", ghl=ghl, contact_id=contact_id)
-                return _ghl_cancelled(event_id, st, od, "new time not free")
+            # (Dec 29, Patrice: "let the clinic do what it wants without changing their edits") Also onto a time that's taken:
+            # it moves there, both stay, and the Problems page says so (od_overlap_guard). Before, it was cancelled.
             old_len = (datetime.strptime(have["end"], "%Y-%m-%d %H:%M:%S")
                        - datetime.strptime(have["start"], "%Y-%m-%d %H:%M:%S"))
             pattern = None
@@ -1129,7 +1192,6 @@ def ghl_appointment_event(event_id, ghl, od):
             have.update(start=span[0], end=span[1])
             _save(BLOCKS_FILE, st)
             log(f"Calendar: GHL booking {event_id} moved -> appointment {have['apt_num']} moved to {span[0]}.")
-            _give_way(event_id, contact_id, od, ghl)
             return
 
         contact = _with_typed(contact_id, ghl.get_contact(contact_id))
@@ -1187,14 +1249,15 @@ def ghl_appointment_event(event_id, ghl, od):
                 f"in Open Dental: linked, no second appointment made.")
             return
         chair_taken = not chair_rules.double_ok(cal["op"]) and any(str(a.get("Op")) == str(cal["op"]) for a in overlaps)
-        if overlaps and (chair_taken
-                         or (pat_known and any(str(a.get("PatNum")) == str(pat_known) for a in overlaps))):
+        staff = _by_staff(ev)
+        same = pat_known and any(str(a.get("PatNum")) == str(pat_known) for a in overlaps)
+        if same or (chair_taken and not staff):
             ghl.set_calendar_appointment_status(event_id, "cancelled")
             log(f"Calendar: {first} {last} booked {span[0]} but the slot is taken in Open Dental "
                 f"(same chair or the patient already has an appointment then) -> GHL booking cancelled.")
             # Its time was taken while it waited (Open Dental couldn't be written) or just now: the front desk calls.
-            if _was_waiting(event_id) or chair_taken:
-                _tell_taken(event_id, span[0], "waited" if _was_waiting(event_id) else "just", contact_id=contact_id, contact=contact)
+            _tell_taken(event_id, span[0], "same" if same else "waited" if _was_waiting(event_id) else "just",
+                        contact_id=contact_id, contact=contact)
             return
 
         # Link to the patient's record, or create it (only GHL bookings do this).
@@ -1203,16 +1266,23 @@ def ghl_appointment_event(event_id, ghl, od):
         minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
         slot = {"prov_num": cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM), "op": cal["op"],
                 "pattern": "X" * (minutes // 5)}
-        try:
-            with booking(od, _fmt(start), codes=codes, **slot):
+        def put_in(beside):
+            with booking(od, _fmt(start), codes=codes, beside=beside, **slot):
                 pat_num, pstatus, created = handlers._resolve_patient(
                     od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
                     birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"), looked=not pat_known,
                 )
                 log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
                     else f"linked to their existing Open Dental record ({pstatus})."))
-                appt = od.create_appointment(pat_num=pat_num, apt_datetime=_fmt(start),
-                                             is_new_patient=(pstatus == "new"), **slot)
+                return pat_num, pstatus, od.create_appointment(pat_num=pat_num, apt_datetime=_fmt(start),
+                                                               is_new_patient=(pstatus == "new"), **slot)
+        try:
+            try:
+                pat_num, pstatus, appt = put_in(chair_taken)
+            except requests.HTTPError as e:
+                if not staff or chair_taken or (getattr(e, "answer", None) or {}).get("result") != "taken":
+                    raise
+                pat_num, pstatus, appt = put_in(True)   # booked by hand in GHL, and the time was taken meanwhile: next to it
         except Exception as e:
             if (getattr(e, "answer", None) or {}).get("result") == "taken":
                 # The front desk took the time while the program was adding this: it saw that right before Save (Dec 26).
@@ -1230,7 +1300,7 @@ def ghl_appointment_event(event_id, ghl, od):
         apt_num = appt.get("AptNum")
         took = time.time() - began
         st["ghl"][event_id] = {"apt_num": apt_num, "calendar_id": cal["ghl_calendar_id"],
-                               "start": span[0], "end": span[1], "status": status}
+                               "start": span[0], "end": span[1], "status": status, "ours": True, **({"staff": True} if staff else {})}
         _save(BLOCKS_FILE, st)  # saved BEFORE procedures, so the Open Dental echo is recognised
         if _give_way(event_id, contact_id, od, ghl):
             return              # the front desk took the time meanwhile

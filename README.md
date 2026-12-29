@@ -14,7 +14,8 @@ How the parts fit together, and where to look when something goes wrong: [docs/h
 - **Calendars:** every Open Dental appointment appears in GHL as a "Busy (Open Dental)" block. A booking made
   in GHL creates the appointment in Open Dental. Missed, Cancelled and Showed statuses sync both ways, and a
   deleted appointment disappears on the other side too.
-- **No double booking:** the same chair or the same patient can't hold two appointments at once.
+- **No double booking online:** an online booking can't take a time that's already taken, unless the clinic allows it for
+  that chair. The clinic's own appointments are never moved, also when two share a time.
 - **Patient identity:** the same first and last name plus a matching email *or* phone is the same patient.
   A phone or email on its own never identifies someone (family members often share them).
 - **Online booking form:** a 3-step form (appointment type, date and time, details) that shows free times from
