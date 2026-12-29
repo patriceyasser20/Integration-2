@@ -49,7 +49,8 @@ class OD:
                               "Pattern": pattern, "AptStatus": "Scheduled"}
         self.calls.append(("create", self.n, apt_datetime, op, pattern)); return {"AptNum": self.n}
     def attach_procedure(self, *a, **k): self.calls.append(("proc", a[1], a[2]))
-    def update_appointment(self, n, dt, pattern=None):
+    def update_appointment(self, n, dt, pattern=None, op=None):
+        if op is not None: self.appts[n]["Op"] = int(op); self.calls.append(("chair", n, int(op)))
         self.calls.append(("move", n, dt) if not pattern else ("resize", n, dt, pattern))
         self.appts[n]["AptDateTime"] = dt
         if pattern: self.appts[n]["Pattern"] = pattern

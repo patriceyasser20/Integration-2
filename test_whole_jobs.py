@@ -529,6 +529,16 @@ od.update_appointment(link["apt_num"], f"{D} 08:30:00")
 check("...but not to a free time", clinic.jobs[-1]["do"] == "move" and "double" not in clinic.jobs[-1])
 od.update_appointment(link["apt_num"], f"{D} 07:30:00", pattern="X" * 12)
 check("...the new length counts", clinic.jobs[-1].get("double") == "yes")
+had = dict(clinic.appts[link["apt_num"]])
+od.update_appointment(link["apt_num"], had["AptDateTime"], op=2)
+check("(Dec 29) to another chair: the program is told which, and that chair's switch counts", clinic.jobs[-1]["do"] == "move" and str(clinic.jobs[-1].get("chair")) == "2"
+      and clinic.jobs[-1].get("double") == "yes" and clinic.appts[link["apt_num"]]["Op"] == 2)
+od.update_appointment(link["apt_num"], f"{D} 06:30:00", op=1)
+od.update_appointment(link["apt_num"], f"{D} 06:00:00", op=2)
+check("...at a free time too: it's the new chair's switch that is asked", clinic.jobs[-1].get("double") == "yes")
+od.update_appointment(link["apt_num"], had["AptDateTime"], op=1)
+od.update_appointment(link["apt_num"], had["AptDateTime"])
+check("...and no chair is named when it stays in its own", not clinic.jobs[-1].get("chair"))
 del config.DOUBLE_BOOK_OPS
 move_cs = open(os.path.join("agent", "odbridge", "ProfoundODMove.cs"), encoding="utf-8").read()
 check("a new one next to another is made at the chair's edge, which Open Dental keeps free, never in the middle",

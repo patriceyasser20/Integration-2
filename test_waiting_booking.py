@@ -52,7 +52,8 @@ class OD:
                               "Pattern": pattern, "AptStatus": "Scheduled"}
         self.calls.append(("create", self.n, apt_datetime, op, pattern)); return {"AptNum": self.n}
     def attach_procedure(self, *a, **k): self.calls.append(("proc", a[1], a[2]))
-    def update_appointment(self, n, dt, pattern=None):
+    def update_appointment(self, n, dt, pattern=None, op=None):
+        if op is not None: self.appts[n]["Op"] = int(op); self.calls.append(("chair", n, int(op)))
         self.calls.append(("move", n, dt) if not pattern else ("resize", n, dt, pattern))
         self.appts[n]["AptDateTime"] = dt
         if pattern: self.appts[n]["Pattern"] = pattern
@@ -620,8 +621,6 @@ cs.overlap_sweep(od4, ghl, days=3000)
 check("W20: linked to it; both of the front desk's appointments stay, and the booking isn't cancelled", err is None
       and cs._state()["ghl"]["W20"]["apt_num"] == 202001 and len(od4.appts) == 2 and standing(od4, 202001) and standing(od4, 202002)
       and ghl.events["W20"]["appointmentStatus"] == "confirmed" and "double_booked:W20" in problems._load() and not told("W20"))
-put = []
-ghl.update_calendar_appointment_time = lambda e_, cal_, s_, x_, user_id=None: (put.append(s_), ghl.events[e_].update(startTime=s_, endTime=x_))
 od4 = typed_in("W21", 202100, "2027-08-17"); del od4.appts[202102]; again("W21", od4)
 od4.appts[202103] = desk_appt("2027-08-17", at="14:00", num=202103); online("W21", "2027-08-17", "14:00", "14:30")
 err = again("W21", od4)
@@ -673,6 +672,45 @@ od4.appts[9700] = dict(desk_appt("2027-09-21", at="10:15", pat=4343, num=9700))
 again("S10", od4)
 check("S10: the same patient isn't booked twice at one time, and the clinic is told why", ghl.events["S10"]["appointmentStatus"] == "cancelled"
       and told("S10").get("about", {}).get("how") == "same" and len(od4.appts) == 1)
+
+print("--- 15. (Dec 29, Patrice: Operatory 4 -> Operatory 1 in GHL didn't reach Open Dental) another chair's calendar in GHL = that chair")
+map_ = config.CALENDAR_MAP
+config.CALENDAR_MAP = [{"op": 1, "ghl_calendar_id": "CAL1", "prov": 1}, {"op": 2, "ghl_calendar_id": "CAL2", "prov": 1}, {"op": "*", "ghl_calendar_id": "ALL"}]
+
+
+def chair(eid, cal, day_, at="10:00", to="10:30"):
+    online(eid, day_, at, to); ghl.events[eid]["calendarId"] = cal
+    return again(eid, od4)
+
+
+def now(eid):
+    a_ = od4.appts[cs._state()["ghl"][eid]["apt_num"]]
+    return int(a_["Op"]), a_["AptDateTime"][11:16]
+
+
+od4 = fresh(205000); chair("K1", "CAL2", "2027-10-04"); num_ = cs._state()["ghl"]["K1"]["apt_num"]
+check("K1: booked in chair 2", now("K1") == (2, "10:00"))
+chair("K1", "CAL1", "2027-10-04")
+check("K1: only its chair changed in GHL: it moves to chair 1, same time, same appointment", now("K1") == (1, "10:00") and len(od4.appts) == 1
+      and cs._state()["ghl"]["K1"]["calendar_id"] == "CAL1")
+calls_ = len(od4.calls); chair("K1", "CAL1", "2027-10-04"); cs._follow_od_change(str(num_), cs._state(), od4, ghl)
+check("K1: GHL's and Open Dental's echo of it change nothing", len([c_ for c_ in od4.calls[calls_:] if c_[0] in ("move", "resize", "chair")]) == 0
+      and ghl.events["K1"]["calendarId"] == "CAL1")
+chair("K1", "CAL2", "2027-10-04", "11:00", "12:00")
+check("K1: chair, time and length at once", now("K1") == (2, "11:00") and len(od4.appts[num_]["Pattern"]) == 12)
+od4.appts[9801] = desk_appt("2027-10-04", at="11:00", num=9801)
+chair("K1", "CAL1", "2027-10-04", "11:00", "12:00")
+check("K1: onto a taken chair: it moves there all the same, both stay", now("K1") == (1, "11:00") and standing(od4, 9801) and standing(od4, num_)
+      and ghl.events["K1"]["appointmentStatus"] == "confirmed" and not told("K1"))
+chair("K1", "ALL", "2027-10-04", "13:00", "14:00")
+check("K1: onto the calendar for every chair: its chair can't be known, only the time follows", now("K1") == (1, "13:00"))
+od4.appts[num_]["Op"] = 2; cs._follow_od_change(str(num_), cs._state(), od4, ghl)
+check("K1: the front desk changes the chair in Open Dental: GHL follows, as before", ghl.events["K1"]["calendarId"] == "CAL2" and now("K1") == (2, "13:00"))
+chair("K1", "CAL2", "2027-10-04", "13:00", "14:00")
+check("K1: ...and it isn't sent back", now("K1") == (2, "13:00"))
+od4.appts[num_]["Op"] = 1; calls_ = len(od4.calls); chair("K1", "CAL1", "2027-10-04", "13:00", "14:00")
+check("K1: changed on both sides to the same chair: nothing is left to move", not [c_ for c_ in od4.calls[calls_:] if c_[0] in ("move", "resize", "chair")])
+config.CALENDAR_MAP = map_
 
 print(f"\n{'WAITING BOOKING TESTS PASSED' if not failed else f'{failed} FAILED'}")
 import sys  # noqa: E402

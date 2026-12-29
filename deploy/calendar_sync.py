@@ -1103,6 +1103,16 @@ def _card_after_booking(ghl, contact_id, status, labels, start):
     log(f"Calendar: card {opp['id']} " + ("moved to Appointment Booked." if moved else "updated."))
 
 
+def _new_chair(have, cal, od):
+    """(Dec 29, Patrice) The booking is on another chair's calendar in GHL now: the chair its appointment goes to, or None
+    (the same calendar, one that isn't a single chair's, or the appointment is in that chair already)."""
+    if cal["ghl_calendar_id"] == have.get("calendar_id") or cal.get("op") in (None, "") or str(cal.get("op")) == ANY_CHAIR:
+        return None
+    a = od.get_appointment(int(have["apt_num"]))
+    a = (a[0] if a else {}) if isinstance(a, list) else (a or {})
+    return None if str(a.get("Op")) == str(cal["op"]) else cal["op"]
+
+
 def _by_staff(ev):
     """(Dec 29, Patrice: "if the clinic made it by hand, they want it that way") Did somebody of the clinic book this in GHL
     (its calendar or another page, or GHL's phone app)? Not a patient (the booking form, GHL's own booking page) and not a
@@ -1173,7 +1183,8 @@ def ghl_appointment_event(event_id, ghl, od):
         have = st["ghl"].get(event_id)
 
         if have:  # already booked in Open Dental: maybe it was moved in GHL
-            moved = (have["start"], have["end"]) != span
+            chair = _new_chair(have, cal, od)
+            moved = (have["start"], have["end"]) != span or chair is not None
             if moved and have.pop("yields", None):
                 _save(BLOCKS_FILE, st)   # the clinic gave it another time: it doesn't have to leave the schedule any more
             if (have.get("yields") or have.get("drop")) and _give_way(event_id, contact_id, od, ghl):
@@ -1187,11 +1198,14 @@ def ghl_appointment_event(event_id, ghl, od):
             pattern = None
             if end - start != old_len:  # resized in GHL: Open Dental gets the new length too
                 pattern = "X" * (max(5, math.ceil((end - start).total_seconds() / 300) * 5) // 5)
-            od.update_appointment(int(have["apt_num"]), _fmt(start), pattern=pattern) if pattern \
-                else od.update_appointment(int(have["apt_num"]), _fmt(start))
+            what = dict({"pattern": pattern} if pattern else {}, **({"op": chair} if chair is not None else {}))
+            od.update_appointment(int(have["apt_num"]), _fmt(start), **what)
             have.update(start=span[0], end=span[1])
+            if chair is not None:
+                have["calendar_id"] = cal["ghl_calendar_id"]
             _save(BLOCKS_FILE, st)
-            log(f"Calendar: GHL booking {event_id} moved -> appointment {have['apt_num']} moved to {span[0]}.")
+            log(f"Calendar: GHL booking {event_id} moved -> appointment {have['apt_num']} moved to {span[0]}"
+                + (f", chair {chair}." if chair is not None else "."))
             return
 
         contact = _with_typed(contact_id, ghl.get_contact(contact_id))

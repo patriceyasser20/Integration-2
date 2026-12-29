@@ -550,18 +550,22 @@ class OpenDentalClient:
                 return False
             offset += len(rows)
 
-    def update_appointment(self, apt_num, apt_datetime, pattern=None):
+    def update_appointment(self, apt_num, apt_datetime, pattern=None, op=None):
         """Move an existing appointment to a new date/time (and, if `pattern`
-        is given, change its length: one character = 5 minutes)."""
+        is given, change its length: one character = 5 minutes; if `op` is
+        given, to that chair: Dec 29)."""
         if self.whole_jobs():
-            a = self.get_appointment(apt_num) or {}
+            a = dict(self.get_appointment(apt_num) or {}, **({"Op": op} if op is not None else {}))
             double = chair_rules.double_ok(a.get("Op")) or self._taken(a, str(apt_datetime), pattern)
-            relay.program_job({"do": "move", "apt": apt_num, "date": str(apt_datetime)[:10],
-                               "time": str(apt_datetime)[11:16], "pattern": pattern or "", "double": "yes" if double else ""})
+            relay.program_job(dict({"do": "move", "apt": apt_num, "date": str(apt_datetime)[:10],
+                               "time": str(apt_datetime)[11:16], "pattern": pattern or "", "double": "yes" if double else ""},
+                                   **({"chair": op} if op is not None else {})))      # not named: its own chair
             return self.get_appointment(apt_num)
         body = {"AptDateTime": apt_datetime}
         if pattern:
             body["Pattern"] = pattern
+        if op is not None:
+            body["Op"] = int(op)
         resp = self._http.put(
             f"{self.base_url}/appointments/{apt_num}",
             headers=self.headers,
