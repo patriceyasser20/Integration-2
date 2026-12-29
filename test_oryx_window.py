@@ -95,10 +95,11 @@ FAR, ALL = [], []
 
 
 FORM = """<html><body><form onsubmit="window.sent = [seen.u, seen.p]; return false;"><input type="hidden" name="t" value="x">
-<input name="search" style="display:none"><input id="u" type="text"><input id="p" type="password">%s</form><script>var seen = {};
+<input name="search" style="display:none"><input id="u" type="text"><input id="p" type="password">
+<button type="button" id="eye" onclick="var p = document.getElementById('p'); p.type = p.type === 'password' ? 'text' : 'password'">o</button>%s</form><script>var seen = {};
 document.getElementById('u').addEventListener('input', function (e) { seen.u = e.target.value; });
 document.getElementById('p').addEventListener('input', function (e) { seen.p = e.target.value; });</script></body></html>"""
-LOGIN = {"/login": FORM % '<button type="button">Forgot password?</button><button type="submit">Sign In</button>',
+LOGIN = {"/login": FORM % '<button type="button">Forgot password?</button><button type="submit">Log in</button>',
          "/login-pin": '<html><body><form onsubmit="return false"><input type="password" id="p"><button type="submit">Unlock</button></form></body></html>',
          "/login-none": "<html><body>Schedule</body></html>"}
 
@@ -237,15 +238,19 @@ def browser_part(pg, url):
     pg.goto(url + "/login-none"); pg.evaluate(f"profound.signin({arg(U)}, {arg(W)})")
     check("no sign-in form: said", wait("signin:") == "profound:signin:noform", got())
     print("--- remembering what a person types in the box")
-    pg.goto(url + "/login"); pg.fill("#u", U); pg.fill("#p", W); pg.click("text=Sign In"); pg.wait_for_timeout(100)
+    pg.goto(url + "/login"); pg.fill("#u", U); pg.fill("#p", W); pg.click("text=Log in"); pg.wait_for_timeout(100)
     check("not unless the program asks for it", not [g for g in got() if "typed" in g], got())
     want = "profound:typed:" + quote(U, safe="") + "&" + quote(W, safe="")
     last = lambda: [unq(g) for g in got() if "typed" in g][-1:]
     for how in ("click", "enter", "script"):                       # "script": the page signs in in a way we don't see
         pg.goto(url + "/login"); pg.evaluate("profound.remember()"); pg.fill("#u", U); pg.fill("#p", "wrong"); pg.wait_for_timeout(400)
         pg.fill("#p", W)
-        pg.click("text=Sign In") if how == "click" else pg.press("#p", "Enter") if how == "enter" else pg.wait_for_timeout(400)
+        pg.click("text=Log in") if how == "click" else pg.press("#p", "Enter") if how == "enter" else pg.wait_for_timeout(400)
         check(f"what was typed last is what the program has ({how})", last() == [unq(want)], got())
+    pg.goto(url + "/login"); pg.evaluate("profound.remember()"); pg.wait_for_timeout(400); pg.click("#eye"); pg.fill("#u", U); pg.fill("#p", W)
+    pg.press("#p", "Enter"); pg.wait_for_timeout(300)
+    check("also with Oryx's eye button: the password shown while it's typed", last() == [unq(want)], got())
+    pg.click("#eye"); pg.wait_for_timeout(300)
     n = len(got()); pg.wait_for_timeout(700)
     check("the same isn't told again and again", len(got()) == n, got())
     pg.goto(url + "/login"); pg.evaluate("profound.remember()"); pg.fill("#u", U); pg.wait_for_timeout(400)

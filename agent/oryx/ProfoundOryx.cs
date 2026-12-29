@@ -41,7 +41,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Profound Oryx window")]
 [assembly: AssemblyCompany("Profound Marketing")]
 [assembly: AssemblyProduct("Profound program")]
-[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.2.2.0")]
 
 static class Program
 {
@@ -167,7 +167,7 @@ class Window : Form
             StartPosition = FormStartPosition.Manual;
             BackColor = Head.Edge; Padding = new Padding(1);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Size = new Size(Math.Min((int)(440 * k), area.Width), Math.Min((int)(600 * k), area.Height - (int)(24 * k)));
+            Size = new Size(Math.Min((int)(440 * k), area.Width), Math.Min((int)(505 * k), area.Height - (int)(24 * k)));
             head.Dock = DockStyle.Top; head.Height = (int)(88 * k); head.BackColor = Head.Back; head.Cursor = Cursors.SizeAll;
             head.Paint += delegate(object o, PaintEventArgs e) { Head.Draw(e.Graphics, didntWork ? "Please sign in to Oryx again" : "Please sign in to Oryx", k); };
             head.MouseDown += delegate(object o, MouseEventArgs e) { held = e.Location; };

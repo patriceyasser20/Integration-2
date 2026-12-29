@@ -128,12 +128,14 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
   // ---- signing in
   function seen(e) { return !!(e && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && !e.disabled); }
   /* Oryx's sign-in form: a username box, then a password box, and a button. Anything else (a PIN, a code) isn't one */
+  var secret = null;                                             // Oryx's eye button turns the password box into an ordinary one
   function form() {
     var all = [].slice.call(document.querySelectorAll("input")).filter(seen);
-    var pass = all.filter(function (i) { return i.type === "password"; });
+    var pass = all.filter(function (i) { return i.type === "password" || i === secret; });
     if (pass.length !== 1) { return null; }
     var user = all.slice(0, all.indexOf(pass[0])).filter(function (i) { return i.type === "text" || i.type === "email"; }).pop();
     if (!user) { return null; }
+    secret = pass[0];
     var f = pass[0].form, buttons = [].slice.call((f || document).querySelectorAll("button, input[type=submit]")).filter(seen);
     var named = buttons.filter(function (b) { return /^\s*(sign ?in|log ?in|submit|se connecter|connexion)\s*$/i.test(b.value || b.textContent); });
     var button = named[0] || (f && buttons.filter(function (b) { return b.type === "submit"; })[0]);
