@@ -71,3 +71,6 @@ agent/odbridge/results/
 agent/odbridge/jobs/
 # which code a built program came from (agent/unchanged.py)
 *.exe.built
+# the Oryx window: the built program and Microsoft's WebView2 files (agent/oryx/build.cmd gets them)
+agent/oryx/*.exe
+agent/oryx/*.dll

@@ -183,3 +183,19 @@ nobody sees (`hidden_od.py` + `odbridge/ProfoundOD.exe`, both packed into `Profo
 - The sign-in is required (Patrice, Dec 22). To change the sign-in, run the installer again.
 - After two refused sign-ins it tries only once an hour, so Open Dental doesn't lock the clinic's account.
 - To build while a hidden Open Dental runs from the project folder: `agent\odbridge\ProfoundOD.exe ui-serve stop` first.
+
+## The Oryx window (agent/oryx, first try, only reads)
+
+`ProfoundOryx.exe` shows the clinic's Oryx in a window; a person signs in there, and the program reads Oryx as that person.
+Not part of `ProfoundAgent.exe` yet, and it changes nothing in Oryx.
+
+- Build: `agent\oryx\build.cmd` (downloads Microsoft's WebView2 files once).
+- Look: `agent\oryx\ProfoundOryx.exe look --office abc.myoryx.ca --day 2027-11-25`. It counts today and the next four days,
+  and watches today and the days given with `--day` for changes. What it saw (counts, never names) is below the page and in `Profound Oryx look.txt` on the Desktop.
+- Hidden, as at a clinic: `agent\oryx\ProfoundOryx.exe hidden --office abc.myoryx.ca --day 2027-11-25`. Nothing shows. Only when
+  a person has to sign in, a small box opens at the bottom right with Oryx's own sign-in page. It can't be closed, only moved.
+  `agent\oryx\ProfoundOryx.exe stop` ends it.
+- The sign-in typed in the box is kept once Oryx accepted it (`%LOCALAPPDATA%\Profound\Oryx\signin.dat`, encrypted by Windows for
+  that Windows user, never sent to our server) and used when Oryx signs us out: one try, then the box opens again.
+- Sign this computer out again, and forget the saved sign-in: `agent\oryx\ProfoundOryx.exe forget`.
+- Test: `python test_oryx_window.py`.
