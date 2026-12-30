@@ -131,8 +131,8 @@
     <ol>
       {% if oryx %}<li>Do this on every computer of the clinic that opens Oryx, starting with the front desk's: copy the downloaded folder there, right-click it and choose <b>Extract All</b>.</li>{% else %}<li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>{% endif %}
       <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
-      {% if oryx %}<li>A small box opens at the bottom right: sign in to Oryx there, the way the clinic always does. The sign-in stays on that computer.</li>{% else %}<li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>{% endif %}
-        <li>Wait for <b>Done</b>. This page then shows the computer as Connected.</li>
+      {% if oryx %}<li>Sign in with the clinic's Oryx username and password when it asks. They stay on that computer.</li>{% else %}<li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>{% endif %}
+        <li>Wait for <b>All set</b>. This page then shows the computer as Connected.</li>
     </ol>
   </div>
   {% endif %}
@@ -141,7 +141,7 @@
 {% if computers %}
 <section class="card" id="agent-computers" style="margin-bottom:18px">
   <h2>The clinic's computers</h2>
-  <p class="lead">One is in charge. If something happens to it, the next one takes over by itself.</p>
+  <p class="lead">{% if computers|length > 1 %}One is in charge. If something happens to it, the next one takes over by itself.{% else %}This is the only one so far. Install the program on another computer too, and that one takes over when something happens to this one.{% endif %}</p>
   <div class="cc-pcs">{% for r in computers %}
     <div class="cc-pcrow {{ r.tone }}"><i aria-hidden="true"></i><b>{{ r.name }}</b><span>{{ r.text }}</span></div>{% endfor %}
   </div>
@@ -208,8 +208,8 @@
       <ol>
         {% if oryx %}<li>Do this on every computer of the clinic that opens Oryx, starting with the front desk's: copy the downloaded folder there, right-click it and choose <b>Extract All</b>.</li>{% else %}<li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>{% endif %}
         <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
-        {% if oryx %}<li>A small box opens at the bottom right: sign in to Oryx there, the way the clinic always does. The sign-in stays on that computer.</li>{% else %}<li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>{% endif %}
-        <li>Wait for <b>Done</b>.</li>
+        {% if oryx %}<li>Sign in with the clinic's Oryx username and password when it asks. They stay on that computer.</li>{% else %}<li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>{% endif %}
+        <li>Wait for <b>All set</b>.</li>
       </ol>
     </div>
     <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost" name="action" value="download" data-download>Download the install files</button></form>

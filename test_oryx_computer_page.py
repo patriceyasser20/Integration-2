@@ -50,7 +50,7 @@ PAGE = f"/dashboard/oryx/{CID}/agent"
 p = a.get(PAGE).get_data(as_text=True)
 check("it's there, and in the clinic's menu", "Not installed yet" in p and PAGE in setup)
 check("no word about Open Dental", "Open Dental" not in text(p.split('id="agent-status"')[1]) and "Open Dental" not in text(p.split('class="sub"')[1].split("</p>")[0]))
-check("says where to sign in", "bottom right" in p)
+check("says what to sign in with, in the setup's own words", "Oryx username and password" in p and "All set" in p and "small box" not in p)
 plain(p, "not installed yet")
 rel_dir = agent_release.folder(clinics.DATA_ROOT)
 agent_release.save(rel_dir, "ProfoundAgent-0.7.6.exe", io.BytesIO(b"MZ" + b"x" * 1100000), "t")
@@ -107,7 +107,10 @@ check("all are listed: in charge, ready, needs a sign-in, off", bool(re.search(r
 check("what happened says on which computer", "FRONT" in p.split('id="agent-events"')[1] and "OFFICE" in p.split('id="agent-events"')[1])
 plain(p, "several computers")
 check("the setup says: on every computer", "every computer" in text(p).lower())
-check("one computer: no list", 'id="agent-computers"' not in with_pcs(pcs[:1]))
+p1 = with_pcs(pcs[:1]); one_ = text(p1.split('id="agent-computers"')[1].split("</section>")[0]) if 'id="agent-computers"' in p1 else ""
+check("one computer: listed too, so it's clear which one is in charge (Patrice, Dec 30)", "FRONT" in one_ and "In charge" in one_ and "only one so far" in one_) or print("   ", one_)
+check("several: not that sentence", "only one so far" not in lst)
+check("none yet: no list", 'id="agent-computers"' not in with_pcs([]))
 os.remove(os.path.join(ROOT, CID, "agent_events.json"))
 
 print("--- a clinic from before, with an Oryx sign-in kept here")

@@ -292,5 +292,24 @@ check("its own number, kept on the computer", len(mine) >= 16 and pa.Agent(cfg, 
 a3.oryx._set("box")
 check("Oryx changes there: the server hears it at once, not at the next call", until(lambda: [x for x in heard if x[0] == "hello" and x[1]["X-Agent-Oryx"] == "box"]), heard)
 check("an Open Dental computer says nothing of Oryx", "X-Agent-Oryx" not in pa.Agent(dict(cfg, pms="opendental"), http=Http([])).agent_headers)
+print("--- Windows shuts down (Patrice, Dec 30: the page said there was no proper shutdown)")
+pa.HERE, here_ = tempfile.mkdtemp(), pa.HERE
+h5 = Http([]); order = []; post5 = h5.post
+h5.post = lambda url, **k: (order.append("stopping" if "stopping" in json.dumps(k.get("json") or {}) else url.rsplit("/", 1)[1]), post5(url, **k))[1]
+get5 = h5.get; h5.get = lambda url, **k: (order.append(url.rsplit("/", 1)[1]), get5(url, **k))[1]
+a5 = pa.Agent(cfg, http=h5); a5.oryx.command = list(w.command) if hasattr(w, "command") else a5.oryx.command
+def slow_window(stop):                                             # Edge takes its time to close
+    stop.wait(); time.sleep(2); a5.oryx._set("off"); order.append("window closed")
+a5.oryx.keep_loop = slow_window
+r5 = threading.Thread(target=a5.run, daemon=True); r5.start()
+state5 = lambda: json.load(open(os.path.join(pa.HERE, health.STATE_FILE))) if os.path.exists(os.path.join(pa.HERE, health.STATE_FILE)) else {}
+until(lambda: state5().get("clean") is False); a5.oryx._set("in"); time.sleep(0.5); del order[:]
+t0 = time.time(); got = pa.windows_ends(6, a5)
+check("Windows' own 'shutting down' is heard, and it waits until the note is written, not longer", got is True and time.time() - t0 < 1.9 and state5().get("clean") is True, (got, time.time() - t0, state5()))
+r5.join(10)
+check("the server hears it before the window is closed (the next computer takes over at once)", "stopping" in order and order.index("stopping") < order.index("window closed"), order)
+check("... and nothing after it: a closing window would sound like a computer that's on again", not [x for x in order[order.index("stopping") + 1:] if x != "window closed"], order)
+check("somebody signs out of Windows: the service goes on", pa.windows_ends(5, a5) is False and pa.windows_ends(0, a5) is False)
+pa.HERE = here_
 print("ALL ORYX AGENT TESTS PASSED" if not failed else f"{failed} FAILED")
 sys.exit(1 if failed else 0)

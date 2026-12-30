@@ -744,10 +744,10 @@ ORYX_STATE = {"in": ("ok", "Working", ""),
 
 
 def computers(st, ago):
-    """An Oryx clinic's computers, [{"name", "tone", "text"}], when it has several: one is in charge, the others stand by."""
+    """An Oryx clinic's computers, [{"name", "tone", "text"}]: one is in charge, the others stand by."""
     rows = (st or {}).get("computers") or []
     out = []
-    for r in rows if len(rows) > 1 else []:
+    for r in rows:
         tone, label = ORYX_STATE.get(r.get("oryx"), ("warn", "Getting ready"))[:2]
         fresh = r.get("on") and (st or {}).get("online")
         if not fresh:

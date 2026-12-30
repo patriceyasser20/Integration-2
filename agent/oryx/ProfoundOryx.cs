@@ -282,7 +282,7 @@ class Window : Form
         boxOpen = open;
         if (open)
         {
-            opened = DateTime.Now;
+            opened = DateTime.Now; noDock = false; under = 0;
             Ready();
             head.Invalidate();
             Dock_();
@@ -327,45 +327,35 @@ class Window : Form
         fields.Controls.AddRange(new Control[] { u, userBox, p, wordBox, note, send });
         fields.Layout += delegate
         {
-            int x = (int)(18 * k), y = (int)(12 * k), tall = (int)(38 * k);
+            int x = (int)((docked ? 2 : 18) * k), y = (int)((docked ? 4 : 12) * k), tall = (int)(38 * k);
             int wide = fields.ClientSize.Width - 2 * x, high = fields.ClientSize.Height;
-            u.Location = new Point(x - 1, y); userBox.SetBounds(x, y + (int)(21 * k), wide, tall);
+            u.Location = new Point(x - 1, y); userBox.SetBounds(x, u.Bottom + (int)(4 * k), wide, tall);
             y = userBox.Bottom + (int)(9 * k);
-            p.Location = new Point(x - 1, y); wordBox.SetBounds(x, y + (int)(21 * k), wide, tall);
-            int b = (int)(38 * k), foot = high - (int)(14 * k) - b;
+            p.Location = new Point(x - 1, y); wordBox.SetBounds(x, p.Bottom + (int)(4 * k), wide, tall);
+            int b = (int)(38 * k), foot = high - (int)((docked ? 3 : 14) * k) - b;
             note.SetBounds(x - 1, wordBox.Bottom + (int)(9 * k), wide + 1, Math.Max((int)(16 * k), foot - wordBox.Bottom - (int)(11 * k)));
             send.SetBounds(x + wide - (int)(122 * k), foot, (int)(122 * k), b);
         };
-        Look(true);
+        Look();
         AcceptButton = send;
         Controls.Add(fields);
         fields.BringToFront();
     }
 
-    /* Profound's colours (Patrice, Dec 30): dark like the dashboard and our cards; in the setup light, like that window */
-    bool dark, badNote;
-    void Look(bool night)
+    /* Profound's dark colours, like the dashboard, our cards and the setup (agent/setup_window.py uses the same ones) */
+    static readonly Color Ink = Color.FromArgb(240, 246, 250), Muted = Color.FromArgb(166, 187, 200), Ice = Color.FromArgb(116, 194, 234),
+                          Red = Color.FromArgb(255, 146, 138);
+
+    void Look()
     {
-        dark = night;
-        Color back = night ? Head.Back : Color.White, ink = night ? Color.FromArgb(240, 246, 250) : Color.FromArgb(19, 32, 42),
-              muted = night ? Color.FromArgb(166, 187, 200) : Color.FromArgb(93, 107, 118), ice = Color.FromArgb(116, 194, 234);
-        fields.BackColor = back;
-        userName.ForeColor = wordName.ForeColor = ink;
-        show.ForeColor = muted; show.Lit = night ? ice : Color.FromArgb(29, 111, 160);
-        foreach (Round r in new Round[] { userBox, wordBox })
-            r.Colours(back, night ? Color.FromArgb(13, 22, 29) : Color.White, ink, night ? Color.FromArgb(62, 82, 95) : Color.FromArgb(169, 184, 195),
-                      night ? ice : Color.FromArgb(29, 111, 160));
-        send.Colours(back, night ? ice : ink, night ? Color.FromArgb(19, 32, 42) : Color.White);
-        Say(note.Text, badNote);
+        fields.BackColor = Head.Back;
+        userName.ForeColor = wordName.ForeColor = Ink;
+        show.ForeColor = Muted; show.Lit = Ice;
+        foreach (Round r in new Round[] { userBox, wordBox }) r.Colours(Head.Back, Color.FromArgb(13, 22, 29), Ink, Color.FromArgb(62, 82, 95), Ice);
+        send.Colours(Head.Back, Ice, Color.FromArgb(19, 32, 42));
     }
 
-    void Say(string text, bool bad)
-    {
-        badNote = bad;
-        note.Text = text;
-        note.ForeColor = bad ? (dark ? Color.FromArgb(255, 146, 138) : Color.FromArgb(192, 50, 43))
-                             : dark ? Color.FromArgb(166, 187, 200) : Color.FromArgb(93, 107, 118);
-    }
+    void Say(string text, bool bad) { note.Text = text; note.ForeColor = bad ? Red : Muted; }
 
     /* the box opens: with the name it knows, never the password */
     void Ready()
@@ -443,7 +433,8 @@ class Window : Form
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int what);
     static readonly IntPtr TOPMOST = new IntPtr(-1), NOT_TOPMOST = new IntPtr(-2);
     readonly System.Windows.Forms.Timer follow = new System.Windows.Forms.Timer();
-    bool docked, parked;
+    bool docked, parked, noDock;
+    int under;                            // how many looks in a row it wasn't above the setup
     DateTime opened;
     Size small;
 
@@ -452,7 +443,7 @@ class Window : Form
     void Dock_()
     {
         IntPtr setup = FindWindow(null, "Profound setup");
-        if (!ownPage && setup != IntPtr.Zero && IsWindowVisible(setup))
+        if (!ownPage && !noDock && setup != IntPtr.Zero && IsWindowVisible(setup))
         {
             int w = (int)GetProp(setup, "ProfoundBoxW"), h = (int)GetProp(setup, "ProfoundBoxH");
             if (w > 50 && h > 50 && w < 5000 && h < 5000)
@@ -460,7 +451,7 @@ class Window : Form
                 if (!docked)
                 {
                     docked = true; parked = false;
-                    head.Visible = false; Padding = new Padding(0); Look(false);
+                    head.Visible = false; Padding = new Padding(0); fields.PerformLayout();
                     SetWindowPos(Handle, NOT_TOPMOST, 0, 0, 0, 0, 1 | 2 | 0x10);
                 }
                 if (IsIconic(setup)) { Away(); return; }
@@ -468,9 +459,21 @@ class Window : Form
                 ClientToScreen(setup, ref at);
                 IntPtr above = GetWindow(setup, 3);                  // the next one above the setup that can be seen
                 while (above != IntPtr.Zero && above != Handle && !IsWindowVisible(above)) above = GetWindow(above, 3);
-                if (above == Handle && Bounds == new Rectangle(at.X, at.Y, w, h)) return;
+                if (above == Handle && Bounds == new Rectangle(at.X, at.Y, w, h)) { under = 0; return; }
+                SetWindowPos(Handle, IntPtr.Zero, at.X, at.Y, w, h, 4 | 0x10 | 0x40);                 // 4: not its order yet
+                if (above == Handle) return;
+                if (++under > 30)                                    // 3 seconds in a row under the setup: nobody would see it
+                {
+                    noDock = true;
+                    Line("The sign-in didn't come above the setup's window: the small box, bottom right.");
+                    Aside();
+                    return;
+                }
+                // Windows doesn't let a program in the background go above the window somebody works in, except this way: on top of
+                // everything for a moment, then not any more (Patrice's PC, Dec 30: the fields lay behind the setup)
                 bool top = above == IntPtr.Zero || (GetWindowLong(above, -20) & 8) != 0;      // 8: always on top
-                SetWindowPos(Handle, above == Handle || top ? IntPtr.Zero : above, at.X, at.Y, w, h, 0x10 | 0x40);
+                if (top) SetWindowPos(Handle, TOPMOST, 0, 0, 0, 0, 1 | 2 | 0x10);
+                SetWindowPos(Handle, top ? NOT_TOPMOST : above, 0, 0, 0, 0, 1 | 2 | 0x10);
                 return;
             }
             if (!docked && (DateTime.Now - opened).TotalSeconds < 15) { parked = true; Away(); return; }     // it makes room any moment
@@ -482,7 +485,7 @@ class Window : Form
     void Aside()
     {
         docked = parked = false;
-        head.Visible = true; Padding = new Padding(1); Look(true);
+        head.Visible = true; Padding = new Padding(1);
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         int gap = (int)(12 * k);
         Size = ownPage ? small : new Size(small.Width, Math.Min(small.Height, (int)(392 * k)));

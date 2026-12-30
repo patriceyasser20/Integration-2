@@ -97,6 +97,11 @@ check("one try: noted on disk before it's sent, so a restart doesn't try again",
 check("our own fields: sent once for each press, and only Oryx saying 'signed in' puts the box away", "if (!gone) { gone = true;" in body("void Sent(") and cs.count("Box(false)") == 1
       and "if (is_in)" in body("void Auth(")[:body("void Auth(").index("Box(false)")])
 check("the password isn't kept in the field: not after a wrong try, not when it worked", 'word.Text = ""' in body("void Sent(") and 'word.Text = ""' in body("void Clean("))
+check("in the setup it goes above that window the way Windows allows a program in the background, else to the small box", "SetWindowPos(Handle, TOPMOST, 0, 0, 0, 0, 1 | 2 | 0x10)" in body("void Dock_(")
+      and "noDock = true" in body("void Dock_(") and "noDock = false" in body("void Box("))
+check("a field starts below its name, whatever the letters measure on that computer", "userBox.SetBounds(x, u.Bottom +" in cs and "wordBox.SetBounds(x, p.Bottom +" in cs)
+rgb = lambda t: "#%02x%02x%02x" % tuple(int(n) for n in re.search(t + r" = Color.FromArgb\((\d+), (\d+), (\d+)\)", cs).groups())
+check("the setup and the sign-in in it have the same colours (Patrice, Dec 30)", all(f'"{c}"' in su for c in (rgb("Back"), rgb("Ink"), rgb("Muted"), rgb("Ice"), rgb("Red"), "#0d161d")), [rgb(x) for x in ("Back", "Ink", "Muted", "Ice", "Red")])
 check("no button for Oryx's own page (Patrice, Dec 30); it comes by itself when Oryx wants something else", "Use Oryx's own page" not in cs and "LinkLabel" not in cs
       and "OwnPage();" in body("void Sent(") and "OwnPage();" in body("void Sending("))
 check("the eye hides the password again when it's done", "show.Open = false" in body("void Clean(") and "UseSystemPasswordChar = true" in cs)

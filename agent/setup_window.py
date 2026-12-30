@@ -12,11 +12,14 @@ import sys
 import threading
 import time
 
-INK, MUTED, LINE, PAGE, PANEL = "#13202a", "#5d6b76", "#dbe4ea", "#e9eef2", "#ffffff"
-ICE, GREEN, RED, AMBER, HOVER = "#74c2ea", "#2f7d4f", "#c0322b", "#b25e09", "#24384a"
+# Profound's dark colours, like the dashboard, our cards and the sign-in box (Patrice, Dec 30: "make the whole setup window the same
+# color"). The Oryx window's fields (oryx/ProfoundOryx.cs, Look) use the same ones.
+INK, MUTED, LINE, PAGE, PANEL = "#f0f6fa", "#a6bbc8", "#344652", "#21323d", "#16222b"
+ICE, GREEN, RED, AMBER, HOVER = "#74c2ea", "#63c98f", "#ff928a", "#f0b35f", "#8bcdee"
+DARK, FIELD = "#13202a", "#0d161d"            # on the blue button; inside a field
 STEPS = [("copy", "Put the program on this computer"), ("data", "Reach Open Dental's data"),
          ("signin", "Sign in to Open Dental"), ("server", "Connect to Profound")]
-EDGE, ACCENT = "#a9b8c3", "#1d6fa0"
+EDGE, ACCENT = "#3e525f", ICE
 MARK = {"waiting": ("\u2022", LINE), "working": ("\u2022", ICE), "done": ("\u2713", GREEN), "attention": ("!", RED),
         "skipped": ("\u2013", MUTED)}
 
@@ -168,11 +171,34 @@ class Window:
             self.icon = tk.PhotoImage(file=tile)
             r.iconphoto(True, self.icon)
             self.logo = self.icon.subsample(max(1, round(256 / (44 * self.k))))
+        look = ttk.Style(r)
+        look.theme_use("clam")                                             # Windows' own list box can't be dark
+        look.configure("TCombobox", fieldbackground=FIELD, background=PAGE, foreground=INK, arrowcolor=ICE, bordercolor=EDGE, lightcolor=EDGE,
+                       darkcolor=EDGE, selectbackground=FIELD, selectforeground=INK, padding=self.px(4))
+        look.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", INK)], selectbackground=[("readonly", FIELD)],
+                 selectforeground=[("readonly", INK)], bordercolor=[("focus", ICE)], lightcolor=[("focus", ICE)], darkcolor=[("focus", ICE)])
+        for what, c in (("background", FIELD), ("foreground", INK), ("selectBackground", ICE), ("selectForeground", DARK)):
+            r.option_add("*TCombobox*Listbox." + what, c)
         self.build()
         r.update_idletasks()
+        self.dark_bar()
         w, h = self.px(560), self.px(640)
         r.geometry(f"{w}x{h}+{max(0, (r.winfo_screenwidth() - w) // 2)}+{max(0, (r.winfo_screenheight() - h) // 3)}")
         r.deiconify()
+
+    def dark_bar(self):
+        """The window's own top bar dark too (Windows 10 from 2020 on, and 11; before, it stays light)."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            on = ctypes.c_int(1)
+            h = ctypes.c_void_p(int(self.root.wm_frame(), 16))
+            for name in (20, 19):
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(h, name, ctypes.byref(on), 4) == 0:
+                    break
+        except Exception:
+            pass
 
     def px(self, n):
         return int(round(n * self.k))
@@ -181,18 +207,40 @@ class Window:
         return self.tk.Label(parent, text=text, bg=bg, fg=color, justify="left", anchor="w", wraplength=self.px(wrap),
                              font=(self.font, size, "bold" if bold else "normal"), **kw)
 
+    def pill(self, w, h, color, edge=""):
+        """A round button's picture (Tk's own buttons have corners). Only its two ends are worked out point by point."""
+        rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+        mix = lambda a, b, n: "#%02x%02x%02x" % tuple(round(x + (y - x) * n) for x, y in zip(rgb(a), rgb(b)))
+        img, r, line = self.tk.PhotoImage(width=w, height=h), h / 2.0, max(1.0, self.k)
+        for y in range(h):
+            end = []
+            for x in range(int(r) + 1):
+                d = r - math.hypot(x + 0.5 - r, y + 0.5 - r)              # how far inside the round end
+                c = mix(PANEL, edge or color, min(1.0, max(0.0, d + 0.5)))
+                if edge and d > line - 0.5:
+                    c = mix(edge, color, min(1.0, d - line + 0.5))
+                end.append(c)
+            inside = edge if edge and (y < line or y >= h - line) else color
+            img.put("{" + " ".join(end + [inside] * (w - 2 * len(end)) + end[::-1]) + "}", to=(0, y))
+        return img
+
     def button(self, parent, text, command, main=True):
-        tk = self.tk
-        box = parent if main else tk.Frame(parent, bg=EDGE, padx=1, pady=1)     # Windows draws no border on a flat button
-        b = tk.Button(box, text=text, command=command, relief="flat", bd=0, cursor="hand2", takefocus=1,
-                      font=(self.font, 10, "bold" if main else "normal"), padx=self.px(18), pady=self.px(8),
-                      bg=INK if main else PANEL, fg="#ffffff" if main else INK, disabledforeground=MUTED,
-                      activebackground=HOVER if main else PAGE, activeforeground="#ffffff" if main else INK,
-                      highlightthickness=2, highlightbackground=PANEL, highlightcolor=ICE)
+        from tkinter import font as fonts
+        f = fonts.Font(family=self.font, size=10, weight="bold" if main else "normal")
+        w, h = f.measure(text) + self.px(48), self.px(38)
+        looks = [self.pill(w, h, c, "" if main else EDGE) for c in ((ICE, HOVER) if main else (PANEL, PAGE))]
+        looks.append(self.pill(w, h, ICE if main else PANEL, INK if main else ICE))        # chosen with the keyboard
+        ink = DARK if main else INK
+        b = self.tk.Button(parent, text=text, image=looks[0], compound="center", command=command, relief="flat", bd=0, cursor="hand2",
+                           takefocus=1, font=f, fg=ink, activeforeground=ink, disabledforeground=MUTED, bg=PANEL, activebackground=PANEL,
+                           padx=0, pady=0, highlightthickness=0)
+        b.looks = looks                                                    # Tk forgets a picture nobody holds
+        b.bind("<Enter>", lambda e: b.config(image=looks[1]))
+        rest = lambda e=None: b.config(image=looks[2 if b.focus_get() is b else 0])
+        b.bind("<Leave>", rest)
+        b.bind("<FocusIn>", lambda e: b.config(image=looks[2]))
+        b.bind("<FocusOut>", lambda e: b.config(image=looks[0]))
         b.bind("<Return>", lambda e: b.invoke())
-        if not main:
-            b.pack()
-            return box
         return b
 
     def build(self):
@@ -288,10 +336,10 @@ class Window:
         self.clear()
         self.area.pack_configure(pady=(px(12), px(16)))
         self.label(self.area, text, 9, MUTED).pack(anchor="w", pady=(0, px(8)))
-        self.place = self.tk.Frame(self.area, bg=PANEL, highlightthickness=1, highlightbackground=EDGE)
+        self.place = self.tk.Frame(self.area, bg=PANEL, highlightthickness=1, highlightbackground=PANEL)
         self.place.pack(fill="both", expand=True)
         self.label(self.place, "Opening the sign-in \u2026\n\nIf it doesn't show here, it's in the small box at the bottom right of the "
-                   "screen.", 9, MUTED, wrap=440).pack(padx=px(14), pady=px(14), anchor="w")
+                   "screen.", 9, MUTED, wrap=480).pack(pady=px(8), anchor="w")
         self.root.update_idletasks()
         self.place.bind("<Configure>", lambda e: self.say_place())
         self.say_place()
@@ -331,16 +379,16 @@ class Window:
             box = self.ttk.Combobox(a, textvariable=user, values=f["choices"], state="readonly", font=(self.font, 11), height=12)
             box.pack(fill="x", pady=(px(3), px(10)), ipady=px(4))
         else:
-            box = tk.Entry(a, textvariable=user, font=(self.font, 11), relief="flat", bd=0, highlightthickness=1,
+            box = tk.Entry(a, textvariable=user, bg=FIELD, fg=INK, insertbackground=INK, font=(self.font, 11), relief="flat", bd=0, highlightthickness=1,
                            highlightbackground=EDGE, highlightcolor=ACCENT)
             box.pack(fill="x", pady=(px(3), px(10)), ipady=px(5))
         self.label(a, f["password"], 9, bold=True).pack(anchor="w")
         password, shown = tk.StringVar(), tk.BooleanVar(value=False)
-        pw = tk.Entry(a, textvariable=password, show="\u2022", font=(self.font, 11), relief="flat", bd=0,
+        pw = tk.Entry(a, textvariable=password, bg=FIELD, fg=INK, insertbackground=INK, show="\u2022", font=(self.font, 11), relief="flat", bd=0,
                       highlightthickness=1, highlightbackground=EDGE, highlightcolor=ACCENT)
         pw.pack(fill="x", pady=(px(3), 0), ipady=px(5))
-        tk.Checkbutton(a, text="Show password", variable=shown, bg=PANEL, fg=MUTED, activebackground=PANEL, bd=0,
-                       selectcolor=PANEL, font=(self.font, 9), highlightthickness=0,
+        tk.Checkbutton(a, text="Show password", variable=shown, bg=PANEL, fg=MUTED, activebackground=PANEL, activeforeground=INK, bd=0,
+                       selectcolor=FIELD, font=(self.font, 9), highlightthickness=0,
                        command=lambda: pw.config(show="" if shown.get() else "\u2022")).pack(anchor="w", pady=(px(4), 0))
         wrong = self.label(a, f["wrong"], 9, RED)
         wrong.pack(anchor="w", pady=(px(4), px(8)))

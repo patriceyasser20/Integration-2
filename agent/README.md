@@ -103,7 +103,7 @@ and keeps the database user. To remove it, in an administrator Command Prompt:
 `C:\ProgramData\ProfoundAgent\ProfoundAgent.exe uninstall`. The Oryx sign-ins saved on that computer go too, of every
 Windows user (0.7.11; before, they stayed when a person uninstalled).
 
-**Signing in to Oryx (0.7.12):** in two fields of our own, inside the setup the first time, later in the small box at the bottom
+**Signing in to Oryx (0.7.13):** in two fields of our own, inside the setup the first time, later in the small box at the bottom
 right. The box can't be closed, comes back when something covers it, and only goes once Oryx says somebody is signed in. One
 press is one try. When Oryx asks something else (a code), its own page is shown.
 
@@ -210,7 +210,7 @@ Of each appointment only what `cut()` in `oryx_page.js` lists leaves Oryx's page
 - Look: `agent\oryx\ProfoundOryx.exe look --office abc.myoryx.ca --day 2027-11-25`. It counts today and the next four days,
   and watches today and the days given with `--day` for changes. What it saw (counts, never names) is below the page and in `Profound Oryx look.txt` on the Desktop.
 - Hidden, as at a clinic: `agent\oryx\ProfoundOryx.exe hidden --office abc.myoryx.ca --day 2027-11-25`. Nothing shows. Only when
-  a person has to sign in, a small box opens at the bottom right with Oryx's own sign-in page. It can't be closed, only moved.
+  a person has to sign in, a small box opens at the bottom right (see "Signing in to Oryx"). It can't be closed, only moved.
   `agent\oryx\ProfoundOryx.exe stop` ends it.
 - The sign-in typed in the box is kept once Oryx accepted it (`%LOCALAPPDATA%\Profound\Oryx\signin.dat`, encrypted by Windows for
   that Windows user, never sent to our server) and used when Oryx signs us out: one try, then the box opens again.

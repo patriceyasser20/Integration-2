@@ -10,6 +10,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "agent"))
 src_ = open(os.path.join(HERE, "test_agent_installer.py"), encoding="utf-8").read()
 exec(src_.split('print("--- 1. double-click')[0])
+import threading  # noqa: E402
 import oryx_window  # noqa: E402
 
 place = os.path.join(tempfile.mkdtemp(), "Profound Oryx")
@@ -23,6 +24,7 @@ for n in oryx_window.FILES:
 class Win(FakeWindows):
     def __init__(self, states=("starting", "box", "in"), runtime=0):
         super().__init__()
+        self.one = threading.Lock()
         self.states, self.runtime, self.target, self.slept = list(states), runtime, "", 0
 
     def database_computer(self):
@@ -42,8 +44,9 @@ class Win(FakeWindows):
 
     def sleep(self, s):
         self.slept += s
-        if self.target and self.states:
-            open(os.path.join(self.target, "oryx.state"), "w").write(self.states.pop(0) + " 1")
+        with self.one:                           # the setup waits in two places at once
+            if self.target and self.states:
+                open(os.path.join(self.target, "oryx.state"), "w").write(self.states.pop(0) + " 1")
 
 
 class PA(FakePA):
@@ -141,7 +144,6 @@ check("... and a clinic removed in the dashboard: it isn't called finished", ins
       tell=told.append) is False and told == [] and os.path.exists(os.path.join(target, "agent.json")))
 
 print("--- the box is there before Profound's server is reached (Patrice, Dec 30: slow internet, and the setup said nothing)")
-import threading  # noqa: E402
 gate = threading.Event()
 
 
@@ -173,6 +175,19 @@ class Refused(PA):
 win = Win(states=["box"] * 500); front = Front(lambda t: None)
 ok = installer.install(downloads(body=FILE), system=win, pa=Refused, install_dir=os.path.join(tempfile.mkdtemp(), "ProfoundAgent"), wait_seconds=10, front=front)
 check("an install file that was replaced: said at once, not after 10 minutes at the box", ok is False and len(win.states) > 300)
+
+print("--- the server can't be reached from there (Patrice, Dec 30: his internet provider lost Render's address)")
+
+
+class Lost(PA):
+    class Agent(PA.Agent):
+        def hello(self): raise OSError("timed out")
+
+
+win = Win(states=["in"] * 20); front = Front(lambda t: None)
+ok = installer.install(downloads(body=FILE), system=win, pa=Lost, install_dir=os.path.join(tempfile.mkdtemp(), "ProfoundAgent"), wait_seconds=3, front=front)
+check("said calmly: it's installed, it keeps trying, and what to look at", ok is False and front.ending_title == "Almost done" and "installed" in front.ending
+      and "keeps trying" in front.ending and "internet" in front.ending and "C:\\" not in front.ending and "signed in" in front.ending)
 
 print("--- the setup's window")
 win_src = open(os.path.join(HERE, "agent", "setup_window.py"), encoding="utf-8").read()

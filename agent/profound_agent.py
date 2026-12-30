@@ -66,7 +66,7 @@ try:
 except ImportError:
     from agent import oryx_window
 
-VERSION = "0.7.12"
+VERSION = "0.7.15"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -150,6 +150,32 @@ def setup_logging(console=True):
         ch = logging.StreamHandler(sys.stdout)
         ch.setFormatter(fmt)
         log.addHandler(ch)
+
+
+def windows_ends(event, agent, wait=4.5):
+    """Windows tells a program in the background itself that it shuts down (6), maybe before the service is asked to stop. It may
+    end the program as soon as this returns True, so the note is written first. Anything else (5: somebody signs out) stays as it is."""
+    if event != 6:
+        return False
+    agent.stop.set()
+    agent.said_goodbye.wait(wait)
+    return True
+
+
+def _listen_to_windows(agent):
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+        agent.windows_ends = kind(lambda event: windows_ends(event, agent))         # kept: Windows calls it much later
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.SetConsoleCtrlHandler.argtypes = (kind, wintypes.BOOL)
+        if not k.SetConsoleCtrlHandler(agent.windows_ends, True):
+            log.warning("Windows' own shutdown signal can't be listened to")
+    except Exception as e:
+        log.warning(f"Windows' own shutdown signal can't be listened to ({type(e).__name__})")
 
 
 def _one_of_us():
@@ -264,6 +290,7 @@ class Agent:
         if self.oryx:
             self.agent_headers["X-Agent-Oryx"] = self.oryx.state
         self.reader = None if self.oryx else make_reader(cfg)
+        self.said_goodbye = threading.Event()      # the note "stopped properly" is written (and sent, if the server answers)
         self.exit_code = 0            # 3 after an update: the Windows service starts the new program
         self.health = None            # health.Health while running (Dec 20)
         self._updating_to = ""            # the version being downloaded (update progress)
@@ -476,6 +503,8 @@ class Agent:
     def oryx_changed(self, state):
         """How Oryx is on this computer goes with every call. A change is said at once: another computer may have to take over."""
         self.agent_headers["X-Agent-Oryx"] = state
+        if self.stop.is_set():
+            return                         # stopping: it said goodbye, a "hello" now would sound like it's on again
 
         def say():
             try:
@@ -789,6 +818,12 @@ class Agent:
             t.start()
         while not self.stop.is_set():
             self.stop.wait(1)
+        # First of all, before anything that takes time: Windows gives a program 5 to 20 seconds when it shuts down
+        try:
+            self.health.goodbye()    # Dec 20: "stopped properly at ..." (Windows shutting down, an update, a stop)
+        except Exception:
+            pass
+        self.said_goodbye.set()
         self.pool.shutdown(wait=False)
         self.job_pool.shutdown(wait=False)
         for t in threads:
@@ -797,10 +832,6 @@ class Agent:
         if self.hidden.enabled() and not self.oryx:
             self.hidden.ask_to_stop()            # the hidden Open Dental closes properly
         log.info("Profound Agent stopped")
-        try:
-            self.health.goodbye()    # Dec 20: "stopped properly at ..." (Windows shutting down, an update, a stop)
-        except Exception:
-            pass
         log.removeHandler(handler)
 
 
@@ -1140,6 +1171,7 @@ def main(argv=None):
         return 0
     signal.signal(signal.SIGINT, lambda *_: agent.stop.set())
     signal.signal(signal.SIGTERM, lambda *_: agent.stop.set())
+    _listen_to_windows(agent)
     agent.run()
     return agent.exit_code
 

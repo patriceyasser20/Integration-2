@@ -654,7 +654,7 @@ def _install(src_dir, system, say, ask, ask_secret, pa, install_dir, wait_second
             system.sleep(1)
         ok = found.get("code") == 200
         if found.get("code") != 401:
-            front.step("server", "done" if ok else "attention", "" if ok else "Not reached yet")
+            front.step("server", "done" if ok else "attention", "" if ok else "Still trying")
     looking = threading.Thread(target=reach, name="reach", daemon=True)
     looking.start()
     signed_in = False
@@ -681,6 +681,10 @@ def _install(src_dir, system, say, ask, ask_secret, pa, install_dir, wait_second
     else:
         say("Installed, but it hasn't reached Profound's server yet. Check this computer's internet connection;")
         say("it keeps trying by itself. If the dashboard doesn't show Connected in a few minutes, tell Profound.")
+        front.ending_title = "Almost done"
+        front.ending = ("Profound is installed" + ((" and signed in to Oryx" if oryx else " and signed in to Open Dental") if signed_in else "")
+                        + ". It couldn't reach Profound's server yet, but it keeps trying by itself. You can close this window.\n\n"
+                        "If Profound says this computer still isn't connected in a few minutes, check its internet connection.")
     return reached
 
 
