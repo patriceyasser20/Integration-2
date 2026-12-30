@@ -8,7 +8,9 @@ The server's questions (pms/oryx/window.py) come in like Open Dental's, as jobs:
     GET /oryx/day/2026-12-29    {"rows": [...], "mark": "..."}; asked with ?mark=... that is still right: {"same": true}
     GET /oryx/patient/18474     the same for one patient's appointments
     GET /oryx/chairs            the same for the chairs
-Anything else is refused. The program only reads Oryx.
+    POST /oryx/do               a job that writes into Oryx (its fields and answers: "writing" in oryx/oryx_page.js). For now only
+                                for the test patient. "error" = not known or not done; the same job can always be sent again
+Anything else is refused.
 
 INSTALLED AT A CLINIC the program is a Windows service, which has no screen: "ProfoundOryx.exe host" then starts the window on the
 screen of whoever is signed in to Windows. Its files live in "Program Files\\Profound Oryx" (everybody may read that folder, only
@@ -26,6 +28,7 @@ import shutil
 import subprocess
 import threading
 import time
+from urllib.parse import quote
 
 log = logging.getLogger("profound_agent")
 EXE = "ProfoundOryx.exe"
@@ -33,6 +36,7 @@ FILES = (EXE, "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForm
 STATES = ("starting", "in", "out", "box", "nobody", "runtime")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 WAIT_SECONDS = 40            # a little more than the window's own 30
+JOB_SECONDS = 130            # the same for a job, whose own is 120
 PAUSES = (30, 60, 120, 300, 600)      # seconds Oryx is left alone after an error of its own, longer each time
 PATH = re.compile(r"/oryx/(?:(day)/(\d{4}-\d\d-\d\d)|(patient)/(\d{1,12})|(chairs))")
 WHY = {"starting": "the Oryx window is still starting", "off": "the Oryx window isn't running",
@@ -224,6 +228,8 @@ class OryxWindow:
             raise NotReady(WHY["starting"])
         if code in ("401", "440"):
             raise NotReady(WHY["out"])
+        if code == "400":                 # our own question isn't right; Oryx was never asked
+            raise ValueError("not a question the window knows")
         if code != "200":
             raise self._trouble("Oryx didn't answer in time" if code == "504" else f"Oryx refuses the question ({code})" if code in ("403", "429")
                                 else f"Oryx isn't working properly right now ({code})")
@@ -233,6 +239,8 @@ class OryxWindow:
     def answer(self, job):
         """One job of the server (see the top). Always an answer, never an exception."""
         jid, path = job.get("id"), str(job.get("path", ""))
+        if path == "/oryx/do" and str(job.get("method", "")).upper() == "POST":
+            return self._write(jid, job.get("json"))
         m = PATH.fullmatch(path)
         if str(job.get("method", "GET")).upper() != "GET" or not m:
             log.warning(f"job {jid}: not something this program does in Oryx")
@@ -251,6 +259,27 @@ class OryxWindow:
         same = str((job.get("params") or {}).get("mark") or "") == mark
         body = {"same": True} if same else {"mark": mark, "rows": rows}
         return {"id": jid, "status": 200, "text": json.dumps(body), "headers": {"Content-Type": "application/json; charset=utf-8"}}
+
+
+    def _write(self, jid, what):
+        """A job that writes. One line of percent-text, so nothing in it can be taken for another command."""
+        if not isinstance(what, dict):
+            return {"id": jid, "status": 400, "text": json.dumps({"message": "not a job"}), "headers": {}}
+        try:
+            text = self.ask("do " + quote(json.dumps(what), safe=""), wait=JOB_SECONDS)
+        except NotReady as e:
+            return {"id": jid, "error": str(e)}
+        except ValueError:
+            log.error(f"The Oryx window doesn't take this job ({str(what.get('job'))[:20]}).")
+            return {"id": jid, "status": 400, "text": json.dumps({"message": "not a job this program knows"}), "headers": {}}
+        try:
+            got = json.loads(text)
+            if not isinstance(got, dict) or not isinstance(got.get("ok"), bool):
+                raise ValueError("not an answer to a job")
+        except ValueError:
+            return {"id": jid, "error": "Oryx's answer couldn't be used"}
+        log.info(f"Oryx: {what.get('job')}: {got.get('what') if got['ok'] else 'not done, ' + str(got.get('why'))}.")
+        return {"id": jid, "status": 200, "text": json.dumps(got), "headers": {"Content-Type": "application/json; charset=utf-8"}}
 
 
 def _same(a, b):

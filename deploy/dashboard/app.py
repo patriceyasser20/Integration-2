@@ -2914,7 +2914,7 @@ def clinic_program():
                    else rel.get("uploaded_at"))
     rows = []
     for c in clinics.all_clinics():
-        if c.get("system_key") != "opendental":
+        if c.get("system_key") not in ("opendental", "oryx"):      # Dec 30: Oryx clinics have the program too
             continue
         st = clinics.agent_status(c["id"])
         if not st:

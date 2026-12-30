@@ -1,7 +1,8 @@
 /* The page part of the Profound Oryx window (ProfoundOryx.cs puts it into Oryx's own page, before Oryx's scripts run).
 
 It asks Oryx the same way Oryx's own page does, so it needs no key and no password: the person signed in there.
-READING ONLY for now: every question is a GET, and only to the addresses in ALLOWED. Those are all addresses Oryx's own page
+Every question is a GET, and only to the addresses in ALLOWED. Something is written only by a job ("do", see "writing" below), only
+to the addresses in WRITES, and for now only for the test patient. Those are all addresses Oryx's own page
 asks: never Oryx's reporting API (/api/dso, /api/auth/dso), not even with a person's sign-in (Dec 29).
 Oryx's lists hold far more than the sync needs, also medical history, medicines, notes and alerts. The page part takes out only
 what is written in cut() below, and nothing else ever leaves the page. What it says in the report (line:) holds no names at all.
@@ -14,6 +15,7 @@ what is written in cut() below, and nothing else ever leaves the page. What it s
     profound.give("8", "patient", "18474")    one patient's appointments, the same way
     profound.give("9", "chairs", "")          the chairs       (not 200: Oryx's own number, 599 for an answer that isn't
                                               the list it should be, 400 for something it isn't asked for)
+    profound.give("10", "do", "%7B...%7D")    a job: writes into Oryx, see "writing" -> answer:10 200 {"ok": true, ...}
     profound.remember()         while somebody signs in in the box: tells the program what was typed in Oryx's sign-in form
                                 (typed:<username>&<password>), so it can sign in by itself next time. The program keeps it
                                 only once Oryx accepted it, encrypted by Windows, on this computer only
@@ -25,7 +27,11 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
   if (window.top !== window || location.hostname !== "%OFFICE%" || window.profound) { return; }
 
   var ALLOWED = [/^\/api\/auth\/isAuthenticated$/, /^\/api\/admin\/session\/expiration$/, /^\/api\/kois\/operatory\/all$/,
-                 /^\/api\/kois\/appointment\/all\/\d{4}-\d\d-\d\d$/, /^\/api\/kois\/appointment\/patientId\/\d+$/];
+                 /^\/api\/kois\/appointment\/all\/\d{4}-\d\d-\d\d$/, /^\/api\/kois\/appointment\/patientId\/\d+$/,
+                 /^\/api\/kois\/appointment\/appointmentId\/\d+$/, /^\/api\/kois\/patient\/info\/patientId\/\d+$/,
+                 /^\/api\/kois\/patient\/contactPreferences\/patientId\/\d+$/, /^\/api\/kois\/patient\/search\/[^\/?#]{3,}$/];
+  var WRITES = ["/api/kois/appointment/add", "/api/kois/appointment/update", "/api/kois/appointment/update?removeCompleted=true",
+                "/api/kois/patient/add"];
   // the statuses of Oryx's own list: anything else is counted as "other", so nothing typed by a person is repeated
   var STATUSES = ["Unconfirmed", "Preconfirmed", "Confirmed", "Arrived", "ReadyToBeSeated", "Seated", "ReadyForDoctor",
                   "InTreatment", "ReadyForCheckout", "CheckedoutNotCompleted", "CheckedoutCompleted", "NoShow", "Call",
@@ -160,6 +166,7 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
 
   function give(id, what, arg) {
     function answer(code, data) { say("answer", id + " " + code + (data === undefined ? "" : " " + JSON.stringify(data))); }
+    if (what === "do") { return work(arg, answer); }
     var path = what === "day" && /^\d{4}-\d\d-\d\d$/.test(arg) ? "/api/kois/appointment/all/" + arg
              : what === "patient" && /^\d+$/.test(arg) ? "/api/kois/appointment/patientId/" + arg
              : what === "chairs" && arg === "" ? "/api/kois/operatory/all" : "";
@@ -179,6 +186,261 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
         answer(200, rows.filter(onIt).map(cut));
       });
     }).catch(function () { answer(598); });              // no answer, or not JSON
+  }
+
+  /* ---- writing (Dec 30)
+  A job arrives as percent-text of JSON:
+    {"job": "patient", "first", "last", "phone", "email", "dob"}     finds the patient (same first and last name, and the same phone
+                                                                     or email) or creates them
+    {"job": "book", "patient", "date", "start", "mins", "chair", "provider", "status", "new"}
+    {"job": "move", "id", "date", "start", "mins", "chair", "was"}   was: {"date", "start", "chair"} where we last saw it
+    {"job": "status", "id", "to", "reason"}                          to: Confirmed or Cancelled
+  Answers with 200 are certain: {"ok": true, "what": booked | moved | confirmed | cancelled | found | created | already, ...} or
+  {"ok": false, "why": ...}:
+    taken     somebody else holds that time in that chair ("undone": ours was saved, seen to clash, and taken back)
+    double    ... but ours couldn't be taken back: both are there now, a person has to look
+    gone      Oryx doesn't have it, or it's cancelled       changed   the front desk moved it meanwhile: theirs stays
+    started   the patient is there already, or it's over    refused   Oryx said no (its words may hold a name: not passed on)
+    several   more than one such patient                    inactive  the patient is deactivated in Oryx
+    notours   not the test patient (see MINE)
+  Any other number: not known, or not done. THE SAME JOB CAN ALWAYS BE SENT AGAIN: each looks first whether it's done already.
+  Oryx itself accepts two appointments in one chair at one time without a word, so the day is read right before and right after.
+  One job at a time; one that waited longer than JOB_WAIT isn't begun any more (whoever sent it has stopped waiting). */
+  var JOB_WAIT = 45000, ASK_WAIT = 20000, OFF = ["Cancelled", "CancelledShortNotice", "Rescheduled"];
+  var BEFORE = ["Unconfirmed", "Preconfirmed", "Confirmed", "Call", "LeftMessage", "SentEmailOrText"];      // the patient isn't there yet
+  /* until Patrice says otherwise: only "Profound Test" and "Profound Run ..." */
+  function MINE(info) { return !!info && plain(info.firstName) === "profound" && /^(test|run.*)$/.test(plain(info.lastName)); }
+
+  function Stop(code, data) { this.code = code; this.data = data; }                    // ends a job with this answer
+  function no(why, more) { return new Stop(200, Object.assign({ ok: false, why: why }, more || {})); }
+  function plain(t) { return String(t || "").trim().replace(/\s+/g, " ").toLowerCase(); }
+  function digits(t) { return String(t || "").replace(/\D/g, "").slice(-10); }
+  function int(v, low, high) { return typeof v === "number" && v % 1 === 0 && v >= low && v <= high; }
+
+  function inTime(send) {                                        // Oryx never answers: given up after a while
+    var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, ASK_WAIT);
+    return send(stop.signal).then(function (r) {
+      return r.text().then(function (body) { clearTimeout(t); return { status: r.status, ok: r.ok, body: body }; });
+    }).catch(function () { clearTimeout(t); return { status: 598, ok: false, body: "" }; });
+  }
+  function json(r) { try { return JSON.parse(r.body); } catch (e) { return null; } }
+  async function get(path) {
+    if (!ALLOWED.some(function (a) { return a.test(path); })) { throw new Stop(400); }
+    var r = await inTime(function (signal) {
+      return realFetch(path, { method: "GET", credentials: "same-origin", cache: "no-store", signal: signal,
+                               headers: { "Accept": "application/json, text/plain, */*", "X-Client-UUID": myId } });
+    });
+    if (!r.ok) { throw new Stop(r.status); }
+    var d = json(r);
+    if (!d) { throw new Stop(599); }
+    return d;
+  }
+  /* true: Oryx saved it. false: not known, look. Oryx's clear no ends the job */
+  async function send(path, body, begun) {
+    if (WRITES.indexOf(path) < 0) { throw new Stop(400); }
+    if (Date.now() - begun > JOB_WAIT) { throw new Stop(598); }
+    var r = await inTime(function (signal) {
+      return realFetch(path, { method: "POST", credentials: "same-origin", cache: "no-store", signal: signal, body: JSON.stringify(body),
+                               headers: { "Accept": "application/json, text/plain, */*", "Content-Type": "application/json;charset=UTF-8", "X-Client-UUID": myId } });
+    });
+    if (r.status === 401 || r.status === 440) { throw new Stop(401); }
+    if (r.status >= 400 && r.status < 500) { throw no("refused"); }
+    var d = r.ok ? json(r) : null;
+    if (d && d.success === false) { throw no("refused"); }
+    return d && d.success === true ? d : false;
+  }
+  /* after an unclear answer: looks; when that isn't possible either it's "not known", never "done" or "not done" */
+  async function look(what) { try { return await what(); } catch (e) { throw new Stop(598); } }
+
+  function clock(t) { var m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; }
+  function hands(min) { return { hour: Math.floor(min / 60), minute: min % 60, second: 0, millis: 0 }; }
+  function dayOf(t) {
+    var m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(t), d = m && new Date(Date.UTC(m[1], m[2] - 1, m[3]));
+    return d && d.toISOString().slice(0, 10) === t ? { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) } : null;
+  }
+  function place(r) {                                            // where an appointment is: {date, from, to, chair}, in minutes
+    var i = r.appointment.apptInfo || {}, d = i.date || {}, s = i.startTime, e = i.endTime;
+    return { date: d.year + "-" + two(d.month) + "-" + two(d.day), chair: i.operatoryId,
+             from: isTime(s) ? s.hour * 60 + s.minute : -1, to: isTime(e) ? e.hour * 60 + e.minute : -1 };
+  }
+  function same(a, b) { return a.date === b.date && a.from === b.from && a.to === b.to && a.chair === b.chair; }
+  function active(r) { return onIt(r) && OFF.indexOf(statusOf(r.appointment)) < 0; }
+  function rows(d) {
+    if (!Array.isArray(d) || d.some(function (r) { return !r || !r.appointment || !number(r.appointment.id); })) { throw new Stop(599); }
+    return d;
+  }
+  async function dayRows(date) { return rows(await get("/api/kois/appointment/all/" + date)).filter(active); }
+  function clash(list, at, id) {                                 // somebody else in that chair at that time
+    return list.some(function (r) {
+      var p = place(r);
+      return r.appointment.id !== id && p.chair === at.chair && p.from < at.to && Math.max(p.to, p.from + 1) > at.from;
+    });
+  }
+  async function one(id) {                                       // the appointment as Oryx has it now, and only when it may be touched
+    var r = rows(await get("/api/kois/appointment/appointmentId/" + id))[0];
+    if (!r || r.appointment.id !== id || !onIt(r)) { throw no("gone"); }
+    if (!MINE((r.patient || {}).patientInfo)) { throw no("notours"); }
+    return r;
+  }
+  function done(what, r, more) { return Object.assign({ ok: true, what: what, appt: cut(r) }, more || {}); }
+
+  /* The whole appointment goes back as it was just read, with only what changes. Oryx refuses an older version */
+  function movedBody(r, at) {
+    var a = JSON.parse(JSON.stringify(r.appointment));
+    a.apptInfo.operatoryId = at.chair; a.apptInfo.date = dayOf(at.date);
+    a.apptInfo.startTime = hands(at.from); a.apptInfo.endTime = hands(at.to);
+    a.calledfrom = "DragAndDrop";
+    return a;
+  }
+  async function setStatus(r, to, reason, begun) {
+    var a = JSON.parse(JSON.stringify(r.appointment));
+    a.status.name = to;
+    if (reason) { a.apptInfo.cancellationReason = reason; }
+    a.procedures = (r.procedures || []).filter(function (q) { return q && q.p; }).map(function (q) { return q.p.id; });
+    a.baseProcedures = a.procedures.slice();
+    a.providers = r.apptProviders || [];
+    a.calledfrom = "AddApptModal";
+    await send("/api/kois/appointment/update?removeCompleted=true", a, begun);
+    var now = await look(function () { return one(r.appointment.id); });
+    if (statusOf(now.appointment) !== to) { throw new Stop(598); }
+    return now;
+  }
+
+  async function book(j, begun) {
+    var p = (await get("/api/kois/patient/info/patientId/" + j.patient)), at = { date: j.date, from: clock(j.start), to: clock(j.start) + j.mins, chair: j.chair };
+    p = p.success === true && (p.obj || {}).patient;
+    if (!p || p.id !== j.patient) { throw no("gone"); }
+    if (!MINE(p.patientInfo)) { throw no("notours"); }
+    if (p.inactive === true) { throw no("inactive"); }
+    function ours(list) {                                        // this patient at that time, in whatever chair: that's this booking
+      return list.filter(function (r) { return r.appointment.apptInfo.patientId === j.patient && place(r).from === at.from; })[0];
+    }
+    var before = await dayRows(j.date), have = ours(before);
+    if (have) { return done("already", have); }
+    if (clash(before, at, 0)) { throw no("taken"); }
+    await send("/api/kois/appointment/add", {
+      patient: null, dentist: null, hygienist: null, background: false, visitType: "Treatment", visit: "", pending: false, note: "",
+      apptInfo: { providerId: -1, date: dayOf(j.date), startTime: hands(at.from) },
+      patientId: j.patient, operatoryId: j.chair, date: dayOf(j.date), startTime: hands(at.from), endTime: hands(at.to),
+      tags: { tag1: j["new"] ? "new-patient" : null, tag2: null, tag3: null, tag4: null }, status: { name: j.status },
+      providers: [{ appointmentId: 0, providerId: j.provider, mins: j.mins, order: 1 }], procedures: [], additionalProcs: [], lockedApptId: null
+    }, begun);
+    var after = await look(function () { return dayRows(j.date); }), mine = ours(after);
+    if (!mine) { throw new Stop(598); }
+    if (!clash(after, place(mine), mine.appointment.id)) { return done("booked", mine); }
+    try { await setStatus(await one(mine.appointment.id), "Cancelled", "This time was already taken", Date.now()); }
+    catch (e) { throw no("double", { appt: cut(mine) }); }
+    throw no("taken", { undone: true, appt: cut(mine) });
+  }
+
+  async function move(j, begun) {
+    var r = await one(j.id), from = place(r), at = { date: j.date, from: clock(j.start), to: clock(j.start) + j.mins, chair: j.chair }, s = statusOf(r.appointment);
+    if (OFF.indexOf(s) >= 0) { throw no("gone"); }
+    if (same(from, at)) { return done("already", r); }
+    if (BEFORE.indexOf(s) < 0) { throw no("started"); }
+    if (j.was && !(from.date === j.was.date && from.from === clock(j.was.start) && from.chair === j.was.chair)) { throw no("changed", { appt: cut(r) }); }
+    if (clash(await dayRows(j.date), at, j.id)) { throw no("taken"); }
+    await send("/api/kois/appointment/update", movedBody(r, at), begun);
+    var now = await look(function () { return one(j.id); });
+    if (!same(place(now), at)) { throw new Stop(598); }
+    if (!clash(await look(function () { return dayRows(j.date); }), at, j.id)) { return done("moved", now); }
+    try {                                                        // back to where it was, if that's still free
+      if (clash(await dayRows(from.date), from, j.id)) { throw new Stop(598); }
+      await send("/api/kois/appointment/update", movedBody(now, from), Date.now());
+      now = await one(j.id);
+      if (!same(place(now), from)) { throw new Stop(598); }
+    } catch (e) { throw no("double", { appt: cut(now) }); }
+    throw no("taken", { undone: true, appt: cut(now) });
+  }
+
+  async function status(j, begun) {
+    var r = await one(j.id), s = statusOf(r.appointment);
+    if (s === j.to || (j.to === "Cancelled" && OFF.indexOf(s) >= 0)) { return done("already", r); }
+    if (OFF.indexOf(s) >= 0) { throw no("gone"); }
+    if (BEFORE.indexOf(s) < 0) {
+      if (j.to === "Confirmed") { return done("already", r); }   // it's further than confirmed
+      throw no("started");
+    }
+    return done(j.to === "Confirmed" ? "confirmed" : "cancelled", await setStatus(r, j.to, j.reason || "", begun));
+  }
+
+  async function patient(j, begun) {
+    var info = { firstName: j.first.trim().replace(/\s+/g, " "), lastName: j.last.trim().replace(/\s+/g, " ") }, tel = digits(j.phone), mail = plain(j.email);
+    if (!MINE(info)) { throw no("notours"); }
+    async function find() {
+      var by = {}, texts = [info.firstName + " " + info.lastName, info.lastName, tel, mail].filter(function (t) { return t.length >= 3; });
+      for (var n = 0; n < texts.length; n++) {
+        var got = await get("/api/kois/patient/search/" + encodeURIComponent(texts[n]));
+        if (!Array.isArray(got)) { throw new Stop(599); }
+        got.forEach(function (p) { if (p && number(p.id)) { by[p.id] = p; } });
+      }
+      return Object.keys(by).map(function (k) { return by[k]; }).filter(function (p) {
+        var i = p.patientInfo || {};
+        return plain(i.firstName) === plain(info.firstName) && plain(i.lastName) === plain(info.lastName)
+               && ((tel && (digits(i.mobilePhone) === tel || digits(i.homePhone) === tel)) || (mail && plain(i.email) === mail));
+      });
+    }
+    async function pick(list) {                                  // the one it is, null when there's nobody
+      var there = list.filter(function (p) { return p.inactive !== true; });
+      if (there.length > 1) { throw no("several"); }
+      if (!there.length) { if (list.length) { throw no("inactive"); } return null; }
+      return there[0].id;
+    }
+    async function answer(what, id) {                            // how Oryx may reach them: the reminders depend on it
+      var c = {};
+      try { c = (await get("/api/kois/patient/contactPreferences/patientId/" + id)).confidentialCommunication || {}; } catch (e) { return { ok: true, what: what, patient: id, reach: null }; }
+      return { ok: true, what: what, patient: id, reach: { phone: c.contactPhone === true, email: c.contactEmail === true, sms: c.contactSMS === true } };
+    }
+    var id = await pick(await find());
+    if (id) { return answer("found", id); }
+    var dob = j.dob ? Object.assign(dayOf(j.dob), { hour: 0, minute: 0, second: 0, millis: 0 }) : null;
+    function address(country) { return { country: country, streetAddress: "", additionalAddress: "", city: "", state: "", zipCode: "" }; }
+    var made = await send("/api/kois/patient/add", {
+      patient: { patientInfo: { firstName: info.firstName, middleName: "", lastName: info.lastName, preferredName: "", sex: "", dob: dob,
+                                mobilePhone: tel ? "+1" + tel : "", homePhone: "", email: j.email.trim(), maritalStatus: "", preferredLanguage: "E" },
+                 workInfo: { occupation: "", employer: "", workPhone: "" },
+                 spouseInfo: { spouseFirst: "", spouseMiddle: "", spouseLast: "", spouseOccupation: "", spouseEmployer: "", spouseWorkPhone: "", spouseEmail: "" },
+                 additionalInfo: { genderIdentity: "" } },
+      address: address("CA"), workAddress: address("CA"), spouseWorkAddress: address("CA"), newPatient: true
+    }, begun);
+    id = made && made.obj && number(made.obj.id) || await look(async function () { return pick(await find()); });
+    if (!id) { throw new Stop(598); }
+    return answer("created", id);
+  }
+
+  /* exactly the fields a job has, each of the right kind; anything else is refused before Oryx is asked */
+  function words(low, high) { return function (v) { return typeof v === "string" && v.trim().length >= low && v.length <= high; }; }
+  function whole(low, high) { return function (v) { return int(v, low, high); }; }
+  function yes(v) { return typeof v === "boolean"; }
+  function when(v) { return typeof v === "string" && !!dayOf(v); }
+  function hour(v) { return typeof v === "string" && clock(v) >= 0; }
+  function maybe(f) { return function (v) { return v === undefined || v === null || f(v); }; }
+  function fits(o, kinds) {
+    return !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every(function (k) { return Object.prototype.hasOwnProperty.call(kinds, k); })
+           && Object.keys(kinds).every(function (k) { return kinds[k](o[k]); });
+  }
+  var ID = whole(1, 999999999999), MINS = whole(5, 720), JOBS = {
+    book: [book, { patient: ID, date: when, start: hour, mins: MINS, chair: ID, provider: ID, "new": maybe(yes),
+                   status: function (v) { return v === "Unconfirmed" || v === "Confirmed"; } }],
+    move: [move, { id: ID, date: when, start: hour, mins: MINS, chair: ID,
+                   was: maybe(function (v) { return fits(v, { date: when, start: hour, chair: ID }); }) }],
+    status: [status, { id: ID, to: function (v) { return v === "Confirmed" || v === "Cancelled"; }, reason: maybe(words(0, 100)) }],
+    patient: [patient, { first: words(1, 60), last: words(1, 60), dob: maybe(when),
+                         phone: function (v) { return v === "" || typeof v === "string" && digits(v).length === 10; },
+                         email: function (v) { return v === "" || typeof v === "string" && /^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(v) && v.length <= 100; } }]
+  };
+  var queue = Promise.resolve();
+  function work(arg, answer) {
+    var j = null, kind, begun = Date.now();
+    try { j = JSON.parse(decodeURIComponent(arg)); } catch (e) { return answer(400); }
+    kind = j && typeof j === "object" && Object.prototype.hasOwnProperty.call(JOBS, j.job) ? JOBS[j.job] : null;
+    if (!kind) { return answer(400); }
+    delete j.job;
+    if (!fits(j, kind[1]) || (j.start !== undefined && clock(j.start) + j.mins >= 1440) || (kind[0] === patient && !j.phone && !j.email)) { return answer(400); }
+    queue = queue.then(function () {
+      if (Date.now() - begun > JOB_WAIT) { throw new Stop(598); }
+      return kind[0](j, begun);
+    }).then(function (r) { answer(200, r); }, function (e) { answer(e instanceof Stop ? e.code : 598, e instanceof Stop ? e.data : undefined); });
   }
 
   // ---- signing in

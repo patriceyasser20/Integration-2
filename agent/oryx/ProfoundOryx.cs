@@ -67,7 +67,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Profound Oryx window")]
 [assembly: AssemblyCompany("Profound Marketing")]
 [assembly: AssemblyProduct("Profound program")]
-[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyVersion("0.5.0.0")]
 
 static class Program
 {
@@ -519,7 +519,7 @@ class Window : Form
     readonly Dictionary<string, DateTime> waiting = new Dictionary<string, DateTime>();
     Stream answers;
     string toldState = "";
-    const int ANSWER_SECONDS = 30;
+    const int ANSWER_SECONDS = 30, JOB_SECONDS = 120;
 
     void Serve()
     {
@@ -561,7 +561,8 @@ class Window : Form
         if (now != toldState) { toldState = now; Tell("- state " + now); }
     }
 
-    static readonly Regex Ask1 = new Regex(@"^(\d{1,12}) (?:(day) (\d{4}-\d\d-\d\d)|(patient) (\d{1,12})|(chairs))$");
+    static readonly Regex Ask1 = new Regex(@"^(\d{1,12}) (?:(day) (\d{4}-\d\d-\d\d)|(patient) (\d{1,12})|(chairs)|(do) ([A-Za-z0-9%._~-]{1,4000}))$");
+    // "7 do %7B...%7D": a job that writes into Oryx (see "writing" in oryx_page.js)
 
     void Asked(string line)
     {
@@ -572,8 +573,9 @@ class Window : Form
         if (!m.Success) return;
         string id = m.Groups[1].Value;
         if (!signedIn) { Tell(id + (known ? " 401" : " 0")); return; }
-        waiting[id] = DateTime.Now;
-        string what = m.Groups[2].Value + m.Groups[4].Value + m.Groups[6].Value, arg = m.Groups[3].Value + m.Groups[5].Value;
+        waiting[id] = DateTime.Now.AddSeconds(m.Groups[7].Success ? JOB_SECONDS - ANSWER_SECONDS : 0);
+        string what = m.Groups[2].Value + m.Groups[4].Value + m.Groups[6].Value + m.Groups[7].Value;
+        string arg = m.Groups[3].Value + m.Groups[5].Value + m.Groups[8].Value;
         Ask("give('" + id + "', '" + what + "', '" + arg + "')");
     }
 

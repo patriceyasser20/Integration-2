@@ -38,8 +38,9 @@ check("the window never saves a password by itself", "IsPasswordAutosaveEnabled 
       and "IsGeneralAutofillEnabled = false" in cs)
 check("nothing of Oryx's page is changed or listened to: no live messages (none came for real changes, Dec 29)",
       "EventSource" not in js and "PerformanceObserver" not in js)
-check("the page part only asks with GET", re.findall(r"method:\s*\"(\w+)\"", js) == ["GET"]
-      and not re.search(r"XMLHttpRequest|sendBeacon|\"(POST|PUT|DELETE|PATCH)\"", js))
+check("the page part writes in one place only (jobs, see test_oryx_write.py), and only to these four addresses", re.findall(r"method:\s*\"(\w+)\"", js) == ["GET", "GET", "POST"]
+      and not re.search(r"XMLHttpRequest|sendBeacon|\"(PUT|DELETE|PATCH)\"", js) and "WRITES.indexOf(path) < 0" in js
+      and re.findall(r'"([^"]+)"', js[js.index("var WRITES"):js.index("];", js.index("var WRITES"))]) == ["/api/kois/appointment/add", "/api/kois/appointment/update", "/api/kois/appointment/update?removeCompleted=true", "/api/kois/patient/add"])
 check("it doesn't hide what it is from Oryx", not re.search(r"webdriver|userAgent|UserAgent", js + cs))
 check("Microsoft's files are only used with Microsoft's signature",
       cmd.index("Get-AuthenticodeSignature") < cmd.index('"%CSC%" /nologo') and "O=Microsoft Corporation" in cmd)
@@ -67,7 +68,7 @@ check("the box opens only after Oryx said 'signed out' twice", "outs >= 2" in cs
 check("a page that didn't load (no internet) is loaded again", "!e.IsSuccess" in cs)
 
 print("--- serve: answering the clinic program")
-check("three questions, and only with a number, a day or nothing", r'@"^(\d{1,12}) (?:(day) (\d{4}-\d\d-\d\d)|(patient) (\d{1,12})|(chairs))$"' in cs)
+check("three questions, only with a number, a day or nothing, and a job as percent-text", r'@"^(\d{1,12}) (?:(day) (\d{4}-\d\d-\d\d)|(patient) (\d{1,12})|(chairs)|(do) ([A-Za-z0-9%._~-]{1,4000}))$"' in cs)
 check("signed out or not ready: answered at once, never as an empty day", '" 401"' in body("void Asked(") and '" 0"' in body("void Asked(") and " 503" not in body("void Asked("))
 check("an answer nobody waits for (or twice) isn't passed on", "waiting.Remove(" in body("void Answered("))
 check("no answer in time: said", '" 504"' in cs)
