@@ -87,7 +87,7 @@ OD_OUTAGE_DELAYS = (120, 300, 900)      # seconds: 2, 5 and 15 minutes
 # Dec 15: a change made in GHL (a booking, a move, a cancellation, a confirmation) that Open Dental can't take during
 # an outage WAITS: after the tries above, again every 15 minutes for up to a day, shown on the Problems screen as
 # "Online booking waiting" until it's written.
-GHL_WRITES = ("ghl_appt", "ghl_opp", "ghl_contact", "ghl_details")
+GHL_WRITES = ("ghl_appt", "ghl_opp", "ghl_contact", "ghl_details", "ghl_block")
 OD_WAIT_EVERY = 900
 OD_WAIT_TRIES = 96                       # 96 x 15 min = 24 hours
 
@@ -247,7 +247,8 @@ def _change_waiting(kind, key, why=""):
         return
     what = {"ghl_appt": "An appointment change made in GHL (a move, a cancellation or a confirmation)",
             "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL",
-            "ghl_details": "A phone number or email added in GHL"}[kind]
+            "ghl_details": "A phone number or email added in GHL",
+            "ghl_block": "An appointment moved in GHL (its gray time)"}[kind]
     problems.record("waiting", f"{what} isn't in Open Dental yet (Open Dental can't be written right now). It's "
                                f"added automatically when it can be.", key=f"waiting:{key}", **_whose_waits(kind, key, why))
 
@@ -261,6 +262,9 @@ def _whose(kind, key):
     elif kind == "ghl_appt":
         link = (calendar_sync._state().get("ghl") or {}).get(key) or {}
         entry, when = m.get(str(link.get("apt_num"))) or {}, str(link.get("start") or "")
+    elif kind == "ghl_block":
+        link = (calendar_sync._state().get("od") or {}).get(key) or {}
+        entry, when = m.get(key) or {}, str(link.get("start") or "")
     elif kind == "ghl_opp":
         entry = m.get(handlers._current_key(m, key)) or {}
     elif kind in ("ghl_contact", "ghl_details"):
@@ -322,6 +326,8 @@ def worker(q):
                 calendar_sync.od_block_deleted(int(key), ghl)
             elif kind == "ghl_appt":
                 calendar_sync.ghl_appointment_event(key, ghl, od)
+            elif kind == "ghl_block":
+                calendar_sync.gray_block_event(key, od, ghl)
             elif kind == "ghl_card":
                 booking_card.card_for_event(ghl, key)
             elif kind == "ghl_opp":
@@ -379,7 +385,7 @@ def worker(q):
                 else:
                     log(f"Open Dental still isn't answering for {kind} {key}: left for the catch-up and the "
                         f"appointment's next change.")
-            elif attempt < MAX_ATTEMPTS:
+            elif attempt < MAX_ATTEMPTS and not getattr(e, "final", False):
                 log(f"FAILED {kind} {key}: {e} -- retrying in {RETRY_DELAY_SECONDS}s "
                     f"(attempt {attempt}/{MAX_ATTEMPTS})")
                 threading.Timer(
@@ -387,6 +393,8 @@ def worker(q):
                 ).start()
             else:
                 gave_up(kind, key, e)
+                if kind == "ghl_block":          # Open Dental didn't take it: GHL shows where the appointment really is
+                    calendar_sync.put_block_back(key, ghl)
         finally:
             q.task_done()
 
@@ -985,6 +993,31 @@ def pms_nudge_webhook(extra=""):
 
 # ── Light timer: payments and open leads only ───────────────────────
 
+GRAY_LOOK_EVERY = 30
+
+
+def start_gray_watch():
+    """Dec 30: GHL doesn't tell when a gray time is moved, so it's looked at every GRAY_LOOK_EVERY seconds; two looks that
+    agree and the appointment moves in Open Dental (calendar_sync.moved_blocks). Said once when GHL can't be read."""
+    if not config.CALENDAR_MAP or not getattr(config, "GRAY_BLOCK_MOVES", True):
+        return
+
+    def loop():
+        ghl, bad = None, False
+        while True:
+            time.sleep(GRAY_LOOK_EVERY)
+            try:
+                ghl = ghl or GHLClient()
+                for key in calendar_sync.moved_blocks(ghl):
+                    enqueue("ghl_block", key)
+                bad = False
+            except Exception as e:
+                if not bad:
+                    log(f"Couldn't look at the gray times in GHL ({str(e)[:150]}); trying again.")
+                bad = True
+    threading.Thread(target=loop, name="gray-watch", daemon=True).start()
+
+
 def payment_timer():
     """Open Dental can't announce payments, so every PAYMENT_CHECK_MINUTES the
     worker re-checks new patients' payments and open leads. Everything else
@@ -1196,6 +1229,7 @@ def main():
     threading.Thread(target=worker, args=(slow_work,), daemon=True).start()
     if TWO_WAY:
         enqueue("catchup", "startup")  # one-time, for changes made while offline
+        start_gray_watch()
         t = threading.Timer(getattr(config, "PAYMENT_CHECK_MINUTES", 15) * 60, payment_timer)
         t.daemon = True
         t.start()

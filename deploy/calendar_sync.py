@@ -5,6 +5,9 @@ Calendar sync: GHL calendar <-> Open Dental schedule.
                        slot on the matching GHL calendar, so GHL's booking
                        page / AI can only offer times that are free in Open
                        Dental. Moves and cancels update or remove the block.
+                       A block MOVED (or made longer / shorter) in GHL moves the
+                       real appointment in Open Dental (Dec 30: moved_blocks,
+                       gray_block_event); one deleted there changes nothing.
   GHL -> Open Dental   every appointment booked in a GHL calendar becomes an
                        Open Dental appointment (same operatory, same length).
                        A contact already in Open Dental is linked to their
@@ -21,7 +24,11 @@ Calendar sync: GHL calendar <-> Open Dental schedule.
                        Booked (new patients) -- it never gets a Value from
                        fees; Value comes from payments only.
 
-State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end}},
+State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end,
+                                         home (GHL has shown it where it belongs since we
+                                         last wrote it: "chair", or "time" when GHL doesn't
+                                         say whose calendar it's on),
+                                         to (moved in GHL: where, until Open Dental has it)}},
                         "ghl": {event_id: {apt_num, calendar_id, start, end,
                                            ours (our server made the appointment; the
                                            clinic's own never has it),
@@ -145,6 +152,8 @@ def _shift_one(kind, k, old, st, ghl):
     cal = calendar_by_id(v.get("calendar_id")) or {}
     try:
         if kind == "od":
+            _touched[str(k)] = time.time()
+            v.pop("home", None)
             ghl.update_block_slot(v["block_id"], v["calendar_id"], _iso(start), _iso(end), v.get("title") or BLOCK_TITLE,
                                   user_id=cal.get("ghl_user_id"))
             return
@@ -833,8 +842,10 @@ def od_block_event(apt_num, od, ghl):
             return
         start, end = _od_span(appt)
         span = (_fmt(start), _fmt(end))
-        title = _block_title(apt_num, appt, od)
         have = st["od"].get(key)
+        if have and have.get("to") and (have["start"], have["end"]) == span and have["calendar_id"] == cal["ghl_calendar_id"]:
+            return    # moved in GHL and on its way into Open Dental: the block stays where staff put it
+        title = _block_title(apt_num, appt, od)
         if (have and (have["start"], have["end"]) == span
                 and have["calendar_id"] == cal["ghl_calendar_id"] and have.get("title") == title):
             return  # nothing changed
@@ -857,11 +868,14 @@ def od_block_event(apt_num, od, ghl):
         if have and have["calendar_id"] != cal["ghl_calendar_id"]:
             _remove_block(key, st, ghl)
             have = None
+        _touched[key] = time.time()
         if have:
             try:
                 ghl.update_block_slot(have["block_id"], cal["ghl_calendar_id"], _iso(start), _iso(end), title,
                                       user_id=cal.get("ghl_user_id"))
                 have.update(start=span[0], end=span[1], title=title)
+                have.pop("home", None)
+                have.pop("to", None)         # changed in Open Dental meanwhile: that wins over a move made in GHL
                 log(f"Calendar: appointment {apt_num} changed -> blocked slot updated ({span[0]} - {span[1][11:]}).")
             except requests.HTTPError as e:
                 if not _is_404(e):
@@ -913,6 +927,180 @@ def od_block_event(apt_num, od, ghl):
                                  "start": span[0], "end": span[1], "title": title}
                 log(f"Calendar: appointment {apt_num} blocked on GHL calendar ({span[0]} - {span[1][11:]}).")
         _save(BLOCKS_FILE, st)
+
+
+# ── A gray time moved in GHL (Dec 30, Patrice: "go with B": the real appointment in Open Dental moves too) ─────
+# GHL tells nobody when a blocked slot is moved, so the server looks (webhook_server.start_gray_watch) and compares with its
+# notes. One wrong move would be a real patient's, so a block counts as moved only when
+#   * it's at the same new place in two looks (not while it's still being dragged),
+#   * GHL showed it where it belongs since we last wrote it ("home": its list can be a moment behind, or show times in
+#     a way we don't expect),
+#   * no more than GRAY_MANY are moved at once (that's no person: a zone, a list read wrongly), and
+#   * its appointment is still where our notes say when it's moved (else Open Dental wins).
+# A block that's elsewhere without that (dragged before this existed, or right after our own change) is put back, once.
+GRAY_SETTLE = 120
+GRAY_MANY = 5
+GRAY_DAYS = 90
+_touched = {}       # appointment -> when we last wrote its block
+_backed = {}        # appointment -> the place its block was put back from
+_still = {}         # appointment -> where its block was in the last look ("began": this program has looked before)
+
+
+def _gray_place(ev):
+    """The one CALENDAR_MAP entry a blocked slot is on now, or None when GHL doesn't say it clearly. A slot belongs to a
+    calendar or to a team member; a member with several calendars says nothing about the chair."""
+    user = ev.get("assignedUserId")
+    mine = [c for c in config.CALENDAR_MAP if user and c.get("ghl_user_id") == user]
+    if not mine:
+        mine = [c for c in config.CALENDAR_MAP if not c.get("ghl_user_id") and ev.get("calendarId")
+                and c.get("ghl_calendar_id") == ev.get("calendarId")]
+    return mine[0] if len(mine) == 1 else None
+
+
+def _gray_times(ghl):
+    """{block id: (event, start, end)} of our blocks in GHL, today to GRAY_DAYS on (and the week before: one dragged there).
+    One question per team member / calendar."""
+    now, out = datetime.now(timezone.utc), {}
+    lo, hi = ((now + timedelta(days=d)).timestamp() * 1000 for d in (-7, GRAY_DAYS))
+    for uid, cal_id in dict.fromkeys((c.get("ghl_user_id") or None, None if c.get("ghl_user_id") else c["ghl_calendar_id"])
+                                     for c in config.CALENDAR_MAP):
+        evs = ghl.get_blocked_slots(cal_id, lo, hi, **({"user_id": uid} if uid else {}))
+        for ev, start, end, _t in _our_blocks(evs):
+            out[ev["id"]] = (ev, start, end)
+    return out
+
+
+def moved_blocks(ghl):
+    """One look at the gray times in GHL. Returns the appointments whose block was moved there, noted as "to" (then
+    gray_block_event moves each in Open Dental). An error reading GHL is raised: nothing is concluded from half a list."""
+    if not config.CALENDAR_MAP or not getattr(config, "GRAY_BLOCK_MOVES", True):
+        return []
+    if not _state()["od"]:
+        return []
+    asked, seen = time.time(), _gray_times(ghl)
+    today, back = clinic_time.day(), []
+    with handlers.LOCK:
+        st = _state()
+        if any((st.get("shift") or {}).values()) or st.get("zone", _zone_text()) != _zone_text():
+            return []                          # the clinic's time zone was changed: its blocks are being put right
+        began = _still.pop("began", None)
+        before, moved, dirty = dict(_still), {}, False
+        _still.clear()
+        _still["began"] = True
+        for key, v in st["od"].items():
+            if v.get("block_id") not in seen or v["start"][:10] < today:
+                continue                       # deleted there, or a day that's over: nothing to follow
+            ev, start, end = seen[v["block_id"]]
+            place, home = _gray_place(ev), v.get("home")
+            on = v["calendar_id"]
+            if place and home == "chair" and place.get("op") not in (None, "") and str(place["op"]) != ANY_CHAIR:
+                on = place["ghl_calendar_id"]
+            now = [_fmt(start), _fmt(end), on]
+            if now == [v["start"], v["end"], v["calendar_id"]]:
+                here = "chair" if place and place["ghl_calendar_id"] == v["calendar_id"] else home or "time"
+                if v.pop("to", None) or here != home:
+                    v["home"], dirty = here, True      # (a "to" here: put back in GHL before Open Dental could be changed)
+            elif now == v.get("to"):
+                continue
+            elif not home:
+                if asked - _touched.get(key, 0) >= GRAY_SETTLE and _backed.get(key) != now:
+                    _backed[key] = now
+                    back.append(key)
+            else:
+                _still[key] = now
+                if before.get(key) == now:
+                    moved[key] = now
+        many = len([k for k in _still if k != "began"]) > GRAY_MANY
+        if many:
+            if not _many[0]:
+                log(f"WARNING: {len(_still) - 1} gray times are somewhere else in GHL at once. That's no person, so nothing "
+                    f"is moved in the practice system.")
+                problems.record("failed", "gray_many", key="failed:gray_many", about={"job": "gray_many"})
+        elif _many[0] or not began:
+            problems.resolve("failed:gray_many")
+        _many[0] = many
+        for key, to in ({} if many else moved).items():
+            st["od"][key]["to"], dirty = to, True
+            _still.pop(key, None)
+        if dirty:
+            _save(BLOCKS_FILE, st)
+        # A move noted before a restart is taken up again
+        todo = [k for k, v in st["od"].items() if v.get("to") and (not began or (k in moved and not many))]
+    for key in back:
+        put_block_back(key, ghl)
+    return todo
+
+
+_many = [False]
+
+
+def put_block_back(key, ghl):
+    """The block goes back to where its appointment is (our notes): Open Dental didn't take the move, or it's an old one."""
+    with handlers.LOCK:
+        st = _state()
+        v = st["od"].get(str(key))
+        if not v:
+            return
+        v.pop("to", None)
+        v.pop("home", None)
+        _save(BLOCKS_FILE, st)
+        start, end = (datetime.strptime(v[x], "%Y-%m-%d %H:%M:%S") for x in ("start", "end"))
+        _touched[str(key)] = time.time()
+        try:
+            ghl.update_block_slot(v["block_id"], v["calendar_id"], _iso(start), _iso(end), v.get("title") or BLOCK_TITLE,
+                                  user_id=(calendar_by_id(v["calendar_id"]) or {}).get("ghl_user_id"))
+            log(f"Calendar: the gray time of appointment {key} is back at {v['start']}, where the appointment is.")
+        except Exception as e:                 # (its appointment's next change puts it right)
+            log(f"Calendar: couldn't put the gray time of appointment {key} back: {str(e)[:150]}")
+
+
+def gray_block_event(apt_num, od, ghl):
+    """The gray time of this appointment was moved in GHL (moved_blocks): the appointment moves in Open Dental, with its
+    length and chair. Onto a taken time too, like a booking moved in GHL (both stay). An error has .final = True when Open
+    Dental refused: trying again makes no sense."""
+    key = str(apt_num)
+    with handlers.LOCK:
+        st = _state()
+        have = st["od"].get(key)
+        if not have or not have.get("to"):
+            return                             # done already, or put back in GHL meanwhile
+        start, end, cal_id = have["to"]
+        if start[:10] < clinic_time.day():
+            log(f"Calendar: the gray time of appointment {key} was moved to a day that's over: not followed.")
+            return put_block_back(key, ghl)
+        try:
+            appt = od.get_appointment(int(key))
+        except requests.HTTPError as e:
+            if _is_404(e):
+                return _remove_block(key, st, ghl)
+            raise
+        appt = (appt[0] if appt else None) if isinstance(appt, list) else appt
+        if not appt or appt.get("AptStatus") in config.NON_BLOCKING_APT_STATUSES or _undated(appt):
+            return _remove_block(key, st, ghl)
+        cal = calendar_for_op(appt.get("Op")) or {}
+        is_at = [_fmt(x) for x in _od_span(appt)] + [cal.get("ghl_calendar_id")]
+        if is_at != have["to"]:                # (it is when an earlier try went in and its answer got lost)
+            if is_at != [have["start"], have["end"], have["calendar_id"]]:
+                log(f"Calendar: appointment {key} was moved in GHL and in Open Dental at the same time: Open Dental's stays.")
+                have.pop("to")
+                _save(BLOCKS_FILE, st)
+                return od_block_event(int(key), od, ghl)
+            a, b, c, d = (datetime.strptime(x, "%Y-%m-%d %H:%M:%S") for x in (start, end, have["start"], have["end"]))
+            what = {}
+            if b - a != d - c:
+                what["pattern"] = "X" * max(1, math.ceil((b - a).total_seconds() / 300))
+            if cal_id != have["calendar_id"]:
+                what["op"] = calendar_by_id(cal_id)["op"]
+            try:
+                od.update_appointment(int(key), start, **what)
+            except requests.HTTPError as e:
+                e.final = not _od_cannot_write(e) and getattr(e.response, "status_code", 500) in (400, 409, 422)
+                raise
+        have.update(start=start, end=end, calendar_id=cal_id)
+        have.pop("to")
+        _touched[key] = time.time()
+        _save(BLOCKS_FILE, st)
+        log(f"Calendar: the gray time of appointment {key} was moved in GHL -> the appointment is moved to {start} in Open Dental.")
 
 
 def _follow_od_change(key, st, od, ghl):

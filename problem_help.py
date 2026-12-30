@@ -30,6 +30,11 @@ NEW_BOOKING = ("Booking not in {pms}", "The online booking{at} is in GHL but not
 JOBS = {
     "ghl_appt": ("Change not in {pms}", "An appointment was moved, cancelled or confirmed in GHL{of}, and {pms} doesn't have "
                                         "that change.", "Make the same change in {pms} by hand."),
+    "ghl_block": ("Move not in {pms}", "The gray time of an appointment was moved in GHL, and {pms} didn't take the move. The gray "
+                                       "time is back where the appointment is{of}.", "Move the appointment in {pms} by hand."),
+    "gray_many": ("Gray times out of place", "Many gray times are somewhere else in GHL than their appointments in {pms}. To be "
+                                             "safe, no appointment was moved.",
+                  "Compare the gray times in GHL with {pms}, and put the wrong ones back in GHL."),
     "ghl_opp": ("Change not in {pms}", "A patient's card was changed in GHL, and {pms} doesn't have that change{of}.",
                 "Make the same change in {pms} by hand."),
     "ghl_details": ("Details not in {pms}", "A phone number, email or birth date was added in GHL, and {pms} doesn't have it.",
@@ -290,6 +295,7 @@ def _waiting(text, about, computer, waited=0):
     else:
         what = {"ghl_opp": "A change to a patient's card in GHL isn't in {pms} yet.",
                 "ghl_contact": "A change to a contact in GHL isn't in {pms} yet.",
+                "ghl_block": "The gray time of an appointment was moved in GHL. The appointment isn't moved in {pms} yet.",
                 "ghl_details": "A phone number, email or birth date added in GHL isn't in {pms} yet."}.get(
                     job, f"An appointment moved, cancelled or confirmed in GHL{at} isn't changed in {{pms}} yet.")
     then = (" The booking then goes in by itself. If you add it by hand, use the same time and chair, so it isn't there twice."

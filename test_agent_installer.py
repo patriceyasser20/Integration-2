@@ -277,5 +277,81 @@ src_main = inspect.getsource(pa.main)
 check("no command + frozen outside its folder -> install; the service passes 'run'",
       '"install" if frozen' in src_main and "<arguments>run</arguments>" in installer.SERVICE_XML)
 
+print("--- Windows still holds the running program's file (Patrice, Dec 30: 'Permission denied' in the middle of the setup)")
+real_copy, real_replace, exe_was = installer.shutil.copyfile, os.replace, sys.executable
+new_exe = os.path.join(tempfile.mkdtemp(), "ProfoundAgent-9.9.9.exe")
+open(new_exe, "w").write("NEW")
+
+
+def held(target, for_good=True):
+    """The installed ProfoundAgent.exe can be renamed, not overwritten: as Windows does with a program that runs."""
+    exe = os.path.join(target, "ProfoundAgent.exe")
+
+    def copy(a, b):
+        if os.path.abspath(b) == exe and os.path.exists(exe):
+            raise PermissionError(13, "Permission denied", b)
+        return real_copy(a, b)
+
+    def replace(a, b):
+        if os.path.abspath(b) == exe and os.path.exists(exe):
+            raise PermissionError(13, "Permission denied", b)
+        return real_replace(a, b)
+    installer.shutil.copyfile, os.replace = copy, replace
+
+
+win, target = FakeWindows(), os.path.join(tempfile.mkdtemp(), "ProfoundAgent")
+os.makedirs(target); open(os.path.join(target, "ProfoundAgent.exe"), "w").write("OLD")
+win.services[installer.SERVICE] = "RUNNING"
+sys.frozen, sys.executable = True, new_exe
+held(target)
+try:
+    ok, said, _ = run(win, downloads(), install_dir=target)
+except PermissionError as e:
+    ok = e
+installer.shutil.copyfile, os.replace = real_copy, real_replace
+check("the setup goes on: the old file is moved aside, the new one is in its place", ok is True and open(os.path.join(target, "ProfoundAgent.exe")).read() == "NEW")
+check("... and the old one is what the program clears away at its next start", open(os.path.join(target, "ProfoundAgent.old.exe")).read() == "OLD")
+
+
+class Slow(FakeWindows):
+    left = 45
+
+    def service_state(self, name):
+        s = super().service_state(name)
+        if s == "STOPPED" and self.left > 0 and ["stop"] in [c[-1:] for c in self.cmds]:
+            return "STOP_PENDING"
+        return s
+
+    def sleep(self, s):
+        self.left -= s
+
+    def run(self, cmd, cwd=None):
+        if cmd[-1] == "start":
+            self.started_with = self.left
+        return super().run(cmd, cwd)
+
+
+win = Slow(); win.services[installer.SERVICE] = "RUNNING"
+ok, said, _ = run(win, downloads(), install_dir=target)
+check("a program that takes 45 seconds to stop is waited for", ok is True and win.started_with <= 0)
+
+win = FakeWindows(); win.services[installer.SERVICE] = "RUNNING"
+
+
+def broken(a, b):
+    raise PermissionError(13, "Permission denied", b)
+
+
+installer.shutil.copyfile = broken
+try:
+    run(win, downloads(), install_dir=target); got = None
+except PermissionError as e:
+    got = e
+installer.shutil.copyfile, sys.executable = real_copy, exe_was
+del sys.frozen
+check("an error nobody thought of: the program that ran before runs again", got is not None and win.services[installer.SERVICE] == "RUNNING")
+wsrc = open(os.path.join(HERE, "agent", "setup_window.py"), encoding="utf-8").read()
+check("the setup's window shows a big circle that turns while it works", "class Circle" in wsrc and "self.circle(" in wsrc[wsrc.index("def quiet("):wsrc.index("def quiet(") + 700])
+
 print(f"\n{'AGENT INSTALLER TESTS PASSED' if not failed else f'{failed} FAILED'}")
 sys.exit(1 if failed else 0)

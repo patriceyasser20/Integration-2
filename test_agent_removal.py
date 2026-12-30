@@ -311,7 +311,7 @@ installer.uninstall_removed = oops
 check("...an error = not finished", pa.main(["uninstall", "--removed", mark]) == 1)
 installer.uninstall_removed = real_un
 import inspect  # noqa: E402
-src = inspect.getsource(installer.install)
+src = inspect.getsource(installer._install)
 check("a new install cancels a removal that was still waiting", '"/delete", "/tn", REMOVAL_TASK' in src and src.index("REMOVAL_TASK") < src.index("find_install_file"))
 
 print("--- 6. it ships")

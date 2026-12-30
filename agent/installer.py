@@ -369,18 +369,45 @@ def wait_oryx(system, say, front, state_file, tries=200):
     return False
 
 
+def put(src, dst):
+    """A program's file in its place. Windows doesn't let a program that still runs be overwritten, but it can be renamed: the old
+    one is moved aside then (the new program clears it away when it starts), as its own update does."""
+    shutil.copyfile(src, dst + ".new")
+    try:
+        os.replace(dst + ".new", dst)
+    except PermissionError:
+        root, ext = os.path.splitext(dst)
+        old = root + ".old" + ext
+        if os.path.exists(old):
+            try:
+                os.remove(old)
+            except OSError:                      # that one is still running as well
+                old = f"{root}.{int(time.time())}.old{ext}"
+        os.replace(dst, old)
+        os.replace(dst + ".new", dst)
+
+
 def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None, install_dir=INSTALL_DIR,
             wait_seconds=60, here=False, front=None):
-    """Returns True when the agent is installed, running and reached Profound's server."""
+    """Returns True when the agent is installed, running and reached Profound's server. Whatever goes wrong: what ran before
+    runs again."""
     import getpass
-    system = system or System()
     ask_secret = ask_secret or getpass.getpass
+    front = front or TextFront(say, ask, ask_secret)
+    try:
+        return _install(src_dir, system or System(), say, ask, ask_secret, pa, install_dir, wait_seconds, here, front)
+    except Exception:
+        try:
+            front.undo()
+        except Exception:
+            pass
+        raise
+
+
+def _install(src_dir, system, say, ask, ask_secret, pa, install_dir, wait_seconds, here, front):
     if pa is None:
         import profound_agent as pa
-    if front is None:
-        front = TextFront(say, ask, ask_secret)
-    else:
-        say = front.say
+    say = front.say
     if not system.is_admin():
         if system.elevate(["install", "--from", src_dir] + (["--here"] if here else [])):
             return ELEVATED                      # the window with administrator rights does the rest
@@ -428,14 +455,14 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
     if system.service_state(SERVICE):
         front.undo = lambda: system.run([winsw, "start"], cwd=install_dir)     # stopped halfway: what ran before runs again
         system.run([winsw, "stop"], cwd=install_dir)
-        for _ in range(20):
+        for _ in range(90):                      # it closes the hidden Open Dental properly first
             if system.service_state(SERVICE) in ("STOPPED", ""):
                 break
             system.sleep(1)
     os.makedirs(install_dir, exist_ok=True)
     exe = sys.executable if getattr(sys, "frozen", False) else ""
     if exe and not system.same_file(exe, os.path.join(install_dir, "ProfoundAgent.exe")):
-        shutil.copyfile(exe, os.path.join(install_dir, "ProfoundAgent.exe"))
+        put(exe, os.path.join(install_dir, "ProfoundAgent.exe"))
     target = os.path.join(install_dir, "agent.json")
     old = {}
     if os.path.exists(target):
@@ -455,7 +482,7 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
             pass
     winsw_src = system.bundled("WinSW-x64.exe")
     if winsw_src:
-        shutil.copyfile(winsw_src, winsw)
+        put(winsw_src, winsw)
     if not os.path.exists(winsw):
         say("This copy of the program is missing a part (WinSW). Ask Profound for a new ProfoundAgent.exe.")
         return False

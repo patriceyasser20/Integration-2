@@ -5,10 +5,12 @@ the install on another computer, and "ProfoundAgent.exe install --text".
 The installer runs in a thread of its own; everything it says or asks goes through a queue to the window's thread.
 Colours are the dashboard's. Tk comes with Python, so nothing more is installed.
 """
+import math
 import os
 import queue
 import sys
 import threading
+import time
 
 INK, MUTED, LINE, PAGE, PANEL = "#13202a", "#5d6b76", "#dbe4ea", "#e9eef2", "#ffffff"
 ICE, GREEN, RED, AMBER, HOVER = "#74c2ea", "#2f7d4f", "#c0322b", "#b25e09", "#24384a"
@@ -25,6 +27,65 @@ def _file(name):
         if d and os.path.exists(os.path.join(d, name)):
             return os.path.join(d, name)
     return ""
+
+
+class Circle:
+    """The loading circle, like Windows' own (Patrice, Dec 30): six dots that chase each other around, slow at the top, quick at
+    the bottom, and are gone for a moment after two rounds. Tk draws no smooth dots, so one is worked out here, point by point."""
+    DOTS, BEHIND, EVERY = 6, 0.167, 16      # each dot starts 0.167 seconds after the one before it; milliseconds between moves
+    #       until (s), angle there, how it gets there (a curve like Windows' own animations use)
+    WAY = [(0.0, -110, None), (0.433, 10, (0.13, 0.21, 0.1, 0.7)), (1.2, 93, (0.02, 0.33, 0.38, 0.77)), (1.617, 205, (0.57, 0.17, 0.95, 0.75)),
+           (2.017, 357, (0.0, 0.19, 0.07, 0.72)), (2.783, 439, (0.0, 0.0, 0.95, 0.37)), (3.217, 585, (0.0, 0.0, 0.95, 0.37))]
+    ROUND = 3.217 + 5 * 0.167 + 0.1
+
+    def __init__(self, tk, parent, size):
+        self.size, d = size, max(8, round(size * 0.1))
+        self.way = (size - d) / 2.0 - 1
+        rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+        back, lit = rgb(PANEL), rgb(ACCENT)
+        self.dot = tk.PhotoImage(width=d, height=d)                # what isn't put stays see-through
+        for y in range(d):
+            for x in range(d):
+                holds = min(1.0, d / 2.0 - math.hypot(x + 0.5 - d / 2.0, y + 0.5 - d / 2.0) + 0.5)
+                if holds > 0:
+                    self.dot.put("#%02x%02x%02x" % tuple(round(a + (b - a) * holds) for a, b in zip(back, lit)), to=(x, y))
+        self.canvas = tk.Canvas(parent, width=size, height=size, bg=PANEL, bd=0, highlightthickness=0)
+        self.dots = [self.canvas.create_image(0, 0, image=self.dot, state="hidden") for _ in range(self.DOTS)]
+        self.began = time.monotonic()
+        self.turn()
+
+    @staticmethod
+    def curve(x, x1, y1, x2, y2):
+        """How far along (0 to 1) after the part x (0 to 1) of the time."""
+        at = lambda t, a, b: 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3
+        low, high = 0.0, 1.0
+        for _ in range(20):
+            t = (low + high) / 2
+            low, high = (t, high) if at(t, x1, x2) < x else (low, t)
+        return at((low + high) / 2, y1, y2)
+
+    @classmethod
+    def angle(cls, n, now):
+        """Where dot n is, `now` seconds into a round (degrees, 0 at the top left), or None while it's hidden."""
+        t = now - n * cls.BEHIND
+        for (t0, a0, _), (t1, a1, how) in zip(cls.WAY, cls.WAY[1:]):
+            if t0 <= t < t1:
+                return a0 + (a1 - a0) * cls.curve((t - t0) / (t1 - t0), *how) - 6 * n
+        return None
+
+    def turn(self):
+        if not self.canvas.winfo_exists():
+            return
+        now, half = (time.monotonic() - self.began) % self.ROUND, self.size / 2.0
+        for n, dot in enumerate(self.dots):
+            a = self.angle(n, now)
+            if a is None:
+                self.canvas.itemconfigure(dot, state="hidden")
+                continue
+            a = math.radians(a - 135)
+            self.canvas.coords(dot, half + self.way * math.cos(a), half + self.way * math.sin(a))
+            self.canvas.itemconfigure(dot, state="normal")
+        self.canvas.after(self.EVERY, self.turn)
 
 
 class WindowFront:
@@ -166,8 +227,15 @@ class Window:
             c.destroy()
 
     def quiet(self, text):
+        """The setup is working (or waits for something outside this window)."""
         self.clear()
-        self.label(self.area, text, 10, MUTED).pack(anchor="w")
+        self.words = self.label(self.area, text, 10, MUTED)
+        self.words.pack(anchor="w")
+        self.circle()
+
+    def circle(self):
+        self.loading = Circle(self.tk, self.area, self.px(130))
+        self.loading.canvas.pack(expand=True)
 
     # ── what the installer sends ──
 
@@ -203,8 +271,7 @@ class Window:
 
     def on_tell(self, text):
         self.quiet(text)
-        for c in self.area.winfo_children():
-            c.config(fg=INK, font=(self.font, 12, "bold"))
+        self.words.config(fg=INK, font=(self.font, 12, "bold"))
 
     def on_form(self, answer, f):
         tk, px = self.tk, self.px

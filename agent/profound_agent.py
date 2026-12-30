@@ -66,7 +66,7 @@ try:
 except ImportError:
     from agent import oryx_window
 
-VERSION = "0.7.9"
+VERSION = "0.7.10"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -763,7 +763,9 @@ class Agent:
             threads.append(threading.Thread(target=self.hidden.keep_loop, args=(self.stop, self.hidden_ready),
                                             name="opendental", daemon=True))
         if self.installed():
-            _remove_quietly(os.path.join(HERE, "ProfoundAgent.old.exe"))   # left by the last update
+            for name in os.listdir(HERE):              # left by the last update, or by the setup
+                if re.fullmatch(r"ProfoundAgent(Service)?(\.\d+)?\.old\.exe", name):
+                    _remove_quietly(os.path.join(HERE, name))
             threads.append(threading.Thread(target=self.update_loop, name="update", daemon=True))
         for t in threads:
             t.start()
