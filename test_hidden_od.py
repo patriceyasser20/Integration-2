@@ -41,8 +41,8 @@ if sys.argv[1] == "serve":
     if os.path.exists(p("refuse")): open(p("odbridge_serve.problem"), "w").write("signin")
     else: open(p("odbridge_serve.txt"), "w").write("1 1")
     while not os.path.exists(p("odbridge_serve.stop")) and not os.path.exists(p("die")): time.sleep(0.05)
+    if os.path.exists(p("odbridge_serve.txt")): os.remove(p("odbridge_serve.txt"))     # as the real one does, however it ends
     if os.path.exists(p("die")): os.remove(p("die")); sys.exit(9)
-    os.remove(p("odbridge_serve.txt"))
 elif sys.argv[1] == "job":
     text = open(sys.argv[3], encoding="utf-8").read(); os.remove(sys.argv[3])
     open(p("seen"), "w", encoding="utf-8").write(text)

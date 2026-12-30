@@ -171,6 +171,12 @@ od, g, b = fresh((1, "09:00", 1), (2, "11:00", 1), seen=False); g.drag(b[1], "10
 check("dragged before this existed: no appointment moves, the gray time goes back", look(g, od) == [] and od.calls == [] and at_(g, b[1]) == at("09:00"), g.blocks)
 check("... only that one was touched", [c[1] for c in g.calls] == [b[1]], g.calls)
 cs.moved_blocks(g); g.drag(b[1], "10:00"); look(g, od); check("... and dragged again it does move", od.appts[1]["AptDateTime"] == at("10:00"))
+od, g, b = fresh((1, "09:00", 1), seen=False); g.drag(b[1], "10:00"); cs.moved_blocks(g)
+check("just put back, not seen there yet: the server looks again soon", at_(g, b[1]) == at("09:00") and cs.gray_pause() == 3)
+g.drag(b[1], "10:00"); cs.moved_blocks(g); cs.moved_blocks(g); T[0] += 200; cs.moved_blocks(g)
+check("dragged again before it was seen there: it goes back again, it's never left in the wrong place", at_(g, b[1]) == at("09:00") and od.calls == [])
+cs.moved_blocks(g); check("... seen there: no hurry any more", not cs.gray_pause() == 3)
+g.drag(b[1], "10:00"); look(g, od); check("... and the next drag moves the appointment", od.appts[1]["AptDateTime"] == at("10:00"))
 od, g, b = fresh((1, "09:00", 1)); old = datetime.now() - timedelta(days=2)
 g.blocks[b[1]] = ("CAL1", cs._iso(old.replace(microsecond=0)), cs._iso(old.replace(microsecond=0) + timedelta(minutes=30))); look(g, od)
 check("dragged to a day that's over: it goes back, nothing is moved", od.calls == [] and at_(g, b[1]) == at("09:00"))
@@ -194,8 +200,8 @@ check("one person, one chair: that chair", (cs._gray_place({"assignedUserId": "V
 check("a calendar that isn't ours: unknown", cs._gray_place({"calendarId": "OTHER"}) is None)
 config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1}, {"ghl_calendar_id": "CAL2", "op": 2}]
 od, g, b = fresh((1, "09:00", 1), seen=False); g.drag(b[1], "11:00"); g.update_block_slot = lambda *a, **k: g.calls.append(a)
-[look(g, od) or T.__setitem__(0, T[0] + 1000) for _ in range(4)]
-check("GHL keeps showing it elsewhere, whatever we do: never a move, and put back only once", od.calls == [] and len(g.calls) == 1, g.calls)
+[look(g, od) or T.__setitem__(0, T[0] + 1000) for _ in range(8)]
+check("GHL keeps showing it elsewhere, whatever we do: never a move, and put back 3 times at most", od.calls == [] and len(g.calls) == 3, g.calls)
 od, g, b = fresh((1, "09:00", 1), seen=False); g.drag(b[1], "09:00", cal="CAL2")
 check("never seen on its own calendar: the chair isn't changed", look(g, od) == [] and od.calls == [])
 
@@ -212,6 +218,23 @@ g.get_blocked_slots = lambda cal, s, e, user_id=None: asked.append(user_id or ca
 cs.moved_blocks(g); check("the same person's times are asked for once", sorted(asked) == ["C3", "U"], asked)
 
 print("--- the server")
+config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1}, {"ghl_calendar_id": "CAL2", "op": 2}]
+od, g, b = fresh((1, "09:00", 1)); cs.moved_blocks(g)
+check("nothing going on: a look every 10 s", cs.gray_pause() == 10, cs.gray_pause())
+g.drag(b[1], "10:00"); cs.moved_blocks(g)
+check("a block just moved: the second look comes after 3 s", cs.gray_pause() == 3)
+[cs.gray_block_event(n, od, g) for n in cs.moved_blocks(g)]
+check("... then it's moved, and calm again", od.appts[1]["AptDateTime"] == at("10:00") and cs.gray_pause() == 10)
+od, g, b = fresh(*rows)
+for n in range(1, 8):
+    g.drag(b[n], f"{9 + n:02d}:00")
+cs.moved_blocks(g); check("many out of place: no hurry, it stays that way", cs.gray_pause() == 10)
+od, g, b = fresh((1, "09:00", 1), seen=False); g.drag(b[1], "10:00"); cs.moved_blocks(g)
+check("just put back by us: soon", cs.gray_pause() == 3)
+T[0] += 200; config.CALENDAR_MAP = [{"ghl_calendar_id": f"C{n}", "op": n} for n in range(20)]
+check("a clinic with many calendars: slower, so GHL's daily limit is never near", cs.gray_pause() == 40, cs.gray_pause())
+config.CALENDAR_MAP = [{"ghl_calendar_id": f"C{n}", "op": n, "ghl_user_id": "U"} for n in range(20)]
+check("... but one person's calendars are one question", cs.gray_pause() == 10)
 ws = open(os.path.join(HERE, "webhook_server.py"), encoding="utf-8").read()
 check("only for a practice system we may write into", "if TWO_WAY:" in ws[:ws.index("start_gray_watch()\n") ][-900:] if "start_gray_watch()\n" in ws else False)
 import queue  # noqa: E402

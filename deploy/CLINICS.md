@@ -145,7 +145,7 @@ Write each setting as `<ID>__<NAME>` for one clinic, or `<NAME>` to set it for a
 | No chair name on the grey blocks | `SMILE__CFG_BLOCK_SHOW_OPERATORY = false` |
 | No patient names on the grey blocks (privacy) | `SMILE__CFG_BLOCK_DETAIL = minimal` (shows just "Busy (Open Dental) - Operatory 3") |
 | Online bookings allowed on a time that's already taken | `SMILE__CFG_PREVENT_DOUBLE_BOOKING = false` (per chair: "Allow double booking" on the booking form's page). The clinic's own appointments are never moved, whatever this says |
-| Moving a grey block in GHL must NOT move the appointment in Open Dental | `SMILE__CFG_GRAY_BLOCK_MOVES = false` (by default it does, within about a minute; the block's length and chair too) |
+| Moving a grey block in GHL must NOT move the appointment in Open Dental | `SMILE__CFG_GRAY_BLOCK_MOVES = false` (by default it does, usually within half a minute; the block's length and chair too) |
 | Leftover grey blocks never removed | `SMILE__CFG_CLEAN_STRAY_BLOCKS = false` |
 | Clinic time zone | `SMILE__GHL_TIMEZONE = America/Vancouver` |
 

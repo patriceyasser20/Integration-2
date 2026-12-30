@@ -993,23 +993,25 @@ def pms_nudge_webhook(extra=""):
 
 # ── Light timer: payments and open leads only ───────────────────────
 
-GRAY_LOOK_EVERY = 30
+GRAY_LOOK_AGAIN = 30       # after an error reading GHL
 
 
 def start_gray_watch():
-    """Dec 30: GHL doesn't tell when a gray time is moved, so it's looked at every GRAY_LOOK_EVERY seconds; two looks that
+    """Dec 30: GHL doesn't tell when a gray time is moved, so it's looked at every few seconds (calendar_sync.gray_pause); two looks that
     agree and the appointment moves in Open Dental (calendar_sync.moved_blocks). Said once when GHL can't be read."""
     if not config.CALENDAR_MAP or not getattr(config, "GRAY_BLOCK_MOVES", True):
         return
 
     def loop():
-        ghl, bad = None, False
+        ghl, bad, pause = None, False, GRAY_LOOK_AGAIN
         while True:
-            time.sleep(GRAY_LOOK_EVERY)
+            time.sleep(pause)
+            pause = GRAY_LOOK_AGAIN
             try:
                 ghl = ghl or GHLClient()
                 for key in calendar_sync.moved_blocks(ghl):
                     enqueue("ghl_block", key)
+                pause = calendar_sync.gray_pause()
                 bad = False
             except Exception as e:
                 if not bad:

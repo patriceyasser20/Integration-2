@@ -937,12 +937,16 @@ def od_block_event(apt_num, od, ghl):
 #     a way we don't expect),
 #   * no more than GRAY_MANY are moved at once (that's no person: a zone, a list read wrongly), and
 #   * its appointment is still where our notes say when it's moved (else Open Dental wins).
-# A block that's elsewhere without that (dragged before this existed, or right after our own change) is put back, once.
+# A block that's elsewhere without that (dragged before this existed, or right after our own change) is put back, at most
+# GRAY_BACK times in a row. After our own change the next look comes soon (gray_pause), so a drag right after it counts.
+GRAY_EVERY = 10
+GRAY_SOON = 3
 GRAY_SETTLE = 120
 GRAY_MANY = 5
+GRAY_BACK = 3
 GRAY_DAYS = 90
 _touched = {}       # appointment -> when we last wrote its block
-_backed = {}        # appointment -> the place its block was put back from
+_backed = {}        # appointment -> how often its block was put back without GHL showing it there
 _still = {}         # appointment -> where its block was in the last look ("began": this program has looked before)
 
 
@@ -962,8 +966,7 @@ def _gray_times(ghl):
     One question per team member / calendar."""
     now, out = datetime.now(timezone.utc), {}
     lo, hi = ((now + timedelta(days=d)).timestamp() * 1000 for d in (-7, GRAY_DAYS))
-    for uid, cal_id in dict.fromkeys((c.get("ghl_user_id") or None, None if c.get("ghl_user_id") else c["ghl_calendar_id"])
-                                     for c in config.CALENDAR_MAP):
+    for uid, cal_id in _gray_questions():
         evs = ghl.get_blocked_slots(cal_id, lo, hi, **({"user_id": uid} if uid else {}))
         for ev, start, end, _t in _our_blocks(evs):
             out[ev["id"]] = (ev, start, end)
@@ -998,13 +1001,14 @@ def moved_blocks(ghl):
             now = [_fmt(start), _fmt(end), on]
             if now == [v["start"], v["end"], v["calendar_id"]]:
                 here = "chair" if place and place["ghl_calendar_id"] == v["calendar_id"] else home or "time"
+                _backed.pop(key, None)
                 if v.pop("to", None) or here != home:
                     v["home"], dirty = here, True      # (a "to" here: put back in GHL before Open Dental could be changed)
             elif now == v.get("to"):
                 continue
             elif not home:
-                if asked - _touched.get(key, 0) >= GRAY_SETTLE and _backed.get(key) != now:
-                    _backed[key] = now
+                if asked - _touched.get(key, 0) >= GRAY_SETTLE and _backed.get(key, 0) < GRAY_BACK:
+                    _backed[key] = _backed.get(key, 0) + 1
                     back.append(key)
             else:
                 _still[key] = now
@@ -1032,6 +1036,23 @@ def moved_blocks(ghl):
 
 
 _many = [False]
+
+
+def _gray_questions():
+    """What one look asks GHL: (team member, None) or (None, calendar), each once."""
+    return list(dict.fromkeys((c.get("ghl_user_id") or None, None if c.get("ghl_user_id") else c["ghl_calendar_id"])
+                              for c in config.CALENDAR_MAP))
+
+
+def gray_pause():
+    """Seconds until the next look. GRAY_SOON when one is needed: a block was just seen somewhere else (the second look
+    decides), or we just wrote one that GHL hasn't shown at its place yet (until then a drag of it can't be told apart).
+    Else GRAY_EVERY, or 2 s per question: about 43,200 questions a day at most (GHL allows 200,000)."""
+    now, od = time.time(), _state()["od"]
+    if (len(_still) > 1 and not _many[0]) or any(
+            now - t < GRAY_SETTLE and k in od and not od[k].get("home") for k, t in list(_touched.items())):
+        return GRAY_SOON
+    return max(GRAY_EVERY, 2 * len(_gray_questions()))
 
 
 def put_block_back(key, ghl):
