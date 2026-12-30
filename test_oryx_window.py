@@ -32,7 +32,7 @@ check("never Oryx's reporting API, whose sign-in got the clinic's account locked
       "dso" not in code.lower() and "/api/dso" not in cs)
 check("the day to watch comes from --day, and must be a day", '"--day"' in cs and "TryParseExact" in cs)
 check("the program asks for one page part and nothing else in the page",
-      set(re.findall(r'Ask\("([a-z]+)', cs)) == {"auth", "session", "day", "watch", "remember", "signin"} and cs.count("ExecuteScriptAsync") == 1)
+      set(re.findall(r'Ask\("([a-z]+)', cs)) == {"auth", "session", "day", "watch", "remember", "signin", "give"} and cs.count("ExecuteScriptAsync") == 1)
 check("only messages from the clinic's own Oryx are believed", "FromOryx(e.Source)" in cs)
 check("the window never saves a password by itself", "IsPasswordAutosaveEnabled = false" in cs
       and "IsGeneralAutofillEnabled = false" in cs)
@@ -61,6 +61,27 @@ check("nothing of Oryx's page shows or sounds while it's hidden", "AreDefaultScr
       and "page.NewWindowRequested" in cs and "page.DownloadStarting" in cs and "CoreWebView2PermissionState.Deny" in cs)
 check("the box opens only after Oryx said 'signed out' twice", "outs >= 2" in cs)
 check("a page that didn't load (no internet) is loaded again", "!e.IsSuccess" in cs)
+
+print("--- serve: answering the clinic program")
+check("three questions, and only with a number, a day or nothing", r'@"^(\d{1,12}) (?:(day) (\d{4}-\d\d-\d\d)|(patient) (\d{1,12})|(chairs))$"' in cs)
+check("signed out or not ready: answered at once, never as an empty day", '" 401"' in body("void Asked(") and '" 0"' in body("void Asked(") and " 503" not in body("void Asked("))
+check("an answer nobody waits for (or twice) isn't passed on", "waiting.Remove(" in body("void Answered("))
+check("no answer in time: said", '" 504"' in cs)
+check("nothing on the Desktop at a clinic", 'serve ? Path.Combine(Program.Folder, "oryx.log")' in cs)
+check("the clinic program ends: the window ends too", "if (line == null) { stopping = true; Close(); }" in cs)
+
+print("--- host: the Windows service's end (run for real under Wine on Dec 30: both ends, 28 questions at once, a killed window)")
+host = cs[cs.index("class Host"):]
+check("the pipe's name can't be guessed", "RandomNumberGenerator" in host and "ProfoundOryx-[0-9a-f]{32}" in cs)
+check("only Windows and the person whose screen it is may open it, nothing over the network", "NetworkSid" in host and "AccessControlType.Deny" in host and "person.User, PipeAccessRights.ReadWrite" in host
+      and "WorldSid" not in host and "AuthenticatedUserSid" not in host)
+check("and only the window it started itself is listened to", "who != p.Id" in host)
+check("the window runs with that person's rights", "CreateProcessAsUser(token" in host and "WTSQueryUserToken" in host)
+check("a window that ended: its open questions are answered at once", 'foreach (string id in ids) Tell(id + " 0")' in host)
+check("the host writes nothing down", "AppendAllText" not in host and "WriteAll" not in host and "report" not in host)
+check("the clinic program ends: the host ends", 'if (line == null || line == "stop") { over.Set(); return; }' in host)
+
+check("one try per address: an address typed wrong and corrected doesn't use it up", "SignIn.Office = office;" in cs and "t == Office" in cs[cs.index("public static bool Tried"):cs.index("public static bool TooOften")])
 
 print("--- the saved sign-in (Patrice, Dec 29: \"store the username and password and use them when signed out\")")
 check("kept encrypted by Windows, for this Windows user only", "ProtectedData.Protect" in cs and "DataProtectionScope.CurrentUser" in cs
@@ -92,6 +113,23 @@ DAY = [appt(1, "Confirmed", 4), appt(2, "Confirmed", 5), appt(3, "Unconfirmed", 
 
 
 FAR, ALL = [], []
+SECRETS = ["Metformin", "Diabetes", "penicillin", "note about her", "82kg", "Friend Oleander", "SPOUSE", "Dr. Somebody", "11 Private St"]
+# as Oryx's day list really is (the recording of Dec 28): it also carries medical history, which must never leave the page
+FULL = {"appointment": {"id": 70, "version": 3, "apptInfo": {"operatoryId": 5, "patientId": 1070, "date": {"year": 2026, "month": 12, "day": 31},
+            "startTime": {"hour": 9, "minute": 30, "second": 0, "millis": 0}, "endTime": {"hour": 10, "minute": 0, "second": 0, "millis": 0},
+            "realm": "x", "cancellationReason": "note about her"}, "status": {"i": 3, "name": "Confirmed"}, "deleted": False,
+            "background": False, "pending": False, "shortList": False, "newPatient": True, "onlineAppt": {"online": True}, "tags": {"tag1": "note about her"}},
+        "patient": {"id": 1070, "inactive": False, "created": "2026-12-20T10:00:00", "userId": 1,
+            "patientInfo": {"firstName": NAMES[0], "lastName": NAMES[1], "middleName": "SPOUSE", "mobilePhone": NAMES[2], "homePhone": "", "email": NAMES[3],
+                "dob": {"year": 1990, "month": 1, "day": 15}, "referral": [{"name": "Google search"}, {"name": "Friend or family", "text": "Friend Oleander"}]},
+            "spouseInfo": {"spouseFirst": "SPOUSE"}, "workInfo": {"employer": "11 Private St"}},
+        "patientMedicalHistory": {"medicationList": {"drugs": [{"name": "Metformin", "purpose": "Diabetes"}]}, "weight": "82kg", "physicianName": "Dr. Somebody"},
+        "alerts": ["penicillin"], "hasAllergies": True, "notes": [{"text": "note about her"}], "patientFlags": [{"name": "Diabetes"}],
+        "apptProviders": [{"appointmentId": 70, "providerId": 13, "mins": 30, "order": 1}, {"appointmentId": 70, "providerId": 9, "order": 2}],
+        "procedures": [{"p": {"id": 501, "category": "Exam", "status": {"visit": 1, "status": {"i": 3, "name": "Scheduled"}, "state": {"name": "Accepted"}},
+                              "recommended": {"patientPortion": 10.0}}, "adaCode": {"code": "01103", "info": {"name": "x"}}, "totalCharge": 191.0}]}
+NOBODY = {"appointment": {"id": 71, "version": 0, "apptInfo": {"operatoryId": 6, "date": {"year": 2026, "month": 12, "day": 31},
+            "startTime": {"hour": 11, "minute": 0}, "endTime": {"hour": 11, "minute": 30}}, "status": {"name": "Unconfirmed"}}, "procedures": []}
 
 
 FORM = """<html><body><form onsubmit="window.sent = [seen.u, seen.p]; return false;"><input type="hidden" name="t" value="x">
@@ -136,9 +174,13 @@ class Oryx(BaseHTTPRequestHandler):
         if p == "/api/admin/session/expiration":
             return self.out(200, '{"seconds": 18000}')
         if p == "/api/kois/operatory/all":
-            return self.out(200, json.dumps([{"operatory": {"id": n}} for n in (4, 5, 6, 7)]))
+            return self.out(200, json.dumps([{"operatory": {"id": n, "name": f"Chair {n}", "order": n, "deleted": False, "realm": "x"}, "blockSchedule": []} for n in (4, 5, 6, 7)]))
         if p == "/api/kois/appointment/all/2026-12-29":
             return self.out(200, json.dumps({"obj": NAMES[0]} if S["odd"] else DAY))
+        if p == "/api/kois/appointment/all/2026-12-31":
+            return self.out(200, json.dumps([FULL, NOBODY]))
+        if p == "/api/kois/appointment/patientId/1070":
+            return self.out(200, json.dumps([FULL]))
         if p == "/api/kois/appointment/all/2027-11-25":
             return self.out(200, json.dumps({"x": 1} if S["odd"] else FAR))
         if p.startswith("/api/kois/appointment/all/"):
@@ -225,6 +267,35 @@ def browser_part(pg, url):
     clear(); before = len(S["asked"]); pg.evaluate("profound.watch('2027-11-25/x')"); pg.wait_for_timeout(150)
     check("only a day can be watched", len(S["asked"]) == before)
 
+    print("--- giving a day to the clinic program: only what the sync needs")
+    def give(what, arg=""):
+        clear(); pg.evaluate(f"profound.give('7', '{what}', '{arg}')")
+        text = wait("answer:")
+        head, _, body = text[len("profound:answer:"):].partition(" ")[2].partition(" ")
+        return text.split(" ")[0], head, (json.loads(body) if body else None), text
+    head, code, rows, text = give("day", "2026-12-31")
+    check("answered under its number", head == "profound:answer:7" and code == "200" and len(rows) == 2, text)
+    check("exactly these fields", rows[0] == {"id": 70, "v": 3, "date": [2026, 12, 31], "start": [9, 30], "end": [10, 0], "chair": 5, "patient": 1070,
+          "status": "Confirmed", "new": True, "online": True, "background": False, "providers": [13, 9],
+          "procs": [{"id": 501, "code": "01103", "category": "Exam", "status": "Scheduled", "fee": 191}],
+          "who": {"id": 1070, "first": NAMES[0], "last": NAMES[1], "mobile": NAMES[2], "home": "", "email": NAMES[3], "dob": [1990, 1, 15],
+                  "created": "2026-12-20T10:00:00", "source": ["Google search", "Friend or family"], "inactive": False}}, rows[0])
+    check("no medical history, note, tag, reason, flag, spouse or work", not any(x.lower() in text.lower() for x in SECRETS), text)
+    check("an appointment without a patient", rows[1]["patient"] is None and rows[1]["who"] is None and rows[1]["procs"] == [], rows[1])
+    head, code, got_chairs, text = give("chairs")
+    check("the chairs", code == "200" and [c["id"] for c in got_chairs] == [4, 5, 6, 7] and got_chairs[0]["name"] == "Chair 4", text)
+    head, code, rows, text = give("patient", "1070")
+    check("one patient's appointments, cut down the same way", code == "200" and rows[0]["id"] == 70 and not any(x.lower() in text.lower() for x in SECRETS), text)
+    S["in"] = False; check("signed out: 401, no rows", give("day", "2026-12-31")[1:3] == ("401", None), got()); S["in"] = True
+    S["broken"] = True; check("Oryx down: its number", give("day", "2026-12-31")[1:3] == ("502", None), got()); S["broken"] = False
+    S["odd"] = True; check("an answer that isn't a list is never an empty day", give("day", "2026-12-29")[1:3] == ("599", None), got()); S["odd"] = False
+    for what, arg in (("day", "2026-12-31/../x"), ("patient", "1070/x"), ("patient", ""), ("note", "1"), ("chairs", "x")):
+        before = len(S["asked"]); code = give(what, arg)[1]
+        check(f"only what it knows: {what} {arg!r} asks nothing", code == "400" and len(S["asked"]) == before, (code, S["asked"][before:]))
+    long = json.loads(json.dumps(FULL)); long["patient"]["patientInfo"]["firstName"] = "x" * 500; long["appointment"]["status"]["name"] = "note about her <b>"
+    FAR[:] = [long]; rows = give("day", "2027-11-25")[2]; FAR.clear()
+    check("texts are kept short, and a status is one of Oryx's own words", len(rows[0]["who"]["first"]) == 100 and rows[0]["status"] == "other", rows[0]["status"])
+
     print("--- signing in with the saved sign-in")
     U, W = "front.desk@clinic.ca", "p'a\\\"s %&é</script>1"
     arg = lambda t: "'" + quote(t, safe="") + "'"
@@ -261,13 +332,13 @@ def browser_part(pg, url):
 
     print("--- only reading, only Oryx")
     check("nothing but GET reached Oryx", {a[0] for a in S["asked"]} == {"GET"}, S["asked"])
-    ok = r"/api/(auth/isAuthenticated|admin/session/expiration|kois/operatory/all|kois/appointment/all/\d{4}-\d\d-\d\d)$"
+    ok = r"/api/(auth/isAuthenticated|admin/session/expiration|kois/operatory/all|kois/appointment/(all/\d{4}-\d\d-\d\d|patientId/\d+))$"
     check("only the addresses it needs", all(re.match(ok, a[1]) for a in S["asked"]), S["asked"])
     clear(); before = len(S["asked"]); pg.evaluate("profound.day('2026-12-29/../../../admin/user')")
     pg.wait_for_timeout(200)
     check("a day that isn't a day asks nothing", len(S["asked"]) == before, S["asked"][before:])
-    every = " ".join(ALL)
-    check("no name, phone or email ever left the page", every and not any(n in every for n in NAMES))
+    every = " ".join(t for t in ALL if not t.startswith("profound:answer:"))      # a day given to the program does hold names: checked above
+    check("no name, phone or email in anything else it says (the report)", every and not any(n in every for n in NAMES))
     pg.goto(url.replace("127.0.0.1", "localhost") + "/kois/index.html")
     check("another website than the clinic's Oryx: it isn't there at all", pg.evaluate("typeof window.profound") == "undefined")
 

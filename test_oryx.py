@@ -235,12 +235,14 @@ assert oryx_client.OryxClient().base == "https://abc123.myoryx.ca"
 _real = requests.request
 def _nodns(*a, **k): raise requests.exceptions.ConnectionError("Failed to resolve 'x' ([Errno 11001] getaddrinfo failed)")
 requests.request = _nodns
+config.ORYX_API = True        # switched off everywhere else (Dec 30)
 try:
     oryx_client.OryxClient()._send("GET", "/x"); raise AssertionError("should fail")
 except ConnectionError as e:
     assert "was not found" in str(e) and "abc123.myoryx.ca" in str(e)
 finally:
     requests.request = _real
+    del config.ORYX_API
 config.ORYX_OFFICE = "demo"
 
 print("--- 17. the real v2 shape: date and times as objects, no chair field (the provider stands in), newPatient flag")

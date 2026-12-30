@@ -203,6 +203,10 @@ def computer_back(why=""):
     for Open Dental is written now, and what changed in Open Dental while it was off is caught up. Not on a timer."""
     if CONNECT_ONLY:
         return 0
+    if not PMS.writes_appointments:      # Oryx (Dec 30): nothing waits to be written there; it's looked at now
+        scheduler.invalidate()
+        pms.nudge()
+        return 0
     with _waiting_lock:
         if time.time() - _back_at[0] < 20:
             return 0                     # the program's "back" and its first request: once
@@ -703,13 +707,19 @@ def agent_auth_ok():
     return bool(expected) and bool(sent) and hmac.compare_digest(sent, expected)
 
 
+def _computer_heard(relay):
+    """Every call of a clinic's computer. An Oryx clinic can have several: which one it is, and how Oryx is there."""
+    h = request.headers.get
+    relay.seen(h("X-Agent-Version", ""), h("X-Agent-Computer", ""), who=h("X-Agent-Id", ""), oryx=h("X-Agent-Oryx", ""))
+
+
 @app.get("/agent/hello")
 def agent_hello():
     """The agent's start-up check: is this the right clinic and the right token?"""
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    _computer_heard(relay)
     _update_finished(request.headers.get("X-Agent-Version", ""))
     return jsonify(ok=True, clinic=os.environ.get("CLINIC_ID", "") or "main", pms=PMS.label,
                    route=relay.route(), long_poll=relay.LONG_POLL_SECONDS)
@@ -721,10 +731,10 @@ def agent_back():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    _computer_heard(relay)
     why = str((request.get_json(silent=True) or {}).get("why") or "")[:80]
     if why == "started":
-        relay.program_started()
+        relay.program_started(who=request.headers.get("X-Agent-Id", ""))
     n = computer_back(why)
     return jsonify(ok=True, writing=n)
 
@@ -742,7 +752,7 @@ def agent_health():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    _computer_heard(relay)
     body = request.get_json(silent=True) or {}
     _update_finished(request.headers.get("X-Agent-Version", ""))
     snap = body.get("snapshot")
@@ -750,11 +760,12 @@ def agent_health():
         clock = snap.get("clock")
         snap = dict(snap, received=time.time(),
                     clock_off=(clock - time.time()) if isinstance(clock, (int, float)) else None)
-        relay.health(snap)
+        relay.health(snap, who=request.headers.get("X-Agent-Id", ""))
         try:   # also on disk: the dashboard still shows the last checks after a server restart while the computer is off
-            with open("agent_health.json.tmp", "w", encoding="utf-8") as f:
-                json.dump(snap, f)
-            os.replace("agent_health.json.tmp", "agent_health.json")
+            if relay.in_charge(request.headers.get("X-Agent-Id", "")):
+                with open("agent_health.json.tmp", "w", encoding="utf-8") as f:
+                    json.dump(snap, f)
+                os.replace("agent_health.json.tmp", "agent_health.json")
         except OSError:
             pass
     events = [e for e in (body.get("events") or []) if isinstance(e, dict) and e.get("kind")][:MAX_AGENT_EVENTS]
@@ -770,8 +781,19 @@ def agent_health():
         with open(AGENT_EVENTS + ".tmp", "w", encoding="utf-8") as f:
             json.dump(old[-MAX_AGENT_EVENTS:], f)
         os.replace(AGENT_EVENTS + ".tmp", AGENT_EVENTS)
-    return jsonify(ok=True, send_details=os.path.exists(AGENT_DETAILS_WANTED),
-                   update=_newer_program_waiting(request.headers.get("X-Agent-Version", "")))
+    return jsonify(ok=True, send_details=os.path.exists(AGENT_DETAILS_WANTED) and relay.in_charge(request.headers.get("X-Agent-Id", "")),
+                   update=_newer_program_waiting(request.headers.get("X-Agent-Version", "")), office=_oryx_address())
+
+
+def _oryx_address():
+    """The address the clinic opens Oryx at, for its computers: changed on the dashboard, they take it over by themselves."""
+    if pms.name() != "oryx":
+        return ""
+    try:
+        import clinic_registry
+        return clinic_registry.oryx_address(getattr(config, "ORYX_OFFICE", ""))
+    except Exception:                      # not complete: they keep the one they have
+        return ""
 
 
 def _newer_program_waiting(version):
@@ -880,12 +902,12 @@ def agent_jobs():
     from pms.opendental import relay
     if not agent_auth_ok():
         return jsonify(error="unauthorized"), 401
-    relay.seen(request.headers.get("X-Agent-Version", ""), request.headers.get("X-Agent-Computer", ""))
+    _computer_heard(relay)
     try:
         wait = float(request.args.get("wait", relay.LONG_POLL_SECONDS))
     except ValueError:
         wait = relay.LONG_POLL_SECONDS
-    return jsonify(jobs=relay.take_jobs(wait))
+    return jsonify(jobs=relay.take_jobs(wait, who=request.headers.get("X-Agent-Id", "")))
 
 
 @app.post("/agent/results")
@@ -1059,10 +1081,12 @@ def _agent_beat():
             return None
         st = relay.status()
         beat = {k: st.get(k) for k in ("route", "last_seen", "version", "computer", "waiting_jobs", "update")}
+        if st.get("computers"):   # Oryx: every computer of the clinic, and which one is in charge
+            beat["computers"] = st["computers"]
         beat["of"] = hashlib.sha256(relay.token().encode()).hexdigest()[:12]   # whose contact this is (not the token)
         h = st.get("health")
         if isinstance(h, dict):   # Dec 20: the computer's checks, for the dashboard and the daytime alerts
-            beat["health"] = {k: h.get(k) for k in ("opendental", "database", "disk_free_gb", "disk_free_pct",
+            beat["health"] = {k: h.get(k) for k in ("opendental", "oryx", "database", "disk_free_gb", "disk_free_pct",
                                                      "memory_free_pct", "restart_pending", "clock_off", "boot",
                                                      "received", "bad_since", "api_error", "api_ok_at", "errors",
                                                      "windows")}
@@ -1081,7 +1105,7 @@ def _last_contact(agent, old):
     after new install files (another token)."""
     if agent.get("last_seen") or not isinstance(old, dict) or not old.get("last_seen") or old.get("of") != agent.get("of"):
         return agent
-    return dict(agent, **{k: old.get(k) for k in ("last_seen", "version", "computer", "health") if old.get(k)})
+    return dict(agent, **{k: old.get(k) for k in ("last_seen", "version", "computer", "health", "computers") if old.get(k)})
 
 
 def start_heartbeat():

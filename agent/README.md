@@ -184,10 +184,19 @@ nobody sees (`hidden_od.py` + `odbridge/ProfoundOD.exe`, both packed into `Profo
 - After two refused sign-ins it tries only once an hour, so Open Dental doesn't lock the clinic's account.
 - To build while a hidden Open Dental runs from the project folder: `agent\odbridge\ProfoundOD.exe ui-serve stop` first.
 
-## The Oryx window (agent/oryx, first try, only reads)
+## The Oryx window (agent/oryx, only reads)
 
 `ProfoundOryx.exe` shows the clinic's Oryx in a window; a person signs in there, and the program reads Oryx as that person.
-Not part of `ProfoundAgent.exe` yet, and it changes nothing in Oryx.
+It changes nothing in Oryx. The program and the server know it (`agent/oryx_window.py`, `pms/oryx/window.py`): with
+`"pms": "oryx"` and `"office": "abc.myoryx.ca"` in agent.json the program keeps the window running (`ProfoundOryx.exe serve`) and
+answers the server's questions from it: a day, a patient's appointments, the chairs, and nothing else. At a clinic the program is a Windows service, which has no screen:
+`ProfoundOryx.exe host` then starts the window on the screen of whoever is signed in to Windows. The setup (the same `ProfoundAgent.exe`,
+with an Oryx clinic's install file next to it) has no Open Dental steps; the clinic signs in to Oryx in the small box at the bottom right.
+- As the service will run it, without installing anything (PowerShell as administrator): `python tools\oryx_window_check.py abc.myoryx.ca --service`.
+
+Of each appointment only what `cut()` in `oryx_page.js` lists leaves Oryx's page: never medical history, medicines or notes.
+
+- Try all of it on this computer, without GHL or the live server: `python tools\oryx_window_check.py abc.myoryx.ca --patient 18474`.
 
 - Build: `agent\oryx\build.cmd` (downloads Microsoft's WebView2 files once).
 - Look: `agent\oryx\ProfoundOryx.exe look --office abc.myoryx.ca --day 2027-11-25`. It counts today and the next four days,
@@ -198,4 +207,4 @@ Not part of `ProfoundAgent.exe` yet, and it changes nothing in Oryx.
 - The sign-in typed in the box is kept once Oryx accepted it (`%LOCALAPPDATA%\Profound\Oryx\signin.dat`, encrypted by Windows for
   that Windows user, never sent to our server) and used when Oryx signs us out: one try, then the box opens again.
 - Sign this computer out again, and forget the saved sign-in: `agent\oryx\ProfoundOryx.exe forget`.
-- Test: `python test_oryx_window.py`.
+- Tests: `python run_tests.py oryx`.

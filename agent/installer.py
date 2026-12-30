@@ -177,6 +177,13 @@ class TextFront:
     def step(self, name, state, note=""):
         pass
 
+    def about(self, name):
+        """What this computer connects: "Open Dental", or "Oryx" (its setup has no Open Dental steps)."""
+
+    def tell(self, text):
+        """Something the person has to do outside this window."""
+        self.say(text)
+
     def sign_in(self, names, wrong=""):
         if wrong:
             self.say("  " + wrong)
@@ -332,6 +339,36 @@ def wait_open_dental(system, say, front, hidden, names, since, tries=60, again=2
     return False
 
 
+def _oryx_window():
+    try:
+        import oryx_window
+    except ImportError:
+        from agent import oryx_window
+    return oryx_window
+
+
+def wait_oryx(system, say, front, state_file, tries=200):
+    """After the service started: Oryx signed in? With a sign-in kept from before that happens by itself; otherwise the small box
+    is open and a person signs in there (never here: the setup doesn't see that password). 10 minutes at most."""
+    front.step("signin", "working", "Opening Oryx")
+    told = False
+    for _ in range(tries):
+        state = (system.read_text(state_file) or "").split(" ")[0]
+        if state == "in":
+            say("  Oryx is signed in and ready.")
+            front.step("signin", "done")
+            return True
+        if state == "box" and not told:
+            told = True
+            front.step("signin", "working", "Waiting for you")
+            front.tell("Sign in to Oryx in the small box at the bottom right of the screen, the way you always do. This computer "
+                       "remembers it, so it's only needed once.")
+        system.sleep(3)
+    front.step("signin", "attention", "Not signed in yet")
+    say("  Oryx isn't signed in yet. The small box stays at the bottom right until somebody does.")
+    return False
+
+
 def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None, install_dir=INSTALL_DIR,
             wait_seconds=60, here=False, front=None):
     """Returns True when the agent is installed, running and reached Profound's server."""
@@ -369,16 +406,19 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
     try:
         with open(src_file, encoding="utf-8") as f:
             data = json.load(f)
-        missing = [k for k in pa.REQUIRED if not str(data.get(k) or "").strip()]
+        oryx = str(data.get("pms") or "").strip().lower() == "oryx"
+        missing = [k for k in pa.REQUIRED + (("office",) if oryx else ()) if not str(data.get(k) or "").strip()]
     except (OSError, ValueError):
-        data, missing = {}, ["(the file can't be read)"]
+        data, missing, oryx = {}, ["(the file can't be read)"], False
     if missing:
         say("The install file looks damaged. Download it again from the Profound dashboard.")
         return False
     say(f"  Install file found for clinic {str(data['clinic']).upper()}.")
 
     # Dec 20: only on the computer holding Open Dental's data (the one that's on whenever Open Dental works)
-    where = system.database_computer()
+    if oryx:
+        front.about("Oryx")
+    where = "" if oryx else system.database_computer()       # Oryx is on the internet: any computer that stays on
     if where and not here and where.strip().lower() not in system.this_computer() \
             and where.split(".")[0].lower() not in {n.split(".")[0] for n in system.this_computer()}:
         return elsewhere(where, src_file, say, front)
@@ -422,10 +462,11 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
     system.lock_folder(install_dir)
     say("  Program copied to " + install_dir + " (administrators only).")
     front.step("copy", "done")
-    front.step("data", "working")
+    if not oryx:
+        front.step("data", "working")
 
     with open(os.path.join(install_dir, "ProfoundAgentService.xml"), "w", encoding="utf-8") as f:
-        f.write(SERVICE_XML)
+        f.write(SERVICE_XML.replace("Open Dental", "Oryx") if oryx else SERVICE_XML)
 
     # 3. the read-only database user
     def not_finished(*lines):
@@ -434,21 +475,42 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
             say(line)
         return False
     cfg = pa.load_config(target)
-    admin = None
-    result = pa.auto_setup_database(cfg, warn=False)   # the plain-words question below says it, not the log
+    admin = hidden = None
+    if oryx:                                     # its window's files, and Microsoft's Edge part it needs
+        ow, state_file = _oryx_window(), os.path.join(install_dir, "oryx.state")
+        window = ow.OryxWindow(cfg["office"], folder=ow.home(), bundled=system.bundled)
+        for left in (4, 3, 2, 1, 0):
+            try:
+                if not window.prepare():
+                    return not_finished("This copy of the program is missing a part (the Oryx window). Ask Profound for a new ProfoundAgent.exe.")
+                break
+            except OSError:                      # the window before this one is still closing
+                if not left:
+                    return not_finished("The Oryx window from before is still open. Restart this computer, then open this program again.")
+                system.sleep(3)
+        if system.run([window.command[0], "runtime"])[0] == 3:
+            return not_finished("This computer doesn't have Microsoft Edge WebView2, which the program needs to open Oryx.",
+                                "Install Microsoft's \"Evergreen WebView2 Runtime\" (free, from microsoft.com), then open this program again.")
+        try:
+            os.remove(state_file)                # what the program before this one said doesn't count
+        except OSError:
+            pass
+    result = "" if oryx else pa.auto_setup_database(cfg, warn=False)   # the plain-words question below says it, not the log
     if result == "needs a hand":
         done, admin = ask_database(front, lambda u, p: pa.setup_database(cfg, u, p, save=True, quiet=True))
         if not done:
             return not_finished("The setup isn't finished: Open Dental's database password is needed.",
                                 "Your IT person or Open Dental support has it. Then open this program again.")
-    say("  Read-only access to Open Dental's database is set up.")
-    front.step("data", "done")
+    if not oryx:
+        say("  Read-only access to Open Dental's database is set up.")
+        front.step("data", "done")
 
     # 4. the clinic's own Open Dental sign-in: Open Dental itself does the writes. There's no other way (Patrice, Dec 22)
-    front.step("signin", "working")
-    hidden = setup_open_dental(system, say, front, pa, cfg, install_dir, admin, refused)
+    if not oryx:
+        front.step("signin", "working")
+        hidden = setup_open_dental(system, say, front, pa, cfg, install_dir, admin, refused)
     admin = None
-    if not hidden:
+    if not hidden and not oryx:
         return not_finished("The setup isn't finished: Profound has to sign in to Open Dental.",
                             "Open this program again when you have an Open Dental user and its password.")
     front.step("server", "working")
@@ -487,13 +549,16 @@ def install(src_dir, system=None, say=print, ask=input, ask_secret=None, pa=None
         system.sleep(5)
     front.step("server", "done" if reached else "attention", "" if reached else "Not reached yet")
     front.undo = lambda: None                    # the new one runs: closing the window now stops nothing
-    signed_in = wait_open_dental(system, say, front, hidden, pa.open_dental_users(cfg), started)
+    signed_in = (wait_oryx(system, say, front, state_file) if oryx else
+                 wait_open_dental(system, say, front, hidden, pa.open_dental_users(cfg), started))
     say("")
     if reached:
         say("Done. The Profound program is running on this computer and starts by itself with Windows.")
         say("The dashboard's Clinic computer tab shows it as Connected within a minute.")
         front.ending_title = "All set" if signed_in else "Almost done"
-        front.ending = ("Profound is connected and starts by itself with Windows. You can close this window." if signed_in
+        front.ending = ("Profound is connected, but nobody has signed in to Oryx yet. Please sign in to Oryx in the small box at the bottom "
+                        "right of the screen; it stays there until somebody does." if oryx and not signed_in else
+                        "Profound is connected and starts by itself with Windows. You can close this window." if signed_in
                         else "Profound is connected, but Open Dental isn't signed in yet. New bookings wait until it is.\n\nCheck the user name and password in Open Dental, then open this program again.")
     else:
         say("Installed, but it hasn't reached Profound's server yet. Check this computer's internet connection;")
@@ -549,6 +614,7 @@ def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
     except ImportError:
         from agent import notice
     notice.remove()                              # the message on the screen
+    _oryx_window().remove()                      # the Oryx window, and the clinic's sign-in it kept
     say("The Profound program was removed from this computer.")
     return True
 
@@ -671,6 +737,7 @@ def uninstall_removed(mark, system=None, install_dir=INSTALL_DIR, tell=_tell_rem
     if os.path.isdir(os.path.join(install_dir, "od")):
         hidden_od.HiddenOD(os.path.join(install_dir, "od")).end_old_keeper()   # the hidden Open Dental closes first
     notice.remove()                              # the message on the screen
+    _oryx_window().remove()                      # the Oryx window, and the clinic's sign-in it kept
     for _ in range(tries):                       # a file can stay in use for a moment
         for name in os.listdir(install_dir):
             path = os.path.join(install_dir, name)

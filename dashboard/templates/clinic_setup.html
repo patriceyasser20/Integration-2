@@ -25,7 +25,7 @@
 
 <div id="setup-steps">
 <div class="split">
-<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'red' if is_od and not has_key and not (computer and computer.online) else 'green' }}"></span>1. Practice system</h3>
+<div class="card"><h3 style="margin:0 0 6px"><span class="dot {{ 'red' if by_computer and not (computer and computer.online) else 'green' }}"></span>1. Practice system</h3>
 {% if has_booking %}{# Dec 7: saved with the page's one Save, at the end #}
 <label class="field" style="margin:0 0 10px"><span>Clinic name</span><input name="setup_name" form="bkform" value="{{ e.name }}" maxlength="80" required></label>
 {% else %}<form method="post" action="{{ url_for('dashboard.clinic_rename', cid=cid) }}" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:0 0 10px">
@@ -33,9 +33,9 @@
 <label class="field" style="margin:0;flex:1;min-width:200px"><span>Clinic name</span><input name="name" value="{{ e.name }}" maxlength="80" required></label>
 <button class="ghost">Rename</button></form>{% endif %}
 {% if booking_only %}<p class="small muted" style="margin:0">No practice system: bookings stay in GHL and the clinic enters them in its own system. Each booking gets the contact's card in the pipeline.</p>
-{% elif is_od and not has_key %}{% set pc_seen = computer and computer.last_seen %}<p class="small" id="pc-line" style="margin:0 0 8px"{% if not (computer and computer.online) %} data-ask="{{ url_for('dashboard.agent_page', system='opendental', cid=cid) }}?details=status"{% endif %}><span class="dot {{ 'green' if computer and computer.online else 'red' }}"></span>{% if computer and computer.online %}The clinic's computer is connected{% if computer.computer %} ({{ computer.computer }}){% endif %}.{% elif pc_seen %}The clinic's computer is off or not connected right now. Last contact {{ ago_text(computer.last_seen) }}.{% else %}The clinic's computer isn't connected yet.{% endif %}</p>
-<p class="small muted" style="margin:0 0 8px">Open Dental is read and updated by the Profound program on the clinic's Open Dental computer. No Open Dental key is needed.</p>
-<form method="get" action="{{ url_for('dashboard.agent_page', system='opendental', cid=cid) }}"><button id="pc-button" class="{{ 'ghost' if pc_seen }}">{{ 'See the clinic\'s computer' if pc_seen else 'Set up the clinic\'s computer' }}</button></form>
+{% elif by_computer %}{% set pc_seen = computer and computer.last_seen %}<p class="small" id="pc-line" style="margin:0 0 8px"{% if not (computer and computer.online) %} data-ask="{{ url_for('dashboard.agent_page', system=e.pms, cid=cid) }}?details=status"{% endif %}><span class="dot {{ 'green' if computer and computer.online else 'red' }}"></span>{% if computer and computer.online %}The clinic's computer is connected{% if computer.computer %} ({{ computer.computer }}){% endif %}.{% elif pc_seen %}The clinic's computer is off or not connected right now. Last contact {{ ago_text(computer.last_seen) }}.{% else %}The clinic's computer isn't connected yet.{% endif %}</p>
+<p class="small muted" style="margin:0 0 8px">{% if e.pms == 'oryx' %}Oryx is read by the Profound program on one of the clinic's computers. The clinic signs in to Oryx there; no password is kept here.{% else %}Open Dental is read and updated by the Profound program on the clinic's Open Dental computer. No Open Dental key is needed.{% endif %}</p>
+<form method="get" action="{{ url_for('dashboard.agent_page', system=e.pms, cid=cid) }}"><button id="pc-button" class="{{ 'ghost' if pc_seen }}">{{ 'See the clinic\'s computer' if pc_seen else 'Set up the clinic\'s computer' }}</button></form>
 {% else %}<p class="small muted" style="margin:0">Its {{ 'office, user name and password' if e.pms == 'oryx' else 'customer key' }}: saved encrypted, shown and changed in <a href="#pmslogin">{{ 'Oryx' if e.pms == 'oryx' else 'Open Dental' }} login</a> below.</p>{% endif %}
 {% if is_od and has_key %}
 <div class="keylink" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">

@@ -232,7 +232,8 @@ class Health:
 
     def snapshot(self):
         p, a = self.probe, self.agent
-        writes = a.hidden.state()                        # the hidden Open Dental that does the writes
+        oryx = getattr(a, "oryx", None)                  # an Oryx clinic: its window, no Open Dental (Dec 30)
+        writes = "" if oryx else a.hidden.state()        # the hidden Open Dental that does the writes
         db = "off"
         if getattr(a, "reader", None):
             try:
@@ -247,10 +248,13 @@ class Health:
                 "clock": self.now(), "boot": self.state.get("boot"), "windows": p.windows(),
                 "errors": list(self.errors), "version": self.version}
         snap["bad_since"] = {
-            "opendental": self._flag("opendental", writes != "ready"),
+            "opendental": self._flag("opendental", not oryx and writes != "ready"),
             "database": self._flag("database", db == "failed"),
             "disk": self._flag("disk", free_gb is not None and (free_gb < 2 or (free_pct or 100) < 5)),
         }
+        if oryx:
+            snap["oryx"] = oryx.state
+            snap["bad_since"]["oryx"] = self._flag("oryx", oryx.state != "in")
         return snap
 
     def send(self, timeout=20, with_snapshot=True):
@@ -275,6 +279,8 @@ class Health:
         wanted = bool(answer.get("send_details"))
         if answer.get("update") and getattr(self.agent, "update_now", None) is not None:
             self.agent.update_now.set()      # Dec 20: a newer program is waiting: take it now, not within the hour
+        if answer.get("office") and hasattr(self.agent, "new_office"):
+            self.agent.new_office(answer["office"])      # Dec 30: the clinic's Oryx address was changed on the dashboard
         if wanted:
             self.send_details()
         return True
@@ -291,6 +297,7 @@ class Health:
         db = cfg.get("database") or {}
         settings = {"version": self.version, "clinic": cfg.get("clinic"), "server": cfg.get("server"),
                     "open_dental_ready": self.agent.hidden.state(),
+                    "oryx": getattr(getattr(self.agent, "oryx", None), "state", None),
                     "database": {"host": db.get("host"), "name": db.get("name"), "user": db.get("user"),
                                  "password_set": bool(db.get("password"))},
                     "windows": self.probe.windows(), "computer": self.agent.agent_headers.get("X-Agent-Computer")}

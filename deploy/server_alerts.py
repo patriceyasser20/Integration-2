@@ -267,13 +267,16 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
         if agent and str(agent.get("route") or "cloud") == "agent" and (
                 not isinstance(agent.get("last_seen"), (int, float)) or now - agent["last_seen"] >= 180):
             down = None   # Dec 20: the clinic's computer is off (the clinic is closed): not an Open Dental problem
+        ox = ((agent or {}).get("health") or {}).get("oryx") if isinstance((agent or {}).get("health"), dict) else None
+        if ox and ox != "in":
+            down = None   # Dec 30: said below (its computer needs something), or nobody is signed in to Windows (closed)
         if isinstance(down, (int, float)) and now - down >= PMS_DOWN_MIN * 60:
             pms = beat.get("pms") or "The practice system"
             out[f"pms:{cid}"] = (f"{cid}: {pms} isn't answering",
                                  f"{pms} hasn't answered the clinic '{cid}' since {_since(down)} "
                                  f"({int((now - down) // 60)} minutes). Appointments aren't syncing.\n\nWhat to do: "
-                                 + ("see if the clinic can open Oryx in a browser. If they can, check the Oryx sign-in the "
-                                    "dashboard has (its password may have changed)." if "oryx" in str(pms).lower() else
+                                 + ("see if the clinic can open Oryx in a browser. If they can, restart the computer with the "
+                                    "Profound program." if "oryx" in str(pms).lower() else
                                     "ask the clinic if Open Dental opens on their computers, and if the computer that connects it "
                                     "to us is on (the one with the Profound program, or with the eConnector).")
                                  + " Nothing is lost: what was missed is caught up when it answers again.")
@@ -290,7 +293,16 @@ def check(clinics, data_root, now=None, audit=None, disk=None, refused=0):
                     "disk": (f"The clinic's computer is almost out of disk space ({h.get('disk_free_gb')} GB free).",
                              "ask the clinic (or their IT) to free some space on it: Open Dental itself stops working on a full "
                              "disk.")}
+            what["oryx"] = {
+                "box": ("Somebody at the clinic has to sign in to Oryx on the computer with the Profound program. Until then Oryx isn't "
+                        "read there.", "ask the clinic to sign in to Oryx in the small box at the bottom right of that computer's screen."),
+                "runtime": ("The clinic's computer doesn't have Microsoft Edge WebView2, so the Profound program can't open Oryx.",
+                            "ask the clinic (or their IT) to install Microsoft's Evergreen WebView2 Runtime there.")}.get(h.get("oryx"), (
+                "The Profound program can't open Oryx on the clinic's computer.", "ask the clinic to restart that computer. If it's still "
+                "so after 10 minutes, look at its log (Clinic computer tab)."))
             for name, since in (h.get("bad_since") or {}).items():
+                if name == "oryx" and h.get("oryx") == "nobody":
+                    continue                    # nobody is signed in to Windows: the clinic is closed
                 if name in what and isinstance(since, (int, float)) and now - since >= COMPUTER_BAD_MIN * 60:
                     out[f"computer:{cid}:{name}"] = (f"{cid}: a problem on the clinic's computer",
                                                      f"{what[name][0]} Since {_since(since)}.\n\nWhat to do: {what[name][1]} "

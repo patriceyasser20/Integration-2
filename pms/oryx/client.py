@@ -1,6 +1,10 @@
 """
 Read-only client for the Oryx reporting API (Oryx API v1.3).
 
+SWITCHED OFF (Dec 30): the clinic's account was locked over it, and Profound decided not to use the API again. Nothing is
+sent to it unless ORYX_API = True (never set for a clinic; the tests answer in its place). Clinics are read through their own
+computer: pms/oryx/window.py, which is this client with everything it asks replaced.
+
   Base:   https://{ORYX_OFFICE}.myoryx.com/api/...  (or .myoryx.ca: paste the clinic's whole Oryx address)
   Login:  POST /api/auth/dso/v1/login/   {"username": ..., "password": ...}  -> the token is in "message"
   Others: send the token as the cookie  EXSessionId=<token>
@@ -43,6 +47,10 @@ FIELDS = {
     "email":    ["email", "emailAddress"],
 }
 LIST_KEYS = ("data", "rows", "results", "items", "appointments", "patients", "records", "result")
+
+
+class ApiOff(RuntimeError):
+    """Something only the Oryx API could answer, and the API isn't used."""
 
 
 def _fields(name):
@@ -329,6 +337,9 @@ class OryxClient:
         self.office = office_name(office)
         self.base = f"https://{office_host(office)}"
         self.user, self.pw = user, pw
+        self._start_empty()
+
+    def _start_empty(self):
         self._token = None
         self._lock = threading.Lock()
         self._apts = {}       # AptNum -> normalised appointment (from the latest read)
@@ -346,7 +357,9 @@ class OryxClient:
 
     # ── HTTP ────────────────────────────────────────────────────────
     def _send(self, method, path, **kw):
-        """One HTTP call. A separate method so tests can replace it."""
+        """One HTTP call, the only place that reaches the API. A separate method so tests can replace it."""
+        if getattr(config, "ORYX_API", False) is not True:
+            raise ApiOff("Oryx's API is switched off: install the Profound program on the clinic's computer.")
         try:
             return requests.request(method, self.base + path, timeout=30, **kw)
         except requests.exceptions.ConnectionError as e:
@@ -794,7 +807,11 @@ _shared = []
 
 
 def get_client():
-    """One shared client (one login) for the whole server."""
+    """One shared client for the whole server: through the clinic's computer when it has the Profound program."""
     if not _shared:
-        _shared.append(OryxClient())
+        if str(getattr(config, "AGENT_TOKEN", "") or "").strip():
+            from pms.oryx.window import OryxWindowClient
+            _shared.append(OryxWindowClient())
+        else:
+            _shared.append(OryxClient())
     return _shared[0]

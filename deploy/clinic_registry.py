@@ -42,6 +42,24 @@ def log(msg):
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
 
 
+def oryx_address(value):
+    """The clinic's own Oryx address, "abc.myoryx.ca", from whatever part of it was pasted. ValueError when it isn't one."""
+    m = re.match(r"^(?:https://)?([a-z0-9][a-z0-9-]*\.myoryx\.(?:ca|com))(?:/.*)?$", str(value or "").strip().lower())
+    if not m:
+        raise ValueError("paste the clinic's whole Oryx address, as in the browser when Oryx is open (e.g. abc.myoryx.ca)")
+    return m.group(1)
+
+
+def is_oryx(cid):
+    e = get(cid)
+    if e:
+        return e.get("pms") == "oryx"
+    try:
+        return str(effective(cid, "PMS") or "").strip().strip('"').lower() == "oryx"
+    except Exception:
+        return False
+
+
 def _prefix(cid):
     import re
     return re.sub(r"[^A-Z0-9]", "_", cid.upper()) + "__"
@@ -98,7 +116,11 @@ def add(cid, name, pms, plain, secret, who):
     if cid in existing:
         raise ValueError(f"there is already a clinic '{cid}'")
     launcher.clinic_ids({"CLINICS": ",".join(sorted(existing | {cid}))})   # checks the settings prefixes don't clash
-    for k in PMS_SECRETS[pms]:
+    # Dec 30: an Oryx clinic is read by the program on its computer: only its Oryx address is needed, no sign-in here
+    by_computer = pms == "oryx" and not any(str(secret.get(k) or "").strip() for k in PMS_SECRETS["oryx"])
+    if by_computer:
+        plain = dict(plain, ORYX_OFFICE=oryx_address(plain.get("ORYX_OFFICE")))
+    for k in () if by_computer else PMS_SECRETS[pms]:
         if pms != "opendental" and not str(secret.get(k) or "").strip():
             raise ValueError(f"{k} is needed for Oryx")
     for k in PMS_PLAIN[pms]:
@@ -116,6 +138,8 @@ def add(cid, name, pms, plain, secret, who):
         # made here and put in its install file, is how the server knows it.
         secret = dict(secret, AGENT_TOKEN=secrets.token_urlsafe(32))
         settings["CFG_OPENDENTAL_ROUTE"] = "agent"
+    if by_computer:
+        secret = {"AGENT_TOKEN": secrets.token_urlsafe(32)}
     vault.put(cid, SECRET, dict({k: str(v).strip() for k, v in secret.items() if str(v or "").strip()},
                                 WEBHOOK_SECRET=secrets.token_urlsafe(32)))
 
@@ -466,7 +490,7 @@ def _connect(cid, launcher):
     if not launcher.SERVING[0] or (c is not None and not c.problem):
         return False
     e = get(cid)
-    if not e or e.get("pms") != "opendental" or not agent_token(cid):
+    if not e or e.get("pms") not in ("opendental", "oryx") or not agent_token(cid):
         return False
     merge_into(os.environ)
     data_root = os.environ.get("DATA_ROOT") or os.environ.get("DATA_DIR") or os.path.abspath("clinic_data")
@@ -588,6 +612,8 @@ def agent_settings(cid, environ=None):
     uses comes from ("dashboard", "Render variable", "Secret File"). The token itself is never returned."""
     environ = os.environ if environ is None else environ
     route = str(effective(cid, "OPENDENTAL_ROUTE") or "cloud").strip().strip('"').lower()
+    if is_oryx(cid):                    # through its computer, or not at all (pms/oryx/window.py)
+        route = "agent" if agent_token(cid) else "cloud"
     return {"has_token": bool(str(effective(cid, "AGENT_TOKEN") or "").strip()),
             "route": route if route in AGENT_ROUTES else "cloud",
             "token_from": login_source(cid, "AGENT_TOKEN", environ),
@@ -629,7 +655,7 @@ def prepare_agent(cid, who):
     values = {}
     if not (st["token_from"] == "dashboard" and agent_token(cid)):
         values["AGENT_TOKEN"] = agent_token(cid) or secrets.token_urlsafe(32)
-    if st["route_from"] != "dashboard":             # the route set on Render is kept too, so deleting it there
+    if st["route_from"] != "dashboard" and not is_oryx(cid):             # the route set on Render is kept too, so deleting it there
         values["OPENDENTAL_ROUTE"] = st["route"]    # doesn't send the clinic back to the cloud
     if not values:
         return False

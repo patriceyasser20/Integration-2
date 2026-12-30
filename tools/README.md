@@ -40,6 +40,7 @@ it. Never paste their output into chat when it shows patient names.
 - `import_oryx_contacts.py`: ONE TIME: every Oryx patient with a phone or email becomes a GHL contact
 - `import_cards.py`: gives the imported patients a card in the pipeline
 - `oryx_date_fields.py`, `oryx_dir_check.py`, `shared_details_check.py`: read-only checks of what Oryx sends
+- `oryx_window_check.py`: on your own PC (not Render): reads Oryx through the hidden window, as the server will. Read-only, counts only
 - `oryx_statuses.py`, `oryx_visits.py`, `oryx_check_fees.py`: read-only checks of statuses, visits and fees
 - `oryx_production_fields.py`: read-only: which procedure field gives the month a procedure was done (total production)
 - `oryx_payments_check.py`: read-only: does Oryx's API give payments (money collected)? Lists the procedures report's fields and tries likely payments / collections reports

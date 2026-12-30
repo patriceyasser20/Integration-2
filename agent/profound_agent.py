@@ -14,6 +14,9 @@ WHAT IT DOES
      finished (own_moves.py), never as cancelled.
   The clinic needs no open port: the agent always calls the server, never the other way round.
 
+AN ORYX CLINIC ("pms": "oryx" and "office": "abc.myoryx.ca" in agent.json, Dec 30) has none of that: the program keeps the hidden
+Oryx window (oryx_window.py) and answers the server's questions from it. It only reads Oryx; everything else is refused.
+
 RUN
   ProfoundAgent.exe           double-clicked outside its folder: the setup (installer.py, setup_window.py)
   ProfoundAgent.exe check     checks the database, the Open Dental sign-in and the server, then stops
@@ -30,6 +33,8 @@ import json
 import logging
 import logging.handlers
 import os
+import re
+import secrets
 import signal
 import socket
 import sys
@@ -56,8 +61,12 @@ try:
     import notice
 except ImportError:
     from agent import notice
+try:
+    import oryx_window
+except ImportError:
+    from agent import oryx_window
 
-VERSION = "0.7.6"
+VERSION = "0.7.9"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -65,6 +74,8 @@ DEFAULTS = {
     "server": "https://profound-connector.onrender.com",
     "clinic": "",
     "agent_token": "",
+    "pms": "opendental",         # or "oryx", then with "office": the address the clinic opens Oryx at (abc.myoryx.ca)
+    "office": "",
     "watch_seconds": 5,          # how often changed appointments are looked for
     "full_scan_seconds": 60,     # how often deleted appointments are looked for
     "days_back": 1,
@@ -78,13 +89,35 @@ DEFAULTS = {
 REQUIRED = ("server", "clinic", "agent_token")
 
 
+def computer_id():
+    """This computer's own number, made once. With its name: copies of one Windows installation share the file."""
+    path = os.path.join(HERE, "computer.id")
+    try:
+        with open(path, encoding="ascii") as f:
+            number = f.read().strip()
+    except (OSError, ValueError):
+        number = ""
+    if not re.fullmatch(r"[0-9a-f]{16}", number):
+        number = secrets.token_hex(8)
+        try:
+            with open(path, "w", encoding="ascii") as f:
+                f.write(number)
+        except OSError:
+            number = "0" * 16                                # can't be kept: its name alone
+    return number + "-" + re.sub(r"[^A-Za-z0-9_.-]", "", socket.gethostname())[:60]
+
+
+def is_oryx(cfg):
+    return str(cfg.get("pms") or "").strip().lower() == "oryx"
+
+
 def load_config(path=None):
     path = path or os.path.join(HERE, "agent.json")
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     cfg = dict(DEFAULTS)
     cfg.update({k: v for k, v in data.items() if v not in (None, "")})
-    missing = [k for k in REQUIRED if not str(cfg.get(k, "")).strip()]
+    missing = [k for k in REQUIRED + (("office",) if is_oryx(cfg) else ()) if not str(cfg.get(k, "")).strip()]
     if missing:
         raise SystemExit(f"agent.json is missing: {', '.join(missing)}")
     cfg["_path"] = path
@@ -197,6 +230,7 @@ class Agent:
         self.agent_headers = {"X-Agent-Token": cfg["agent_token"], "X-Agent-Version": VERSION,
                               "X-Agent-Computer": socket.gethostname(),
                               "X-Agent-Writes": "program"}      # for a server from Dec 22, which asks before sending whole jobs
+        self.agent_headers["X-Agent-Id"] = computer_id()    # an Oryx clinic has several computers; one is in charge
         self.stop = threading.Event()
         self.since = None            # appointments changed after this (Open Dental's own clock)
         self.recent = {}             # AptNum -> DateTStamp already told to the server
@@ -205,7 +239,13 @@ class Agent:
         self.pending_deleted = set()
         self.last_full = 0.0          # the last look for deleted appointments
         self.pool = ThreadPoolExecutor(max_workers=int(cfg.get("workers", 4)))
-        self.reader = make_reader(cfg)
+        installed = is_oryx(cfg) and self.installed()          # the service has no screen: the window's own folder and "host"
+        self.oryx = oryx_window.OryxWindow(cfg["office"], on_ready=self.oryx_ready, on_change=self.oryx_changed, folder=oryx_window.home() if installed else "",
+                                           bundled=_packed, state_file=os.path.join(HERE, "oryx.state") if installed else ""
+                                           ) if is_oryx(cfg) else None
+        if self.oryx:
+            self.agent_headers["X-Agent-Oryx"] = self.oryx.state
+        self.reader = None if self.oryx else make_reader(cfg)
         self.exit_code = 0            # 3 after an update: the Windows service starts the new program
         self.health = None            # health.Health while running (Dec 20)
         self._updating_to = ""            # the version being downloaded (update progress)
@@ -224,6 +264,8 @@ class Agent:
 
     def run_job(self, job):
         """One request of the server. An appointment the program is moving is answered as it was before the move."""
+        if self.oryx:
+            return self.oryx.answer(job)
         res = self._run_job(job)
         if (str(job.get("method", "GET")).upper() == "GET" and res.get("status") == 200
                 and str(job.get("path", "")).startswith("/appointments") and self.moves.moves):
@@ -334,7 +376,7 @@ class Agent:
         r.raise_for_status()
         jobs = (r.json() or {}).get("jobs") or []
         for job in jobs:
-            if str(job.get("path", "")) == "/profound/job":
+            if str(job.get("path", "")) == "/profound/job" and not self.oryx:
                 self.job_pool.submit(lambda j=job, t=time.time(): self.post_result(self.run_program_job(j, t)))
             else:
                 self.pool.submit(lambda j=job: self.post_result(self.run_job(j)))
@@ -394,11 +436,48 @@ class Agent:
         self.hidden.lock.release()
         return False
 
-    def hidden_ready(self):
+    def new_office(self, office):
+        """The server says the clinic's Oryx address with every report. Another one: used now, and kept for the next start, so
+        nothing has to be installed again. Only an address of Oryx itself: the clinic's sign-in is typed there."""
+        if not self.oryx or not isinstance(office, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.myoryx\.(ca|com)", office) or office == self.cfg["office"]:
+            return
+        log.info(f"The clinic's Oryx address is now {office}.")
+        self.cfg["office"] = office
+        path = self.cfg["_path"]
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            data["office"] = office
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(path + ".new", path)
+        except (OSError, ValueError) as e:
+            log.warning(f"The new address couldn't be kept ({type(e).__name__}); the server says it again after a restart.")
+        self.oryx.move(office)
+
+    def oryx_changed(self, state):
+        """How Oryx is on this computer goes with every call. A change is said at once: another computer may have to take over."""
+        self.agent_headers["X-Agent-Oryx"] = state
+
+        def say():
+            try:
+                self.hello()
+            except (requests.RequestException, ValueError):
+                pass                                         # it goes with the next call
+        threading.Thread(target=say, name="oryx-state", daemon=True).start()
+
+    def oryx_ready(self):
+        """Oryx can be read (again): the server looks at once, not on its next try."""
+        try:
+            self.hidden_ready("Oryx is ready")
+        except (requests.RequestException, ClinicRemoved):
+            pass                                             # the server finds out by itself
+
+    def hidden_ready(self, why="Open Dental is ready"):
         """Open Dental is ready for jobs: what waited for it is written now. The server hears one "back" in 20 seconds."""
         self.stop.wait(max(0.0, self.back_at + 21 - time.time()))
         if not self.stop.is_set():
-            self.say_back("Open Dental is ready")
+            self.say_back(why)
 
     def jobs_loop(self):
         delay = 2
@@ -662,7 +741,7 @@ class Agent:
         return getattr(sys, "frozen", False) and os.path.normcase(HERE) == os.path.normcase(installer.INSTALL_DIR)
 
     def hello(self):
-        r = self.http.get(self.server + "/agent/hello", headers=self.agent_headers, timeout=20)
+        r = self.http.get(self.server + "/agent/hello", headers=dict(self.agent_headers), timeout=20)
         return r.status_code, (r.json() if r.headers.get("content-type", "").startswith("application/json") else {})
 
     def run(self):
@@ -675,9 +754,12 @@ class Agent:
         handler = _HealthErrors(self.health)
         log.addHandler(handler)
         threads = [threading.Thread(target=self.jobs_loop, name="jobs", daemon=True),
-                   threading.Thread(target=self.watch_loop, name="watch", daemon=True),
                    threading.Thread(target=self.health.loop, args=(self.stop,), name="health", daemon=True)]
-        if self.hidden.enabled():
+        if self.oryx:
+            threads.append(threading.Thread(target=self.oryx.keep_loop, args=(self.stop,), name="oryx", daemon=True))
+        else:
+            threads.append(threading.Thread(target=self.watch_loop, name="watch", daemon=True))
+        if self.hidden.enabled() and not self.oryx:
             threads.append(threading.Thread(target=self.hidden.keep_loop, args=(self.stop, self.hidden_ready),
                                             name="opendental", daemon=True))
         if self.installed():
@@ -689,7 +771,10 @@ class Agent:
             self.stop.wait(1)
         self.pool.shutdown(wait=False)
         self.job_pool.shutdown(wait=False)
-        if self.hidden.enabled():
+        for t in threads:
+            if t.name == "oryx":
+                t.join(12)                       # its window closes properly
+        if self.hidden.enabled() and not self.oryx:
             self.hidden.ask_to_stop()            # the hidden Open Dental closes properly
         log.info("Profound Agent stopped")
         try:
@@ -908,6 +993,10 @@ def check(agent):
         print(("  OK    " if good else "  FAIL  ") + text)
 
     print(f"Profound Agent {VERSION} - checking (settings: {agent.cfg['_path']})")
+    if agent.oryx:
+        there = os.path.exists(agent.oryx.command[0])
+        line(there, "the Oryx window is here" if there else "ProfoundOryx.exe isn't here (agent\\oryx\\build.cmd makes it)")
+        return _check_server(agent, line) and ok
     try:
         if not agent.reader:
             raise RuntimeError("no database user in agent.json: open the Profound program to set it up")
@@ -924,11 +1013,17 @@ def check(agent):
         line(False, f"Open Dental's database can't be read ({type(e).__name__}: {str(e)[:150]})")
     line(agent.hidden.enabled(), "the Open Dental sign-in is kept on this computer" if agent.hidden.enabled() else
          "no Open Dental sign-in here (only the installed copy has one): open the Profound program to give it")
+    return _check_server(agent, line) and ok
+
+
+def _check_server(agent, line):
+    good = True
     try:
         code, body = agent.hello()
+        good = code == 200
         if code == 200:
             line(True, f"the server knows this agent (clinic '{body.get('clinic')}', route '{body.get('route')}')")
-            if body.get("route") == "cloud":
+            if body.get("route") == "cloud" and not agent.oryx:
                 print("        note: the server still uses Open Dental's cloud for this clinic (it changes by itself once "
                       "this computer is connected)")
         elif code == 401:
@@ -936,9 +1031,9 @@ def check(agent):
         else:
             line(False, f"the server answered {code} (is 'clinic' right in agent.json?)")
     except requests.RequestException as e:
+        good = False
         line(False, f"the server can't be reached at {agent.server} ({type(e).__name__})")
-    print("Everything works." if ok else "Something needs fixing (see FAIL above).")
-    return ok
+    return good
 
 
 def main(argv=None):
@@ -1004,10 +1099,13 @@ def main(argv=None):
     if a.command in ("run", "check"):
         if a.command == "run":
             setup_logging()
-        auto_setup_database(cfg)
+        if not is_oryx(cfg):
+            auto_setup_database(cfg)
     agent = Agent(cfg)
     if a.command == "check":
-        return 0 if check(agent) else 1
+        good = check(agent)
+        print("Everything works." if good else "Something needs fixing (see FAIL above).")
+        return 0 if good else 1
     if a.command == "setup-database":
         return 0 if setup_database(cfg) else 1
     if a.command == "once":

@@ -24,9 +24,8 @@ form.addclinic:has(select[name=pms] option[value=ghl_only]:checked) #fs-oryx { d
 <p class="small muted" style="margin:0">Nothing to type here. Next, you download the Profound program for the clinic's Open Dental computer.</p>
 </fieldset>
 <fieldset class="card" id="fs-oryx" style="max-width:480px"><legend><b>Oryx</b></legend>
-<label class="field"><span>Office</span><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}"></label>
-<label class="field"><span>API user name</span><input name="ORYX_USERNAME" autocomplete="off"></label>
-<label class="field"><span>API password</span><div class="pw"><input name="ORYX_PASSWORD" type="password" autocomplete="new-password"><button type="button" class="show" data-show>Show</button></div></label>
+<label class="field"><span>The clinic's Oryx address</span><input name="ORYX_OFFICE" value="{{ f.ORYX_OFFICE or '' }}" placeholder="abc.myoryx.ca" autocomplete="off"></label>
+<p class="small muted" style="margin:0">As in the browser when the clinic has Oryx open. No password is needed here: next, you download the Profound program for one of the clinic's computers, and the clinic signs in to Oryx there.</p>
 </fieldset>
 <button type="submit">Save and continue</button>
 </form>

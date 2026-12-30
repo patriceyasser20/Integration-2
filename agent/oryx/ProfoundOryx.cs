@@ -13,6 +13,26 @@ no key for us). Built by build.cmd with the C# compiler that comes with Windows 
         closed, only moved; once somebody signed in it's gone again.
         What was typed there is kept once Oryx accepted it (class SignIn), and used when Oryx signs us out: ONE try, never a
         second one with the same sign-in, so Oryx doesn't lock the account. If that doesn't work the box opens.
+    ProfoundOryx.exe serve --office <address>
+        Hidden, and working for the clinic program (agent/oryx_window.py), which starts it. Lines of text both ways:
+            in    7 day 2026-12-29        one day's appointments, cut down to what the sync needs (cut() in oryx_page.js)
+                  8 patient 18474         one patient's appointments
+                  9 chairs                the chairs
+                  stop
+            out   7 200 [...]             Oryx's number and the rows. 401: nobody is signed in, 0: not ready yet,
+                                          504: no answer in time, 598 / 599: an answer that can't be used
+                  - state in              starting | in | out | box (a person has to sign in: the box is open)
+        It ends when the clinic program ends. Its report is oryx.log in the folder below, not on the Desktop.
+    ProfoundOryx.exe host --office <address>
+        What the clinic program starts when it's the Windows service, which has no screen: the same lines as "serve". It starts
+        "serve" on the screen of whoever is signed in to Windows, with that person's own rights, and passes the lines on through
+        a pipe only that person and Windows can open. When the person signs out it waits for the next one. Two more states:
+        nobody (nobody is signed in to Windows) and runtime (this computer has no WebView2, Microsoft's Edge part).
+        --here: on this same screen, without the service (for trying it out).
+    ProfoundOryx.exe runtime
+        Code 0 when this computer has WebView2, 3 when it doesn't. Shows nothing.
+    ProfoundOryx.exe away
+        For the uninstaller (the service): the signed-in person's window forgets its sign-in ("forget", without a message).
     ProfoundOryx.exe stop
         Ends the hidden one.
     ProfoundOryx.exe forget
@@ -27,9 +47,13 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Globalization;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -41,7 +65,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Profound Oryx window")]
 [assembly: AssemblyCompany("Profound Marketing")]
 [assembly: AssemblyProduct("Profound program")]
-[assembly: AssemblyVersion("0.2.2.0")]
+[assembly: AssemblyVersion("0.4.1.0")]
 
 static class Program
 {
@@ -58,32 +82,52 @@ static class Program
         try { SetProcessDPIAware(); } catch (Exception) { }
         Application.EnableVisualStyles();
         string what = args.Length > 0 ? args[0] : "";
+        quiet = Array.IndexOf(args, "--quiet") > 0;
+        if (what == "runtime") return Runtime() ? 0 : 3;
+        if (what == "away") return Host.Away();
+        if (what == "host")
+        {
+            string at = "";
+            for (int i = 1; i < args.Length - 1; i++) if (args[i] == "--office") at = Office(args[i + 1]);
+            return at == "" ? 2 : new Host(at, Array.IndexOf(args, "--here") > 0).Run();
+        }
         if (what == "stop" || what == "forget") Stop();
         bool first;
         using (Mutex one = new Mutex(true, "Local\\ProfoundOryxWindow", out first))
         {
             if (!first && (what == "stop" || what == "forget")) first = Ended(one);
+            if (!first && what == "serve") return 4;       // nobody reads a message box there
             if (!first) return Say("The Oryx window is open or running hidden already.\n\nTo end the hidden one: ProfoundOryx.exe stop", 1);
             if (what == "forget") return Forget();
             if (what == "stop") return Say("The Oryx program is stopped.", 0);
             string office = "";
+            string pipe = "";
             List<string> days = new List<string>();
             for (int i = 1; i < args.Length - 1; i++)
             {
                 DateTime d;
                 if (args[i] == "--office") office = Office(args[i + 1]);
+                if (args[i] == "--pipe" && Regex.IsMatch(args[i + 1], "^ProfoundOryx-[0-9a-f]{32}$")) pipe = args[i + 1];
                 if (args[i] != "--day") continue;
                 if (!DateTime.TryParseExact(args[i + 1], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
                     return Say("Write the day like this: --day 2027-11-25", 2);
                 days.Add(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
             }
-            if ((what != "look" && what != "hidden") || office == "")
+            if ((what != "look" && what != "hidden" && what != "serve") || office == "")
                 return Say("Start it like this, with the clinic's own Oryx address:\n\nProfoundOryx.exe look --office abc.myoryx.ca", 2);
-            try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
-            catch (Exception) { return Say("This computer doesn't have Microsoft Edge WebView2. Install \"Evergreen WebView2 Runtime\" from Microsoft, then try again.", 3); }
-            Application.Run(new Window(office, days, what == "hidden"));
+            if (!Runtime())
+            { if (what == "serve") return 3; return Say("This computer doesn't have Microsoft Edge WebView2. Install \"Evergreen WebView2 Runtime\" from Microsoft, then try again.", 3); }
+            Application.Run(new Window(office, days, what != "look", what == "serve", pipe));
             return 0;
         }
+    }
+
+    static bool quiet;                    // --quiet: no message box
+
+    static bool Runtime()
+    {
+        try { return !string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()); }
+        catch (Exception) { return false; }
     }
 
     public const string StopName = "Local\\ProfoundOryxStop";
@@ -116,7 +160,7 @@ static class Program
 
     static int Say(string text, int code)
     {
-        MessageBox.Show(text, "Profound", MessageBoxButtons.OK, code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        if (!quiet) MessageBox.Show(text, "Profound", MessageBoxButtons.OK, code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         return code;
     }
 }
@@ -129,14 +173,15 @@ class Window : Form
     readonly WebView2 web = new WebView2();
     readonly TextBox said = new TextBox();
     readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
-    readonly string report = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Profound Oryx look.txt");
+    readonly string report;
     readonly string times = Path.Combine(Program.Folder, "signed_in.txt");   // when this sign-in began and was last seen
     string auth = "";                     // "", "in", "out", "unknown": what was last heard
     bool known;                           // signed in or out has been said once
     bool signedIn;
     DateTime asked = DateTime.MinValue, looked = DateTime.MinValue, watched = DateTime.MinValue, today = DateTime.MinValue, noAnswer = DateTime.MinValue;
 
-    readonly bool hidden;
+    readonly bool hidden, serve;
+    readonly string pipe;                 // serve: the host's pipe; "" = the lines come and go as this program's own input and output
     readonly float k = 1;                 // the screen's size setting (1.25 at 125%)
     readonly EventWaitHandle stop;
     readonly Panel head = new Panel();
@@ -149,11 +194,16 @@ class Window : Form
     DateTime loadAgain = DateTime.MaxValue;
     Point held;
 
-    public Window(string office, List<string> days, bool hidden)
+    public Window(string office, List<string> days, bool hidden, bool serve, string pipe)
     {
         this.office = office;
+        SignIn.Office = office;
         this.days = days;
         this.hidden = hidden;
+        this.serve = serve;
+        this.pipe = pipe;
+        report = serve ? Path.Combine(Program.Folder, "oryx.log")
+                       : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Profound Oryx look.txt");
         Text = hidden ? "Profound notice" : "Profound: Oryx (test, only reads)";
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
         using (Graphics g = CreateGraphics()) k = Math.Max(1, g.DpiX / 96f);
@@ -190,7 +240,7 @@ class Window : Form
             Controls.Add(web); Controls.Add(said);
             web.BringToFront();
         }
-        Load += delegate { Start(); };
+        Load += delegate { if (serve) Serve(); Start(); };
         FormClosing += Closing_;
         clock.Interval = 1000;
         clock.Tick += delegate { Tick(); };
@@ -233,6 +283,86 @@ class Window : Form
         }
         else Away();
         Line(open ? "The sign-in box is open, bottom right." : "The sign-in box is gone: hidden again.");
+    }
+
+    // ---- serve: the clinic program's questions
+    readonly Dictionary<string, DateTime> waiting = new Dictionary<string, DateTime>();
+    Stream answers;
+    string toldState = "";
+    const int ANSWER_SECONDS = 30;
+
+    void Serve()
+    {
+        Stream questions;
+        if (pipe != "")
+        {
+            NamedPipeClientStream p = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);
+            try { p.Connect(15000); } catch (Exception) { stopping = true; Close(); return; }
+            questions = answers = p;
+        }
+        else { answers = Console.OpenStandardOutput(); questions = Console.OpenStandardInput(); }
+        StreamReader from = new StreamReader(questions, new UTF8Encoding(false));
+        Thread t = new Thread(delegate()
+        {
+            string line;
+            do
+            {
+                try { line = from.ReadLine(); } catch (Exception) { line = null; }
+                string l = line;
+                try { BeginInvoke((MethodInvoker)delegate { Asked(l); }); } catch (Exception) { return; }     // the window is gone
+            } while (line != null);
+        });
+        t.IsBackground = true;
+        t.Start();
+        TellState();
+    }
+
+    void Tell(string line)
+    {
+        byte[] b = new UTF8Encoding(false).GetBytes(line + "\n");
+        try { answers.Write(b, 0, b.Length); answers.Flush(); }
+        catch (Exception) { stopping = true; Close(); }        // the clinic program is gone
+    }
+
+    void TellState()
+    {
+        if (!serve || answers == null) return;
+        string now = signedIn ? "in" : boxOpen ? "box" : known ? "out" : "starting";
+        if (now != toldState) { toldState = now; Tell("- state " + now); }
+    }
+
+    static readonly Regex Ask1 = new Regex(@"^(\d{1,12}) (?:(day) (\d{4}-\d\d-\d\d)|(patient) (\d{1,12})|(chairs))$");
+
+    void Asked(string line)
+    {
+        if (line == null) { stopping = true; Close(); }
+        if (line == null || line == "") return;
+        if (line == "stop") { stopping = true; Close(); return; }
+        Match m = Ask1.Match(line);
+        if (!m.Success) return;
+        string id = m.Groups[1].Value;
+        if (!signedIn) { Tell(id + (known ? " 401" : " 0")); return; }
+        waiting[id] = DateTime.Now;
+        string what = m.Groups[2].Value + m.Groups[4].Value + m.Groups[6].Value, arg = m.Groups[3].Value + m.Groups[5].Value;
+        Ask("give('" + id + "', '" + what + "', '" + arg + "')");
+    }
+
+    /* "7 200 [...]" from the page */
+    void Answered(string text)
+    {
+        int i = text.IndexOf(' ');
+        if (i < 1 || !waiting.Remove(text.Substring(0, i))) return;
+        if (text.IndexOf('\n') >= 0) text = text.Substring(0, i) + " 598";
+        Tell(text);
+        string code = text.Substring(i + 1);
+        if (code == "401" || code == "403" || code == "440") asked = DateTime.MinValue;       // signed out? looked at right now
+    }
+
+    void Late()
+    {
+        List<string> late = new List<string>();
+        foreach (KeyValuePair<string, DateTime> w in waiting) if ((DateTime.Now - w.Value).TotalSeconds > ANSWER_SECONDS) late.Add(w.Key);
+        foreach (string id in late) { waiting.Remove(id); Tell(id + " 504"); }
     }
 
     // ---- the saved sign-in. One try each time Oryx signs us out; anything unexpected opens the box
@@ -347,6 +477,7 @@ class Window : Form
     {
         DateTime now = DateTime.Now;
         if (hidden && stop.WaitOne(0)) { stopping = true; Close(); return; }
+        if (serve) { Late(); TellState(); }
         if (hidden && !boxOpen) Away();   // screens may have been plugged in or out
         if (now >= loadAgain)
         {
@@ -361,7 +492,7 @@ class Window : Form
             watched = now;
             foreach (string d in days) Ask("watch('" + d + "')");
         }
-        if (signedIn && (now - today).TotalSeconds >= 60) { today = now; Ask("watch('" + Day(now) + "')"); }
+        if (!serve && signedIn && (now - today).TotalSeconds >= 60) { today = now; Ask("watch('" + Day(now) + "')"); }
         if (signedIn && (now - looked).TotalMinutes >= 30)
         {
             looked = now;
@@ -377,7 +508,8 @@ class Window : Form
         try { text = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (text == null) return;
         if (text.StartsWith("profound:line:")) Line(text.Substring(14));
-        else if (text.StartsWith("profound:auth:")) Auth(text.Substring(14));
+        else if (text.StartsWith("profound:auth:")) { Auth(text.Substring(14)); TellState(); }
+        else if (serve && text.StartsWith("profound:answer:")) Answered(text.Substring(16));
         else if (text == "profound:signin:sent") { sentAt = DateTime.Now; Line("Oryx signed us out: signing in with the saved sign-in."); }
         else if (text == "profound:signin:noform") SignIn.Tried = false;      // nothing was sent
         else if (text.StartsWith("profound:typed:") && boxOpen && text.Length < 1000) { typed = text.Substring(15); typedAt = DateTime.Now; }
@@ -416,6 +548,7 @@ class Window : Form
         signedIn = true;
         Remember(!kept);
         looked = DateTime.Now;
+        if (serve) return;                // it's asked what the server needs; nothing is counted for a report
         Ask("session()");
         for (int i = 0; i < DAYS; i++) Ask("day('" + Day(DateTime.Now.AddDays(i)) + "')");
     }
@@ -466,7 +599,11 @@ class Window : Form
     {
         string line = DateTime.Now.ToString("ddd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text + Environment.NewLine;
         said.AppendText(line);
-        try { File.AppendAllText(report, line, Encoding.UTF8); } catch (Exception) { }     // the window still shows it
+        try
+        {
+            if (serve && File.Exists(report) && new FileInfo(report).Length > 500000) { File.Copy(report, report + ".old", true); File.Delete(report); }
+            File.AppendAllText(report, line, Encoding.UTF8);
+        } catch (Exception) { }     // the window still shows it
     }
 }
 
@@ -502,11 +639,18 @@ static class SignIn
         catch (Exception) { return false; }     // none yet, or another Windows user's
     }
 
+    /* the clinic's Oryx address: it can be changed on the dashboard, and each address gets its own one try */
+    public static string Office = "";
+
     /* sent once and not accepted (yet). Only a sign-in that worked takes it away */
     public static bool Tried
     {
-        get { return File.Exists(Mark); }
-        set { if (value) File.WriteAllText(Mark, "1"); else try { File.Delete(Mark); } catch (Exception) { } }
+        get
+        {
+            try { string t = File.ReadAllText(Mark).Trim(); return t == "1" || t == Office; }      // "1": from before 0.4.1
+            catch (Exception) { return File.Exists(Mark); }
+        }
+        set { if (value) File.WriteAllText(Mark, Office); else try { File.Delete(Mark); } catch (Exception) { } }
     }
 
     /* Oryx signs us out again and again: 3 times in an hour is enough, a person has to look */
@@ -565,5 +709,273 @@ static class Head
             g.DrawString(text, title, b1, x - 2 * k, 33 * k);
             g.DrawString("This computer remembers it for next time.", line, b2, x - 2 * k, 57 * k);
         }
+    }
+}
+
+/* The Windows service's end (see "host" at the top). A service has no screen, so the window is started on the screen of whoever
+   is signed in to Windows. Every line is passed on as it is: nothing is read, kept or written down here. */
+class Host
+{
+    readonly string office;
+    readonly bool here;
+    readonly object mouth = new object(), hand = new object();
+    readonly Stream answers = Console.OpenStandardOutput();
+    readonly HashSet<string> left = new HashSet<string>();     // questions the window hasn't answered yet
+    readonly ManualResetEvent over = new ManualResetEvent(false);
+    Stream window;                                            // to the window, while there is one
+    string state = "";
+
+    public Host(string office, bool here) { this.office = office; this.here = here; }
+
+    void Tell(string line)
+    {
+        byte[] b = new UTF8Encoding(false).GetBytes(line + "\n");
+        try { lock (mouth) { answers.Write(b, 0, b.Length); answers.Flush(); } }
+        catch (Exception) { over.Set(); }                      // the clinic program is gone
+    }
+
+    void State(string now) { if (state != now) { state = now; Tell("- state " + now); } }
+
+    public int Run()
+    {
+        Thread t = new Thread(Listen);
+        t.IsBackground = true;
+        t.Start();
+        State("starting");
+        while (!over.WaitOne(0))
+        {
+            int code = Once();
+            Drop();
+            if (over.WaitOne(0)) break;
+            State(code == NOBODY ? "nobody" : code == 3 ? "runtime" : "starting");
+            over.WaitOne(code == NOBODY ? 3000 : code == 3 ? 60000 : 10000);
+        }
+        return 0;
+    }
+
+    /* the clinic program's lines; no more of them = it ended */
+    void Listen()
+    {
+        StreamReader from = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+        while (true)
+        {
+            string line;
+            try { line = from.ReadLine(); } catch (Exception) { line = null; }
+            if (line == null || line == "stop") { over.Set(); return; }
+            int i = line.IndexOf(' ');
+            string id = i > 0 ? line.Substring(0, i) : "";
+            if (id == "") continue;
+            bool sent = false;
+            lock (hand)
+            {
+                if (window != null)
+                {
+                    left.Add(id);
+                    sent = Put(line);
+                    if (!sent) left.Remove(id);
+                }
+            }
+            if (!sent) Tell(id + " 0");
+        }
+    }
+
+    bool Put(string line)
+    {
+        byte[] b = new UTF8Encoding(false).GetBytes(line + "\n");
+        try { window.Write(b, 0, b.Length); window.Flush(); return true; }
+        catch (Exception) { return false; }
+    }
+
+    /* the window ended: what it hasn't answered is answered now */
+    void Drop()
+    {
+        string[] ids;
+        lock (hand) { window = null; ids = new List<string>(left).ToArray(); left.Clear(); }
+        foreach (string id in ids) Tell(id + " 0");
+    }
+
+    const int NOBODY = -1;
+
+    /* one window, from its start to its end: its exit code, or NOBODY */
+    int Once()
+    {
+        int session = 0;
+        IntPtr token = IntPtr.Zero;
+        if (!here)
+        {
+            session = Screens.Active(-1);
+            if (session < 0 || !Screens.WTSQueryUserToken(session, out token)) return NOBODY;
+        }
+        byte[] r = new byte[16];
+        using (RandomNumberGenerator g = RandomNumberGenerator.Create()) g.GetBytes(r);
+        string name = "ProfoundOryx-" + BitConverter.ToString(r).Replace("-", "").ToLowerInvariant();
+        Child p = null;
+        try
+        {
+            using (NamedPipeServerStream pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, Allowed(token)))
+            {
+                string exe = Assembly.GetExecutingAssembly().Location;
+                string cmd = "serve --office " + office + " --pipe " + name;
+                if (here) p = new Child(Process.Start(new ProcessStartInfo(exe, cmd) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) }));
+                else p = Screens.Start(token, exe, cmd);
+                if (p == null) return 1;
+                IAsyncResult w = pipe.BeginWaitForConnection(null, null);
+                DateTime until = DateTime.Now.AddSeconds(30);
+                while (!w.AsyncWaitHandle.WaitOne(200))
+                {
+                    if (p.Ended(0)) return p.Code;        // 3: no WebView2. 4: a window is open there already
+                    if (DateTime.Now > until || over.WaitOne(0)) { End(p, 0); return 1; }
+                }
+                pipe.EndWaitForConnection(w);
+                int who;
+                if (!Screens.GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out who) || who != p.Id) { End(p, 0); return 1; }     // not our window
+                lock (hand) window = pipe;
+                Thread t = new Thread(delegate() { Hear(pipe); });
+                t.IsBackground = true;
+                t.Start();
+                int since = 0;
+                while (!t.Join(1000) && !over.WaitOne(0))
+                {
+                    // another person took over the screen (Switch user): the window goes with them, unless it's working where it is
+                    since = !here && state != "in" && Screens.Active(session) != session && Screens.Active(session) >= 0 ? since + 1 : 0;
+                    if (since >= 10) break;
+                }
+                lock (hand) Put("stop");
+                End(p, 8000);
+                return p.Code == 3 ? 3 : 0;
+            }
+        }
+        catch (Exception) { if (p != null) End(p, 0); return 1; }
+        finally { if (token != IntPtr.Zero) Screens.CloseHandle(token); if (p != null) p.Dispose(); }
+    }
+
+    /* the window's lines, passed on */
+    void Hear(Stream pipe)
+    {
+        StreamReader from = new StreamReader(pipe, new UTF8Encoding(false));
+        while (true)
+        {
+            string line;
+            try { line = from.ReadLine(); } catch (Exception) { line = null; }
+            if (line == null) return;
+            if (line.StartsWith("- state ")) { State(line.Substring(8)); continue; }
+            int i = line.IndexOf(' ');
+            if (i < 1) continue;
+            bool mine;
+            lock (hand) mine = left.Remove(line.Substring(0, i));
+            if (mine) Tell(line);
+        }
+    }
+
+    static void End(Child p, int wait) { if (!p.Ended(wait)) { p.Kill(); p.Ended(3000); } }
+
+    /* the pipe: Windows itself and the person whose screen it is, nobody else and nothing over the network */
+    static PipeSecurity Allowed(IntPtr token)
+    {
+        PipeSecurity s = new PipeSecurity();
+        s.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
+        s.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        if (token != IntPtr.Zero)
+            using (WindowsIdentity person = new WindowsIdentity(token))
+                s.AddAccessRule(new PipeAccessRule(person.User, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        return s;
+    }
+
+    public static int Away()
+    {
+        IntPtr token;
+        int session = Screens.Active(-1);
+        if (session < 0 || !Screens.WTSQueryUserToken(session, out token)) return 0;
+        try
+        {
+            Child p = Screens.Start(token, Assembly.GetExecutingAssembly().Location, "forget --quiet");
+            if (p == null) return 1;
+            End(p, 20000);
+            p.Dispose();
+            return 0;
+        }
+        finally { Screens.CloseHandle(token); }
+    }
+}
+
+/* A program that was started, by the handle Windows gave for it (its code can be read however fast it ended) */
+class Child : IDisposable
+{
+    [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr h, int ms);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int code);
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, int code);
+    readonly IntPtr h;
+    readonly Process of;                                       // keeps the handle open when it's its own
+    public readonly int Id;
+    public Child(IntPtr handle, int id) { h = handle; Id = id; }
+    public Child(Process p) { of = p; h = p.Handle; Id = p.Id; }
+    public bool Ended(int wait) { return WaitForSingleObject(h, wait) == 0; }
+    public int Code { get { int c; return GetExitCodeProcess(h, out c) ? c : 1; } }
+    public void Kill() { TerminateProcess(h, 1); }
+    public void Dispose() { if (of != null) of.Dispose(); else Screens.CloseHandle(h); }
+}
+
+/* The screens of this computer, and starting something on one of them (as agent/screen/ProfoundNotice.cs does) */
+static class Screens
+{
+    [StructLayout(LayoutKind.Sequential)] struct WTS_SESSION_INFO { public int SessionId; public IntPtr Name; public int State; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO
+    {
+        public int cb; public string lpReserved, lpDesktop, lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr list, out int count);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+    [DllImport("wtsapi32.dll", SetLastError = true)] public static extern bool WTSQueryUserToken(int session, out IntPtr token);
+    [DllImport("kernel32.dll")] static extern int WTSGetActiveConsoleSessionId();
+    [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
+    [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr env);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out int id);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessAsUser(IntPtr token, string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags,
+                                           IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+    /* a screen somebody is using: `mine` if it still is one, else the computer's own, else a remote one. -1: none */
+    public static int Active(int mine)
+    {
+        IntPtr list; int count, found = -1;
+        if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out list, out count)) return -1;
+        try
+        {
+            int console = WTSGetActiveConsoleSessionId(), size = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
+            for (int i = 0; i < count; i++)
+            {
+                WTS_SESSION_INFO s = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(list.ToInt64() + i * size), typeof(WTS_SESSION_INFO));
+                IntPtr token;
+                if (s.State != 0 /* active */ || s.SessionId == 0 || !WTSQueryUserToken(s.SessionId, out token)) continue;     // the sign-in screen has no person
+                CloseHandle(token);
+                if (s.SessionId == mine) return mine;
+                if (found < 0 || s.SessionId == console) found = s.SessionId;
+            }
+        }
+        finally { WTSFreeMemory(list); }
+        return found;
+    }
+
+    /* with that person's rights, never the service's own */
+    public static Child Start(IntPtr token, string exe, string args)
+    {
+        IntPtr env = IntPtr.Zero;
+        try
+        {
+            if (!CreateEnvironmentBlock(out env, token, false)) return null;      // without it the window wouldn't find the person's own folder
+            STARTUPINFO si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.lpDesktop = @"winsta0\default";
+            PROCESS_INFORMATION pi;
+            if (!CreateProcessAsUser(token, exe, new StringBuilder("\"" + exe + "\" " + args), IntPtr.Zero, IntPtr.Zero, false,
+                                     0x00000400 /* CREATE_UNICODE_ENVIRONMENT */, env, Path.GetDirectoryName(exe), ref si, out pi)) return null;
+            CloseHandle(pi.hThread);
+            return new Child(pi.hProcess, pi.dwProcessId);
+        }
+        finally { if (env != IntPtr.Zero) DestroyEnvironmentBlock(env); }
     }
 }

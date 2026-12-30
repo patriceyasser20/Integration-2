@@ -75,7 +75,8 @@ need = {"CFG_PMS": "opendental", "CFG_GHL_AUTH": "app", "GHL_LOCATION_ID": "L", 
 check("without a key and without its computer's token: not enough", launcher.missing_settings(need) == ["OPENDENTAL_CUSTOMER_KEY"])
 check("with its computer's token: enough", launcher.missing_settings(dict(need, AGENT_TOKEN="T")) == [])
 check("with a key, as before: enough", launcher.missing_settings(dict(need, OPENDENTAL_CUSTOMER_KEY="K")) == [])
-check("Oryx still needs its login, token or not", "ORYX_PASSWORD" in launcher.missing_settings(dict(need, CFG_PMS="oryx", AGENT_TOKEN="T")))
+check("Oryx: with the Profound program no sign-in is kept here (Dec 30); without it, it is", launcher.missing_settings(dict(need, CFG_PMS="oryx", AGENT_TOKEN="T")) == []
+      and "ORYX_PASSWORD" in launcher.missing_settings(dict(need, CFG_PMS="oryx")))
 
 print("--- 2. added with its name only")
 CID = reg.add("od1", "Lake Dental", "opendental", {}, {}, "t")

@@ -263,6 +263,8 @@ _od_sched = {"at": 0.0, "days": {}, "failed_at": 0.0}
 # offering times from it (GHL's own calendars are still read fresh, so an online booking made tonight blocks its time
 # at once), and bookings wait in GHL until the computer is back. Kept on disk, so a server restart overnight doesn't
 # lose it; only what's needed to know which times are taken (no patient details).
+# Oryx clinics the same (Patrice, Dec 30: at night no computer runs). Unlike Open Dental, Oryx can be booked from anywhere
+# meanwhile, so a time shown can be taken already: the front desk sees it when it enters the booking.
 LAST_FILE = "last_schedule.json"
 _KEEP = ("AptNum", "AptDateTime", "Pattern", "Op", "AptStatus", "Providers")
 _last = {"loaded": False, "days": {}, "hours": {}}
@@ -270,9 +272,9 @@ _last_lock = threading.Lock()
 
 
 def _computer_off():
-    """True when Open Dental is reached only through the clinic's computer and that computer isn't connected."""
+    """True when the practice system is reached only through the clinic's computer and that computer isn't connected."""
     try:
-        if not _caps().has_pms or _oryx():
+        if not _caps().has_pms:
             return False
         from pms.opendental import relay
         return relay.route() == "agent" and bool(relay.token()) and not relay.agent_online()
@@ -285,7 +287,7 @@ def remember_ahead():
     10 minutes, even when nobody opens a booking form, so the form has times to show once the computer is off.
     Returns True when it was read."""
     try:
-        if not _caps().has_pms or _oryx():
+        if not _caps().has_pms:
             return False
         from pms.opendental import relay
         if relay.route() != "agent" or not relay.token() or not relay.agent_online():
@@ -739,6 +741,9 @@ def _busy(first, last, fresh=False):
         if not fresh and hit and time.time() - hit[0] < ttl:
             return hit[1]   # another form read it while this one waited
         try:
+            again = getattr(_clients()[0], "expect_fresh", None) if fresh else None
+            if again:            # Oryx through the clinic's computer remembers its days: a booking reads its own again
+                again(first.isoformat(), last.isoformat())
             busy = _read_busy(first, last)
         except Exception as e:   # Dec 4: Open Dental took over 30 s (ReadTimeout) and the form crashed
             log(f"Scheduler: couldn't read the schedule ({type(e).__name__}: {str(e)[:200]})")
@@ -795,9 +800,18 @@ def _read_busy(first, last):
         if closed:
             od_apts, unknown = _known_apts(first, last)
         else:
-            od_apts = [a for job in od_jobs for a in job.result()]   # Open Dental unreadable: the whole read fails
-            if ops:
-                _remember_apts(first, last, od_apts)
+            try:
+                od_apts = [a for job in od_jobs for a in job.result()]   # Open Dental unreadable: the whole read fails
+            except Exception as e:
+                if not _oryx():
+                    raise
+                # Oryx (Dec 30, Patrice): its computer is on, but nobody is signed in to Windows or Oryx there (the clinic is
+                # closed), or Oryx is down: the last known times too. A day never read shows none.
+                log(f"Scheduler: Oryx can't be read now ({str(e)[:120]}): the last known schedule is used.")
+                od_apts, unknown = _known_apts(first, last)
+            else:
+                if ops:
+                    _remember_apts(first, last, od_apts)
         from_ghl = {cid: job.result() for cid, job in ghl_jobs.items()}
     busy = {}
     for cal in config.CALENDAR_MAP:

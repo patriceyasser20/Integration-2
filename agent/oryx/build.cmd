@@ -31,7 +31,7 @@ if not errorlevel 1 (
   echo Unchanged: %HERE%ProfoundOryx.exe
   exit /b 0
 )
-"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"%HERE%..\..\dashboard\static\favicon.ico" /resource:"%HERE%oryx_page.js",oryx_page.js /resource:"%HERE%..\..\dashboard\static\profound-tile.png",logo.png /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:"%HERE%Microsoft.Web.WebView2.Core.dll" /r:"%HERE%Microsoft.Web.WebView2.WinForms.dll" /out:"%HERE%ProfoundOryx.exe" "%HERE%ProfoundOryx.cs"
+"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"%HERE%..\..\dashboard\static\favicon.ico" /resource:"%HERE%oryx_page.js",oryx_page.js /resource:"%HERE%..\..\dashboard\static\profound-tile.png",logo.png /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Core.dll /r:"%HERE%Microsoft.Web.WebView2.Core.dll" /r:"%HERE%Microsoft.Web.WebView2.WinForms.dll" /out:"%HERE%ProfoundOryx.exe" "%HERE%ProfoundOryx.cs"
 if errorlevel 1 goto :fail
 python "%HERE%..\unchanged.py" mark "%HERE%ProfoundOryx.exe" %SRC%
 echo Built: %HERE%ProfoundOryx.exe

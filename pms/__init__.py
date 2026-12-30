@@ -2,7 +2,7 @@
 The practice management systems (PMS) the sync can work with, one folder each:
 
     pms/opendental/   two-way: Open Dental sends events, bookings are written into it
-    pms/oryx/         read-only: Oryx is read every few seconds, bookings stay in GHL
+    pms/oryx/         read-only: Oryx is read every few seconds (through the clinic's computer), bookings stay in GHL
     pms/ghl_only/     no practice system: booking form + GHL calendar only (a "booking-only" clinic)
 
 Which one a clinic uses is config.PMS ("opendental" by default; CFG_PMS=oryx for an Oryx clinic). See pms/base.py
@@ -22,8 +22,9 @@ REQUIRED_SETTINGS = {
 }
 
 # With this one of its own, a clinic needs none of the above (Dec 22): its computer runs the Profound program
-# (pms/opendental/relay.py), which reads and writes Open Dental there without any Open Dental key.
-ENOUGH = {"opendental": "AGENT_TOKEN"}
+# (pms/opendental/relay.py), which reads and writes Open Dental there without any Open Dental key, or reads Oryx there without its API (Dec 30:
+# pms/oryx/window.py; the server then holds no Oryx sign-in at all).
+ENOUGH = {"opendental": "AGENT_TOKEN", "oryx": "AGENT_TOKEN"}
 
 
 # Other ways people write the same system (case, spaces, "_" and "-" are ignored).

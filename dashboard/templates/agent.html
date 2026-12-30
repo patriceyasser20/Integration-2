@@ -37,6 +37,12 @@
 .cc-check.warn{background:var(--amber-soft)}.cc-check.warn::before{background:var(--amber)}.cc-check.warn .v{color:var(--amber)}
 .cc-stale{font-size:13px;color:var(--muted);margin:12px 0 0}
 
+.cc-pcrow{display:grid;grid-template-columns:12px minmax(120px,220px) 1fr;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.cc-pcrow:first-child{border-top:0}
+.cc-pcrow i{width:10px;height:10px;border-radius:50%;background:var(--grey)}
+.cc-pcrow.ok i{background:var(--green)}.cc-pcrow.warn i{background:var(--amber)}.cc-pcrow.bad i{background:var(--red)}
+.cc-pcrow b{font-weight:500;overflow-wrap:anywhere}.cc-pcrow span{color:var(--muted);font-size:14px}
+
 .cc-line{list-style:none;margin:0;padding:0}
 .cc-line li{display:grid;grid-template-columns:118px 18px 1fr;column-gap:10px;padding-bottom:16px;position:relative}
 .cc-line li:last-child{padding-bottom:0}
@@ -79,7 +85,7 @@
 {% endblock %}
 {% block body %}
 {% include "clinic_tabs.html" %}
-<p class="sub">A small Profound program on the clinic's Open Dental computer lets the sync work with Open Dental directly, without depending on Open Dental's online service.</p>
+<p class="sub">{% if oryx %}A small Profound program on the clinic's computers reads Oryx there, signed in as the clinic. Install it on every computer that opens Oryx: one is in charge, and the next one takes over when something happens to it. Nothing shows on the screen, unless somebody has to sign in to Oryx.{% else %}A small Profound program on the clinic's Open Dental computer lets the sync work with Open Dental directly, without depending on Open Dental's online service.{% endif %}</p>
 {% if note %}<div class="flash">{{ note }}</div>{% endif %}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 
@@ -87,7 +93,7 @@
 {% set online = st and st.online %}
 {% set seen = st and st.last_seen %}
 {% if not has %}{% set kind, state = 'closed', 'Not set up' %}
-{% elif online %}{% set kind, state = 'ok', 'Connected' %}
+{% elif online %}{% set kind, state = ('wait' if oryx_note else 'ok'), 'Connected' %}
 {% elif seen %}{% set kind, state = ('closed' if 'properly' in reason else 'off'), 'Not connected' %}
 {% else %}{% set kind, state = 'wait', 'Not installed yet' %}{% endif %}
 
@@ -100,17 +106,18 @@
   <div>
     <p class="cc-state">{{ state }}</p>
     {% if not has %}
-    <p class="cc-name">The sync uses Open Dental's online service until the program is installed on the clinic's computer.</p>
+    <p class="cc-name">{% if oryx %}Oryx isn't read until the program is installed on one of the clinic's computers.{% else %}The sync uses Open Dental's online service until the program is installed on the clinic's computer.{% endif %}</p>
     {% else %}
-    <p class="cc-name">{{ st.computer if st and st.computer else "The clinic's Open Dental computer" }}</p>
+    <p class="cc-name">{{ st.computer if st and st.computer else ("The clinic's computer" if oryx else "The clinic's Open Dental computer") }}</p>
     {% if reason %}<p class="cc-why">{{ reason }}</p>
-    {% elif not seen %}<p class="cc-why">Download the install files and open them on the clinic's Open Dental computer. Once it connects, the sync works through it by itself.</p>{% endif %}
+    {% elif oryx_note %}<p class="cc-why" id="oryx-note">{{ oryx_note }}</p>
+    {% elif not seen %}<p class="cc-why">Download the install files and open them on {{ "one of the clinic's computers" if oryx else "the clinic's Open Dental computer" }}. Once it connects, the sync works through it by itself.</p>{% endif %}
     {% endif %}
   </div>
   {% if has %}
   <div class="cc-facts">
     <div>Last contact<b>{{ ago(st.last_seen if st else None) }}</b></div>
-    <div>The sync works through<b>{{ routes.get(a.route, a.route) }}</b></div>
+    <div>{{ 'Oryx is read through' if oryx else 'The sync works through' }}<b>{{ routes.get(a.route, a.route) }}</b></div>
   </div>
   {% endif %}
   {% if not has and a %}
@@ -122,14 +129,24 @@
   <div class="cc-act">
     <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="download" data-download>Download the install files</button></form>
     <ol>
-      <li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
+      {% if oryx %}<li>Do this on every computer of the clinic that opens Oryx, starting with the front desk's: copy the downloaded folder there, right-click it and choose <b>Extract All</b>.</li>{% else %}<li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>{% endif %}
       <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
-      <li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>
+      {% if oryx %}<li>A small box opens at the bottom right: sign in to Oryx there, the way the clinic always does. The sign-in stays on that computer.</li>{% else %}<li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>{% endif %}
         <li>Wait for <b>Done</b>. This page then shows the computer as Connected.</li>
     </ol>
   </div>
   {% endif %}
 </section>
+
+{% if computers %}
+<section class="card" id="agent-computers" style="margin-bottom:18px">
+  <h2>The clinic's computers</h2>
+  <p class="lead">One is in charge. If something happens to it, the next one takes over by itself.</p>
+  <div class="cc-pcs">{% for r in computers %}
+    <div class="cc-pcrow {{ r.tone }}"><i aria-hidden="true"></i><b>{{ r.name }}</b><span>{{ r.text }}</span></div>{% endfor %}
+  </div>
+</section>
+{% endif %}
 
 {% if has and seen %}
 <div class="cc-two">
@@ -187,11 +204,11 @@
   <div class="cc-row">
     <div>
       <h3>Install on the clinic's computer</h3>
-      <p>Only needed again for a new computer. New versions reach the computer by themselves.</p>
+      <p>{{ "Needed on every computer of the clinic that opens Oryx, with the same files. New versions reach them by themselves." if oryx else "Only needed again for a new computer. New versions reach the computer by themselves." }}</p>
       <ol>
-        <li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>
+        {% if oryx %}<li>Do this on every computer of the clinic that opens Oryx, starting with the front desk's: copy the downloaded folder there, right-click it and choose <b>Extract All</b>.</li>{% else %}<li>On the clinic's Open Dental computer, right-click the downloaded folder and choose <b>Extract All</b>.</li>{% endif %}
         <li>In the extracted folder, double-click the Profound program. If Windows warns, click <b>More info</b>, then <b>Run anyway</b>, then <b>Yes</b>.</li>
-        <li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>
+        {% if oryx %}<li>A small box opens at the bottom right: sign in to Oryx there, the way the clinic always does. The sign-in stays on that computer.</li>{% else %}<li>When it asks, choose one of the clinic's Open Dental users and type its password. It stays on that computer.</li>{% endif %}
         <li>Wait for <b>Done</b>.</li>
       </ol>
     </div>
@@ -199,6 +216,16 @@
   </div>
   {% endif %}
 
+  {% if oryx %}
+  <div class="cc-row" id="oryx-address">
+    <div>
+      <h3>The clinic's Oryx address</h3>
+      <p>As in the browser when the clinic has Oryx open, for example abc.myoryx.ca. The clinic's computers take a change over by themselves.</p>
+    </div>
+    <form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="office" value="{{ office }}" autocomplete="off" aria-label="The clinic's Oryx address" style="width:280px;max-width:100%">
+      <button class="ghost" name="action" value="office">Save</button></form>
+  </div>
+  {% endif %}
   <div class="cc-row cc-danger" id="agent-token">
     <div>
       <h3>Replace the install files</h3>

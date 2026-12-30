@@ -804,7 +804,7 @@ def keys_move(system, cid):
 
 def _agent_clinic(system, cid):
     c = _clinic_or_404(system, cid)
-    if c["system_key"] != "opendental":
+    if c["system_key"] not in ("opendental", "oryx"):
         abort(404)
     return c
 
@@ -822,17 +822,26 @@ def agent_file(cid, base):
     makes there. It holds the clinic's token (its computer's password here) and no Open Dental key (Dec 22): only for a
     Profound admin, recorded."""
     reg = _registry()
+    if reg.is_oryx(cid):                # Dec 30: the address the clinic opens Oryx at; it signs in there itself
+        try:
+            office = reg.oryx_address(reg.effective(cid, "ORYX_OFFICE"))
+        except ValueError:
+            raise ValueError("The clinic's Oryx address isn't complete: fill it in below first.")
+        return {"server": base, "clinic": cid, "agent_token": reg.agent_token(cid), "pms": "oryx", "office": office}
     return {"server": base, "clinic": cid, "agent_token": reg.agent_token(cid),
             "database": {"host": "127.0.0.1", "port": 3306, "name": "opendental", "user": "", "password": ""},
             "watch_seconds": 5, "full_scan_seconds": 60, "days_back": 1,
             "days_ahead": 120, "workers": 4}
 
 
+ORYX_FROM = "0.7.9"      # the first Profound program that knows Oryx
+
+
 @bp.route("/<system>/<cid>/agent", methods=["GET", "POST"])
 @needs("connect")
 def agent_page(system, cid):
     c = _agent_clinic(system, cid)
-    reg = _registry()
+    reg, oryx = _registry(), c["system_key"] == "oryx"
     note = error = None
     if request.method == "POST":
         if current_user().get("preview"):
@@ -877,6 +886,17 @@ def agent_page(system, cid):
                 more = _agent_used(cid)
                 note = ("Replaced. Download the new install files for the clinic's computer: it stops working until "
                         "it gets them." + ((" " + more) if more else ""))
+            elif action == "office" and oryx:
+                office = reg.oryx_address(request.form.get("office"))
+                try:
+                    reg.set_login(cid, "ORYX_OFFICE", office)
+                except ValueError:
+                    raise ValueError("This can't be changed here yet: ask Profound's developer.")
+                store.audit(who, "changed the clinic's Oryx address", f"{cid}: {office}")
+                more = _agent_used(cid)
+                if reg.get(cid) and not reg.running(cid):
+                    reg.connect(cid)                      # not started: its computers still call, and hear the new address
+                note = "Saved. The clinic's computers take it over by themselves within a few minutes, or when they're on again." + ((" " + more) if more else "")
             elif action == "details":   # Dec 20: the computer sends its log lines and settings at its next report
                 with open(os.path.join(clinics.data_dir(cid), "agent_details_wanted"), "w") as f:
                     f.write(str(time.time()))
@@ -906,12 +926,15 @@ def agent_page(system, cid):
                 if not agent_release.info(rel_dir):
                     raise ValueError("The program isn't on the server yet: upload it first on the Clinic program "
                                      "page (Admin menu).")
+                if oryx and agent_release.version_tuple(agent_release.info(rel_dir)["version"]) < agent_release.version_tuple(ORYX_FROM):
+                    raise ValueError(f"The program on the server is too old for Oryx: upload version {ORYX_FROM} or newer first, on the "
+                                     f"Clinic program page (Admin menu).")
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
                     z.write(os.path.join(rel_dir, "ProfoundAgent.exe"), "ProfoundAgent.exe")
                     z.writestr("agent.json", json.dumps(agent_file(cid, golive.public_base(request)), indent=2))
                     guide = os.path.join(os.path.dirname(os.path.abspath(__file__)), "files", "How to install.pdf")
-                    if os.path.exists(guide):         # Dec 15: the clinic's one-page guide travels with the files
+                    if os.path.exists(guide) and not oryx:         # (it shows Open Dental's steps) Dec 15: the clinic's one-page guide travels with the files
                         z.write(guide, "How to install.pdf")
                 store.audit(who, "downloaded the clinic computer's install files (they hold the clinic's keys)", cid)
                 return Response(buf.getvalue(), mimetype="application/zip", headers={
@@ -943,7 +966,14 @@ def agent_page(system, cid):
         return jsonify(waiting=asked_at is not None, asked_at=asked_at,
                        received_at=(details or {}).get("at"), online=bool(st and st["online"]),
                        computer=(st or {}).get("computer") or "")
-    return render_template("agent.html", c=c, tab="agent", st=st, a=settings,
+    office = ""
+    if oryx:
+        try:
+            office = reg.effective(cid, "ORYX_OFFICE") or ""
+        except Exception:
+            pass
+    return render_template("agent.html", c=c, tab="agent", st=st, a=settings, oryx=oryx, office=office,
+                           oryx_note=clinics.oryx_note(st) if oryx else "", computers=clinics.computers(st, _ago_seconds) if oryx else [],
                            routes=reg.AGENT_ROUTES, prefix=reg._prefix(cid), note=note, error=error,
                            ago=_ago_seconds, events=clinics.agent_events(cid), checks=clinics.sync_checks(cid, st) if st and st.get("health") else [],
                            reason=(clinics.offline_reason(cid, st) if st and not st["online"] and st["last_seen"]
@@ -2248,7 +2278,8 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
     if not ghl.get("connected") and "Connect GHL" not in missing:
         missing = ["Connect GHL"] + [m for m in missing if m != "GHL_LOCATION_ID"]
     is_od = e.get("pms") == "opendental"
-    if is_od and not reg.needs_key(cid) and not (clinics.agent_status(cid) or {}).get("online"):
+    by_computer = (is_od and not reg.needs_key(cid)) or (e.get("pms") == "oryx" and bool(reg.agent_token(cid)))
+    if by_computer and not (clinics.agent_status(cid) or {}).get("online"):
         missing = missing + ["Connect the clinic's computer"]
     booking_only = e.get("pms") == "ghl_only"   # (its calendars are picked on its booking forms, not here)
     try:   # the clinic's tabs stay on its Setup page: a normal tab (Dec 1; every clinic since Dec 2)
@@ -2256,7 +2287,7 @@ def _setup_page(cid, error=None, note=None, key_link_url=None, login=None, booki
     except Exception:
         c = None
     return render_template("clinic_setup.html", tab="setup", booking_only=booking_only, c=c, cid=cid, e=e, s=s, ghl=ghl,
-                           computer=clinics.agent_status(cid) if is_od and not _registry().needs_key(cid) else None,
+                           computer=clinics.agent_status(cid) if by_computer else None, by_computer=by_computer,
                            ago_text=_ago_seconds,
                            key_link=keylinks.state(cid) if is_od else None, key_link_url=key_link_url,
                            has_key=is_od and bool(_customer_key(cid)), is_od=is_od, pipelines=pipelines, pipelines_error=perr,
@@ -2542,7 +2573,9 @@ LOGIN_SYSTEM = {"opendental": "Open Dental", "oryx": "Oryx"}
 def _has_login(cid, pms):
     """The clinic signs in to its practice system with something kept here: Oryx's login, or an Open Dental customer key.
     (An Open Dental clinic added since Dec 22 has none: its own computer does everything.)"""
-    return pms == "oryx" or (pms == "opendental" and (not _added_here(cid) or _registry().needs_key(cid)))
+    if pms == "oryx":                    # Dec 30: read by its own computer; an old sign-in isn't used any more
+        return not _registry().agent_token(cid)
+    return (pms == "opendental" and (not _added_here(cid) or _registry().needs_key(cid)))
 
 
 def _login_pms(cid):

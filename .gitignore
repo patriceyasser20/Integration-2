@@ -74,3 +74,9 @@ agent/odbridge/jobs/
 # the Oryx window: the built program and Microsoft's WebView2 files (agent/oryx/build.cmd gets them)
 agent/oryx/*.exe
 agent/oryx/*.dll
+
+# Oryx clinics: which computer is in charge, and this computer's own number
+oryx_computers.json
+oryx_computers.json.tmp
+agent/computer.id
+agent/oryx.state

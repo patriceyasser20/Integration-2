@@ -1,6 +1,9 @@
 """
 Oryx -> GHL sync (one way: Oryx can only be read).
 
+Oryx is read through the clinic's own computer (Dec 30, pms/oryx/window.py: it remembers each day and says how often a day is
+really asked); its API is switched off. An appointment without a patient blocks its time but has no card.
+
 Oryx can't announce changes, so the server looks at it itself, often enough to feel instant:
   * every ORYX_POLL_SECONDS (default 5): the next ORYX_FAST_DAYS (default 14) days, where nearly every change happens,
   * every ORYX_FULL_SECONDS (default 300): the whole booking window (SCHEDULER_WINDOW_DAYS, default 60),
@@ -37,6 +40,8 @@ import config
 import pms_health
 import handlers
 from handlers import log, _load, _save
+from pms.opendental import relay
+from pms.oryx.client import ApiOff
 
 STATE_FILE = "oryx_state.json"
 _poll_lock = threading.Lock()     # the timer and an instant "Oryx told us" nudge never run together
@@ -137,6 +142,12 @@ def poll_recent(oryx, ghl):
 
 def _date_of(fp):
     return str(fp or "")[:10]   # a fingerprint starts with AptDateTime "YYYY-MM-DD HH:MM:SS"
+
+
+def _pat_of(st, key):
+    """The patient of an appointment, from its fingerprint (see _fingerprint and _pipe_fingerprint: the fifth part)."""
+    parts = str(st["pfp"].get(key) or st["apts"].get(key) or "").split("|")
+    return parts[4] if len(parts) > 4 and parts[4].isdigit() else None
 
 
 def _blocks_on():
@@ -383,7 +394,7 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
                 did = True
             except Exception as e:
                 log(f"Oryx: couldn't update the GHL slot for appointment {key}: {e}")
-        if pipe_ready:
+        if pipe_ready and a.get("PatNum"):
             pfp = _pipe_fingerprint(a)
             if st["pfp"].get(key) != pfp:
                 try:
@@ -404,6 +415,20 @@ def _poll_once(oryx, ghl, window_days=None, full=True):
     if (gone or pipe_gone) and not full:
         _save(STATE_FILE, st)   # keep what this quick look already copied
         return changed + _poll_once(oryx, ghl, None, full=True)
+    if hasattr(oryx, "really_gone"):
+        # the days were read at different moments: an appointment moved in between may be in none of them
+        for key in sorted(set(gone) | set(pipe_gone)):
+            try:
+                pat = oryx.get_appointment(key).get("PatNum")
+            except Exception:         # a server restart: only the notes know it
+                pat = _pat_of(st, key)
+            try:
+                ok = oryx.really_gone(key, pat, read_from, last)
+            except Exception as e:
+                log(f"Oryx: couldn't check whether appointment {key} is really gone ({e}); nothing is removed yet.")
+                ok = False
+            if not ok:
+                gone, pipe_gone = [k for k in gone if k != key], [k for k in pipe_gone if k != key]
 
     for key in gone:
         try:
@@ -486,6 +511,10 @@ def _backoff_seconds(error, failures):
     """How long to wait after a failed look. Oryx saying 429 (too many requests) or 502/503/504 (busy, down):
     slow down step by step (or as long as its Retry-After says), so we never keep hitting it. Other errors: None
     (the normal pace)."""
+    if isinstance(error, ApiOff):
+        return 3600               # nothing to try: the clinic's computer has no Profound program yet
+    if relay.ORYX_URL in str(getattr(getattr(error, "request", None), "url", "")):
+        return 15                 # the clinic's computer is off, or Oryx is signed out there: soon again, asking costs nothing
     resp = getattr(error, "response", None)
     code = getattr(resp, "status_code", None)
     if code not in (403, 429, 502, 503, 504):   # 403 even after a fresh sign-in (Dec 5): refused; don't hammer it
@@ -532,7 +561,11 @@ def run_forever(oryx, ghl, stop=None):
                 why = ("Oryx refuses us even after a fresh sign-in (password changed or access removed?)"
                        if getattr(getattr(e, "response", None), "status_code", None) == 403
                        else "Oryx is busy or limiting us")
-                log(f"Oryx: check failed ({e}). {why}: waiting {pause} s before the next look.")
+                if pause == 15 or isinstance(e, ApiOff):
+                    if failures == 1 or failures % 40 == 0:       # said once, then every 10 minutes
+                        log(f"{e} (trying again by itself)")
+                else:
+                    log(f"Oryx: check failed ({e}). {why}: waiting {pause} s before the next look.")
             else:
                 log(f"Oryx: check failed: {e}")
         if wait > every:

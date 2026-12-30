@@ -41,6 +41,12 @@ class WindowFront:
     def step(self, name, state, note=""):
         self.w.post("step", name, state, note)
 
+    def about(self, name):
+        self.w.post("about", name)
+
+    def tell(self, text):
+        self.w.post("tell", text)
+
     def _ask(self, kind, *a):
         answer = queue.Queue()
         self.w.post(kind, answer, *a)
@@ -138,7 +144,7 @@ class Window:
         self.under.pack(anchor="w")
         steps = tk.Frame(self.root, bg=PANEL)
         steps.pack(fill="x", padx=px(32))
-        self.steps = {}
+        self.steps, self.rows, self.system = {}, {}, "Open Dental"
         for name, text in STEPS:
             row = tk.Frame(steps, bg=PANEL)
             row.pack(fill="x", pady=px(4))
@@ -149,6 +155,7 @@ class Window:
             note = self.label(row, "", 9, MUTED, wrap=190)
             note.pack(side="right")
             self.steps[name] = (mark, line, note)
+            self.rows[name] = row
         tk.Frame(self.root, bg=LINE, height=1).pack(fill="x", padx=px(32), pady=(px(18), 0))
         self.area = tk.Frame(self.root, bg=PANEL)
         self.area.pack(fill="both", expand=True, padx=px(32), pady=(px(20), px(24)))
@@ -186,6 +193,18 @@ class Window:
         line.config(fg=MUTED if state in ("waiting", "skipped") else INK,
                     font=(self.font, 10, "bold" if state == "working" else "normal"))
         n.config(text=note, fg=RED if state == "attention" else MUTED)
+
+    def on_about(self, name):
+        self.system = name
+        self.under.config(text=f"This connects {name} to Profound." if name == "Oryx" else f"This connects this computer's {name} to Profound.")
+        if name == "Oryx":
+            self.rows["data"].pack_forget()
+            self.steps["signin"][1].config(text="Sign in to Oryx")
+
+    def on_tell(self, text):
+        self.quiet(text)
+        for c in self.area.winfo_children():
+            c.config(fg=INK, font=(self.font, 12, "bold"))
 
     def on_form(self, answer, f):
         tk, px = self.tk, self.px
@@ -265,7 +284,7 @@ class Window:
             self.root.destroy()
             return
         from tkinter import messagebox
-        if messagebox.askyesno("Profound setup", "The setup isn't finished, so Profound won't work with Open Dental "
+        if messagebox.askyesno("Profound setup", f"The setup isn't finished, so Profound won't work with {self.system} "
                                "yet. Stop it now?\n\nYou can open it again later."):
             try:
                 self.front.undo()

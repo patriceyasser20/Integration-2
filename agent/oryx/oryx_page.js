@@ -3,12 +3,17 @@
 It asks Oryx the same way Oryx's own page does, so it needs no key and no password: the person signed in there.
 READING ONLY for now: every question is a GET, and only to the addresses in ALLOWED. Those are all addresses Oryx's own page
 asks: never Oryx's reporting API (/api/dso, /api/auth/dso), not even with a person's sign-in (Dec 29).
-It tells the program counts, statuses and kinds of changes. Never a patient's name, phone, email or note: those stay in the page.
+Oryx's lists hold far more than the sync needs, also medical history, medicines, notes and alerts. The page part takes out only
+what is written in cut() below, and nothing else ever leaves the page. What it says in the report (line:) holds no names at all.
 
     profound.auth()             -> auth:in | auth:out | auth:unknown (Oryx didn't answer properly)
     profound.session()          how long Oryx keeps a sign-in
     profound.day("2026-12-29")  one day's appointments, counted
     profound.watch("2027-11-25")  looks at that day again and says what changed since the last look (times, chair, status)
+    profound.give("7", "day", "2026-12-29")   one day's appointments for the clinic program -> answer:7 200 [...]
+    profound.give("8", "patient", "18474")    one patient's appointments, the same way
+    profound.give("9", "chairs", "")          the chairs       (not 200: Oryx's own number, 599 for an answer that isn't
+                                              the list it should be, 400 for something it isn't asked for)
     profound.remember()         while somebody signs in in the box: tells the program what was typed in Oryx's sign-in form
                                 (typed:<username>&<password>), so it can sign in by itself next time. The program keeps it
                                 only once Oryx accepted it, encrypted by Windows, on this computer only
@@ -19,7 +24,7 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
   if (window.top !== window || location.hostname !== "%OFFICE%" || window.profound) { return; }
 
   var ALLOWED = [/^\/api\/auth\/isAuthenticated$/, /^\/api\/admin\/session\/expiration$/, /^\/api\/kois\/operatory\/all$/,
-                 /^\/api\/kois\/appointment\/all\/\d{4}-\d\d-\d\d$/];
+                 /^\/api\/kois\/appointment\/all\/\d{4}-\d\d-\d\d$/, /^\/api\/kois\/appointment\/patientId\/\d+$/];
   // the statuses of Oryx's own list: anything else is counted as "other", so nothing typed by a person is repeated
   var STATUSES = ["Unconfirmed", "Preconfirmed", "Confirmed", "Arrived", "ReadyToBeSeated", "Seated", "ReadyForDoctor",
                   "InTreatment", "ReadyForCheckout", "CheckedoutNotCompleted", "CheckedoutCompleted", "NoShow", "Call",
@@ -125,6 +130,56 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     });
   }
 
+  // ---- for the clinic program
+  function text(v) { return typeof v === "string" ? v.slice(0, 100) : ""; }
+  function number(v) { return typeof v === "number" ? v : null; }
+  function dateOf(d) { return d && number(d.year) && number(d.month) && number(d.day) ? [d.year, d.month, d.day] : null; }
+  function timeOf(t) { return isTime(t) ? [t.hour, t.minute] : null; }
+  /* THE ONLY PLACE where something about a patient leaves the page: field by field, nothing copied whole */
+  function cut(r) {
+    var a = r.appointment, i = a.apptInfo || {}, p = r.patient, n = (p && p.patientInfo) || {};
+    return {
+      id: a.id, v: number(a.version), date: dateOf(i.date), start: timeOf(i.startTime), end: timeOf(i.endTime),
+      chair: number(i.operatoryId), patient: number(i.patientId), status: statusOf(a),
+      "new": a.newPatient === true, online: (a.onlineAppt || {}).online === true, background: a.background === true,
+      providers: (r.apptProviders || []).map(function (x) { return number(x.providerId); }).filter(function (x) { return x !== null; }),
+      procs: (r.procedures || []).filter(function (q) { return q && q.p; }).map(function (q) {
+        return { id: q.p.id, code: text((q.adaCode || {}).code), category: text(q.p.category),
+                 status: text(((q.p.status || {}).status || {}).name), fee: number(q.totalCharge) || 0 };
+      }),
+      who: !p || !number(p.id) ? null : {
+        id: p.id, first: text(n.firstName), last: text(n.lastName), mobile: text(n.mobilePhone), home: text(n.homePhone), email: text(n.email),
+        dob: dateOf(n.dob), created: text(p.created), inactive: p.inactive === true,
+        source: (Array.isArray(n.referral) ? n.referral : []).map(function (x) { return text(x && x.name); }).filter(Boolean)
+      }
+    };
+  }
+  /* on the schedule: not deleted, not on Oryx's waiting lists */
+  function onIt(r) { var a = r.appointment; return a.deleted !== true && a.pending !== true && a.shortList !== true; }
+
+  function give(id, what, arg) {
+    function answer(code, data) { say("answer", id + " " + code + (data === undefined ? "" : " " + JSON.stringify(data))); }
+    var path = what === "day" && /^\d{4}-\d\d-\d\d$/.test(arg) ? "/api/kois/appointment/all/" + arg
+             : what === "patient" && /^\d+$/.test(arg) ? "/api/kois/appointment/patientId/" + arg
+             : what === "chairs" && arg === "" ? "/api/kois/operatory/all" : "";
+    if (!path) { return answer(400); }
+    ask(path).then(function (r) {
+      if (!r.ok) { return answer(r.status); }
+      return r.json().then(function (rows) {
+        if (!Array.isArray(rows)) { return answer(599); }
+        if (what === "chairs") {
+          if (rows.some(function (c) { return !c || !c.operatory || !number(c.operatory.id); })) { return answer(599); }
+          return answer(200, rows.map(function (c) {
+            var o = c.operatory;
+            return { id: o.id, name: text(o.name), order: number(o.order), deleted: o.deleted === true };
+          }));
+        }
+        if (rows.some(function (x) { return !x || !x.appointment || !number(x.appointment.id); })) { return answer(599); }
+        answer(200, rows.filter(onIt).map(cut));
+      });
+    }).catch(function () { answer(598); });              // no answer, or not JSON
+  }
+
   // ---- signing in
   function seen(e) { return !!(e && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && !e.disabled); }
   /* Oryx's sign-in form: a username box, then a password box, and a button. Anything else (a PIN, a code) isn't one */
@@ -172,5 +227,5 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     ["click", "keydown", "submit"].forEach(function (what) { document.addEventListener(what, look, true); });
   }
 
-  Object.defineProperty(window, "profound", { value: Object.freeze({ auth: auth, session: session, day: day, watch: watch, remember: remember, signin: signin }) });
+  Object.defineProperty(window, "profound", { value: Object.freeze({ auth: auth, session: session, day: day, watch: watch, remember: remember, signin: signin, give: give }) });
 }());

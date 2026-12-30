@@ -25,6 +25,11 @@ reads come from its database: no Open Dental API there at all. The client then s
 chair and procedures in one) with program_job() instead of single API changes. It never goes to Open Dental's cloud,
 whatever the route. Clinics on the "cloud" route keep using Open Dental's API as always.
 
+ORYX (Dec 30): an Oryx clinic's program answers the same way, from its hidden Oryx window (pms/oryx/window.py): its paths
+start with /oryx/ and are asked with clinic_get(). Whatever the route, those only ever go to the clinic's computer.
+An Oryx clinic can have several computers: only the one in charge gets the questions (pms/oryx/computers.py). One it took and
+can't answer any more (it lost power) goes to the next one: they only read, so asking twice does no harm.
+
 A job the agent never took (offline) is sent to the cloud only with agent_then_cloud. A job the agent TOOK is never
 sent anywhere else: the agent may already have done it (a booking made twice would be a double booking).
 """
@@ -52,7 +57,51 @@ PROGRAM_PATH = "/profound/job"
 PROGRAM_TIMEOUT = 320        # a job in Open Dental: usually 5 to 20 seconds; it may have to wait for Open Dental to start
 
 
+def _oryx():
+    import pms
+    return pms.name() == "oryx"
+
+
+_fleet = [None]
+
+
+def _computers():
+    """Oryx only: the clinic's computers, and which one is in charge."""
+    with _lock:
+        if _fleet[0] is None:
+            from pms.oryx.computers import Computers
+            _fleet[0] = Computers()
+        return _fleet[0]
+
+
+def in_charge(who):
+    """Is this the computer whose word counts (its checks, its details)? Always, for Open Dental's one computer."""
+    return not _oryx() or _computers().turn() == str(who or "")[:120]
+
+
+def _whose_turn():
+    """The computer in charge. When that changed: what the one before took and never answered goes to the new one."""
+    with _lock:
+        fleet = _computers()
+        before, now = fleet.charge, fleet.turn()
+        if now != before:
+            back = [j for j in _jobs.values() if j.taken and not j.done.is_set() and j.by != now and j.method == "GET"]
+            for j in back:
+                j.taken = False
+            _queue[:0] = back
+            _lock.notify_all()
+        changed = now != before
+    if changed and on_connect:
+        try:
+            on_connect()               # the dashboard's file, now
+        except Exception:
+            pass
+    return now
+
+
 def route():
+    if _oryx():                         # Oryx has no cloud here: the clinic's computer, or nothing (Dec 30)
+        return "agent" if token() else "cloud"
     r = str(getattr(config, "OPENDENTAL_ROUTE", "cloud") or "cloud").strip().lower()
     return r if r in ("cloud", "agent", "agent_then_cloud") else "cloud"
 
@@ -68,14 +117,25 @@ def agent_online(now=None):
 def status():
     """For /health and the dashboard: where requests go, and when the agent was last heard from."""
     seen = _state["last_seen"]
+    if _oryx():
+        fleet = _computers()
+        _whose_turn()
+        rows = fleet.rows()
+        mine = next((r for r in rows if r["charge"]), {})
+        h = (_state.get("healths") or {}).get(fleet.charge)
+        return {"route": route(), "online": agent_online(), "last_seen": seen or None, "seconds_ago": int(time.time() - seen) if seen else None,
+                "version": mine.get("version") or "", "computer": mine.get("name") or "", "waiting_jobs": len(_queue), "computers": rows,
+                "health": dict(h, oryx=mine.get("oryx") or h.get("oryx")) if isinstance(h, dict) else None, "update": _state.get("update")}
     return {"route": route(), "online": agent_online(), "last_seen": seen or None,
             "seconds_ago": int(time.time() - seen) if seen else None,
             "version": _state["version"], "computer": _state["host"], "waiting_jobs": len(_queue),
             "health": _state.get("health"), "update": _state.get("update")}
 
 
-def health(snapshot):
+def health(snapshot, who=""):
     """Dec 20: the computer's latest health snapshot (agent/health.py)."""
+    if _oryx():
+        _state.setdefault("healths", {})[str(who or "")[:120]] = snapshot
     _state["health"] = snapshot
 
 
@@ -86,7 +146,7 @@ def update_progress(progress):
 
 def program_writes():
     """Open Dental itself does this clinic's writes on its computer: whole jobs, not single API changes."""
-    return route() != "cloud"
+    return route() != "cloud" and not _oryx()
 
 
 def program_job(fields):
@@ -119,7 +179,7 @@ class _Job:
     def __init__(self, method, path, params, body, timeout):
         self.id = str(next(_ids))
         self.method, self.path, self.params, self.body, self.timeout = method, path, params, body, timeout
-        self.taken = False
+        self.taken, self.by = False, ""          # by: the computer that took it (Oryx)
         self.result = None
         self.done = threading.Event()
 
@@ -148,7 +208,8 @@ class AgentResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code} Error from Open Dental (through the clinic's agent) for "
+            raise requests.HTTPError(f"{self.status_code} Error from {'Oryx' if self.url.startswith(ORYX_URL) else 'Open Dental'} "
+                                     f"(through the clinic's agent) for "
                                      f"url: {self.url}", response=self)
 
 
@@ -184,6 +245,24 @@ class Transport:
                               cloud_if_untaken=(r == "agent_then_cloud"))
 
 
+ORYX_URL = "https://oryx.clinic-computer"      # only a name for the errors: nothing is sent there
+
+
+def clinic_get(path, params=None, timeout=45, in_clinic=False):
+    """A question about Oryx ("/oryx/day/2026-12-29") for the clinic's computer. Raises like an outage when it can't be
+    asked; a computer that's off is said at once."""
+    url, kw = ORYX_URL + path, {"params": params or {}, "timeout": timeout}
+    if helper_process() and not in_clinic:
+        return _through_clinic("GET", url, path, kw)
+    if not agent_online():
+        raise clinic_failed(path, "the clinic's computer isn't connected (is it on, with the Profound program running?)")
+    return _through_agent("GET", url, path, kw, cloud_if_untaken=False)
+
+
+def clinic_failed(path, text):
+    return _fail("GET", ORYX_URL + path, text)
+
+
 def helper_process():
     """True in a dashboard helper (chairs list, connection check, missing-contacts scan, ...): it runs with the clinic's
     settings but in its OWN process (PORT 0), where no agent is waiting. Its Open Dental requests are handed to the
@@ -213,6 +292,12 @@ def _through_clinic(method, url, path, kw):
 def run_for_helper(method, path, params, body, timeout):
     """The clinic's sync runs a dashboard helper's request (the /agent/relay address): through the agent, exactly as
     its own requests go. Returns what _through_clinic expects."""
+    if str(path).startswith("/oryx/"):
+        try:
+            r = clinic_get(str(path), params, timeout, in_clinic=True)
+        except requests.RequestException as e:
+            return {"error": str(e)[:300]}
+        return {"status": r.status_code, "text": r.text, "headers": {}}
     base = str(getattr(config, "OPENDENTAL_BASE_URL", "")).rstrip("/")
     headers = {"Authorization": f"ODFHIR {getattr(config, 'OPENDENTAL_DEVELOPER_KEY', '')}/"
                                 f"{getattr(config, 'OPENDENTAL_CUSTOMER_KEY', '')}",
@@ -238,7 +323,8 @@ def _cloud(method, url, kw):
 def _fail(method, url, text):
     # Built like a failed trip to Open Dental (the URL keeps "opendental.com"), so the server treats it exactly like
     # an Open Dental outage: tried again later, never shown as our own error.
-    return requests.ConnectionError(f"Open Dental (through the clinic's agent): {text}",
+    who = "Oryx (through the clinic's computer)" if url.startswith(ORYX_URL) else "Open Dental (through the clinic's agent)"
+    return requests.ConnectionError(text if text.startswith(who) else f"{who}: {text}",
                                     request=requests.Request(method, url))
 
 
@@ -288,8 +374,14 @@ on_connect = None   # Dec 27: called when the computer is heard from and wasn't 
 on_back = None      # Dec 20: called when the computer is heard from after being off (webhook_server.computer_back)
 
 
-def seen(version="", host=""):
-    connecting = not agent_online() or bool(host and str(host)[:80] != _state["host"])
+def seen(version="", host="", who="", oryx=""):
+    """who: the computer's own id; oryx: how Oryx is there (agent/oryx_window.py's states). Both only count for Oryx."""
+    back = False
+    if _oryx():
+        back = _computers().seen(who, host, version, oryx)
+        _whose_turn()
+        host = ""                                 # several computers take turns calling: that's no news
+    connecting = back or not agent_online() or bool(host and str(host)[:80] != _state["host"])
     was_off = bool(_state["last_seen"]) and time.time() - _state["last_seen"] >= OFFLINE_AFTER_SECONDS
     _state["last_seen"] = time.time()
     if was_off and on_back:
@@ -308,30 +400,44 @@ def seen(version="", host=""):
             pass
 
 
-def take_jobs(wait=LONG_POLL_SECONDS):
-    """The agent asks for work: up to MAX_JOBS_PER_POLL jobs, waiting up to `wait` s for the first one."""
-    seen()
-    deadline = time.time() + max(0.0, min(float(wait), LONG_POLL_SECONDS))
+def take_jobs(wait=LONG_POLL_SECONDS, who=""):
+    """The agent asks for work: up to MAX_JOBS_PER_POLL jobs, waiting up to `wait` s for the first one. Oryx: only the computer
+    in charge gets any; the others wait here, ready to take over (they said who they are in seen(), when they called)."""
+    several = _oryx()
+    who = str(who or "")[:120]
+    alive = _alive if several else seen
+    if several and who not in _computers().all:
+        _computers().seen(who)
+    alive()
+    began = time.time()
+    deadline = began + max(0.0, min(float(wait), LONG_POLL_SECONDS))
     with _lock:
-        while not _queue:
+        while not _queue or several and _whose_turn() != who:
             left = deadline - time.time()
+            if several and _whose_turn() == who:         # the one in charge calls often: missed quickly when it's gone
+                from pms.oryx.computers import CALLS
+                left = min(left, began + CALLS - time.time())
             if left <= 0:
                 break
-            _lock.wait(left)
-            seen()
-        got = _queue[:MAX_JOBS_PER_POLL]
+            _lock.wait(min(left, 1.0) if several else left)
+            alive()
+        got = _queue[:MAX_JOBS_PER_POLL] if not several or _whose_turn() == who else []
         del _queue[:len(got)]
         for job in got:
-            job.taken = True
+            job.taken, job.by = True, who
         _lock.notify_all()
-    seen()
+    alive()
     return [j.wire() for j in got]
 
 
-def program_started():
+def _alive():
+    _state["last_seen"] = time.time()             # some computer of the clinic is on (each one's own time: seen())
+
+
+def program_started(who=""):
     """The agent has just started: what the one before it took and never answered is lost (tried again by the caller)."""
     with _lock:
-        for job in [j for j in _jobs.values() if j.taken and not j.done.is_set()]:
+        for job in [j for j in _jobs.values() if j.taken and not j.done.is_set() and (not _oryx() or j.by == str(who or "")[:120])]:
             _jobs.pop(job.id, None)
             job.result = {"error": "the program on the clinic's computer restarted meanwhile"}
             job.done.set()
@@ -340,7 +446,7 @@ def program_started():
 
 def give_results(results):
     """The agent's answers. Returns how many matched a job still waiting."""
-    seen()
+    _alive() if _oryx() else seen()
     matched = 0
     with _lock:
         for res in results or []:
@@ -359,3 +465,5 @@ def _reset_for_tests():
         _queue.clear()
         _jobs.clear()
         _state.update(last_seen=0.0, version="", host="")
+        _state.pop("healths", None)
+        _fleet[0] = None

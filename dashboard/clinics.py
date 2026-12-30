@@ -625,6 +625,7 @@ def agent_status(cid, hb=None):
     beat_fresh = isinstance(hb.get("at"), (int, float)) and time.time() - hb["at"] < 10 * 60
     return {"route": a.get("route") or "cloud", "last_seen": seen, "version": a.get("version") or "",
             "computer": a.get("computer") or "",
+            "computers": [r for r in a.get("computers") or [] if isinstance(r, dict)] if isinstance(a.get("computers"), list) else [],
             "online": bool(seen and beat_fresh and time.time() - seen < AGENT_OFFLINE_SECONDS),
             "health": a.get("health") if isinstance(a.get("health"), dict) else (_load(cid, "agent_health.json") or None)}
 
@@ -692,10 +693,14 @@ def agent_events(cid, n=12):
         return []
     items = [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
     out = []
+    several = len({e.get("computer") for e in items if e.get("computer")}) > 1      # an Oryx clinic: which one it was
     for i, e in enumerate(items):
-        if e.get("kind") == "stopping" and any(x.get("kind") != "stopping" for x in items[i + 1:]):
+        later = [x for x in items[i + 1:] if not several or x.get("computer") == e.get("computer")]
+        if e.get("kind") == "stopping" and any(x.get("kind") != "stopping" for x in later):
             continue
         row = _event(e)
+        if row and several and e.get("computer"):
+            row["detail"] = f"{e['computer']}. {row['detail']}".strip()
         if row:
             out.append(row)
     return sorted(out, key=lambda x: -x["at"])[:n]
@@ -722,6 +727,42 @@ def offline_reason(cid, st):
 OPENDENTAL_STATE = {"ready": ("ok", "Working"), "starting": ("warn", "Getting ready"),
                     "database": ("warn", "Waiting for Open Dental's data"), "update": ("warn", "Open Dental is being updated"),
                     "signin": ("bad", "Open Dental's sign-in needs attention"), "start": ("bad", "Open Dental doesn't open")}
+
+
+#             tone, on its tile, at the top of the page (only when somebody has to know)
+ORYX_STATE = {"in": ("ok", "Working", ""),
+              "starting": ("warn", "Getting ready", ""),
+              "out": ("warn", "Signing in again", ""),
+              "box": ("bad", "Needs a sign-in", "Somebody at the clinic has to sign in to Oryx: in the small box at the bottom right of that "
+                                                "computer's screen. Until then Oryx isn't read."),
+              "nobody": ("warn", "Nobody is signed in to Windows", "The computer is on, but nobody is signed in to Windows there. Oryx is read "
+                                                                    "again as soon as somebody signs in."),
+              "runtime": ("bad", "A part of Windows is missing", "That computer doesn't have Microsoft Edge WebView2, which the program needs to "
+                                                                 "open Oryx. It's free from Microsoft (Evergreen WebView2 Runtime)."),
+              "off": ("bad", "Not running", "The hidden Oryx window doesn't stay open on that computer. Restart the computer; if it still says "
+                                            "this after 10 minutes, tell Profound's developer.")}
+
+
+def computers(st, ago):
+    """An Oryx clinic's computers, [{"name", "tone", "text"}], when it has several: one is in charge, the others stand by."""
+    rows = (st or {}).get("computers") or []
+    out = []
+    for r in rows if len(rows) > 1 else []:
+        tone, label = ORYX_STATE.get(r.get("oryx"), ("warn", "Getting ready"))[:2]
+        fresh = r.get("on") and (st or {}).get("online")
+        if not fresh:
+            tone, label = "off", f"Off or not connected. Last contact {ago(r.get('last_seen'))}"
+        elif tone == "ok":
+            label = "In charge: Oryx is read here" if r.get("charge") else "Ready, takes over when needed"
+        elif r.get("charge"):
+            label = f"In charge. {label}"
+        out.append({"name": r.get("name") or "A computer", "tone": tone, "text": label, "charge": bool(r.get("charge") and fresh)})
+    return out
+
+
+def oryx_note(st):
+    """What somebody has to do about Oryx on the clinic's computer, or ""."""
+    return ORYX_STATE.get(((st or {}).get("health") or {}).get("oryx"), ("", "", ""))[2] if (st or {}).get("online") else ""
 
 
 def agent_checks(st):
@@ -994,7 +1035,8 @@ def _computer_now(cid):
             return {}
         if not st["online"]:
             return {"off": offline_reason(cid, st)}
-        return {"opendental": (st.get("health") or {}).get("opendental")}
+        own = (st.get("health") or {}).get("opendental")
+        return {"opendental": own} if own else {}
     except Exception:
         return {}
 
@@ -1124,6 +1166,9 @@ def sync_checks(cid, st):
     own = OPENDENTAL_STATE.get(h.get("opendental"))
     if own:
         rows.append(("Writing into Open Dental", own[0], own[1]))
+    ox = ORYX_STATE.get(h.get("oryx"))
+    if ox:
+        rows.append(("Reading Oryx", ox[0], ox[1]))
     db = h.get("database")
     if db in ("ok", "failed"):
         rows.append(("Reading Open Dental", "ok" if db == "ok" else "bad", "Working" if db == "ok" else "Not working"))
