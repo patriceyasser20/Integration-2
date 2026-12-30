@@ -1340,8 +1340,8 @@ def _existing_line(answer):
 # By the clinic's id; "service": the services whose name starts with it. Built in, not a dashboard setting (Patrice).
 ACKNOWLEDGE = {"aroma": {
     "service": "New Patient Exam and Cleaning",
-    "text": "We try to include your cleaning in this visit, but the type you need depends on your exam. If you need more "
-            "treatment or there isn't enough time, it may be scheduled for a separate visit.",
+    "text": "We will do our best to include your cleaning in this visit, but the type of cleaning depends on your exam. If you "
+            "need more treatment or there isn't enough time, it may be scheduled for a separate visit.",
     "check": "I understand that a same-day cleaning is not guaranteed."}}
 
 

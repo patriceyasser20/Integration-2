@@ -30,8 +30,8 @@ CAT = [{"id": "np-adult", "name": "New Patient Exam and Cleaning (Adult)", "minu
        {"id": "np-exam", "name": "New Patient Exam Only", "minutes": 60, "icon": "tooth", "op": 3},
        {"id": "cleaning", "name": "Routine Cleaning", "minutes": 60, "icon": "tooth", "op": 3},
        {"id": "emergency", "name": "Emergency Exam", "minutes": 60, "icon": "alert", "op": 2}]
-WANT = {"text": "We try to include your cleaning in this visit, but the type you need depends on your exam. If you need more treatment or there "
-                "isn't enough time, it may be scheduled for a separate visit.",
+WANT = {"text": "We will do our best to include your cleaning in this visit, but the type of cleaning depends on your exam. If you need more "
+                "treatment or there isn't enough time, it may be scheduled for a separate visit.",
         "check": "I understand that a same-day cleaning is not guaranteed.", "types": ["np-adult", "np-child"]}
 TICK = WANT["check"]
 
