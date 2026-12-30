@@ -66,7 +66,7 @@ try:
 except ImportError:
     from agent import oryx_window
 
-VERSION = "0.7.10"
+VERSION = "0.7.12"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 log = logging.getLogger("profound_agent")
 
@@ -150,6 +150,24 @@ def setup_logging(console=True):
         ch = logging.StreamHandler(sys.stdout)
         ch.setFormatter(fmt)
         log.addHandler(ch)
+
+
+def _one_of_us():
+    """The service's program (not one run by hand): copies of it that lost their service end first (Dec 30: four ran at once,
+    the newest couldn't open Oryx and spoke for all). And the service's own settings are the newest ones."""
+    try:
+        try:
+            import installer
+        except ImportError:
+            from agent import installer
+        if not getattr(sys, "frozen", False) or os.path.normcase(HERE) != os.path.normcase(installer.INSTALL_DIR):
+            return
+        ended = installer.System().end_copies(HERE)
+        if ended:
+            log.warning(f"{ended} older copies of this program were still running without their service: ended.")
+        installer.mend_service(HERE)
+    except Exception as e:                       # never a reason not to start
+        log.warning(f"older copies couldn't be looked for ({type(e).__name__})")
 
 
 def stamp(dt):
@@ -1100,7 +1118,11 @@ def main(argv=None):
     cfg = load_config(a.config)
     if a.command in ("run", "check"):
         if a.command == "run":
-            setup_logging()
+            alone = getattr(sys, "frozen", False)
+            if alone:                            # the service's tool keeps no log: nobody reads what is printed
+                sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
+            setup_logging(console=not alone)
+            _one_of_us()
         if not is_oryx(cfg):
             auto_setup_database(cfg)
     agent = Agent(cfg)

@@ -264,14 +264,55 @@ def home():
     return os.path.join(base, "Profound Oryx") if base else ""
 
 
-def remove(folder=None):
-    """For the uninstaller: the clinic's Oryx sign-in kept on this computer goes too (by the signed-in person's own window)."""
-    folder = folder or home()
-    if not folder or os.path.basename(folder) != "Profound Oryx" or not os.path.isdir(folder):
-        return
+def _users():
+    """The folders of everybody who has signed in to Windows on this computer (C:\\Users\\...)."""
+    out = []
     try:
-        subprocess.run([os.path.join(folder, EXE), "away"], cwd=folder, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList") as all_:
+            for n in range(winreg.QueryInfoKey(all_)[0]):
+                try:
+                    with winreg.OpenKey(all_, winreg.EnumKey(all_, n)) as one:
+                        out.append(os.path.expandvars(winreg.QueryValueEx(one, "ProfileImagePath")[0]))
+                except OSError:
+                    pass
+    except (ImportError, OSError):
         pass
-    shutil.rmtree(folder, ignore_errors=True)
+    return out
+
+
+def _saved(user):
+    """Where that person's Oryx window keeps its sign-in (Program.Folder in ProfoundOryx.cs), "" when there's none. Never through
+    a link: this runs with administrator rights, and everybody can put links in their own folder."""
+    path = os.path.join(user, "AppData", "Local", "Profound", "Oryx")
+    if not os.path.isdir(path):
+        return ""
+    real = os.path.normcase(os.path.realpath(path))
+    return path if real == os.path.normcase(os.path.join(os.path.realpath(user), "AppData", "Local", "Profound", "Oryx")) else ""
+
+
+def remove(folder=None, users=None, sleep=time.sleep):
+    """For the uninstaller: the window goes, and the Oryx sign-ins kept on this computer, of every Windows user. False = one is
+    still there. (Dec 30: only the window's own "away" removed them, which Windows allows only to the system itself; uninstalled
+    by a person, the sign-in stayed and nobody was told.)"""
+    folder = folder or home()
+    ours = bool(folder) and os.path.basename(folder) == "Profound Oryx" and os.path.isdir(folder)
+    windows = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32")
+    kept = [p for p in map(_saved, _users() if users is None else users) if p]
+    for cmd in ([[os.path.join(folder, EXE), "away"]] if ours else []) + (
+            [[os.path.join(windows, "taskkill.exe"), "/F", "/T", "/IM", EXE]] if ours or kept else []):
+        try:
+            subprocess.run(cmd, cwd=folder if ours else None, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    for n in range(15):                                  # Edge's own part lets go of its files a moment later
+        for path in kept:
+            shutil.rmtree(path, ignore_errors=True)
+        kept = [p for p in kept if os.path.exists(p)]
+        if not kept:
+            break
+        sleep(1)
+    if ours:
+        shutil.rmtree(folder, ignore_errors=True)
+    return not kept

@@ -9,8 +9,10 @@ no key for us). Built by build.cmd with the C# compiler that comes with Windows 
         Today is watched every minute (a full day is about half a megabyte).
     ProfoundOryx.exe hidden --office <address> [--day ...]
         The same, but nobody sees it (Patrice, Dec 29). Only when Oryx needs a person to sign in, a small box opens at the
-        bottom right, where our notification cards come (agent/screen), with Oryx's own sign-in page in it. It can't be
-        closed, only moved; once somebody signed in it's gone again.
+        bottom right, where our notification cards come (agent/screen); while the setup runs, inside its window. It asks for the
+        username and password in two fields of our own (Dec 30), types them into Oryx's page, which nobody sees, and shows that
+        page only when Oryx wants something else (a code). It can't be closed, only moved, comes back when something covers it,
+        and only goes once Oryx says that somebody is signed in.
         What was typed there is kept once Oryx accepted it (class SignIn), and used when Oryx signs us out: ONE try, never a
         second one with the same sign-in, so Oryx doesn't lock the account. If that doesn't work the box opens.
     ProfoundOryx.exe serve --office <address>
@@ -218,6 +220,9 @@ class Window : Form
             BackColor = Head.Edge; Padding = new Padding(1);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Min((int)(440 * k), area.Width), Math.Min((int)(505 * k), area.Height - (int)(24 * k)));
+            small = Size;
+            follow.Interval = 100;
+            follow.Tick += delegate { if (boxOpen) Dock_(); };
             head.Dock = DockStyle.Top; head.Height = (int)(88 * k); head.BackColor = Head.Back; head.Cursor = Cursors.SizeAll;
             head.Paint += delegate(object o, PaintEventArgs e) { Head.Draw(e.Graphics, didntWork ? "Please sign in to Oryx again" : "Please sign in to Oryx", k); };
             head.MouseDown += delegate(object o, MouseEventArgs e) { held = e.Location; };
@@ -227,6 +232,7 @@ class Window : Form
             };
             Controls.Add(web); Controls.Add(head);
             web.BringToFront();
+            Fields();
             Away();
         }
         else
@@ -256,8 +262,9 @@ class Window : Form
     // A person can't close the box (Alt+F4 neither): only signing in puts it away. Windows itself always can.
     void Closing_(object o, FormClosingEventArgs e)
     {
-        if (hidden && !stopping && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
+        if (hidden && !stopping && e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; return; }
         clock.Stop();
+        follow.Stop();
         Line((hidden ? "The hidden program ended" : "Window closed") + (signedIn ? ", still signed in" : "") + ".");
     }
 
@@ -275,14 +282,234 @@ class Window : Form
         boxOpen = open;
         if (open)
         {
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            int gap = (int)(12 * k);
-            Location = Inside(new Point(area.Right - Width - gap, area.Bottom - Height - gap));
-            TopMost = true;
+            opened = DateTime.Now;
+            Ready();
             head.Invalidate();
+            Dock_();
+            follow.Start();
         }
-        else Away();
-        Line(open ? "The sign-in box is open, bottom right." : "The sign-in box is gone: hidden again.");
+        else { follow.Stop(); Clean(); Aside(); Away(); }
+        Line(open ? (docked || parked ? "The sign-in is open, in the setup's window." : "The sign-in box is open, bottom right.") : "The sign-in box is gone: hidden again.");
+    }
+
+    // ---- our own fields for the username and the password (Patrice, Dec 30)
+    readonly Panel fields = new Panel();
+    readonly Round userBox = new Round(), wordBox = new Round();
+    TextBox user { get { return userBox.Text_; } }
+    TextBox word { get { return wordBox.Text_; } }
+    readonly Pill send = new Pill();
+    readonly Label userName = new Label(), wordName = new Label();
+    readonly Eye show = new Eye();
+    readonly Label note = new Label();
+    bool ownPage;                         // Oryx's own page is shown instead
+    string sending;                       // "<username>&<password>" on its way into Oryx's form
+    bool gone;                            // ... and it was sent
+    DateTime sendingAt;
+    int wrongs;
+
+    void Fields()
+    {
+        Font f = new Font("Segoe UI", 14.5f * k, GraphicsUnit.Pixel), bold = new Font("Segoe UI Semibold", 13.3f * k, GraphicsUnit.Pixel),
+             less = new Font("Segoe UI", 12.6f * k, GraphicsUnit.Pixel);
+        fields.Dock = DockStyle.Fill;
+        Label u = userName, p = wordName;
+        u.Text = "Oryx username"; p.Text = "Oryx password";
+        foreach (Label l in new Label[] { u, p }) { l.Font = bold; l.AutoSize = true; }
+        foreach (Round r in new Round[] { userBox, wordBox }) { r.K = k; r.Text_.Font = f; r.Text_.MaxLength = 200; }
+        word.UseSystemPasswordChar = true;
+        show.K = k;
+        show.Changed += delegate { word.UseSystemPasswordChar = !show.Open; word.Focus(); };
+        wordBox.Put(show);
+        note.Font = less;
+        send.Text = "Sign in"; send.Font = bold; send.Cursor = Cursors.Hand; send.K = k;
+        send.Click += delegate { Send(); };
+        userBox.TabIndex = 0; wordBox.TabIndex = 1; send.TabIndex = 2;
+        fields.Controls.AddRange(new Control[] { u, userBox, p, wordBox, note, send });
+        fields.Layout += delegate
+        {
+            int x = (int)(18 * k), y = (int)(12 * k), tall = (int)(38 * k);
+            int wide = fields.ClientSize.Width - 2 * x, high = fields.ClientSize.Height;
+            u.Location = new Point(x - 1, y); userBox.SetBounds(x, y + (int)(21 * k), wide, tall);
+            y = userBox.Bottom + (int)(9 * k);
+            p.Location = new Point(x - 1, y); wordBox.SetBounds(x, y + (int)(21 * k), wide, tall);
+            int b = (int)(38 * k), foot = high - (int)(14 * k) - b;
+            note.SetBounds(x - 1, wordBox.Bottom + (int)(9 * k), wide + 1, Math.Max((int)(16 * k), foot - wordBox.Bottom - (int)(11 * k)));
+            send.SetBounds(x + wide - (int)(122 * k), foot, (int)(122 * k), b);
+        };
+        Look(true);
+        AcceptButton = send;
+        Controls.Add(fields);
+        fields.BringToFront();
+    }
+
+    /* Profound's colours (Patrice, Dec 30): dark like the dashboard and our cards; in the setup light, like that window */
+    bool dark, badNote;
+    void Look(bool night)
+    {
+        dark = night;
+        Color back = night ? Head.Back : Color.White, ink = night ? Color.FromArgb(240, 246, 250) : Color.FromArgb(19, 32, 42),
+              muted = night ? Color.FromArgb(166, 187, 200) : Color.FromArgb(93, 107, 118), ice = Color.FromArgb(116, 194, 234);
+        fields.BackColor = back;
+        userName.ForeColor = wordName.ForeColor = ink;
+        show.ForeColor = muted; show.Lit = night ? ice : Color.FromArgb(29, 111, 160);
+        foreach (Round r in new Round[] { userBox, wordBox })
+            r.Colours(back, night ? Color.FromArgb(13, 22, 29) : Color.White, ink, night ? Color.FromArgb(62, 82, 95) : Color.FromArgb(169, 184, 195),
+                      night ? ice : Color.FromArgb(29, 111, 160));
+        send.Colours(back, night ? ice : ink, night ? Color.FromArgb(19, 32, 42) : Color.White);
+        Say(note.Text, badNote);
+    }
+
+    void Say(string text, bool bad)
+    {
+        badNote = bad;
+        note.Text = text;
+        note.ForeColor = bad ? (dark ? Color.FromArgb(255, 146, 138) : Color.FromArgb(192, 50, 43))
+                             : dark ? Color.FromArgb(166, 187, 200) : Color.FromArgb(93, 107, 118);
+    }
+
+    /* the box opens: with the name it knows, never the password */
+    void Ready()
+    {
+        string who, old;
+        if (user.Text == "" && SignIn.Load(out who, out old)) user.Text = who;
+        ownPage = false; fields.Visible = true; Free(true);
+        Say(didntWork ? "Oryx didn't accept the sign-in this computer remembers. Please type the current one." : "", didntWork);
+    }
+
+    /* signed in: nothing that was typed stays */
+    void Clean() { user.Text = word.Text = ""; show.Open = false; sending = null; gone = false; wrongs = 0; Say("", false); }
+
+    void Free(bool now) { user.Enabled = word.Enabled = send.Enabled = show.Enabled = now; send.Text = now ? "Sign in" : "Signing in\u2026"; }
+
+    void Send()
+    {
+        if (sending != null) return;
+        if (user.Text.Trim() == "" || word.Text == "") { Say(user.Text.Trim() == "" ? "Type the Oryx username first." : "Type the Oryx password first.", true); return; }
+        sending = Uri.EscapeDataString(user.Text.Trim()) + "&" + Uri.EscapeDataString(word.Text);
+        gone = false; sendingAt = DateTime.Now;
+        Free(false); Say("Asking Oryx\u2026", false);
+        IntoOryx();
+    }
+
+    void IntoOryx()
+    {
+        string[] two = sending.Split('&');
+        Ask("signin('" + two[0].Replace("'", "%27") + "', '" + two[1].Replace("'", "%27") + "')");
+    }
+
+    /* what the page said about it */
+    void Sent(string what)
+    {
+        double s = (DateTime.Now - sendingAt).TotalSeconds;
+        if (what == "sent") { if (!gone) { gone = true; sendingAt = DateTime.Now; typed = sending; typedAt = DateTime.Now; } }
+        else if (gone && what == "form" && s >= 8)
+        {
+            sending = null; gone = false; wrongs++;
+            Free(true); word.Text = ""; word.Focus();
+            Say("Oryx didn't accept this username or password." + (wrongs > 1 ? " Be careful: too many wrong tries can lock the account in Oryx."
+                : " Check both and try again."), true);
+            Line("Oryx didn't accept it.");
+        }
+        else if (gone && what == "other" && s >= 15) { Line("Oryx asks something else: its own page is shown."); OwnPage(); }
+    }
+
+    /* once a second while the box is open. Sent ONCE for each press of the button; asked again only while Oryx's form isn't there yet */
+    void Sending()
+    {
+        if (sending == null) return;
+        double s = (DateTime.Now - sendingAt).TotalSeconds;
+        if (gone) { if (s >= 8) Ask("asks()"); }
+        else if (s < 20) IntoOryx();
+        else OwnPage();                                       // no form of the kind we know: a person sees more
+    }
+
+    void OwnPage()
+    {
+        sending = null; gone = false;
+        ownPage = true; fields.Visible = false; word.Text = "";
+        Free(true); Aside();
+    }
+
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint what);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h, string name);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point p);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint which);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int what);
+    static readonly IntPtr TOPMOST = new IntPtr(-1), NOT_TOPMOST = new IntPtr(-2);
+    readonly System.Windows.Forms.Timer follow = new System.Windows.Forms.Timer();
+    bool docked, parked;
+    DateTime opened;
+    Size small;
+
+    /* Where the open box is. While the setup runs (agent/setup_window.py) it lies in the place that window keeps free for it, and
+       moves along: the first sign-in is part of the setup (Patrice, Dec 30). Any other time: bottom right. */
+    void Dock_()
+    {
+        IntPtr setup = FindWindow(null, "Profound setup");
+        if (!ownPage && setup != IntPtr.Zero && IsWindowVisible(setup))
+        {
+            int w = (int)GetProp(setup, "ProfoundBoxW"), h = (int)GetProp(setup, "ProfoundBoxH");
+            if (w > 50 && h > 50 && w < 5000 && h < 5000)
+            {
+                if (!docked)
+                {
+                    docked = true; parked = false;
+                    head.Visible = false; Padding = new Padding(0); Look(false);
+                    SetWindowPos(Handle, NOT_TOPMOST, 0, 0, 0, 0, 1 | 2 | 0x10);
+                }
+                if (IsIconic(setup)) { Away(); return; }
+                Point at = new Point((int)GetProp(setup, "ProfoundBoxX"), (int)GetProp(setup, "ProfoundBoxY"));
+                ClientToScreen(setup, ref at);
+                IntPtr above = GetWindow(setup, 3);                  // the next one above the setup that can be seen
+                while (above != IntPtr.Zero && above != Handle && !IsWindowVisible(above)) above = GetWindow(above, 3);
+                if (above == Handle && Bounds == new Rectangle(at.X, at.Y, w, h)) return;
+                bool top = above == IntPtr.Zero || (GetWindowLong(above, -20) & 8) != 0;      // 8: always on top
+                SetWindowPos(Handle, above == Handle || top ? IntPtr.Zero : above, at.X, at.Y, w, h, 0x10 | 0x40);
+                return;
+            }
+            if (!docked && (DateTime.Now - opened).TotalSeconds < 15) { parked = true; Away(); return; }     // it makes room any moment
+        }
+        if (docked || parked || Left < SystemInformation.VirtualScreen.Left) Aside();
+    }
+
+    /* the small box, bottom right */
+    void Aside()
+    {
+        docked = parked = false;
+        head.Visible = true; Padding = new Padding(1); Look(true);
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        int gap = (int)(12 * k);
+        Size = ownPage ? small : new Size(small.Width, Math.Min(small.Height, (int)(392 * k)));
+        Location = Inside(new Point(area.Right - Width - gap, area.Bottom - Height - gap));
+        TopMost = true;
+        SetWindowPos(Handle, TOPMOST, 0, 0, 0, 0, 1 | 2 | 0x10);
+    }
+
+    DateTime fronted = DateTime.MinValue;
+
+    /* The open box comes back when it's covered: "Show desktop" and full screens hide it, and it isn't in the taskbar, so nobody
+       could find it again (Patrice, Dec 30). Every 2 seconds at most, without taking the keyboard. Our own cards may cover it. */
+    void Front()
+    {
+        if ((DateTime.Now - fronted).TotalSeconds < 2) return;
+        fronted = DateTime.Now;
+        if (!Visible || !IsWindowVisible(Handle)) { Visible = false; Visible = true; }     // hidden by another program: its button works again too
+        if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+        Point there = Inside(Location);
+        if (there != Location) Location = there;              // the screen it was on is gone
+        IntPtr on = GetAncestor(WindowFromPoint(new Point(Left + Width / 2, Top + Height / 2)), 2);
+        if (on == Handle) return;
+        StringBuilder top = new StringBuilder(100);
+        GetWindowText(on, top, 100);
+        if (top.ToString() == Text) return;
+        const uint NOSIZE = 1, NOMOVE = 2, NOACTIVATE = 0x10, SHOWWINDOW = 0x40;
+        SetWindowPos(Handle, TOPMOST, 0, 0, 0, 0, NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW);
     }
 
     // ---- serve: the clinic program's questions
@@ -479,13 +706,15 @@ class Window : Form
         if (hidden && stop.WaitOne(0)) { stopping = true; Close(); return; }
         if (serve) { Late(); TellState(); }
         if (hidden && !boxOpen) Away();   // screens may have been plugged in or out
+        if (boxOpen && !docked && !parked) Front();
         if (now >= loadAgain)
         {
             loadAgain = DateTime.MaxValue;
             try { web.CoreWebView2.Navigate("https://" + office + "/kois/index.html"); } catch (Exception e) { Later("Couldn't load Oryx (" + e.GetType().Name + ")"); }
             return;
         }
-        if (boxOpen) Ask("remember()");
+        if (boxOpen && ownPage) Ask("remember()");
+        if (boxOpen) Sending();
         if ((now - asked).TotalSeconds >= (signedIn ? 60 : boxOpen ? 2 : 5)) { asked = now; Ask("auth()"); }
         if (signedIn && (now - watched).TotalSeconds >= 10)
         {
@@ -510,6 +739,7 @@ class Window : Form
         if (text.StartsWith("profound:line:")) Line(text.Substring(14));
         else if (text.StartsWith("profound:auth:")) { Auth(text.Substring(14)); TellState(); }
         else if (serve && text.StartsWith("profound:answer:")) Answered(text.Substring(16));
+        else if (text.StartsWith("profound:signin:") && sending != null) Sent(text.Substring(16));
         else if (text == "profound:signin:sent") { sentAt = DateTime.Now; Line("Oryx signed us out: signing in with the saved sign-in."); }
         else if (text == "profound:signin:noform") SignIn.Tried = false;      // nothing was sent
         else if (text.StartsWith("profound:typed:") && boxOpen && text.Length < 1000) { typed = text.Substring(15); typedAt = DateTime.Now; }
@@ -677,6 +907,144 @@ static class SignIn
             File.AppendAllText(Times, DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + "\n");
         }
         catch (Exception) { }
+    }
+}
+
+/* A field with round corners, whose edge lights up while it's typed in */
+class Round : Panel
+{
+    public readonly TextBox Text_ = new TextBox();
+    public float K = 1;
+    Color outside = Color.White, edge = Color.Gray, lit = Color.Blue;
+
+    public Round()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Text_.BorderStyle = BorderStyle.None;
+        Controls.Add(Text_);
+        Cursor = Cursors.IBeam;
+        Text_.GotFocus += delegate { Invalidate(); };
+        Text_.LostFocus += delegate { Invalidate(); };
+        MouseDown += delegate { Text_.Focus(); };
+    }
+
+    Control end;                          // something at its right end, inside the edge
+    public void Put(Control c) { end = c; Controls.Add(c); }
+
+    public void Colours(Color outside, Color inside, Color ink, Color edge, Color lit)
+    {
+        this.outside = outside; this.edge = edge; this.lit = lit;
+        BackColor = Text_.BackColor = inside; Text_.ForeColor = ink;
+        Invalidate();
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        int x = (int)(12 * K);
+        Text_.SetBounds(x, (Height - Text_.Height) / 2, Math.Max(10, Width - 2 * x - (end == null ? 0 : (int)(30 * K))), Text_.Height);
+        if (end != null) { int n = (int)(30 * K); end.SetBounds(Width - n - (int)(6 * K), (Height - n) / 2, n, n); }
+    }
+
+    public static GraphicsPath Shape(RectangleF r, float round)
+    {
+        GraphicsPath p = new GraphicsPath();
+        float d = Math.Min(round * 2, r.Height);
+        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(outside);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float w = (Text_.Focused ? 1.8f : 1f) * K;
+        using (GraphicsPath p = Shape(new RectangleF(w / 2, w / 2, Width - w - 0.5f, Height - w - 0.5f), 10 * K))
+        using (Brush b = new SolidBrush(BackColor)) using (Pen n = new Pen(Text_.Focused ? lit : edge, w)) { g.FillPath(b, p); g.DrawPath(n, p); }
+    }
+}
+
+/* The eye in the password field: shows what is typed, or hides it again (with a line through it while it's hidden) */
+class Eye : Control
+{
+    public float K = 1;
+    public Color Lit = Color.Blue;
+    public event EventHandler Changed;
+    bool open, over;
+
+    public Eye()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        Cursor = Cursors.Hand;
+        TabStop = false;                                         // Tab goes from the password to the button
+        AccessibleRole = AccessibleRole.CheckButton;
+        Name_();
+        MouseEnter += delegate { over = true; Invalidate(); };
+        MouseLeave += delegate { over = false; Invalidate(); };
+        Click += delegate { Open = !open; };
+    }
+
+    void Name_() { AccessibleName = open ? "Hide password" : "Show password"; }
+
+    public bool Open
+    {
+        get { return open; }
+        set { if (open == value) return; open = value; Name_(); Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float x = Width / 2f, y = Height / 2f, w = 9f * K, h = 6.2f * K, r = 2.8f * K;
+        using (Pen p = new Pen(over || open ? Lit : ForeColor, 1.6f * K))
+        using (GraphicsPath eye = new GraphicsPath())
+        {
+            p.StartCap = p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+            eye.AddBezier(x - w, y, x - w * 0.45f, y - h * 1.25f, x + w * 0.45f, y - h * 1.25f, x + w, y);
+            eye.AddBezier(x + w, y, x + w * 0.45f, y + h * 1.25f, x - w * 0.45f, y + h * 1.25f, x - w, y);
+            g.DrawPath(p, eye);
+            g.DrawEllipse(p, x - r, y - r, 2 * r, 2 * r);
+            if (!open) g.DrawLine(p, x - 7f * K, y + 7f * K, x + 7f * K, y - 7f * K);
+        }
+    }
+}
+
+/* The button, round like the dashboard's */
+class Pill : Button
+{
+    public float K = 1;
+    Color outside = Color.White, back = Color.Black, ink = Color.White;
+    bool over;
+
+    public Pill()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        MouseEnter += delegate { over = true; Invalidate(); };
+        MouseLeave += delegate { over = false; Invalidate(); };
+    }
+
+    public void Colours(Color outside, Color back, Color ink) { this.outside = outside; this.back = back; this.ink = ink; Invalidate(); }
+
+    static Color Mix(Color a, Color b, float n) { return Color.FromArgb((int)(a.R + (b.R - a.R) * n), (int)(a.G + (b.G - a.G) * n), (int)(a.B + (b.B - a.B) * n)); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(outside);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color c = !Enabled ? Mix(back, outside, 0.55f) : over ? Mix(back, Color.White, 0.14f) : back;
+        using (GraphicsPath p = Round.Shape(new RectangleF(1, 1, Width - 3, Height - 3), Height))
+        using (Brush b = new SolidBrush(c))
+        {
+            g.FillPath(b, p);
+            if (Focused && Enabled) using (Pen n = new Pen(Mix(back, outside, 0.5f), 1.6f * K)) g.DrawPath(n, p);
+        }
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
 

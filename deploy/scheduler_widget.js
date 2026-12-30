@@ -200,7 +200,8 @@
       ".w{border-radius:0;box-shadow:none}.head{padding:calc(var(--lg) * .8 + 30px) 16px 14px}.logo{width:calc(var(--lg) * .8);height:calc(var(--lg) * .8);margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
       ".steps{padding:18px 0 4px}.st{font-size:13px}.steps.four .st{font-size:12px}.ackb{padding:18px 16px}.trk{top:25px}.body{padding:14px 14px 4px}.box{padding:16px 12px 20px}.wkh b{font-size:16px}",
       ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}",
-      ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}"
+      ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}",
+      "@media(max-width:359px){.steps.four .st{font-size:10.5px}}"           // the smallest phones: four names next to each other
     ].join("");
   }
 
@@ -234,7 +235,7 @@
       (c.title ? '<p class="fname">' + esc(c.title) + '</p>' : '') + '</header>';
     if (S.step < 3) {
       var four = asks(S.type), at = S.step + (four && (S.ackOn || S.step === 2) ? 1 : 0);   // (Dec 30) four dots when there's something to confirm
-      var names = four ? ["Appointment", "Patient info", "Please confirm", "Review"] : ["Appointment", "Patient info", "Review"];   // Dec 8: dots on a line, the names under them
+      var names = four ? ["Appointment", "Patient info", "Acknowledgement", "Review"] : ["Appointment", "Patient info", "Review"];   // Dec 8: dots on a line, the names under them
       h += '<div class="steps' + (four ? " four" : "") + '" aria-label="Steps"><div class="trk" aria-hidden="true"><b style="width:' + (at * 100 / (names.length - 1)) + '%"></b></div>' + names.map(function (n, i) {
         return '<div class="st ' + (i === at ? "on" : i < at ? "past" : "") + '"' + (i === at ? ' aria-current="step"' : '') + '><em></em>' + n + '</div>';
       }).join("") + '</div>';

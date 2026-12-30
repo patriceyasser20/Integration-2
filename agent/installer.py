@@ -19,9 +19,11 @@ Every Windows action goes through `System`, so tests run it on any computer with
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 INSTALL_DIR = r"C:\ProgramData\ProfoundAgent"
@@ -44,12 +46,72 @@ SERVICE_XML = """<service>
   <onfailure action="restart" delay="30 sec"/>
   <onfailure action="restart" delay="60 sec"/>
   <resetfailure>1 hour</resetfailure>
-  <log mode="roll-by-size">
-    <sizeThreshold>1024</sizeThreshold>
-    <keepFiles>3</keepFiles>
-  </log>
+  <log mode="none"/>
 </service>
 """
+
+
+def mend_service(folder):
+    """Dec 30: WinSW's own log (roll-by-size) can end WinSW itself when that file is in use: the program goes on without its
+    service, and Windows starts another copy. agent.log has everything, so WinSW keeps none. Read at the next start of the
+    service. True when it was changed."""
+    path = os.path.join(folder, "ProfoundAgentService.xml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        new = re.sub(r'<log mode="roll-by-size">.*?</log>', '<log mode="none"/>', old, flags=re.S)
+        if new == old:
+            return False
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(new)
+        return True
+    except OSError:
+        return False
+
+
+def _end_copies(folder):
+    import ctypes
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, (w.DWORD, w.BOOL, w.DWORD)
+    k.CloseHandle.argtypes = (w.HANDLE,)
+    k.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))
+    k.GetProcessTimes.argtypes = (w.HANDLE,) + (ctypes.POINTER(w.FILETIME),) * 4
+    k.TerminateProcess.argtypes, k.WaitForSingleObject.argtypes = (w.HANDLE, w.UINT), (w.HANDLE, w.DWORD)
+    ps = ctypes.WinDLL("psapi")
+    ps.EnumProcesses.argtypes = (ctypes.POINTER(w.DWORD), w.DWORD, ctypes.POINTER(w.DWORD))
+
+    def born(h):
+        t = [w.FILETIME() for _ in range(4)]
+        return (t[0].dwHighDateTime << 32) + t[0].dwLowDateTime if k.GetProcessTimes(h, *map(ctypes.byref, t)) else None
+
+    def opened(pid, rights):
+        return k.OpenProcess(rights, False, pid)
+    LOOK, END = 0x1000, 0x1000 | 0x0001 | 0x00100000        # query (limited); + terminate, wait
+    mine = {os.getpid(), os.getppid()}                        # one file made by PyInstaller is two programs: it and its starter
+    since = []
+    for pid in mine:
+        h = opened(pid, LOOK)
+        if h:
+            since.append(born(h) or 0)
+            k.CloseHandle(h)
+    since = min([x for x in since if x], default=0)
+    pids, size = (w.DWORD * 8192)(), w.DWORD()
+    if not since or not ps.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(size)):
+        return 0
+    want = re.compile(re.escape(os.path.normcase(os.path.join(os.path.abspath(folder), "ProfoundAgent"))) + r"(\.\d+)?(\.old)?\.exe")
+    ended = 0
+    for pid in pids[:size.value // ctypes.sizeof(w.DWORD)]:
+        h = opened(pid, END) if pid and pid not in mine else None
+        if not h:
+            continue
+        name, n = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
+        if k.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(n)) and want.fullmatch(os.path.normcase(name.value)) \
+                and (born(h) or since) < since and k.TerminateProcess(h, 1):
+            k.WaitForSingleObject(h, 5000)
+            ended += 1
+        k.CloseHandle(h)
+    return ended
 
 
 class System:
@@ -93,6 +155,15 @@ class System:
             if word in out:
                 return word
         return "UNKNOWN"
+
+    def end_copies(self, folder):
+        """Ends the programs that run from this folder and were started before this one (also the copy that was moved aside,
+        .old.exe): when its service ends the hard way, a program goes on alone, and two at once answer for each other. Never this
+        one or the one that started it. How many were ended."""
+        try:
+            return _end_copies(folder)
+        except Exception:
+            return 0
 
     def lock_folder(self, path):
         # administrators (S-1-5-32-544) and the system (S-1-5-18) only: the folder holds the clinic's keys
@@ -183,6 +254,11 @@ class TextFront:
     def tell(self, text):
         """Something the person has to do outside this window."""
         self.say(text)
+
+    def box(self, text):
+        """A person has to sign in to Oryx (its own page, never seen by the setup); "" = done. In plain text: in the small box."""
+        if text:
+            self.tell(text.replace("Sign in with", "In the small box at the bottom right of the screen, sign in with"))
 
     def sign_in(self, names, wrong=""):
         if wrong:
@@ -347,24 +423,28 @@ def _oryx_window():
     return oryx_window
 
 
-def wait_oryx(system, say, front, state_file, tries=200):
+def wait_oryx(system, say, front, state_file, tries=600, over=lambda: False):
     """After the service started: Oryx signed in? With a sign-in kept from before that happens by itself; otherwise the small box
     is open and a person signs in there (never here: the setup doesn't see that password). 10 minutes at most."""
     front.step("signin", "working", "Opening Oryx")
     told = False
     for _ in range(tries):
+        if over():
+            return False
         state = (system.read_text(state_file) or "").split(" ")[0]
         if state == "in":
             say("  Oryx is signed in and ready.")
+            if told:
+                front.box("")
             front.step("signin", "done")
             return True
         if state == "box" and not told:
             told = True
             front.step("signin", "working", "Waiting for you")
-            front.tell("Sign in to Oryx in the small box at the bottom right of the screen, the way you always do. This computer "
-                       "remembers it, so it's only needed once.")
-        system.sleep(3)
+            front.box("Sign in with the clinic's Oryx username and password. They stay on this computer, so it's only needed once.")
+        system.sleep(1)
     front.step("signin", "attention", "Not signed in yet")
+    front.box("")
     say("  Oryx isn't signed in yet. The small box stays at the bottom right until somebody does.")
     return False
 
@@ -459,6 +539,7 @@ def _install(src_dir, system, say, ask, ask_secret, pa, install_dir, wait_second
             if system.service_state(SERVICE) in ("STOPPED", ""):
                 break
             system.sleep(1)
+    system.end_copies(install_dir)               # one that lost its service isn't stopped with it
     os.makedirs(install_dir, exist_ok=True)
     exe = sys.executable if getattr(sys, "frozen", False) else ""
     if exe and not system.same_file(exe, os.path.join(install_dir, "ProfoundAgent.exe")):
@@ -549,35 +630,45 @@ def _install(src_dir, system, say, ask, ask_secret, pa, install_dir, wait_second
         if code != 0:
             say("The Windows service couldn't be installed: " + out.strip()[:200])
             return False
-    else:
-        system.run([winsw, "refresh"], cwd=install_dir)   # an update: the service takes the new settings
     # Dec 15: an existing service kept "Delayed Start" after WinSW's refresh, and a delayed start didn't happen
     # after a restart. Windows itself is told: start with Windows, no delay.
     system.run(["sc.exe", "config", SERVICE, "start=", "auto"])
     system.run(["sc.exe", "config", SERVICE, "depend=", "/"])   # an older install waited for Open Dental's API Service
     system.run([winsw, "start"], cwd=install_dir)
 
-    # 6. did it reach Profound?
-    agent = pa.Agent(cfg)
-    reached = False
-    for _ in range(max(1, wait_seconds // 5)):
-        if system.service_state(SERVICE) == "RUNNING":
-            try:
-                code, _body = agent.hello()
-                if code == 200:
-                    reached = True
-                    break
-                if code == 401:
-                    say("Profound's server refused this install file (it was replaced on the dashboard?).")
-                    say("Download it again from the Clinic computer tab and run this again.")
-                    return False
-            except Exception:
-                pass
-        system.sleep(5)
-    front.step("server", "done" if reached else "attention", "" if reached else "Not reached yet")
+    # 6. did it reach Profound? Oryx: beside it, the box is already open, and with slow internet this can take minutes
+    agent, found = pa.Agent(cfg), {}
+
+    def reach():
+        until = time.time() + wait_seconds + 30
+        for _ in range(max(1, wait_seconds)):
+            if system.service_state(SERVICE) == "RUNNING":
+                try:
+                    found["code"] = agent.hello()[0]
+                    if found["code"] in (200, 401):
+                        break
+                except Exception:
+                    pass
+            if time.time() > until:
+                break
+            system.sleep(1)
+        ok = found.get("code") == 200
+        if found.get("code") != 401:
+            front.step("server", "done" if ok else "attention", "" if ok else "Not reached yet")
+    looking = threading.Thread(target=reach, name="reach", daemon=True)
+    looking.start()
+    signed_in = False
+    if oryx:
+        signed_in = wait_oryx(system, say, front, state_file, over=lambda: found.get("code") == 401)
+    looking.join()
+    if found.get("code") == 401:
+        say("Profound's server refused this install file (it was replaced on the dashboard?).")
+        say("Download it again from the Clinic computer tab and run this again.")
+        return False
+    reached = found.get("code") == 200
     front.undo = lambda: None                    # the new one runs: closing the window now stops nothing
-    signed_in = (wait_oryx(system, say, front, state_file) if oryx else
-                 wait_open_dental(system, say, front, hidden, pa.open_dental_users(cfg), started))
+    if not oryx:
+        signed_in = wait_open_dental(system, say, front, hidden, pa.open_dental_users(cfg), started)
     say("")
     if reached:
         say("Done. The Profound program is running on this computer and starts by itself with Windows.")
@@ -629,6 +720,7 @@ def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
     if system.service_state(SERVICE):
         system.run([winsw, "stop"], cwd=install_dir)
         system.run([winsw, "uninstall"], cwd=install_dir)
+    system.end_copies(install_dir)
     if os.path.isdir(os.path.join(install_dir, "od")):
         try:
             import hidden_od
@@ -641,7 +733,9 @@ def uninstall(system=None, say=print, install_dir=INSTALL_DIR):
     except ImportError:
         from agent import notice
     notice.remove()                              # the message on the screen
-    _oryx_window().remove()                      # the Oryx window, and the clinic's sign-in it kept
+    if _oryx_window().remove() is False:         # the Oryx window, and the clinic's sign-ins it kept
+        say("The Profound program was removed, but the saved Oryx sign-in is still on this computer. Restart Windows and do this again.")
+        return False
     say("The Profound program was removed from this computer.")
     return True
 
@@ -756,6 +850,7 @@ def uninstall_removed(mark, system=None, install_dir=INSTALL_DIR, tell=_tell_rem
         system.sleep(2)
     else:
         return False
+    system.end_copies(install_dir)
     try:
         import hidden_od
         import notice
@@ -764,7 +859,8 @@ def uninstall_removed(mark, system=None, install_dir=INSTALL_DIR, tell=_tell_rem
     if os.path.isdir(os.path.join(install_dir, "od")):
         hidden_od.HiddenOD(os.path.join(install_dir, "od")).end_old_keeper()   # the hidden Open Dental closes first
     notice.remove()                              # the message on the screen
-    _oryx_window().remove()                      # the Oryx window, and the clinic's sign-in it kept
+    if _oryx_window().remove() is False:         # the Oryx window, and the clinic's sign-ins it kept
+        return False                             # still in use: the next start of Windows goes on
     for _ in range(tries):                       # a file can stay in use for a moment
         for name in os.listdir(install_dir):
             path = os.path.join(install_dir, name)

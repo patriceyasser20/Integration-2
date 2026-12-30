@@ -22,8 +22,5 @@
   <onfailure action="restart" delay="30 sec"/>
   <onfailure action="restart" delay="60 sec"/>
   <resetfailure>1 hour</resetfailure>
-  <log mode="roll-by-size">
-    <sizeThreshold>1024</sizeThreshold>
-    <keepFiles>3</keepFiles>
-  </log>
+  <log mode="none"/>
 </service>

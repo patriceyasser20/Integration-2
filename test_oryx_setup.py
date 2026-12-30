@@ -72,6 +72,11 @@ class Front(installer.TextFront):
     def tell(self, text):
         self.told.append(text)
 
+    def box(self, text):
+        self.boxes = getattr(self, "boxes", []) + [text]
+        if text:
+            self.tell(text)
+
 
 def go(win, src, target=None):
     out = []
@@ -88,7 +93,7 @@ check("installed, running, reached Profound", ok and win.services[installer.SERV
 check("no word about Open Dental", "Open Dental" not in said + " ".join(front.told) + front.ending)
 check("no Open Dental step in the window", front.kind == "Oryx" and not [s for s in front.steps if s[0] == "data"])
 check("the Oryx window's files are in their place", sorted(os.listdir(place)) == sorted(oryx_window.FILES))
-check("the person is told where to sign in", front.told and "bottom right" in front.told[0] and len(front.told) == 1)
+check("the person is told to sign in here, in the setup", len(front.told) == 1 and "username and password" in front.told[0])
 check("... and it ends when Oryx is signed in", ("signin", "done") in front.steps and front.ending_title == "All set")
 check("the install file is gone from Downloads", not os.path.exists(os.path.join(src, "agent.json")))
 xml = open(os.path.join(target, "ProfoundAgentService.xml")).read()
@@ -126,6 +131,48 @@ check("uninstall: its sign-in and its files go", gone == [1])
 win = Win(states=["in"]); ok, said, target, front = go(win, downloads(body=FILE))
 installer.uninstall_removed(installer.fingerprint("T"), system=win, install_dir=target, tell=lambda c: None)
 check("the clinic removed in the dashboard: the same", gone == [1, 1])
+
+oryx_window.remove = lambda folder=None: False
+win = Win(states=["in"]); ok, said, target, front = go(win, downloads(body=FILE)); told = []
+check("the sign-in couldn't be removed: the person hears it", installer.uninstall(system=win, say=told.append, install_dir=target) is False
+      and any("sign-in is still on this computer" in t for t in told))
+win = Win(states=["in"]); ok, said, target, front = go(win, downloads(body=FILE)); told = []
+check("... and a clinic removed in the dashboard: it isn't called finished", installer.uninstall_removed(installer.fingerprint("T"), system=win, install_dir=target,
+      tell=told.append) is False and told == [] and os.path.exists(os.path.join(target, "agent.json")))
+
+print("--- the box is there before Profound's server is reached (Patrice, Dec 30: slow internet, and the setup said nothing)")
+import threading  # noqa: E402
+gate = threading.Event()
+
+
+class Slow(PA):
+    class Agent(PA.Agent):
+        def hello(self):
+            gate.wait(20)
+            return 200, {}
+
+
+win = Win(states=["starting", "box", "box", "in"]); out = []; front = Front(out.append)
+real_tell, real_step = front.tell, front.step
+def tell(text): real_tell(text); order.append("box")
+def step(name, state, note=""):
+    real_step(name, state, note)
+    if (name, state) == ("signin", "done"): order.append("signed in"); gate.set()
+    if (name, state) == ("server", "done"): order.append("server")
+order = []; front.tell, front.step = tell, step
+ok = installer.install(downloads(body=FILE), system=win, pa=Slow, install_dir=os.path.join(tempfile.mkdtemp(), "ProfoundAgent"), wait_seconds=10, front=front)
+check("the person is told about the box and can sign in while the server is still being looked for", ok and order == ["box", "signed in", "server"])
+check("the sign-in is in the setup's own window (Patrice, Dec 30), and its place goes once signed in", "username and password" in front.boxes[0] and front.boxes[-1] == "")
+
+
+class Refused(PA):
+    class Agent(PA.Agent):
+        def hello(self): return 401, {}
+
+
+win = Win(states=["box"] * 500); front = Front(lambda t: None)
+ok = installer.install(downloads(body=FILE), system=win, pa=Refused, install_dir=os.path.join(tempfile.mkdtemp(), "ProfoundAgent"), wait_seconds=10, front=front)
+check("an install file that was replaced: said at once, not after 10 minutes at the box", ok is False and len(win.states) > 300)
 
 print("--- the setup's window")
 win_src = open(os.path.join(HERE, "agent", "setup_window.py"), encoding="utf-8").read()

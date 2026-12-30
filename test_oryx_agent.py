@@ -160,11 +160,39 @@ for st in ("nobody", "runtime", "in"):
 sv._heard("- state something"); check("a state it doesn't know is ignored", sv.state == "in")
 sv.state = "nobody"; check("nobody signed in to Windows: in plain words", "signed in to Windows" in sv.answer(job("/oryx/chairs"))["error"])
 sv.state = "runtime"; check("no WebView2: in plain words", "WebView2" in sv.answer(job("/oryx/chairs"))["error"])
+src_ = open(os.path.join(HERE, "agent", "profound_agent.py"), encoding="utf-8").read()
+check("the installed program ends copies of itself that lost their service, before it reads anything", src_.index("end_copies(HERE)") < src_.index("agent = Agent(cfg)\n    if a.command == \"check\""))
 ran_ = []
 real_run, ow.subprocess.run = ow.subprocess.run, lambda cmd, **k: ran_.append(cmd)
-ow.remove(place); ow.subprocess.run = real_run
-check("taken off: the sign-in on that computer is forgotten first, then the files go", ran_ == [[os.path.join(place, "ProfoundOryx.exe"), "away"]] and not os.path.exists(place), ran_)
-ow.remove(tmp); check("... never another folder", os.path.exists(tmp))
+ow.remove(place, users=[]); ow.subprocess.run = real_run
+check("taken off: the sign-in on that computer is forgotten first, then the files go", ran_[0] == [os.path.join(place, "ProfoundOryx.exe"), "away"] and not os.path.exists(place), ran_)
+ow.remove(tmp, users=[]); check("... never another folder", os.path.exists(tmp))
+people = [os.path.join(tmp, "Users", n) for n in ("front", "doctor", "new")]
+def saved(u): return os.path.join(u, "AppData", "Local", "Profound", "Oryx")
+for u in people[:2]:
+    os.makedirs(os.path.join(saved(u), "browser")); open(os.path.join(saved(u), "signin.dat"), "w").write("x"); open(os.path.join(saved(u), "browser", "Cookies"), "w").write("x")
+    open(os.path.join(u, "AppData", "Local", "Profound", "other.txt"), "w").write("x")
+os.makedirs(people[2])
+def refused(cmd, **k):                                  # Windows gives a person who uninstalls no other person's rights
+    ran_.append(cmd); raise OSError("refused")
+ran_.clear(); ow.subprocess.run = refused
+got = ow.remove(place, users=people, sleep=lambda s: None)
+check("uninstalled by a person (Patrice, Dec 30: the sign-in stayed): every Windows user's Oryx sign-in is gone", got is True and not any(os.path.exists(saved(u)) for u in people))
+check("... the window is ended first, or it would hold the files", any("taskkill" in c[0].lower() and "ProfoundOryx.exe" in c for c in ran_), ran_)
+check("... nothing else of those users is touched", all(os.path.exists(os.path.join(u, "AppData", "Local", "Profound", "other.txt")) for u in people[:2]))
+u = people[0]; os.makedirs(saved(u)); open(os.path.join(saved(u), "signin.dat"), "w").write("x"); real_rm, tries_ = ow.shutil.rmtree, []
+def busy(path, *a, **k):                                # Edge's own part lets go of its files a moment later
+    tries_.append(path)
+    if len(tries_) > 2: real_rm(path, *a, **k)
+ow.shutil.rmtree = busy; got = ow.remove(place, users=[u], sleep=lambda s: None)
+check("files still in use for a moment: tried again", got is True and not os.path.exists(saved(u)), tries_)
+os.makedirs(saved(u)); open(os.path.join(saved(u), "signin.dat"), "w").write("x"); ow.shutil.rmtree = lambda *a, **k: None
+check("it can't be removed: said, never kept quiet", ow.remove(place, users=[u], sleep=lambda s: None) is False); ow.shutil.rmtree = real_rm
+os.makedirs(os.path.join(tmp, "precious")); open(os.path.join(tmp, "precious", "keep"), "w").write("x"); real_rm(saved(u)); os.symlink(os.path.join(tmp, "precious"), saved(u))
+ow.remove(place, users=[u], sleep=lambda s: None); check("a link put there by somebody isn't followed", os.path.exists(os.path.join(tmp, "precious", "keep")))
+real_rm(os.path.join(u, "AppData")); os.makedirs(os.path.join(u, "AppData", "Local")); os.makedirs(os.path.join(tmp, "precious", "Oryx")); os.symlink(os.path.join(tmp, "precious"), os.path.join(u, "AppData", "Local", "Profound"))
+ow.remove(place, users=[u], sleep=lambda s: None); check("... nor one a folder higher", os.path.exists(os.path.join(tmp, "precious", "Oryx")))
+ow.subprocess.run = real_run
 
 print("--- in the program itself")
 from agent import health, profound_agent as pa  # noqa: E402

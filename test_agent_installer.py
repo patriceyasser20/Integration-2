@@ -21,6 +21,9 @@ def check(name, ok):
     failed += 0 if ok else 1
 
 
+ROOT_ = os.path.dirname(os.path.abspath(__file__))
+
+
 class FakeWindows:
     def __init__(self, admin=True):
         self.admin, self.services, self.cmds, self.locked, self.elevated = admin, {}, [], [], []
@@ -74,6 +77,12 @@ class FakeWindows:
 
     def sleep(self, s):
         pass
+
+    ended = ()
+
+    def end_copies(self, folder):
+        self.ended = self.ended + ((folder, self.services.get(installer.SERVICE), os.path.exists(os.path.join(folder, "ProfoundAgent.exe"))),)
+        return 0
 
     db_on = ""                      # Dec 20: where Open Dental's settings say the data is ("" = here / unknown)
 
@@ -184,8 +193,14 @@ check("finds 'agent (1).json', stops the old copy first, starts it again",
       ok and ["stop"] == [c[-1] for c in win.cmds if c[-1] == "stop"] and win.cmds[-1][-1] == "start")
 check("the new token is used, the read-only database user kept", saved["agent_token"] == "T2"
       and saved["database"]["user"] == "profound_ro")
-check("...the service isn't installed twice, its settings refreshed", not [c for c in win.cmds if c[-1] == "install"]
-      and [c for c in win.cmds if c[-1] == "refresh"])
+check("...the service isn't installed twice; nothing is asked that this WinSW doesn't know (refresh)", not [c for c in win.cmds if c[-1] in ("install", "refresh")])
+check("copies that lost their service (Dec 30: four of them ran) are ended before anything is put in place", win.ended[-1][0] == target and win.ended[-1][1] == "STOPPED")
+check("the service's tool keeps no log of its own: rolling one ended it and left the program without a service", '<log mode="none"/>' in installer.SERVICE_XML and "roll" not in installer.SERVICE_XML
+      and '<log mode="none"/>' in open(os.path.join(ROOT_, "agent", "ProfoundAgentService.xml"), encoding="utf-8").read())
+d_ = tempfile.mkdtemp(); x_ = os.path.join(d_, "ProfoundAgentService.xml")
+open(x_, "w").write("<service>\n  <id>A</id>\n  <log mode=\"roll-by-size\">\n    <sizeThreshold>1024</sizeThreshold>\n  </log>\n</service>\n")
+check("a clinic that has the old setting gets the new one from an update too", installer.mend_service(d_) is True and open(x_).read() == '<service>\n  <id>A</id>\n  <log mode="none"/>\n</service>\n')
+check("... once, and without the file nothing happens", installer.mend_service(d_) is False and installer.mend_service(tempfile.mkdtemp()) is False)
 check("it starts at boot right away, not 'delayed' (Dec 15: a delayed start didn't happen after a restart)",
       "<delayedAutoStart>false</delayedAutoStart>" in installer.SERVICE_XML
       and "<startmode>Automatic</startmode>" in installer.SERVICE_XML

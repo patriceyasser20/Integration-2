@@ -108,6 +108,10 @@ class WindowFront:
     def tell(self, text):
         self.w.post("tell", text)
 
+    def box(self, text):
+        """The place in this window where the Oryx window puts its sign-in (Patrice, Dec 30); "" = done."""
+        self.w.post("box", text)
+
     def _ask(self, kind, *a):
         answer = queue.Queue()
         self.w.post(kind, answer, *a)
@@ -273,6 +277,48 @@ class Window:
         self.quiet(text)
         self.words.config(fg=INK, font=(self.font, 12, "bold"))
 
+    # The Oryx window is another program, with fewer rights than this one: it can't be put inside. This window says where there's
+    # room (four numbers Windows keeps with it, inside its frame), and the Oryx window lays itself there and moves along
+    # (oryx/ProfoundOryx.cs, Dock). This window never sees what is typed.
+    def on_box(self, text):
+        if not text:
+            self.no_place()
+            return self.quiet("Signed in to Oryx. One moment \u2026")
+        px = self.px
+        self.clear()
+        self.area.pack_configure(pady=(px(12), px(16)))
+        self.label(self.area, text, 9, MUTED).pack(anchor="w", pady=(0, px(8)))
+        self.place = self.tk.Frame(self.area, bg=PANEL, highlightthickness=1, highlightbackground=EDGE)
+        self.place.pack(fill="both", expand=True)
+        self.label(self.place, "Opening the sign-in \u2026\n\nIf it doesn't show here, it's in the small box at the bottom right of the "
+                   "screen.", 9, MUTED, wrap=440).pack(padx=px(14), pady=px(14), anchor="w")
+        self.root.update_idletasks()
+        self.place.bind("<Configure>", lambda e: self.say_place())
+        self.say_place()
+
+    def say_place(self):
+        p, r = self.place, self.root
+        where = (p.winfo_rootx() - r.winfo_rootx() + 1, p.winfo_rooty() - r.winfo_rooty() + 1, p.winfo_width() - 2, p.winfo_height() - 2)
+        if min(where[2:]) > 50:
+            self._props(where)
+
+    def no_place(self):
+        self._props(None)
+
+    def _props(self, where):
+        self.said_place = where                                   # (the tests look at this)
+        if os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes as w
+        u, h = ctypes.windll.user32, int(self.root.wm_frame(), 16)
+        u.SetPropW.argtypes, u.RemovePropW.argtypes = (w.HWND, w.LPCWSTR, w.HANDLE), (w.HWND, w.LPCWSTR)
+        for name, n in zip("WHXY" if where is None else "XYHW", where and (where[0], where[1], where[3], where[2]) or (0,) * 4):
+            if where is None:
+                u.RemovePropW(h, "ProfoundBox" + name)
+            else:
+                u.SetPropW(h, "ProfoundBox" + name, n)            # the width last: it says that the others are there
+
     def on_form(self, answer, f):
         tk, px = self.tk, self.px
         self.clear()
@@ -338,6 +384,7 @@ class Window:
 
     def on_end(self, ok, title, text):
         self.finished, self.result = True, ok
+        self.no_place()
         self.title.config(text=title)
         self.under.config(text="")
         self.clear()

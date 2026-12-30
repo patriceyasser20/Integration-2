@@ -30,9 +30,8 @@ CAT = [{"id": "np-adult", "name": "New Patient Exam and Cleaning (Adult)", "minu
        {"id": "np-exam", "name": "New Patient Exam Only", "minutes": 60, "icon": "tooth", "op": 3},
        {"id": "cleaning", "name": "Routine Cleaning", "minutes": 60, "icon": "tooth", "op": 3},
        {"id": "emergency", "name": "Emergency Exam", "minutes": 60, "icon": "alert", "op": 2}]
-WANT = {"text": "We make every effort to provide a same-day cleaning during your new patient visit. However, the type of cleaning you need "
-                "will be determined after evaluating your teeth and gum health.\n\nIf additional treatment is needed or there is "
-                "insufficient appointment time, your cleaning may need to be scheduled for a separate visit.",
+WANT = {"text": "We try to include your cleaning in this visit, but the type you need depends on your exam. If you need more treatment or there "
+                "isn't enough time, it may be scheduled for a separate visit.",
         "check": "I understand that a same-day cleaning is not guaranteed.", "types": ["np-adult", "np-child"]}
 TICK = WANT["check"]
 
@@ -96,7 +95,7 @@ if sync_playwright:
         except Exception as e:
             b = None
             print("(no browser here, skipped: " + str(e).splitlines()[0][:100] + ")")
-        for size in ((1000, 900), (375, 740)) if b else ():
+        for size in ((1000, 900), (375, 740), (320, 640)) if b else ():
             print(f"    {size[0]} px wide")
             pg = b.new_page(viewport={"width": size[0], "height": size[1]})
             sent, errs = [], []
@@ -113,15 +112,18 @@ if sync_playwright:
             pg.route("**/scheduler/book_many", many)
             pg.goto("http://t.test/")
             pick(pg, "np-adult")
-            check("the steps say so once the service is picked", names(pg) == ["Appointment", "Patient info", "Please confirm", "Review"])
+            check("the steps say so once the service is picked", names(pg) == ["Appointment", "Patient info", "Acknowledgement", "Review"])
             details(pg, "Ann")
             box, go = pg.locator("input[name=ack]"), pg.locator("[data-act=nextack]")
             check("after the patient info: the text (its paragraphs, never as code) and the box, not the review",
                   pg.locator(".ackt p").all_inner_texts() == WANT["text"].split("\n\n") + ["<b>x</b>"] and TICK in pg.locator(".ackc").inner_text()
-                  and pg.locator("[data-act=book]").count() == 0 and pg.locator(".st.on").inner_text().strip() == "Please confirm")
+                  and pg.locator("[data-act=book]").count() == 0 and pg.locator(".st.on").inner_text().strip() == "Acknowledgement")
             check("Continue doesn't work before it's ticked", go.is_disabled() and not box.is_checked())
             fits = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document; const s=[...r.querySelectorAll('.st')].map(e => e.getBoundingClientRect()); return document.documentElement.scrollWidth <= innerWidth && s.every((a, i) => !i || a.left >= s[i-1].right - 1) }")
             check("nothing sticks out", fits)
+            check("every step's name fits in its own place, also the long word", pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document; return [...r.querySelectorAll('.st')].every(e => e.scrollWidth <= e.clientWidth) }"))
+            gap = pg.evaluate("() => { const r = document.querySelector('#od-scheduler').shadowRoot || document; const t = [...r.querySelectorAll('.st')].map(e => { const g = document.createRange(); g.selectNodeContents(e.lastChild); return g.getBoundingClientRect() }); return Math.min(...t.slice(1).map((x, i) => x.left - t[i].right)) }")
+            check("... and the names don't touch each other", gap >= 5)
             if SHOT:
                 pg.screenshot(path=f"{SHOT}/ack-{size[0]}-open.png", full_page=True)
             pg.locator(".ackc").click()

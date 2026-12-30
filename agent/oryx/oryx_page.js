@@ -18,6 +18,7 @@ what is written in cut() below, and nothing else ever leaves the page. What it s
                                 (typed:<username>&<password>), so it can sign in by itself next time. The program keeps it
                                 only once Oryx accepted it, encrypted by Windows, on this computer only
     profound.signin(user, pass) types the saved sign-in into Oryx's own form and sends it, ONCE -> signin:sent | signin:noform
+    profound.asks()             what Oryx shows now -> signin:form (its sign-in form) | signin:other
 The answers come back as text through window.chrome.webview.postMessage: "profound:auth:..." or "profound:line:...". */
 (function () {
   "use strict";
@@ -201,31 +202,35 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     box.dispatchEvent(new Event("input", { bubbles: true }));
     box.dispatchEvent(new Event("change", { bubbles: true }));
   }
-  var ourselves = false, watching = false;
+  var mine = "", sentOn = 0, watching = false;                                // mine: what the program itself typed
   function signin(user, pass) {
     var f = form();
     if (!f) { return say("signin", "noform"); }
-    ourselves = true;
+    if (mine === user + "&" + pass && Date.now() - sentOn < 8000) { return say("signin", "sent"); }    // never twice for one press
+    mine = user + "&" + pass; sentOn = Date.now();
     type(f.user, decodeURIComponent(user));
     type(f.pass, decodeURIComponent(pass));
     say("signin", "sent");
     f.button.click();
   }
+  /* after a sign-in was sent and didn't work (yet): is Oryx's form still there, or does it ask something else (a code)? */
+  function asks() { say("signin", form() ? "form" : "other"); }
   /* Looks at the form a few times a second and says what is in it: however the person then signs in, the program has what
      was typed last. It keeps it only when Oryx accepts it */
+  function unescape_(t) { return t.split("&").map(decodeURIComponent).join("&"); }
   function remember() {
     if (watching) { return; }
     watching = true;
     var last = "";
     function look() {
       var f = form();
-      if (ourselves || !f || !f.user.value || !f.pass.value) { return; }
+      if (!f || !f.user.value || !f.pass.value) { return; }
       var now = encodeURIComponent(f.user.value) + "&" + encodeURIComponent(f.pass.value);
-      if (now !== last) { last = now; say("typed", now); }
+      if (now !== last && unescape_(now) !== unescape_(mine)) { last = now; say("typed", now); }
     }
     setInterval(look, 250);
     ["click", "keydown", "submit"].forEach(function (what) { document.addEventListener(what, look, true); });
   }
 
-  Object.defineProperty(window, "profound", { value: Object.freeze({ auth: auth, session: session, day: day, watch: watch, remember: remember, signin: signin, give: give }) });
+  Object.defineProperty(window, "profound", { value: Object.freeze({ auth: auth, session: session, day: day, watch: watch, remember: remember, signin: signin, asks: asks, give: give }) });
 }());

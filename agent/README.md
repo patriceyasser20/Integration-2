@@ -100,7 +100,15 @@ It then, by itself:
 
 The tab then shows **Connected**. Double-clicking a newer `ProfoundAgent.exe` (or with a new install file) updates it
 and keeps the database user. To remove it, in an administrator Command Prompt:
-`C:\ProgramData\ProfoundAgent\ProfoundAgent.exe uninstall`.
+`C:\ProgramData\ProfoundAgent\ProfoundAgent.exe uninstall`. The Oryx sign-ins saved on that computer go too, of every
+Windows user (0.7.11; before, they stayed when a person uninstalled).
+
+**Signing in to Oryx (0.7.12):** in two fields of our own, inside the setup the first time, later in the small box at the bottom
+right. The box can't be closed, comes back when something covers it, and only goes once Oryx says somebody is signed in. One
+press is one try. When Oryx asks something else (a code), its own page is shown.
+
+**One copy only (0.7.12):** WinSW's own log could end WinSW and leave the program running without its service, and Windows then
+started another copy (four at once on Dec 30). WinSW keeps no log any more, and the program ends older copies when it starts.
 
 **A clinic removed in the dashboard (Dec 27, 0.7.6):** with "Also remove the Profound program" ticked, the program removes
 itself within a few minutes, or when the computer is on again. The server answers it 410 (`agent_removal.py`), it asks once

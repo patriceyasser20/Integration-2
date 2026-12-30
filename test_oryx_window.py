@@ -32,7 +32,7 @@ check("never Oryx's reporting API, whose sign-in got the clinic's account locked
       "dso" not in code.lower() and "/api/dso" not in cs)
 check("the day to watch comes from --day, and must be a day", '"--day"' in cs and "TryParseExact" in cs)
 check("the program asks for one page part and nothing else in the page",
-      set(re.findall(r'Ask\("([a-z]+)', cs)) == {"auth", "session", "day", "watch", "remember", "signin", "give"} and cs.count("ExecuteScriptAsync") == 1)
+      set(re.findall(r'Ask\("([a-z]+)', cs)) == {"auth", "session", "day", "watch", "remember", "signin", "asks", "give"} and cs.count("ExecuteScriptAsync") == 1)
 check("only messages from the clinic's own Oryx are believed", "FromOryx(e.Source)" in cs)
 check("the window never saves a password by itself", "IsPasswordAutosaveEnabled = false" in cs
       and "IsGeneralAutofillEnabled = false" in cs)
@@ -54,11 +54,15 @@ body = lambda head: cs[cs.index(head):cs.index("\n    }\n", cs.index(head))]
 check("not in the taskbar, not in Alt+Tab, never takes the keyboard", "ShowInTaskbar = false" in cs and "0x00000080" in cs
       and "ShowWithoutActivation { get { return hidden" in cs)
 check("the box has no close button and can't be closed by a person", "FormBorderStyle.None" in cs
-      and "e.Cancel = true" in body("void Closing_(") and "CloseReason.UserClosing" in body("void Closing_("))
-check("but Windows can shut down, and 'stop' ends it", "WindowsShutDown" not in body("void Closing_(") and "stopping" in body("void Closing_("))
+      and "e.Cancel = true" in body("void Closing_(") and "!= CloseReason.WindowsShutDown" in body("void Closing_("))
+check("but Windows can shut down, and 'stop' ends it", "!stopping" in body("void Closing_(") and "stopping" in body("void Closing_("))
 check("the same title as our notification cards, so those come above the box", 'Text = hidden ? "Profound notice"' in cs)
 check("nothing of Oryx's page shows or sounds while it's hidden", "AreDefaultScriptDialogsEnabled = false" in cs and "IsMuted = true" in cs
       and "page.NewWindowRequested" in cs and "page.DownloadStarting" in cs and "CoreWebView2PermissionState.Deny" in cs)
+check("the open box comes back by itself when something covered it (Show desktop, a full screen), but never over our own cards",
+      "if (boxOpen && !docked && !parked) Front();" in cs and "SetWindowPos(Handle, TOPMOST" in cs and "NOACTIVATE" in cs and 'top.ToString() == Text' in cs)
+su = open(os.path.join(HERE, "agent", "setup_window.py"), encoding="utf-8").read()
+check("the setup and the window agree on the names of the place inside the setup", all(f'"ProfoundBox{n}"' in cs and "ProfoundBox" in su for n in "XYWH") and '"Profound setup"' in cs and 'title("Profound setup")' in su)
 check("the box opens only after Oryx said 'signed out' twice", "outs >= 2" in cs)
 check("a page that didn't load (no internet) is loaded again", "!e.IsSuccess" in cs)
 
@@ -90,6 +94,13 @@ check("only kept after Oryx accepted it", "Keep()" in body("void Auth(") and cs.
 check("never in the report", not re.search(r"Line\([^;]*(typed|user|pass)", cs))
 check("one try: noted on disk before it's sent, so a restart doesn't try again", body("void TrySavedSignIn(").index("SignIn.Tried = true")
       < body("void TrySavedSignIn(").index("signin("))
+check("our own fields: sent once for each press, and only Oryx saying 'signed in' puts the box away", "if (!gone) { gone = true;" in body("void Sent(") and cs.count("Box(false)") == 1
+      and "if (is_in)" in body("void Auth(")[:body("void Auth(").index("Box(false)")])
+check("the password isn't kept in the field: not after a wrong try, not when it worked", 'word.Text = ""' in body("void Sent(") and 'word.Text = ""' in body("void Clean("))
+check("no button for Oryx's own page (Patrice, Dec 30); it comes by itself when Oryx wants something else", "Use Oryx's own page" not in cs and "LinkLabel" not in cs
+      and "OwnPage();" in body("void Sent(") and "OwnPage();" in body("void Sending("))
+check("the eye hides the password again when it's done", "show.Open = false" in body("void Clean(") and "UseSystemPasswordChar = true" in cs)
+check("a wrong try is said in words, and the second one warns of a locked account", "didn't accept this username or password" in cs and "too many wrong tries can lock the account" in cs)
 check("sent only to the clinic's own Oryx", "FromOryx(web.CoreWebView2.Source)" in body("async void Ask("))
 check("'forget' takes the saved sign-in away too", 'Path.Combine(Program.Folder, "signin.dat")' in cs)
 
@@ -308,6 +319,14 @@ def browser_part(pg, url):
           and pg.evaluate("document.getElementById('p').value") == "", got())
     pg.goto(url + "/login-none"); pg.evaluate(f"profound.signin({arg(U)}, {arg(W)})")
     check("no sign-in form: said", wait("signin:") == "profound:signin:noform", got())
+    pg.evaluate("profound.asks()"); check("something else is asked: said, so Oryx's own page is shown", wait("signin:other") == "profound:signin:other", got())
+    pg.goto(url + "/login"); pg.evaluate("profound.asks()"); check("still the sign-in form: it wasn't accepted", wait("signin:form") == "profound:signin:form", got())
+    pg.evaluate("window.clicks = 0; document.addEventListener('click', function () { window.clicks++; }, true)")
+    pg.evaluate(f"profound.signin({arg(U)}, {arg(W)}); profound.signin({arg(U)}, {arg(W)})"); pg.wait_for_timeout(300)
+    check("asked twice within a moment: sent to Oryx once (a wrong one must not count double)", pg.evaluate("window.clicks") == 1, pg.evaluate("window.clicks"))
+    pg.goto(url + "/login"); pg.evaluate(f"profound.remember(); profound.signin({arg(U)}, {arg('wrong')})"); pg.wait_for_timeout(300)
+    pg.fill("#u", U); pg.fill("#p", W); pg.wait_for_timeout(600)
+    check("a person goes on in Oryx's own page: that is what is told", [unq(g) for g in got() if "typed" in g][-1:] == [unq("profound:typed:" + quote(U, safe="") + "&" + quote(W, safe=""))], got())
     print("--- remembering what a person types in the box")
     pg.goto(url + "/login"); pg.fill("#u", U); pg.fill("#p", W); pg.click("text=Log in"); pg.wait_for_timeout(100)
     check("not unless the program asks for it", not [g for g in got() if "typed" in g], got())

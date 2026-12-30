@@ -220,6 +220,9 @@ print("--- 4. Windows does it: the task")
 
 
 class Windows:
+    def end_copies(self, folder):
+        return 0
+
     def __init__(self, admin=True, stuck=0):
         self.admin, self.cmds, self.locked, self.service, self.stuck, self.sleeps = admin, [], [], "RUNNING", stuck, 0
         self.fail = ""
