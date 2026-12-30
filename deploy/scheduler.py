@@ -1021,6 +1021,7 @@ def scheduler_config():
         thank_you_url=_thank_you_url(f),
         timezone=_cfg("GHL_TIMEZONE", ""),
         provider=_cfg("SCHEDULER_PROVIDER_NAME", ""),
+        ack=_ack(),   # (Dec 30) what patients confirm before the review, for some services
         phone_verify=_phone_verify_on(),   # (Dec 15) the cell number checked by a texted code (off for now, Dec 23)
     )
 
@@ -1321,6 +1322,40 @@ def _existing_line(answer):
     return {"yes": "\nExisting patient: Yes.", "no": "\nExisting patient: No, a new patient."}.get(answer or "", "")
 
 
+# (Dec 30, Fadi) What a clinic's patients confirm before they can review and book: a step of its own after their details.
+# By the clinic's id; "service": the services whose name starts with it. Built in, not a dashboard setting (Patrice).
+ACKNOWLEDGE = {"aroma": {
+    "service": "New Patient Exam and Cleaning",
+    "text": "We make every effort to provide a same-day cleaning during your new patient visit. However, the type of "
+            "cleaning you need will be determined after evaluating your teeth and gum health.\n\n"
+            "If additional treatment is needed or there is insufficient appointment time, your cleaning may need to be "
+            "scheduled for a separate visit.",
+    "check": "I understand that a same-day cleaning is not guaranteed."}}
+
+
+def _ack():
+    """This clinic's acknowledgement {"text", "check", "types": the services on this form that ask for it}, or None."""
+    try:
+        import ghl_auth
+        a = ACKNOWLEDGE.get(ghl_auth.clinic().strip().lower())
+    except Exception:
+        a = None
+    if not a:
+        return None
+    types = [t["id"] for t in _types() if " ".join(str(t["name"]).split()).lower().startswith(a["service"].lower())]
+    return {"text": a["text"], "check": a["check"], "types": types} if types else None
+
+
+def _ack_line(t, data):
+    """The note's line for it: the patient ticked the box, or their page was opened before the form had one (still booked).
+    "" when this service doesn't ask."""
+    a = _ack()
+    if not a or t["id"] not in a["types"]:
+        return ""
+    return (f'\nConfirmed on the form: "{a["check"]}"' if data.get("ack") is True else
+            f'\nNOT confirmed on the form (the page was opened before this was added): "{a["check"]}"')
+
+
 def _phone_line(ok):
     """(Dec 15) The note's line for the cell number check: ok True (the code typed), False (the text couldn't be
     sent), None (not checked: no / wrong / old proof), "off" (the clinic doesn't check numbers: no line)."""
@@ -1470,6 +1505,7 @@ def scheduler_book():
     f, err = _validate(data)
     if err:
         return jsonify(error=err), 400
+    f["ack_line"] = _ack_line(t, data)
     try:
         start = datetime.strptime(f"{data.get('date')} {data.get('time')}", "%Y-%m-%d %H:%M")
     except ValueError:
@@ -1508,7 +1544,7 @@ def scheduler_book():
     try:
         note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
                 f"Gender: {f['gender']}.")
-        note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok"))
+        note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok")) + f.get("ack_line", "")
         if info.get("dup_name"):
             note += (f"\nPLEASE CHECK: the phone / email given already belong to the contact {info['dup_name']}, so "
                      f"this patient has a contact of their own: {f['phone']} {f['email']}")
@@ -1577,6 +1613,7 @@ def scheduler_book_many():
         f, err = _validate(it)
         if err:
             return jsonify(error=err, index=i), 400
+        f["ack_line"] = _ack_line(t, it)
         try:
             start = datetime.strptime(f"{it.get('date')} {it.get('time')}", "%Y-%m-%d %H:%M")
         except ValueError:
@@ -1722,7 +1759,7 @@ def _after_booking(ghl, contact_id, t, f, start, cal, event_id, info, shares):
     try:
         note = (f"Booked online: {t['name']} ({t['minutes']} min) on {_when(start)}.\n"
                 f"Gender: {f['gender']}.")
-        note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok"))
+        note += _existing_line(f["existing"]) + _phone_line(f.get("phone_ok")) + f.get("ack_line", "")
         if shares:
             note += (f"\nBooked in the same visit as {shares['first']} {shares['last']}; shares their contact "
                      f"details: {f['phone']} {f['email']}")

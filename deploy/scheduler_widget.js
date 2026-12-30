@@ -48,14 +48,17 @@
     cfg: null, step: 0, type: null, days: null, loading: false, error: "", date: null, time: null,
     weekStart: null, monthOpen: false, month: null, busy: false, done: null, list: [],
     f: { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" },
+    ack: "", ackOn: false,   // (Dec 30) the service whose acknowledgement is ticked; its page is on screen (step 1, after the details)
     pv: {}   // (Dec 15) the cell number check, per number's digits: {state: sent|ok|skip, token, until, err, msg}
   };
 
   var MAX_PATIENTS = 6;
   var REDIRECT_SECONDS = 5;   // (Dec 10) after booking: "You'll be redirected in 5 seconds", then the thank-you page
   function blankF() { return { existing: "", first_name: "", last_name: "", birth_date: "", phone: "", email: "", gender: "", notes: "" }; }
-  function snap() { return { type: S.type, date: S.date, time: S.time, f: Object.assign({}, S.f) }; }
-  function restore(p) { S.type = p.type; S.date = p.date; S.time = p.time; S.f = Object.assign({}, p.f); }
+  function snap() { return { type: S.type, date: S.date, time: S.time, f: Object.assign({}, S.f), ack: S.ack }; }
+  function restore(p) { S.type = p.type; S.date = p.date; S.time = p.time; S.f = Object.assign({}, p.f); S.ack = p.ack || ""; }
+  function asks(t) { var a = S.cfg && S.cfg.ack; return !!(a && t && a.types.indexOf(t.id) >= 0); }   // this service has something to confirm
+  function acked() { return !!S.type && S.ack === S.type.id; }
   function people() { return S.list.concat([snap()]); }
 
   var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -98,6 +101,7 @@
       ".st{position:relative;z-index:1;text-align:center;font-size:14.5px;color:var(--mut);font-weight:500}",
       ".st em{display:block;width:18px;height:18px;margin:0 auto 12px;border-radius:50%;background:#fff;border:2px solid #d5dae3;transition:all .3s}",
       ".st.on{color:var(--main);font-weight:700}.st.on em,.st.past em{background:var(--main);border-color:var(--main)}",
+      ".steps.four{grid-template-columns:repeat(4,1fr)}.steps.four .trk{left:12.5%;right:12.5%}",
       ".body{padding:18px 28px 8px}",
       ".box{border:1px solid var(--line);border-radius:18px;padding:22px 22px 26px}",
       ".svh{text-align:center;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}.svh svg{color:var(--main)}",
@@ -170,6 +174,11 @@
       ".seg .t{position:relative}.seg .ck{position:absolute;right:calc(100% + 7px);top:50%;margin-top:-8px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .35s ease .12s}",
       ".seg.on-yes label.y .ck,.seg.on-no label.n .ck{stroke-dashoffset:0}",
       "@media(prefers-reduced-motion:reduce){.seg label,.seg .ck{transition:none}}",
+      /* (Dec 30) something to confirm before the review */
+      ".ackb{border:1px solid var(--line);border-radius:18px;padding:22px}.ackt{font-size:16.5px;line-height:1.6}.ackt p{margin:0 0 14px;overflow-wrap:anywhere}",
+      ".ackc{position:relative;display:flex;align-items:flex-start;gap:14px;margin:20px -8px -8px;padding:20px 8px 8px;border-top:1px solid var(--line);font-size:16.5px;line-height:1.5;font-weight:600;cursor:pointer}",
+      ".ackc input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}.ackc i{flex:none;width:28px;height:28px;margin-top:-1px;border-radius:50%;border:2px solid #98a2b3;background:#fff;color:#fff;display:grid;place-items:center;transition:background .15s,border-color .15s}",
+      ".ackc svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.ackc:hover i{border-color:var(--main)}.ackc input:checked+i{background:var(--main);border-color:var(--main)}.ackc input:focus-visible+i{outline:2px solid var(--main);outline-offset:3px}",
       /* confirm */
       ".note{background:var(--wash);border:1px solid var(--line);border-radius:12px;padding:14px 16px;line-height:1.55;font-size:14px;color:var(--mut);margin-bottom:22px}",
       ".rule{display:flex;align-items:center;gap:14px;color:var(--mut);margin:6px 0 18px}.rule span{flex:1;border-top:1px solid var(--line)}.rule b{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}",
@@ -189,7 +198,7 @@
       "@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
       "@media(max-width:640px){.types{gap:12px}.ty{flex-basis:calc((100% - 12px) / 2);min-height:118px;font-size:14px;padding:14px 8px}",
       ".w{border-radius:0;box-shadow:none}.head{padding:calc(var(--lg) * .8 + 30px) 16px 14px}.logo{width:calc(var(--lg) * .8);height:calc(var(--lg) * .8);margin-top:20px}.head h1{font-size:23px}.fname{font-size:17px}",
-      ".steps{padding:18px 0 4px}.st{font-size:13px}.trk{top:25px}.body{padding:14px 14px 4px}.box{padding:16px 12px 20px}.wkh b{font-size:16px}",
+      ".steps{padding:18px 0 4px}.st{font-size:13px}.steps.four .st{font-size:12px}.ackb{padding:18px 16px}.trk{top:25px}.body{padding:14px 14px 4px}.box{padding:16px 12px 20px}.wkh b{font-size:16px}",
       ".strip{gap:4px}.strip .day{padding:8px 0 9px;border-radius:12px}.day b{font-size:17px}.pill{border-radius:12px}",
       ".times{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr}.bar{padding:12px 18px;border-radius:0}}"
     ].join("");
@@ -224,12 +233,13 @@
       (meta.length ? '<p class="meta">' + meta.join('<span class="dot" aria-hidden="true">·</span>') + '</p>' : '') +
       (c.title ? '<p class="fname">' + esc(c.title) + '</p>' : '') + '</header>';
     if (S.step < 3) {
-      var names = ["Appointment", "Patient info", "Review"];   // Dec 8: dots on a line, the names under them
-      h += '<div class="steps" aria-label="Steps"><div class="trk" aria-hidden="true"><b style="width:' + (S.step * 50) + '%"></b></div>' + names.map(function (n, i) {
-        return '<div class="st ' + (i === S.step ? "on" : i < S.step ? "past" : "") + '"' + (i === S.step ? ' aria-current="step"' : '') + '><em></em>' + n + '</div>';
+      var four = asks(S.type), at = S.step + (four && (S.ackOn || S.step === 2) ? 1 : 0);   // (Dec 30) four dots when there's something to confirm
+      var names = four ? ["Appointment", "Patient info", "Please confirm", "Review"] : ["Appointment", "Patient info", "Review"];   // Dec 8: dots on a line, the names under them
+      h += '<div class="steps' + (four ? " four" : "") + '" aria-label="Steps"><div class="trk" aria-hidden="true"><b style="width:' + (at * 100 / (names.length - 1)) + '%"></b></div>' + names.map(function (n, i) {
+        return '<div class="st ' + (i === at ? "on" : i < at ? "past" : "") + '"' + (i === at ? ' aria-current="step"' : '') + '><em></em>' + n + '</div>';
       }).join("") + '</div>';
     }
-    h += S.step === 0 ? stepType() : S.step === 1 ? stepInfo() : S.step === 2 ? stepReview() : stepDone();
+    h += S.step === 0 ? stepType() : S.step === 1 ? (S.ackOn ? stepAck() : stepInfo()) : S.step === 2 ? stepReview() : stepDone();
     h += '</div>';
     root.innerHTML = h;
     wire();
@@ -403,6 +413,15 @@
       '<div class="bar"><button type="button" class="btn alt" data-act="back1">Previous</button><span class="sp"></span><button type="submit" class="btn">Continue ' + SVG.next + '</button></div></form>';
   }
 
+  /* (Dec 30) The clinic's text to confirm (scheduler.py: ACKNOWLEDGE), for the services it's set for */
+  function stepAck() {
+    var a = S.cfg.ack;
+    return '<div class="body"><div class="q">Please read and confirm</div><div class="ackb"><div class="ackt" id="ackt">' +
+      a.text.split(/\n\s*\n/).map(function (p) { return '<p>' + esc(p).replace(/\n/g, "<br>") + '</p>'; }).join("") + '</div>' +
+      '<label class="ackc"><input type="checkbox" name="ack" aria-describedby="ackt"' + (acked() ? " checked" : "") + '><i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>' + esc(a.check) + '</span></label></div></div>' +
+      '<div class="bar"><button type="button" class="btn alt" data-act="backack">Previous</button><span class="sp"></span><button type="button" class="btn" data-act="nextack"' + (acked() ? "" : " disabled") + '>Continue ' + SVG.next + '</button></div>';
+  }
+
   function apCard(p, i, many, res, gone) {
     var prov = S.cfg.provider || "", bad = res && !res.ok;
     return '<div class="ap' + (bad || gone ? " bad" : "") + '"><div class="apn">' + esc(res ? res.name : (p.f.first_name + " " + p.f.last_name).trim()) + '</div><div class="apb">' +
@@ -487,11 +506,13 @@
         if (S.taken) S.taken = gone === S.taken.i ? null : { i: S.taken.i - (gone < S.taken.i ? 1 : 0), msg: S.taken.msg };
         if (all.length) { restore(all.pop()); S.list = all; }
         else {   // the only appointment was removed: start over
-          S.list = []; S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.monthOpen = false; S.f = blankF(); S.step = 0;
+          S.list = []; S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.monthOpen = false; S.f = blankF(); S.ack = ""; S.step = 0;
         }
         render();
       };
     });
+    var ab = root.querySelector("input[name=ack]");
+    if (ab) ab.onchange = function () { S.ack = ab.checked ? S.type.id : ""; root.querySelector("[data-act=nextack]").disabled = !ab.checked; };
     var form = $("[data-form]");
     if (form) wirePv();
     if (form) {
@@ -517,6 +538,7 @@
         e.preventDefault(); S.hp = (form.querySelector('[name="website"]') || {}).value || "";
         var m = check(); S.error = m;
         if (m) { render(); goToErr(); return; }
+        if (asks(S.type)) { S.ackOn = true; render(); host.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
         S.step = 2; render();
       };
     }
@@ -663,18 +685,20 @@
     else if (a === "nextm") S.month = new Date(S.month.getFullYear(), S.month.getMonth() + 1, 1);
     else if (a === "next0" && S.time) { S.step = 1; S.error = ""; }
     else if (a === "back1") { S.step = 0; S.error = ""; }
-    else if (a === "back2") { S.step = 1; S.error = ""; }
+    else if (a === "back2") { S.step = 1; S.ackOn = asks(S.type); S.error = ""; }
+    else if (a === "backack") S.ackOn = false;
+    else if (a === "nextack") { if (!acked()) return; S.ackOn = false; S.step = 2; S.error = ""; }
     else if (a === "book") return book();
     else if (a === "repick") return repick();
     else if (a === "addp") {
       var prev = snap(); S.list.push(prev);
-      S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.monthOpen = false;
+      S.type = null; S.date = null; S.time = null; S.days = null; S.error = ""; S.monthOpen = false; S.ack = "";
       S.f = Object.assign(blankF(), { phone: prev.f.phone, email: prev.f.email });   // a family usually shares these
       S.step = 0;
     }
     else if (a === "backrev") { restore(S.list.pop()); S.step = 2; S.error = ""; }
     render();
-    if (a === "next0" || a === "back1" || a === "back2" || a === "addp" || a === "backrev") host.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (a === "next0" || a === "back1" || a === "back2" || a === "addp" || a === "backrev" || a === "backack" || a === "nextack") host.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   /* (Dec 22) "Choose another time" on the last page: that patient goes back to the first page with fresh times, on the
@@ -800,7 +824,7 @@
     var all = people();
     var body = { website: S.hp || "", form: FORM, appointments: all.map(function (p) {
       return Object.assign({ type: p.type.id, date: p.date, time: p.time }, p.f, { phone: "+" + phoneDigits(p.f.phone),
-        phone_token: (S.pv[phoneDigits(p.f.phone)] || {}).token || "" });
+        phone_token: (S.pv[phoneDigits(p.f.phone)] || {}).token || "" }, asks(p.type) ? { ack: p.ack === p.type.id } : {});
     }) };
     fetch(API + "/book_many", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
