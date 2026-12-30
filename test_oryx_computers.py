@@ -61,6 +61,26 @@ check("a computer that is off is still listed after a restart", [r["name"] for r
 T[0] += 40 * 86400; e.seen("a", "FRONT", "0.7.9", "in"); check("one not heard for a month leaves the list", [r["name"] for r in e.rows()] == ["FRONT"], e.rows())
 open("charge.json", "w").write("{broken"); check("a broken file doesn't matter", new().turn() == "")
 
+print("--- one computer under two numbers: the setup calls with its own, then the installed program (Patrice's PC, Dec 30)")
+os.path.exists("charge.json") and os.remove("charge.json")
+g = new(); g.seen("setup", "FRONT", "0.7.10", "in"); g.turn()
+g.seen("installed", "FRONT", "0.7.10", "in"); g.turn()
+check("both just called: nothing is thrown away yet", len(g.rows()) == 2)
+for _ in range(12):
+    T[0] += 5; g.seen("installed", "FRONT", "0.7.10", "in"); g.turn()
+check("a minute later it's one computer, in charge", [(r["name"], r["charge"], r["on"]) for r in g.rows()] == [("FRONT", True, True)], g.rows())
+check("... also after a server restart", [r["name"] for r in new().rows()] == ["FRONT"], new().rows())
+g.seen("x", "OFFICE", "0.7.10", "in"); T[0] += 100; g.seen("installed", "FRONT", "0.7.10", "in"); g.turn()
+check("a computer with another name that is off stays listed", [r["name"] for r in g.rows()] == ["FRONT", "OFFICE"], g.rows())
+g.seen("y", "OFFICE", "0.7.10", "in"); g.seen("x", "OFFICE", "0.7.10", "in"); T[0] += 5; g.seen("y", "OFFICE", "0.7.10", "in")
+check("two that are both on with the same name are two", len(g.rows()) == 3, g.rows())
+g.seen("n1", "", "0.7.10", "in"); T[0] += 100; g.seen("n2", "", "0.7.10", "in")
+check("without a name nothing is taken for the same", len([r for r in g.rows() if not r["name"]]) == 2)
+
+os.remove("charge.json"); g = new(); g.seen("z", "OFFICE", "0.7.10", "box"); g.seen("setup", "FRONT", "0.7.10", "in"); g.turn()
+T[0] += 16; g.seen("z", "OFFICE", "0.7.10", "in"); g.seen("installed", "FRONT", "0.7.10", "in")
+check("the setup's number was in charge and went silent: the next in line takes over, as always", g.turn() == "installed", g.turn())
+
 print("--- through the real connection: two computers, one Oryx")
 relay._reset_for_tests()
 from agent.oryx_window import NotReady, OryxWindow  # noqa: E402

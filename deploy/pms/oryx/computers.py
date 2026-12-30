@@ -5,6 +5,7 @@ charge and answers the server's questions, the others are idle.
     * Something happens to it (off, no internet, asleep, signed out of Oryx or of Windows): the next one that is ready takes over.
     * It comes back: it's idle. No going back and forth.
     * Nobody is ready: a computer that is on keeps it, so the clinic hears what is wrong.
+One name is one computer: an older entry of it that is silent leaves the list.
 Kept in oryx_computers.json in the clinic's folder (names and times only), so a restart of the server changes nothing.
 Open Dental has one computer, the one with its database: none of this is used there (pms/opendental/relay.py).
 """
@@ -48,7 +49,12 @@ class Computers:
             if c is None:
                 c = self.all[who] = {"name": "", "version": "", "last": 0.0, "oryx": "", "heard": True}
             c.update(last=self.now(), heard=True, name=str(name or c["name"])[:80], version=str(version or c["version"])[:40], oryx=str(oryx or "")[:20])
-            if back or self.now() - self.saved > 600:
+            # The same computer under an older number (its setup calls with a number of its own, and a new installation gets a
+            # new one): once that one is silent it's no second computer. The one in charge goes only after turn() passed it on.
+            old = [i for i, o in self.all.items() if i not in (who, self.charge) and o["name"] and o["name"] == c["name"] and not self._on(o)]
+            for i in old:
+                self.all.pop(i)
+            if back or old or self.now() - self.saved > 600:
                 self._save()
             return back
 
