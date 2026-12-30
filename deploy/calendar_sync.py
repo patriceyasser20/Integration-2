@@ -42,6 +42,7 @@ State: block_map.json  {"od": {apt_num: {block_id, calendar_id, start, end,
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -939,8 +940,10 @@ def od_block_event(apt_num, od, ghl):
 #   * its appointment is still where our notes say when it's moved (else Open Dental wins).
 # A block that's elsewhere without that (dragged before this existed, or right after our own change) is put back, at most
 # GRAY_BACK times in a row. After our own change the next look comes soon (gray_pause), so a drag right after it counts.
-GRAY_EVERY = 10
-GRAY_SOON = 3
+GRAY_DAY = (7, 21)       # the clinic's hours in which staff move things: looked at more often
+GRAY_EVERY = 3
+GRAY_NIGHT = 10
+GRAY_SOON = 1
 GRAY_SETTLE = 120
 GRAY_MANY = 5
 GRAY_BACK = 3
@@ -966,8 +969,12 @@ def _gray_times(ghl):
     One question per team member / calendar."""
     now, out = datetime.now(timezone.utc), {}
     lo, hi = ((now + timedelta(days=d)).timestamp() * 1000 for d in (-7, GRAY_DAYS))
-    for uid, cal_id in _gray_questions():
-        evs = ghl.get_blocked_slots(cal_id, lo, hi, **({"user_id": uid} if uid else {}))
+
+    def ask(q):
+        return ghl.get_blocked_slots(q[1], lo, hi, **({"user_id": q[0]} if q[0] else {}))
+    with ThreadPoolExecutor(5) as several:
+        answers = list(several.map(ask, _gray_questions()))      # an error in one is raised
+    for evs in answers:
         for ev, start, end, _t in _our_blocks(evs):
             out[ev["id"]] = (ev, start, end)
     return out
@@ -1047,12 +1054,13 @@ def _gray_questions():
 def gray_pause():
     """Seconds until the next look. GRAY_SOON when one is needed: a block was just seen somewhere else (the second look
     decides), or we just wrote one that GHL hasn't shown at its place yet (until then a drag of it can't be told apart).
-    Else GRAY_EVERY, or 2 s per question: about 43,200 questions a day at most (GHL allows 200,000)."""
-    now, od = time.time(), _state()["od"]
+    Else GRAY_EVERY, or 1 s per question; at night GRAY_NIGHT, or 3 s per question: about 62,000 questions a day at most
+    (GHL allows 200,000 a day, and 100 in 10 s)."""
+    now, od, n = time.time(), _state()["od"], len(_gray_questions())
     if (len(_still) > 1 and not _many[0]) or any(
             now - t < GRAY_SETTLE and k in od and not od[k].get("home") for k, t in list(_touched.items())):
-        return GRAY_SOON
-    return max(GRAY_EVERY, 2 * len(_gray_questions()))
+        return max(GRAY_SOON, n / 5)
+    return max(GRAY_EVERY, n) if GRAY_DAY[0] <= _now_local().hour < GRAY_DAY[1] else max(GRAY_NIGHT, 3 * n)
 
 
 def put_block_back(key, ghl):

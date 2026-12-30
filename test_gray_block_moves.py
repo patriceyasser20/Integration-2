@@ -172,10 +172,10 @@ check("dragged before this existed: no appointment moves, the gray time goes bac
 check("... only that one was touched", [c[1] for c in g.calls] == [b[1]], g.calls)
 cs.moved_blocks(g); g.drag(b[1], "10:00"); look(g, od); check("... and dragged again it does move", od.appts[1]["AptDateTime"] == at("10:00"))
 od, g, b = fresh((1, "09:00", 1), seen=False); g.drag(b[1], "10:00"); cs.moved_blocks(g)
-check("just put back, not seen there yet: the server looks again soon", at_(g, b[1]) == at("09:00") and cs.gray_pause() == 3)
+check("just put back, not seen there yet: the server looks again soon", at_(g, b[1]) == at("09:00") and cs.gray_pause() == 1)
 g.drag(b[1], "10:00"); cs.moved_blocks(g); cs.moved_blocks(g); T[0] += 200; cs.moved_blocks(g)
 check("dragged again before it was seen there: it goes back again, it's never left in the wrong place", at_(g, b[1]) == at("09:00") and od.calls == [])
-cs.moved_blocks(g); check("... seen there: no hurry any more", not cs.gray_pause() == 3)
+cs.moved_blocks(g); check("... seen there: no hurry any more", cs.gray_pause() > 1)
 g.drag(b[1], "10:00"); look(g, od); check("... and the next drag moves the appointment", od.appts[1]["AptDateTime"] == at("10:00"))
 od, g, b = fresh((1, "09:00", 1)); old = datetime.now() - timedelta(days=2)
 g.blocks[b[1]] = ("CAL1", cs._iso(old.replace(microsecond=0)), cs._iso(old.replace(microsecond=0) + timedelta(minutes=30))); look(g, od)
@@ -220,21 +220,38 @@ cs.moved_blocks(g); check("the same person's times are asked for once", sorted(a
 print("--- the server")
 config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL1", "op": 1}, {"ghl_calendar_id": "CAL2", "op": 2}]
 od, g, b = fresh((1, "09:00", 1)); cs.moved_blocks(g)
-check("nothing going on: a look every 10 s", cs.gray_pause() == 10, cs.gray_pause())
+hour = [11]
+cs._now_local = lambda: datetime.now().replace(hour=hour[0])
+check("nothing going on: a look every 3 s in the daytime", cs.gray_pause() == 3, cs.gray_pause())
 g.drag(b[1], "10:00"); cs.moved_blocks(g)
-check("a block just moved: the second look comes after 3 s", cs.gray_pause() == 3)
+check("a block just moved: the second look comes after 1 s", cs.gray_pause() == 1)
 [cs.gray_block_event(n, od, g) for n in cs.moved_blocks(g)]
-check("... then it's moved, and calm again", od.appts[1]["AptDateTime"] == at("10:00") and cs.gray_pause() == 10)
+check("... then it's moved, and calm again", od.appts[1]["AptDateTime"] == at("10:00") and cs.gray_pause() == 3)
 od, g, b = fresh(*rows)
 for n in range(1, 8):
     g.drag(b[n], f"{9 + n:02d}:00")
-cs.moved_blocks(g); check("many out of place: no hurry, it stays that way", cs.gray_pause() == 10)
+cs.moved_blocks(g); check("many out of place: no hurry, it stays that way", cs.gray_pause() == 3)
 od, g, b = fresh((1, "09:00", 1), seen=False); g.drag(b[1], "10:00"); cs.moved_blocks(g)
-check("just put back by us: soon", cs.gray_pause() == 3)
+check("just put back by us: soon", cs.gray_pause() == 1)
 T[0] += 200; config.CALENDAR_MAP = [{"ghl_calendar_id": f"C{n}", "op": n} for n in range(20)]
-check("a clinic with many calendars: slower, so GHL's daily limit is never near", cs.gray_pause() == 40, cs.gray_pause())
+check("a clinic with many calendars: slower, so GHL's daily limit is never near", cs.gray_pause() == 20, cs.gray_pause())
 config.CALENDAR_MAP = [{"ghl_calendar_id": f"C{n}", "op": n, "ghl_user_id": "U"} for n in range(20)]
-check("... but one person's calendars are one question", cs.gray_pause() == 10)
+check("... but one person's calendars are one question", cs.gray_pause() == 3)
+hour[0] = 23
+check("at night: slower", cs.gray_pause() == 10)
+config.CALENDAR_MAP = [{"ghl_calendar_id": f"C{n}", "op": n} for n in range(20)]
+night = cs.gray_pause(); hour[0] = 11; day_ = cs.gray_pause()
+check("20 calendars, a whole day: far under GHL's 200,000", 20 * (14 * 3600 / day_ + 10 * 3600 / night) < 70000, (day_, night))
+many_at_once = []
+cs._still["x"] = 1; check("20 calendars and a second look is due: still under GHL's 100 in 10 s", cs.gray_pause() == 4, cs.gray_pause()); cs._still.pop("x")
+
+
+def slow(cal, s, e, user_id=None):
+    many_at_once.append(1); __import__("threading").Event().wait(0.1); many_at_once.append(-1); return []
+
+
+g.get_blocked_slots = slow; cs._gray_times(g)
+check("several calendars are asked at the same time, 5 at most", max(sum(many_at_once[:i]) for i in range(1, 41)) == 5)
 ws = open(os.path.join(HERE, "webhook_server.py"), encoding="utf-8").read()
 check("only for a practice system we may write into", "if TWO_WAY:" in ws[:ws.index("start_gray_watch()\n") ][-900:] if "start_gray_watch()\n" in ws else False)
 import queue  # noqa: E402
