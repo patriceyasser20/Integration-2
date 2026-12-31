@@ -366,6 +366,14 @@ check("saving its tab keeps its visit types, forms and calendar list",
       and [f["id"] for f in json.loads(oxst["CFG_SCHEDULER_FORMS"])] == ["main", "dr-lee-only"]
       and {k: oxst[k] for k in ox_before} == ox_before)
 
+print("--- an Oryx clinic whose bookings go into Oryx: its services have codes")
+clinic_registry.update_settings("ox100001", {"CFG_ORYX_WRITES": "test"}); clinics._cache.clear()
+ed = a.get(ox + "/forms/main").get_data(as_text=True)
+check("the codes box is there, for old and new services, and says what it does in Oryx",
+      'name="codes_consult"' in ed and 'name="new_codes___i__"' in ed and "clinic&#39;s treatment buttons in Oryx" in ed.replace("'", "&#39;") and "Open Dental appointment" not in ed)
+r = save(ox + "/forms/main", title="", all_types="1", hours_mode="clinic", codes_consult="01103, 02144")
+check("saved", r.status_code == 302 and json.loads(clinic_registry.get("ox100001")["settings"]["CFG_SCHEDULER_TYPES"])[0]["codes"] == ["01103", "02144"])
+
 if failed:
     print(f"{failed} failed")
     sys.exit(1)

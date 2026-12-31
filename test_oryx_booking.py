@@ -64,7 +64,7 @@ class Page:
 
     def __init__(self):
         self.a, self.p, self.jobs, self.n = {}, {}, [], 500
-        self.off = self.lose = self.after = self.before = self.old = None
+        self.off = self.lose = self.after = self.before = self.old = self.mute = None
 
     def person(self, n, first, last, phone="", email="", created="2020-01-01T10:00:00"):
         self.p[n] = {"id": n, "first": first, "last": last, "mobile": phone, "home": "", "email": email, "dob": None, "created": created, "source": [], "inactive": False}
@@ -124,10 +124,12 @@ class Page:
             if self.a[n]["patient"] == j["patient"] and mins(self.a[n]["start"]) == s and self.a[n]["status"] not in OFF: return {"ok": True, "what": "already", "appt": self.row(n)}
         if not j.get("beside") and self.clash(j["date"], s, s + j["mins"], j["chair"], 0): return {"ok": False, "why": "taken"}
         self.n += 1; n = self.n; self.put(n, j["patient"], j["date"], s, j["mins"], j["chair"], j["status"], [j["provider"]])
+        left = [c for c in j.get("codes") or [] if c not in ("01103", "02144")]
+        self.a[n].update(note=j.get("note"), procs=[{"id": 1, "code": c, "category": "Exam", "status": "Scheduled", "fee": 191.0} for c in j.get("codes") or [] if c not in left])
         if self.after: self.after(); self.after = None
         if not j.get("beside") and self.clash(j["date"], s, s + j["mins"], j["chair"], n):
             r = self.row(n); self.a[n].update(status="Cancelled", v=1); return {"ok": False, "why": "taken", "undone": True, "appt": r}
-        return {"ok": True, "what": "booked", "appt": self.row(n)}
+        return {"ok": True, "what": "booked", "appt": self.row(n), **({"left": left} if left else {}), **({"noted": not self.mute} if j.get("note") else {})}
 
     def touch(self, n):
         a = self.a.get(n); p = a and self.p.get(a["patient"])
@@ -215,7 +217,7 @@ def work():
 threading.Thread(target=work, daemon=True).start()
 ws.GHLClient = lambda: g
 ws.RETRY_DELAY_SECONDS, ws.OD_OUTAGE_DELAYS, relay.LONG_POLL_SECONDS = 0.05, (0.2, 0.2, 0.2), 1
-relay.seen(who="PC1", host="PC", version="0.7.17", oryx="in")
+relay.seen(who="PC1", host="PC", version="0.7.18", oryx="in")
 import queue  # noqa: E402
 od = pms.make_client()
 
@@ -229,7 +231,7 @@ def fresh():
     g.__init__(); said.clear()
     for f in os.listdir(TMP):
         os.remove(os.path.join(TMP, f)) if os.path.isfile(os.path.join(TMP, f)) else None
-    od.__init__(); relay._reset_for_tests(); relay.seen(who="PC1", host="PC", version="0.7.17", oryx="in")
+    od.__init__(); relay._reset_for_tests(); relay.seen(who="PC1", host="PC", version="0.7.18", oryx="in")
     ws._waiting_writes.clear(); ws._back_at[0] = 0.0
     from pms.oryx import bookings
     bookings._not_ours.clear(); bookings._answers.clear()
@@ -274,6 +276,19 @@ n = ours()[0] if ours() else 0
 check("somebody new: created in Oryx, then booked", n and page.p[page.a[n]["patient"]]["last"] == "Run Nine" and page.where(n) == (D(3), "11:00", 5, "Unconfirmed") and page.a[n]["end"] == [11, 30], (page.jobs, said[-4:]))
 check("... with the sex from the form, and the calendar's own provider", n and page.p[page.a[n]["patient"]]["sex"] == "Female" and page.a[n]["providers"] == [13], page.jobs)
 check("... a new patient", handlers.load_contacts()["CN"].get("status") == "new" and jobs("book")[0].get("new") is True, handlers.load_contacts())
+
+print("--- the treatment and a note")
+config.SCHEDULER_TYPES = [{"id": "np", "name": "New Patient Exam", "minutes": 60, "codes": ["01103"]}, {"id": "im", "name": "Dental Implants", "minutes": 30}, {"id": "x", "name": "Odd", "minutes": 30, "codes": ["01103", "99999", "not a code!"]}]
+def one(title, **k): fresh(); g.book("E1", "CT", "CAL4", D(3), 9 * 60, **k); g.ev["E1"]["title"] = title; event("E1"); return page.a[ours()[0]] if ours() else {}
+a = one("New Patient Exam"); check("a service with a code: the treatment and the note", [p["code"] for p in a["procs"]] == ["01103"] and a["note"] == "Booked online: New Patient Exam", a)
+a = one("Dental Implants"); check("a service without a code: only the note, never Open Dental's default code", a["procs"] == [] and a["note"] == "Booked online: Dental Implants" and not jobs("book")[0].get("codes"), page.jobs)
+a = one("Odd"); check("a code Oryx doesn't have, and one that isn't a code: booked with the rest, and the log says which", [p["code"] for p in a["procs"]] == ["01103"] and jobs("book")[0]["codes"] == ["01103", "99999"] and any("99999" in s and "not a code!" in s for s in said), (page.jobs, said[-4:]))
+fresh(); page.mute = True; g.book("E1", "CT", "CAL4", D(3), 9 * 60); event("E1"); check("the note didn't get there: booked and linked all the same, and the log says so", len(ours()) == 1 and link("E1") and not probs() and any("without its note" in s for s in said), said[-3:])
+a = one("Profound Test 4165550196"); check("a title that isn't a service (GHL's own booking page puts names in it): not repeated", a["note"] == "Booked online", a)
+a = one("New Patient Exam", createdBy={"source": "calendar_page", "userId": "u"}); check("booked by the clinic in GHL: said so", a["note"] == "Booked in GHL: New Patient Exam", a)
+fresh(); real_labels = cs._procedure_labels; cs._procedure_labels = lambda *k: ["02144 Four X-rays - $64.00"]; g.book("E1", "CT", "CAL4", D(3), 9 * 60); event("E1"); cs._procedure_labels = real_labels
+check("picked in GHL's own list of procedures: that one, without the price", page.a[ours()[0]]["note"] == "Booked online: 02144 Four X-rays" and jobs("book")[0]["codes"] == ["02144"], page.jobs)
+config.SCHEDULER_TYPES = []
 
 print("--- everybody else: exactly as today")
 fresh(); g.book("R1", "CR", "CAL4", D(3), 9 * 60); event("R1")
@@ -322,7 +337,7 @@ check("saved, but the answer got lost: one appointment, linked", len(ours()) == 
 fresh(); up.clear(); time.sleep(0.4); relay._state["last_seen"] = time.time() - 100; g.book("E1", "CT", "CAL4", D(3), 9 * 60); event("E1")
 check("the computer is off: it waits for it", ("ghl_appt", "E1") in ws._waiting_writes and "waiting:E1" in probs() and not ours(), (ws._waiting_writes, probs()))
 real_nudge, pms.nudge = pms.nudge, lambda *a: None
-relay.seen(who="PC1", host="PC", version="0.7.17", oryx="in"); up.set(); ws.CONNECT_ONLY = False; ws.computer_back("test"); time.sleep(0.2); idle()
+relay.seen(who="PC1", host="PC", version="0.7.18", oryx="in"); up.set(); ws.CONNECT_ONLY = False; ws.computer_back("test"); time.sleep(0.2); idle()
 check("it's back: written at once, once", len(ours()) == 1 and not probs() and not ws._waiting_writes, (ours(), probs(), ws._waiting_writes))
 pms.nudge = real_nudge
 fresh(); page.old = True; g.book("E1", "CT", "CAL4", D(3), 9 * 60); ws.enqueue("ghl_appt", "E1"); time.sleep(0.3)
@@ -451,16 +466,20 @@ del g.search_opportunities_by_contact, g.get_opportunity
 print("--- the check that is run by hand on the real Oryx (tools/oryx_booking_check.py)")
 fresh(); page.a.clear(); page.put(92, 20, D(1), 9 * 60, chair=4, provs=[11]); page.put(93, 20, D(1), 9 * 60, chair=5, provs=[12]); page.put(94, 18474, "2027-11-25", 540, chair=4, status="Cancelled")
 from tools import oryx_booking_check as bc  # noqa: E402
+config.SCHEDULER_TYPES = [{"id": "test", "name": "Test", "minutes": 60, "codes": ["01103"]}]
 keep = (config.CALENDAR_MAP, config.DOUBLE_BOOK_OPS, os.getcwd()); config.CALENDAR_MAP = [{"ghl_calendar_id": "CAL-1", "op": "4"}, {"ghl_calendar_id": "CAL-2", "op": "5"}]
 def ask_(method, path, body=None):
     r = computer.answer({"id": 1, "method": method, "path": path, "json": body}); return json.loads(r["text"]) if r.get("status") == 200 else {"error": str(r)}
 out = []; good = bc.steps(ask_, 18474, "2027-11-25", 4, 5, say=out.append)
 check("all its steps are right, and nothing is left behind", good and sum(" OK " in x for x in out) == 9 and page.live() == [92, 93], out)
+check("... with the treatment and the note", jobs("book")[0].get("codes") == ["01103"] and jobs("book")[0].get("note") == "Booked online: Test", jobs("book"))
 check("... and no phone or email in what it prints", not re.search(r"0196|@", " ".join(out)), out)
 fresh(); page.put(92, 20, D(1), 9 * 60, chair=4, provs=[11]); page.put(94, 18474, "2027-11-25", 540, chair=4, status="Cancelled"); real_move = page.do_move; page.do_move = lambda j: {"ok": False, "why": "refused"}
 out = []; good = bc.steps(ask_, 18474, "2027-11-25", 4, 5, say=out.append); check("something is wrong: it stops, and cancels what it booked", not good and any("WRONG" in x for x in out) and not [n for n in page.live() if page.a[n]["patient"] == 18474], (out, page.a))
+fresh(); page.mute = True; page.put(92, 20, D(1), 9 * 60, chair=4, provs=[11]); page.put(94, 18474, "2027-11-25", 540, chair=4, status="Cancelled"); out = []
+check("the note isn't there: WRONG too, and nothing is left behind", not bc.steps(ask_, 18474, "2027-11-25", 4, 5, say=out.append) and any("WRONG" in x for x in out) and not [n for n in page.live() if page.a[n]["patient"] == 18474], out)
 fresh(); page.put(95, 20, "2027-11-25", 540, status="Cancelled"); out = []; check("not the test patient: nothing is tried", not bc.steps(ask_, 20, "2027-11-25", 4, 5, say=out.append) and not page.jobs, out)
-config.CALENDAR_MAP, config.DOUBLE_BOOK_OPS, _ = keep
+config.CALENDAR_MAP, config.DOUBLE_BOOK_OPS, _ = keep; config.SCHEDULER_TYPES = []
 
 print("--- the server around it")
 cl = ws.app.test_client(); q = []; real_enqueue, ws.enqueue = ws.enqueue, lambda *a, **k: q.append(a)

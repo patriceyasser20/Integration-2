@@ -286,11 +286,12 @@ The old file names (`opendental_client.py`, `oryx_client.py`, `oryx_sync.py`, `o
 
 ## Oryx: bookings that go into it
 
-Off by default. `"CFG_ORYX_WRITES": "test"` puts bookings made in GHL or on the booking form into Oryx, through the clinic's computer (the Profound program there must be 0.7.17 or newer), **only for the test patients** "Profound Test" and "Profound Run ...". Moving, confirming, cancelling or deleting such a booking in GHL then does the same in Oryx. Everybody else's bookings stay in GHL, exactly as without it. No other value switches it on.
+Off by default. `"CFG_ORYX_WRITES": "test"` puts bookings made in GHL or on the booking form into Oryx, through the clinic's computer (the Profound program there must be 0.7.18 or newer), **only for the test patients** "Profound Test" and "Profound Run ...". Moving, confirming, cancelling or deleting such a booking in GHL then does the same in Oryx. Everybody else's bookings stay in GHL, exactly as without it. No other value switches it on.
 
 - The GHL calendar must be linked to one chair (`"op"` in `CFG_CALENDAR_MAP`). The provider is the entry's `"prov"`, else whoever works in that chair that day in Oryx.
 - A time the front desk took meanwhile stays theirs: the online booking is cancelled in GHL and the Problems page says to call the patient.
-- The booking goes in as Unconfirmed, without a procedure: the front desk adds it.
+- The booking goes in as Unconfirmed, with a note that says what was booked ("Booked online: Dental Implants").
+- The treatment goes in too when the service has a code (the Codes box on the booking form's page; it shows for an Oryx clinic only with this setting on). Use codes that are on the clinic's own treatment buttons in Oryx. A service without a code, or a code that needs a tooth: only the note, and the front desk adds the treatment.
 
 ## Oryx: how quickly changes appear
 

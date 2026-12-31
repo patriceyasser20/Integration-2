@@ -5,6 +5,7 @@ program's memory: nothing is sent to GHL, the live server isn't touched, and the
     python tools/oryx_booking_check.py abc.myoryx.ca --patient 18474
     options: --date 2027-11-25   the day it uses, far away and empty (the day after it too)
              --chair 4 --other-chair 5
+             --code 01103        the treatment it books (one of the clinic's own buttons in Oryx)
 
 Stops at the first thing that isn't as it should be, and cancels what it booked. Build the window first: agent\\oryx\\build.cmd,
 and stop the installed program meanwhile (PowerShell as administrator): Stop-Service ProfoundAgent
@@ -71,7 +72,7 @@ class PretendGHL:
     remove_contact_tags = update_contact_name = delete_calendar_event = add_contact_tags
 
 
-def steps(ask, patient, day, chair, other, say=print):
+def steps(ask, patient, day, chair, other, say=print, code="01103"):
     """ask(method, path, body): the clinic program's answer, as in oryx_write_check. True when every step was right."""
     import calendar_sync as cs
     import clinic_time
@@ -90,6 +91,8 @@ def steps(ask, patient, day, chair, other, say=print):
         """Read from Oryx itself, not from what the server remembers."""
         r = next((r for r in rows() if r["id"] == int(apt)), None)
         return None if not r else ("%04d-%02d-%02d" % tuple(r["date"]), "%02d:%02d" % tuple(r["start"]), r["chair"], r["status"])
+    def treated(apt):
+        return [p["code"] for r in rows() if r["id"] == int(apt) for p in r["procs"]] == [code]
     every = rows()
     who = next((r["who"] for r in every if r.get("who")), None)
     if not who:
@@ -103,7 +106,14 @@ def steps(ask, patient, day, chair, other, say=print):
         return False
     od = pms.make_client()
     real_do = od._do
-    od._do = lambda job: (sent.append(job), real_do(job))[1]
+    noted = []
+
+    def do(job):
+        sent.append(job)
+        a = real_do(job)
+        noted.append(a.get("noted") is True and a.get("what") == "booked")
+        return a
+    od._do = do
     ghl = PretendGHL({"TEST": {"id": "TEST", "firstName": who["first"], "lastName": who["last"], "phone": who["mobile"] or who["home"], "email": who["email"]},
                       "OTHER": {"id": "OTHER", "firstName": "Nobody", "lastName": "Atall", "phone": "+14165550100", "email": "nobody@example.com"}})
     apt = [None]
@@ -130,7 +140,8 @@ def steps(ask, patient, day, chair, other, say=print):
             ghl.book("A", "TEST", "CAL-1", day, "09:00")
             event("A")
             apt[0] = link("A").get("apt_num")
-        step("booked in GHL: it's in Oryx, unconfirmed", book, lambda: apt[0] and where(apt[0]) == (day, "09:00", chair, "Unconfirmed"))
+        step(f"booked in GHL: it's in Oryx, unconfirmed, with {code} and a note", book,
+             lambda: apt[0] and where(apt[0]) == (day, "09:00", chair, "Unconfirmed") and treated(apt[0]) and any(noted))
         count = len([j for j in sent if j["job"] == "book"])
         step("GHL tells it again: no second one", lambda: event("A"), lambda: len([j for j in sent if j["job"] == "book"]) == count)
         before = len(sent)
@@ -189,20 +200,21 @@ def steps(ask, patient, day, chair, other, say=print):
     return good
 
 
-def prepare(chair, other):
+def prepare(chair, other, code="01103"):
     """The settings of a made-up clinic, only in this program's memory; its notes go to a temporary folder."""
     import config
     config.PMS, config.AGENT_TOKEN, config.ORYX_WRITES = "oryx", "only-on-this-computer", "test"
     config.ORYX_PIPELINE, config.GHL_TIMEZONE, config.CALENDAR_MAP = False, "America/Toronto", [
         {"ghl_calendar_id": "CAL-1", "op": str(chair)}, {"ghl_calendar_id": "CAL-2", "op": str(other)}]
+    config.SCHEDULER_TYPES = [{"id": "test", "name": "Test", "minutes": 60, "codes": [code]}]
     config.DOUBLE_BOOK_OPS, config.DOUBLE_BOOK_CHAIRS, config.PREVENT_DOUBLE_BOOKING = [], [str(chair), str(other)], True
     os.chdir(tempfile.mkdtemp(prefix="oryx-check-"))
     import calendar_sync as cs
     cs.BLOCK_TITLE, cs.PMS_NAME, cs.CARDS = "Busy (Oryx)", "Oryx", False
 
 
-def run(office, patient, day, chair, other):
-    prepare(chair, other)
+def run(office, patient, day, chair, other, code="01103"):
+    prepare(chair, other, code)
     import calendar_sync as cs
     import handlers
     from pms.opendental import relay
@@ -217,13 +229,13 @@ def run(office, patient, day, chair, other):
         relay.seen(who="here", host="here", oryx="in")
         threading.Thread(target=carry, daemon=True).start()
         time.sleep(0.5)
-        return steps(ask, patient, day, chair, other)
+        return steps(ask, patient, day, chair, other, code=code)
     return base.with_window(office, work)
 
 
 def main():
     a = base.arguments("Tries the whole booking path on the real Oryx, on the test patient only. GHL is a pretend one.")
-    return 1 if a is None else 0 if run(a.office.lower(), a.patient, a.date, a.chair, a.other_chair) else 1
+    return 1 if a is None else 0 if run(a.office.lower(), a.patient, a.date, a.chair, a.other_chair, a.code) else 1
 
 
 if __name__ == "__main__":

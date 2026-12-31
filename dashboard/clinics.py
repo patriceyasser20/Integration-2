@@ -169,6 +169,11 @@ def setting(c, name):
     return None if v.get("secret") else v.get("value")
 
 
+def takes_codes(c):
+    """An Oryx clinic's services have procedure codes only once bookings go into Oryx (ORYX_WRITES, Dec 31)."""
+    return c.get("system_key") == "oryx" and setting(c, "ORYX_WRITES") == "test"
+
+
 def _day(v):
     s = str(v or "")[:10]
     try:

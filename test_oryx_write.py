@@ -27,6 +27,16 @@ js = open(os.path.join(OX, "oryx_page.js"), encoding="utf-8").read()
 cs = open(os.path.join(OX, "ProfoundOryx.cs"), encoding="utf-8").read()
 
 # ---- the pretend Oryx
+def button(n, name, *items, **more):
+    """One of the clinic's own treatment buttons, as recorded: items are (code, its id, sub code, primary, where on the teeth, visit)."""
+    return {"pc": {"pc": dict({"id": n, "name": name, "hidden": False, "inactive": False}, **more)},          # "pc" twice: so it is
+            "pci": [{"pci": {"powerCodeId": n, "adaCodeId": i, "subCode": sub, "primary": prim, "site": None if site == "code only" else site, "phase": 1, "visit": visit, "inactive": False},
+                     "code": {"id": i, "code": code, "status": "active", "cost": 191.0, "site": None if site == "x" else site, "cf": {"hasSurface": False}}} for code, i, sub, prim, site, visit in items]}
+
+
+BUTTONS = [button(51, "Post Op", ("01204", 6, "nc", False, None, 1)), button(5, "Specific exam", ("01204", 6, None, True, None, None)),
+           button(67, "NP COE", ("01103", 4, "COE adult", True, None, 1), ("02144", 35, "4 BWs", True, None, 1)), button(77, "TMD", ("01204", 6, "SPEC exam", True, None, 1), ("14712", 236, "Deprogrammer", True, "a", 2)),
+           button(43, "Endo", ("33144", 700, "RCT", True, "t", 1)), button(24, "Whitening", ("97123", 800, "97123", True, "x", 1)), button(48, "Implant", ("29502", 801, "29502", False, "code only", 1)), button(91, "Virtual Consult"), button(12, "Old", ("09999", 9, "old", True, None, 1), inactive=True), {"pc": {"id": 92, "name": "odd"}}]
 DAY = {"year": 2027, "month": 11, "day": 25}
 A, P, POSTS = {}, {}, []                 # appointments, patients, what was sent
 S = {}                                   # how it misbehaves: see Oryx.do_POST
@@ -56,7 +66,7 @@ def full(n):
 
 def reset():
     A.clear(); P.clear(); POSTS.clear(); S.clear()
-    S.update({"in": True, "next": 154100, "add": "", "update": "", "after": None, "slow": 0})
+    S.update({"asked": [], "in": True, "next": 154100, "add": "", "update": "", "after": None, "slow": 0})
     person(18474, "Profound", "Test", "+14165550142", "profound.test@example.com")
     person(20, "Marguerite", "Oleander", "+14165550199", "m@example.com")
 
@@ -69,7 +79,11 @@ class Oryx(BaseHTTPRequestHandler):
     def out(self, code, body, kind="application/json"):
         body = (body if isinstance(body, str) else json.dumps(body)).encode()
         self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body)))
-        self.end_headers(); self.wfile.write(body)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:                                 # the page didn't wait for it
+            pass
 
     def do_GET(self):
         p = unquote(self.path)
@@ -92,6 +106,17 @@ class Oryx(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/kois/patient/info/patientId/(\d+)", p)
         if m:
             return self.out(200, {"success": int(m[1]) in P, "obj": {"patient": P.get(int(m[1]))}})
+        if p == "/api/kois/appointment/scheduleCodes/":
+            S["asked"].append("buttons")
+            return self.out(500, "x") if S.get("nobuttons") else self.out(200, BUTTONS)
+        m = re.fullmatch(r"/api/kois/tplan/selected/patientId/(\d+)", p)
+        if m:                                           # asking for it makes one when the patient has none (Dec 28)
+            S["asked"].append("plan"); time.sleep(S.get("slowplan", 0))
+            return self.out(200, {"success": True, "obj": None if S.get("noplan") else {"id": 18555, "patientId": int(m[1]), "description": "secret plan"}})
+        m = re.fullmatch(r"/api/kois/appointment/get/default/provider/patientId/(\d+)/powerCodeId/(\d+)", p)
+        if m:
+            S["asked"].append("provider " + m[2])
+            return self.out(500, "x") if S.get("nodefault") else self.out(200, [{"adaCodeId": 4, "provider": {"id": 1, "lastName": "secret"}}, {"adaCodeId": 35, "provider": {"id": 11}}] if m[2] == "67" else [])
         m = re.fullmatch(r"/api/kois/patient/contactPreferences/patientId/(\d+)", p)
         if m:
             return self.out(200, {"id": 1, "confidentialCommunication": {"contactPhone": False, "contactEmail": True, "contactSMS": False}, "emergencyContact": {"emergencyContactName": "secret"}})
@@ -111,6 +136,13 @@ class Oryx(BaseHTTPRequestHandler):
         time.sleep(S["slow"])
         if not S["in"]:
             return self.out(401, "{}")
+        if self.path == "/api/kois/appointment/addNote/":            # recorded Dec 31: only the number and the text
+            if S.get("note") == "lost before": return self.out(502, "x")
+            if S.get("note") == "400": return self.out(400, "{}")
+            if S.get("note") == "slow": time.sleep(9)
+            if b["appointmentId"] not in A: return
+            A[b["appointmentId"]]["notes"].append({"id": 379925, "appointmentId": b["appointmentId"], "note": b["note"], "userId": 51})
+            return self.out(502, "x") if S.get("note") == "lost after" else self.out(200, dict(full(b["appointmentId"]), result={"success": True}))
         kind = "add" if self.path.endswith("appointment/add") else "update" if "/update" in self.path else "patient"
         how = S.get(kind, "")
         if how == "refuse":
@@ -119,11 +151,15 @@ class Oryx(BaseHTTPRequestHandler):
             return self.out(400, "{}")
         if how == "lost before":                        # Oryx never got it
             return self.out(502, "x")
+        if how == "refuse procs" and b.get("additionalProcs"):
+            return self.out(200, {"success": False, "message": "x"})
+        if how == "500 procs" and b.get("additionalProcs"):
+            return self.out(500, "x")
         if kind == "add":
             n = S["next"]; S["next"] += 1
             st, en = b["startTime"], b["endTime"]
             appt(n, b["patientId"], b["operatoryId"], st["hour"], st["minute"], (en["hour"] - st["hour"]) * 60 + en["minute"] - st["minute"], b["status"]["name"], b["date"])
-            A[n]["procedures"] = []; A[n]["appointment"]["tags"] = b["tags"]; ans = {"success": True, "obj": full(n)}
+            A[n]["procedures"] = [{"p": {"id": 6000 + i, "category": "Exam"}, "adaCode": {"code": x["adaCode"]}, "totalCharge": 191.0} for i, x in enumerate(b["additionalProcs"])]; A[n]["appointment"]["tags"] = b["tags"]; ans = {"success": True, "obj": full(n)}
         elif kind == "update":
             old = A[b["id"]]["appointment"]
             if b["version"] != old["version"]:
@@ -199,6 +235,43 @@ def part(pg, url):
 
     reset(); appt(1, 20, 4, 9); r = do(book(beside=True)); check("a chair that allows two at once (or the clinic wants it so): next to the other one", r.get("ok") and r["what"] == "booked" and len(live()) == 2 and at(154100)[2] == "Unconfirmed", r)
     r = do(book(beside=True)); check("... the same job again: still one", r["what"] == "already" and len(live()) == 2, r)
+
+    print("--- the treatment and a note (Dec 31)")
+    exam = {"adaCode": "01103", "adaSubCode": "COE adult", "provider": 1, "recareName": "recare", "tPlanId": 18555, "surface": None, "area": None, "tooth": None, "isPrimary": True, "phase": 1, "visit": 1}
+    reset(); r = do(book(codes=["01103"], note="Booked online: New Patient Exam")); b = POSTS[0][1]
+    check("the code of the service goes along as the clinic's own button has it, exactly as recorded", b["additionalProcs"] == [exam] and b["procedures"] == [], b)
+    check("... and Oryx has it", r.get("ok") and [p["code"] for p in r["appt"]["procs"]] == ["01103"] and "left" not in r and "secret" not in json.dumps(r), r)
+    note = lambda n=154100: [x["note"] for x in A[n]["notes"] if "note" in x]
+    check("... then the note, as Oryx's own page saves it (with the booking itself Oryx ignores it)", b["note"] == "" and [p[:2] for p in POSTS[1:]] == [("/api/kois/appointment/addNote/", {"appointmentId": 154100, "note": "Booked online: New Patient Exam"})]
+          and note() == ["Booked online: New Patient Exam"] and r["noted"] is True, (POSTS[1:], r))
+    r = do(book(codes=["01103"], note="Booked online: New Patient Exam")); check("... the same job again: no second note", r["what"] == "already" and r["noted"] is True and len(note()) == 1 and len(POSTS) == 2, r)
+    A[154100]["notes"] = []; r = do(book(note="n")); check("... it was booked but the note didn't get there: it does now", r["what"] == "already" and note() == ["n"], r)
+    for how, good in (("lost before", False), ("400", False), ("lost after", True), ("slow", False)):
+        reset(); S["note"] = how; t0 = time.time(); r = do(book(note="n")); check(f"the note: {how}: the booking stays, and what became of the note is said", r["ok"] and r["what"] == "booked" and r["noted"] is good and len(A) == 1 and time.time() - t0 < 8, r)
+    reset(); r = do(book()); check("no note asked: none sent", len(POSTS) == 1 and "noted" not in r, r)
+    reset(); S["after"] = lambda: appt(2, 20, 4, 9, 30); do(book(note="n")); check("the time was just taken: no note on the one that's taken back", not [p for p in POSTS if "addNote" in p[0]], POSTS)
+    reset()
+    reset(); do(book(codes=["01103", "02144"])); b = POSTS[0][1]; check("two codes: each with the provider Oryx gives it", [(x["adaCode"], x["provider"]) for x in b["additionalProcs"]] == [("01103", 1), ("02144", 11)], b)
+    reset(); do(book(codes=["01204"])); b = POSTS[0][1]; check("on several buttons: the ordinary one for a first visit, never the no-charge one", [x["adaSubCode"] for x in b["additionalProcs"]] == ["SPEC exam"], b)
+    check("... no default provider in Oryx: the appointment's own", b["additionalProcs"][0]["provider"] == 6, b)
+    reset(); r = do(book(codes=["12345", "01103"])); check("a code this clinic has no button for is left out, and said; the other goes in", r["ok"] and r["left"] == ["12345"] and [x["adaCode"] for x in POSTS[0][1]["additionalProcs"]] == ["01103"], r)
+    for code, what in (("33144", "needs a tooth"), ("14712", "needs a place in the mouth"), ("97123", "only the button says it needs a place"), ("29502", "only the code says it needs a place"), ("09999", "a button that was switched off")):
+        reset(); r = do(book(codes=[code], note="n")); check(f"left out: {what}; booked with the note alone", r["ok"] and r["left"] == [code] and POSTS[0][1]["additionalProcs"] == [] and note() == ["n"], r)
+    for how in ("nobuttons", "noplan"):
+        reset(); S[how] = True; pg.goto(url + "/kois/index.html"); r = do(book(codes=["01103"], note="n")); check(f"the treatment can't be looked up ({how}): the booking still goes in", r["ok"] and r["left"] == ["01103"] and len(A) == 1, r)
+    pg.goto(url + "/kois/index.html"); reset(); S["nodefault"] = True; r = do(book(codes=["01103"])); check("only the default provider isn't known: the appointment's own", r["ok"] and POSTS[0][1]["additionalProcs"][0]["provider"] == 6, POSTS)
+    reset(); S["slowplan"] = 9; t0 = time.time(); r = do(book(codes=["01103"])); check("Oryx is slow with it: a patient waits, so it's booked without", r["ok"] and r["left"] == ["01103"] and time.time() - t0 < 8, (r, time.time() - t0))
+    for how in ("refuse procs", "500 procs"):
+        reset(); S["add"] = how; r = do(book(codes=["01103"], note="n")); check(f"Oryx doesn't take the treatment ({how}): booked without it, once", r.get("ok") and r["left"] == ["01103"] and len(A) == 1 and len(POSTS) == 3 and note() == ["n"], (r, len(POSTS)))
+    reset(); S["add"] = "refuse"; r = do(book(codes=["01103"])); check("Oryx takes neither: said", r["why"] == "refused" and not A, r)
+    reset(); S["add"] = "lost before"; r = do(book(codes=["01103"])); check("the answer got lost on the way: not known, and not tried a second time in the same job", r["code"] == "598" and len(POSTS) == 1, (r, len(POSTS)))
+    reset(); S["add"] = "lost after"; r = do(book(codes=["01103"])); check("saved, answer lost: once", r["ok"] and len(A) == 1 and len(POSTS) == 1, r)
+    reset(); appt(1, 20, 4, 9); do(book(codes=["01103"])); check("a time that's taken: no treatment plan is made for nothing", "plan" not in S["asked"], S["asked"])
+    reset(); do(book(patient=20, codes=["01103"])); check("... nor for anybody but the test patient", "plan" not in S["asked"], S["asked"])
+    reset(); do(book()); check("no code: nothing more is asked", not S["asked"], S["asked"])
+    for bad in (dict(codes="01103"), dict(codes=["01103"] * 11), dict(codes=["01 103"]), dict(codes=[1]), dict(note="x" * 101), dict(note=5)):
+        reset(); r = do(book(**bad)); check(f"refused: {str(bad)[:40]}", r["code"] == "400" and not POSTS, r)
+    pg.goto(url + "/kois/index.html")
 
     print("--- moving")
     move = lambda **k: dict({"job": "move", "id": 1, "date": "2027-11-25", "start": "11:00", "mins": 60, "chair": 5}, **k)
@@ -281,6 +354,10 @@ def part(pg, url):
     tried = lambda **k: (said.clear(), wc.steps(do, patrows, 18474, "2027-11-25", 4, 5, say=said.append, **k))[1]
     reset(); appt(1, 18474, 4, 9, status="Cancelled"); good = tried(new_patient=True)
     check("every step is right, and nothing is left behind", good and not live() and sum(1 for x in said if " OK " in x) == 13, said)
+    first = next((b for p, b, *_ in POSTS if p.endswith("appointment/add")), {}); check("... it tries the treatment and the note too", [x["adaCode"] for x in first["additionalProcs"]] == ["01103"] and [b["note"] for p, b, *_ in POSTS if "addNote" in p] == ["Booked online: Test"], first)
+    reset(); appt(1, 18474, 4, 9, status="Cancelled"); S["note"] = "400"; check("... a note that isn't there is WRONG", not tried() and not live(), said)
+    reset(); appt(1, 18474, 4, 9, status="Cancelled"); looked = []; tried(pause=lambda: looked.append(live())); check("... and can wait, with the appointment in Oryx, so a person can look at it", looked == [[154100]] and not live(), looked)
+    reset(); appt(1, 18474, 4, 9, status="Cancelled"); check("... a treatment that didn't go in is WRONG, not passed over", not tried(code="12345") and not live(), said)
     check("no name of a real patient, phone or email in what it says", not re.search(r"0142|@|Test,", " ".join(said)), said)
     reset(); appt(1, 18474, 4, 9, status="Cancelled"); appt(2, 20, 5, 11); good = tried()
     check("something isn't right: it stops, and cancels what it booked", not good and any("WRONG" in x for x in said) and live() == [2], (said, live()))

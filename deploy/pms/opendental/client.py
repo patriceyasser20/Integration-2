@@ -47,7 +47,7 @@ class OpenDentalClient:
     Through the API nothing changes: booking() only remembers."""
 
     @contextmanager
-    def booking(self, apt_datetime, prov_num=None, op=None, pattern=None, codes=(), beside=False):
+    def booking(self, apt_datetime, prov_num=None, op=None, pattern=None, codes=(), beside=False, **_oryx_only):
         before, _booking.now = _booking.now, {"when": str(apt_datetime), "prov": prov_num, "op": op, "pattern": pattern,
                                               "codes": list(dict.fromkeys(str(c) for c in codes or ())), "apt": None,
                                               "pat": None, "beside": beside}

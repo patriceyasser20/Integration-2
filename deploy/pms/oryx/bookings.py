@@ -11,7 +11,11 @@ The page in Oryx has the same rule of its own (MINE in oryx_page.js): opening it
     GHL -> Oryx     booked, moved (also to another chair, also onto a taken time when the clinic does it), made longer, confirmed,
                     cancelled, deleted. No Show and Showed are not: Oryx has those from the front desk.
     Oryx -> GHL     as always, by the reader (pms/oryx/sync.py). Moved in both at the same moment: Oryx's place counts.
-Not yet: procedures (the front desk adds them), gray times moved in GHL.
+The treatment (Dec 31, Patrice): a service's codes (SCHEDULER_TYPES "codes") go in when they're on one of the clinic's own treatment
+buttons in Oryx and need no tooth; the appointment's note always says what was booked ("Booked online: Dental Implants"). Without a
+code, or when Oryx doesn't take it, there's only the note and the front desk adds the treatment: a booking never fails because of it.
+Cancelled: Oryx itself keeps the treatment in the patient's plan as "Not Completed", as with every appointment cancelled there.
+Not yet: gray times moved in GHL.
 """
 import re
 import time

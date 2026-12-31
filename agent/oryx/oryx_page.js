@@ -29,9 +29,11 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
   var ALLOWED = [/^\/api\/auth\/isAuthenticated$/, /^\/api\/admin\/session\/expiration$/, /^\/api\/kois\/operatory\/all$/,
                  /^\/api\/kois\/appointment\/all\/\d{4}-\d\d-\d\d$/, /^\/api\/kois\/appointment\/patientId\/\d+$/,
                  /^\/api\/kois\/appointment\/appointmentId\/\d+$/, /^\/api\/kois\/patient\/info\/patientId\/\d+$/,
-                 /^\/api\/kois\/patient\/contactPreferences\/patientId\/\d+$/, /^\/api\/kois\/patient\/search\/[^\/?#]{3,}$/];
+                 /^\/api\/kois\/patient\/contactPreferences\/patientId\/\d+$/, /^\/api\/kois\/patient\/search\/[^\/?#]{3,}$/,
+                 /^\/api\/kois\/appointment\/scheduleCodes\/$/, /^\/api\/kois\/tplan\/selected\/patientId\/\d+$/,
+                 /^\/api\/kois\/appointment\/get\/default\/provider\/patientId\/\d+\/powerCodeId\/\d+$/];
   var WRITES = ["/api/kois/appointment/add", "/api/kois/appointment/update", "/api/kois/appointment/update?removeCompleted=true",
-                "/api/kois/patient/add"];
+                "/api/kois/patient/add", "/api/kois/appointment/addNote/"];
   // the statuses of Oryx's own list: anything else is counted as "other", so nothing typed by a person is repeated
   var STATUSES = ["Unconfirmed", "Preconfirmed", "Confirmed", "Arrived", "ReadyToBeSeated", "Seated", "ReadyForDoctor",
                   "InTreatment", "ReadyForCheckout", "CheckedoutNotCompleted", "CheckedoutCompleted", "NoShow", "Call",
@@ -192,7 +194,9 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
   A job arrives as percent-text of JSON:
     {"job": "patient", "first", "last", "phone", "email", "dob", "sex", "look"}   finds the patient (same first and last name, and
                                                                      the same phone or email) or creates them; look: only looks
-    {"job": "book", "patient", "date", "start", "mins", "chair", "provider", "status", "new", "beside"}
+    {"job": "book", "patient", "date", "start", "mins", "chair", "provider", "status", "new", "beside", "codes", "note"}
+                                                                     codes: the treatment, by the codes on the clinic's own buttons
+                                                                     in Oryx (Dec 31), see treatment(); note: see addNote()
     {"job": "move", "id", "date", "start", "mins", "chair", "was", "beside"}   was: {"date", "start", "chair"} where we last saw it
                                                                      beside: next to another appointment is all right
     {"job": "status", "id", "to", "reason"}                          to: Confirmed or Cancelled
@@ -204,10 +208,12 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     started   the patient is there already, or it's over    refused   Oryx said no (its words may hold a name: not passed on)
     several   more than one such patient                    inactive  the patient is deactivated in Oryx
     notours   not the test patient (see MINE)
+  A booking never fails because of its treatment: codes that didn't go in are said ("left": ["12345"]), the front desk adds them.
+  Nor because of its note: "noted" says whether it's there.
   Any other number: not known, or not done. THE SAME JOB CAN ALWAYS BE SENT AGAIN: each looks first whether it's done already.
   Oryx itself accepts two appointments in one chair at one time without a word, so the day is read right before and right after.
   One job at a time; one that waited longer than JOB_WAIT isn't begun any more (whoever sent it has stopped waiting). */
-  var JOB_WAIT = 45000, ASK_WAIT = 20000, OFF = ["Cancelled", "CancelledShortNotice", "Rescheduled"];
+  var JOB_WAIT = 45000, ASK_WAIT = 20000, TREATMENT_WAIT = 6000, NOTE_WAIT = 5000, OFF = ["Cancelled", "CancelledShortNotice", "Rescheduled"];
   var BEFORE = ["Unconfirmed", "Preconfirmed", "Confirmed", "Call", "LeftMessage", "SentEmailOrText"];      // the patient isn't there yet
   /* until Patrice says otherwise: only "Profound Test" and "Profound Run ..." */
   function MINE(info) { return !!info && plain(info.firstName) === "profound" && /^(test|run.*)$/.test(plain(info.lastName)); }
@@ -237,13 +243,14 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     return d;
   }
   /* true: Oryx saved it. false: not known, look. Oryx's clear no ends the job */
-  async function send(path, body, begun) {
+  async function send(path, body, begun, told) {
     if (WRITES.indexOf(path) < 0) { throw new Stop(400); }
     if (Date.now() - begun > JOB_WAIT) { throw new Stop(598); }
     var r = await inTime(function (signal) {
       return realFetch(path, { method: "POST", credentials: "same-origin", cache: "no-store", signal: signal, body: JSON.stringify(body),
                                headers: { "Accept": "application/json, text/plain, */*", "Content-Type": "application/json;charset=UTF-8", "X-Client-UUID": myId } });
     });
+    if (told) { told.status = r.status; }
     if (r.status === 401 || r.status === 440) { throw new Stop(401); }
     if (r.status >= 400 && r.status < 500) { throw no("refused"); }
     var d = r.ok ? json(r) : null;
@@ -307,7 +314,66 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     return now;
   }
 
+  function within(ms, promise, otherwise) {
+    return Promise.race([promise.catch(function () { return otherwise; }), new Promise(function (r) { setTimeout(function () { r(otherwise); }, ms); })]);
+  }
+  /* The clinic's own treatment buttons (no patients in it), kept for an hour. code -> how Oryx writes it. Only what a first visit can
+     have: nothing that needs a tooth or another place in the mouth. The same code can be on several buttons (01204: "nc", no charge,
+     on Post Op): the main one of a first visit comes first */
+  var buttons = null, buttonsAt = 0;
+  async function treatments() {
+    if (buttons && Date.now() - buttonsAt < 3600000) { return buttons; }
+    var d = await get("/api/kois/appointment/scheduleCodes/"), by = {}, none = function (v) { return !v || v === "none"; };
+    (Array.isArray(d) ? d : []).forEach(function (r) {
+      var b = ((r && r.pc) || {}).pc || {};
+      if (b.inactive === true || !Array.isArray(r.pci)) { return; }
+      r.pci.forEach(function (x) {
+        var q = (x && x.pci) || {}, c = (x && x.code) || {}, name = text(c.code);
+        if (!name || !number(c.id) || q.inactive === true || (c.status && c.status !== "active") || !none(q.site) || !none(c.site) || (c.cf || {}).hasSurface === true) { return; }
+        var good = (q.primary === true ? 4 : 0) + (q.subCode ? 2 : 0) + (q.visit === 1 ? 1 : 0);
+        if (!by[name] || good > by[name].good) { by[name] = { good: good, id: c.id, sub: text(q.subCode), main: q.primary === true, button: number(b.id) }; }
+      });
+    });
+    buttons = by; buttonsAt = Date.now();
+    return by;
+  }
+  /* What the treatment looks like in a booking, as Oryx's own page sends it (recorded Dec 28), each with the provider Oryx itself
+     proposes. Asking for the treatment plan MAKES one when the patient has none: only for a patient we really book */
+  async function treatment(codes, patient, provider) {
+    var by = await treatments(), have = codes.filter(function (c) { return Object.prototype.hasOwnProperty.call(by, c); }), who = {};
+    if (!have.length) { return []; }
+    var asks = have.map(function (c) { return by[c].button; }).filter(function (b, i, all) { return b && all.indexOf(b) === i; }).map(function (b) {
+      return get("/api/kois/appointment/get/default/provider/patientId/" + patient + "/powerCodeId/" + b).then(function (d) {
+        (Array.isArray(d) ? d : []).forEach(function (x) { who[b + "/" + x.adaCodeId] = number((x.provider || {}).id); });
+      }).catch(function () {});
+    });
+    var plan = await get("/api/kois/tplan/selected/patientId/" + patient);
+    await Promise.all(asks);
+    plan = number((plan.obj || {}).id);
+    if (!plan) { return []; }
+    return have.map(function (c) {
+      var t = by[c];
+      return { adaCode: c, provider: who[t.button + "/" + t.id] || provider, recareName: "recare", tPlanId: plan, surface: null, area: null, tooth: null,
+               adaSubCode: t.sub, isPrimary: t.main, phase: 1, visit: 1 };
+    });
+  }
+
+  /* Oryx ignores a note sent with the booking (seen Dec 31): its page saves one by itself, on the appointment. Never twice */
+  async function addNote(r, note) {
+    function has(x) { return (x.notes || []).some(function (n) { return n && n.note === note; }); }
+    if (has(r)) { return true; }
+    await send("/api/kois/appointment/addNote/", { appointmentId: r.appointment.id, note: note }, Date.now());
+    return has(await one(r.appointment.id));
+  }
+  async function booked(what, r, note, left) {
+    var more = left && left.length ? { left: left } : {};
+    if (note) { more.noted = await within(NOTE_WAIT, addNote(r, note), false); }
+    return done(what, r, more);
+  }
+
   async function book(j, begun) {
+    var codes = (j.codes || []).filter(function (c, i, all) { return all.indexOf(c) === i; });
+    if (codes.length) { treatments().catch(function () {}); }    // on its way while the rest is looked at
     var both = await Promise.all([get("/api/kois/patient/info/patientId/" + j.patient), dayRows(j.date)]);       // at once: a patient waits for it
     var p = both[0], at = { date: j.date, from: clock(j.start), to: clock(j.start) + j.mins, chair: j.chair };
     p = p.success === true && (p.obj || {}).patient;
@@ -318,18 +384,32 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
       return list.filter(function (r) { return r.appointment.apptInfo.patientId === j.patient && place(r).from === at.from; })[0];
     }
     var before = both[1], have = ours(before);
-    if (have) { return done("already", have); }
+    if (have) { return booked("already", have, j.note); }
     if (!j.beside && clash(before, at, 0)) { throw no("taken"); }
-    await send("/api/kois/appointment/add", {
-      patient: null, dentist: null, hygienist: null, background: false, visitType: "Treatment", visit: "", pending: false, note: "",
-      apptInfo: { providerId: -1, date: dayOf(j.date), startTime: hands(at.from) },
-      patientId: j.patient, operatoryId: j.chair, date: dayOf(j.date), startTime: hands(at.from), endTime: hands(at.to),
-      tags: { tag1: j["new"] ? "new-patient" : null, tag2: null, tag3: null, tag4: null }, status: { name: j.status },
-      providers: [{ appointmentId: 0, providerId: j.provider, mins: j.mins, order: 1 }], procedures: [], additionalProcs: [], lockedApptId: null
-    }, begun);
+    var list = codes.length ? await within(TREATMENT_WAIT, treatment(codes, j.patient, j.provider), []) : [], refused = null, told = {};
+    function add() {
+      return send("/api/kois/appointment/add", {
+        patient: null, dentist: null, hygienist: null, background: false, visitType: "Treatment", visit: "", pending: false, note: "",
+        apptInfo: { providerId: -1, date: dayOf(j.date), startTime: hands(at.from) },
+        patientId: j.patient, operatoryId: j.chair, date: dayOf(j.date), startTime: hands(at.from), endTime: hands(at.to),
+        tags: { tag1: j["new"] ? "new-patient" : null, tag2: null, tag3: null, tag4: null }, status: { name: j.status },
+        providers: [{ appointmentId: 0, providerId: j.provider, mins: j.mins, order: 1 }], procedures: [], additionalProcs: list, lockedApptId: null
+      }, begun, told);
+    }
+    try { await add(); } catch (e) {
+      if (!list.length || !(e instanceof Stop) || (e.data || {}).why !== "refused") { throw e; }
+      refused = e;
+    }
     var after = await look(function () { return dayRows(j.date); }), mine = ours(after);
+    if (!mine && list.length && (refused || told.status === 500)) {      // Oryx doesn't take the treatment: the patient still gets the time
+      list = [];
+      if (!j.beside && clash(after, at, 0)) { throw no("taken"); }
+      await add();
+      after = await look(function () { return dayRows(j.date); }); mine = ours(after);
+    }
     if (!mine) { throw new Stop(598); }
-    if (j.beside || !clash(after, place(mine), mine.appointment.id)) { return done("booked", mine); }
+    var left = codes.filter(function (c) { return !list.some(function (x) { return x.adaCode === c; }); });
+    if (j.beside || !clash(after, place(mine), mine.appointment.id)) { return booked("booked", mine, j.note, left); }
     try { await setStatus(await one(mine.appointment.id), "Cancelled", "This time was already taken", Date.now()); }
     catch (e) { throw no("double", { appt: cut(mine) }); }
     throw no("taken", { undone: true, appt: cut(mine) });
@@ -425,7 +505,8 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
            && Object.keys(kinds).every(function (k) { return kinds[k](o[k]); });
   }
   var ID = whole(1, 999999999999), MINS = whole(5, 720), JOBS = {
-    book: [book, { patient: ID, date: when, start: hour, mins: MINS, chair: ID, provider: ID, "new": maybe(yes), beside: maybe(yes),
+    book: [book, { patient: ID, date: when, start: hour, mins: MINS, chair: ID, provider: ID, "new": maybe(yes), beside: maybe(yes), note: maybe(words(0, 100)),
+                   codes: maybe(function (v) { return Array.isArray(v) && v.length <= 10 && v.every(function (c) { return typeof c === "string" && /^[A-Za-z0-9.]{1,10}$/.test(c); }); }),
                    status: function (v) { return v === "Unconfirmed" || v === "Confirmed"; } }],
     move: [move, { id: ID, date: when, start: hour, mins: MINS, chair: ID, beside: maybe(yes),
                    was: maybe(function (v) { return fits(v, { date: when, start: hour, chair: ID }); }) }],

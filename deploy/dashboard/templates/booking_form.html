@@ -107,7 +107,7 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 <td class="c-chair" data-l="{{ 'Calendar' if c.system_key == 'oryx' else 'Chair' }}"><select name="new_op_{{ i }}" aria-label="{{ 'Preferred calendar' if c.system_key == 'oryx' else 'Preferred chair' }}"><option value="">{{ 'Any calendar' if c.system_key == 'oryx' else 'Any chair' }}</option>
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if f and f.get('new_op_' ~ i) == ch.num }}>{{ ch.name }}</option>{% endfor %}</select>
 {{ chairrule('new_rule_' ~ i, 'new_only_' ~ i, 'new_else_' ~ i, (f.get('new_only_' ~ i) if f else True), (f.get('new_else_' ~ i, '') if f else ''), '', c.system_key == 'oryx', 'New service') }}</td>
-{% if c.system_key != 'oryx' %}<td class="c-codes" data-l="Procedure codes"><input type="text" name="new_codes_{{ i }}" style="width:100px" placeholder="Codes" aria-label="Procedure codes, separated by commas" value="{{ f.get('new_codes_' ~ i, '') if f else '' }}"></td>{% endif %}
+{% if c.system_key != 'oryx' or takes_codes(c) %}<td class="c-codes" data-l="Procedure codes"><input type="text" name="new_codes_{{ i }}" style="width:100px" placeholder="Codes" aria-label="Procedure codes, separated by commas" value="{{ f.get('new_codes_' ~ i, '') if f else '' }}"></td>{% endif %}
 <td class="c-icon">{{ picker('new_icon_' ~ i, (f.get('new_icon_' ~ i, 'tooth') if f else 'tooth'), 'New service') }}</td>
 <td class="c-trash"><button type="button" class="trash" data-drop-row aria-label="Remove this new service" title="Remove">{{ bin() }}</button></td></tr>{% endmacro %}
 {% macro newrow_cal(i, f) %}<tr class="svc-row new" data-id="new_{{ i }}">
@@ -121,8 +121,8 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 <div class="backrow"><a class="backlink" href="{{ back or url_for('dashboard.booking_page', system=c.system_key, cid=c.id) ~ '#forms' }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Back</a>
 <p class="crumb">{% if can('connect') and added_here(c.id) %}<a href="{{ url_for('dashboard.clinic_setup', cid=c.id) }}#forms">Setup · Online booking</a>{% else %}<a href="{{ url_for('dashboard.booking_page', system=c.system_key, cid=c.id) }}#forms">Online booking</a>{% endif %} › {{ form.name if form else 'New form' }}</p></div>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}{% if note %}<div class="saved" role="status">{{ note }}</div>{% endif %}
-{% set chairs_mode = mode == 'chairs' %}{% set oryx = c.system_key == 'oryx' %}{% set is_main = chairs_mode and form and form.id == 'main' %}
-<form method="post" class="bf{{ ' chairs' if chairs_mode }}{{ ' oryx' if oryx }}">
+{% set chairs_mode = mode == 'chairs' %}{% set oryx = c.system_key == 'oryx' %}{% set codes = not oryx or takes_codes(c) %}{% set is_main = chairs_mode and form and form.id == 'main' %}
+<form method="post" class="bf{{ ' chairs' if chairs_mode }}{{ ' oryx' if not codes }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button class="defsave" tabindex="-1" aria-hidden="true">Save</button>{# Enter in a box saves the form (the first button), never makes a calendar #}
 
@@ -151,7 +151,7 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 </div></details>{% endif %}</div>
 {% if chairs_mode %}{% set every = form and form.types == '*' %}
 <div class="svcs"><table>
-<tr class="small muted"><th></th><th>On</th><th>Service</th><th>Minutes</th><th>{{ 'Preferred calendar' if oryx else 'Preferred chair' }}</th>{% if not oryx %}<th>Codes</th>{% endif %}<th>Icon</th><th></th></tr>
+<tr class="small muted"><th></th><th>On</th><th>Service</th><th>Minutes</th><th>{{ 'Preferred calendar' if oryx else 'Preferred chair' }}</th>{% if codes %}<th>Codes</th>{% endif %}<th>Icon</th><th></th></tr>
 <tbody data-svcs>
 {% for t in catalog %}{% set ic = f.get('icon_' ~ t.id, t.icon or 'tooth') if f else (t.icon or 'tooth') %}
 {% set op_now = f.get('svc_op_' ~ t.id, t.op|string if t.op is defined and t.op is not none else '') if f else (t.op|string if t.op is defined and t.op is not none else '') %}
@@ -164,7 +164,7 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 {% for ch in chairs %}<option value="{{ ch.num }}" {{ 'selected' if op_now == ch.num }}>{{ ch.name }}</option>{% endfor %}
 {% if own and own not in chairs|map(attribute='num')|list %}<option value="{{ own }}" {{ 'selected' if op_now == own }}>{{ chair_names.get(own, ('Calendar ' if oryx else 'Chair ') ~ own) }} (not bookable online)</option>{% endif %}</select>
 {{ chairrule('svc_rule_' ~ t.id, 'svc_only_' ~ t.id, 'svc_else_' ~ t.id, (f.get('svc_only_' ~ t.id) if f else t.op_only is not defined or t.op_only is not false), (f.get('svc_else_' ~ t.id, '') if f else (t.op_else|string if t.op_else is defined and t.op_else is not none else '')), own, oryx, t.name) }}</td>
-{% if not oryx %}<td class="c-codes" data-l="Procedure codes"><input type="text" name="codes_{{ t.id }}" style="width:100px" placeholder="Codes" aria-label="{{ t.name }}: procedure codes, separated by commas" title="Procedure codes added to the Open Dental appointment, separated by commas" value="{{ f.get('codes_' ~ t.id, (t.codes or [])|join(', ')) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
+{% if codes %}<td class="c-codes" data-l="Procedure codes"><input type="text" name="codes_{{ t.id }}" style="width:100px" placeholder="Codes" aria-label="{{ t.name }}: procedure codes, separated by commas" title="{{ "Codes added to the Oryx appointment, separated by commas. Use the ones on the clinic's treatment buttons in Oryx. Empty: only a note says what was booked" if oryx else 'Procedure codes added to the Open Dental appointment, separated by commas' }}" value="{{ f.get('codes_' ~ t.id, (t.codes or [])|join(', ')) if f else (t.codes or [])|join(', ') }}"></td>{% endif %}
 <td class="c-icon">{{ picker('icon_' ~ t.id, ic, t.name) }}</td>
 <td class="c-trash"><label class="trash" title="Remove from every form"><input type="checkbox" class="vh" name="remove_{{ t.id }}" value="1" aria-label="Remove {{ t.name }} from every form" {{ 'checked' if f and f.get('remove_' ~ t.id) }}>{{ bin() }}</label></td>
 </tr>{% endfor %}
@@ -192,7 +192,7 @@ a.backlink:hover{background:var(--accent-soft);border-color:var(--accent)}.backr
 <div class="addsvc"><button type="button" data-add-svc>+ Add service</button></div>
 <input type="hidden" name="order" value="{{ catalog|map(attribute='id')|join(',') }}">
 <label class="rmconfirm small"><input type="checkbox" name="confirm_remove" value="1" {{ 'checked' if f and f.get('confirm_remove') }}> Yes, remove them from every form</label>
-<p class="small muted fnote">A change to a service's {{ 'name, minutes, ' ~ ('calendar' if oryx else 'chair, codes') ~ ' or icon' if chairs_mode else 'name, minutes or icon' }} applies to every form using it.{{ '' if chairs_mode else ' Its GHL calendar is for this form only.' }}</p>
+<p class="small muted fnote">A change to a service's {{ 'name, minutes, ' ~ (('calendar, codes' if codes else 'calendar') if oryx else 'chair, codes') ~ ' or icon' if chairs_mode else 'name, minutes or icon' }} applies to every form using it.{{ '' if chairs_mode else ' Its GHL calendar is for this form only.' }}</p>
 </section>
 
 <section class="card fsec" id="fhours" data-fold="hours"><div class="shead"><div><h3>Hours</h3>

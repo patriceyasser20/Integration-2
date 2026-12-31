@@ -5,6 +5,8 @@ The page part itself refuses every other patient (MINE in agent/oryx/oryx_page.j
     python tools/oryx_write_check.py abc.myoryx.ca --patient 18474
     options: --date 2027-11-25   the day it uses, far away and empty (the day after it too)
              --chair 4 --other-chair 5
+             --code 01103        the treatment it books (one of the clinic's own buttons in Oryx)
+             --look              waits after booking, so you can look at the appointment in Oryx
              --new-patient       also creates one new test patient ("Profound Run" and a number). It stays in Oryx: deactivate it there
 
 Stops at the first thing that isn't as it should be, and cancels what it booked. Build the window first: agent\\oryx\\build.cmd
@@ -25,8 +27,9 @@ class Wrong(Exception):
     pass
 
 
-def steps(do, rows, patient, day, chair, other, new_patient=False, say=print):
-    """do(job) -> its answer as a dict; rows(patient) -> that patient's appointments. True when every step was right."""
+def steps(do, rows, patient, day, chair, other, new_patient=False, say=print, code="01103", pause=None):
+    """do(job) -> its answer as a dict; rows(patient) -> that patient's appointments. True when every step was right.
+    pause(): called while the first booking is in Oryx."""
     n, mine = [0], [None]
     next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
 
@@ -53,13 +56,19 @@ def steps(do, rows, patient, day, chair, other, new_patient=False, say=print):
         say("The test patient has no earlier appointment to take the phone, email and provider from. Nothing was tried.")
         return False
     book = {"job": "book", "patient": patient, "date": day, "start": "09:00", "mins": 60, "chair": chair, "provider": provider,
-            "status": "Unconfirmed", "new": False}
+            "status": "Unconfirmed", "new": False, "codes": [code], "note": "Booked online: Test"}
     good = False
     try:
         step("the test patient is found by name and phone or email", {"job": "patient", "first": who["first"], "last": who["last"],
              "phone": who["mobile"] or who["home"], "email": who["email"], "dob": None}, ok=True, what="found", patient=patient)
-        step(f"booked: {day}, 9:00, 60 minutes, no procedure", book, ok=True, what="booked")
+        r = step(f"booked: {day}, 9:00, 60 minutes, with {code} and a note", book, ok=True, what="booked")
         apt = mine[0]
+        if [p["code"] for p in r["appt"]["procs"]] != [code] or r.get("left"):
+            raise Wrong(f"the treatment {code} isn't on it")
+        if r.get("noted") is not True:
+            raise Wrong("the note isn't on it")
+        if pause:
+            pause()
         step("the same booking again: no second one", book, ok=True, what="already")
         step("another one at 9:30 in that chair: refused, taken", dict(book, start="09:30"), ok=False, why="taken")
         go = {"job": "move", "id": apt, "mins": 60}
@@ -127,18 +136,22 @@ def with_window(office, work, wait=300):
         keep.join(15)
 
 
-def run(office, patient, day, chair, other, new_patient):
+def look_now():
+    input("    Look at it in Oryx now (the treatment and the note), then press Enter here to go on. ")
+
+
+def run(office, patient, day, chair, other, new_patient, code="01103", pause=None):
     def work(ask, _window, _stop):
         def rows(p):
             r = ask("GET", f"/oryx/patient/{p}")
             if "rows" not in r:
                 raise Wrong(r.get("error") or "no answer")
             return r["rows"]
-        return steps(lambda job: ask("POST", "/oryx/do", job), rows, patient, day, chair, other, new_patient)
+        return steps(lambda job: ask("POST", "/oryx/do", job), rows, patient, day, chair, other, new_patient, code=code, pause=pause)
     return with_window(office, work)
 
 
-def arguments(what, extra=None):
+def arguments(what, *extra):
     """The command's options, or None when something is wrong with them (it says what)."""
     p = argparse.ArgumentParser(description=what)
     p.add_argument("office", help="the address the clinic opens Oryx at, e.g. abc.myoryx.ca")
@@ -146,8 +159,9 @@ def arguments(what, extra=None):
     p.add_argument("--date", default="2027-11-25")
     p.add_argument("--chair", type=int, default=4)
     p.add_argument("--other-chair", type=int, default=5)
-    if extra:
-        p.add_argument(extra, action="store_true")
+    p.add_argument("--code", default="01103")
+    for name in extra:
+        p.add_argument(name, action="store_true")
     a = p.parse_args()
     if not re.fullmatch(r"[a-z0-9-]+\.myoryx\.(ca|com)", a.office.lower()):
         print("Write the address like this: abc.myoryx.ca")
@@ -166,8 +180,8 @@ def arguments(what, extra=None):
 
 
 def main():
-    a = arguments("Tries writing into Oryx, on the test patient only.", "--new-patient")
-    return 1 if a is None else 0 if run(a.office.lower(), a.patient, a.date, a.chair, a.other_chair, a.new_patient) else 1
+    a = arguments("Tries writing into Oryx, on the test patient only.", "--new-patient", "--look")
+    return 1 if a is None else 0 if run(a.office.lower(), a.patient, a.date, a.chair, a.other_chair, a.new_patient, a.code, look_now if a.look else None) else 1
 
 
 if __name__ == "__main__":

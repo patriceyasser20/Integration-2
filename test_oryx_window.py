@@ -38,9 +38,9 @@ check("the window never saves a password by itself", "IsPasswordAutosaveEnabled 
       and "IsGeneralAutofillEnabled = false" in cs)
 check("nothing of Oryx's page is changed or listened to: no live messages (none came for real changes, Dec 29)",
       "EventSource" not in js and "PerformanceObserver" not in js)
-check("the page part writes in one place only (jobs, see test_oryx_write.py), and only to these four addresses", re.findall(r"method:\s*\"(\w+)\"", js) == ["GET", "GET", "POST"]
+check("the page part writes in one place only (jobs, see test_oryx_write.py), and only to these five addresses", re.findall(r"method:\s*\"(\w+)\"", js) == ["GET", "GET", "POST"]
       and not re.search(r"XMLHttpRequest|sendBeacon|\"(PUT|DELETE|PATCH)\"", js) and "WRITES.indexOf(path) < 0" in js
-      and re.findall(r'"([^"]+)"', js[js.index("var WRITES"):js.index("];", js.index("var WRITES"))]) == ["/api/kois/appointment/add", "/api/kois/appointment/update", "/api/kois/appointment/update?removeCompleted=true", "/api/kois/patient/add"])
+      and re.findall(r'"([^"]+)"', js[js.index("var WRITES"):js.index("];", js.index("var WRITES"))]) == ["/api/kois/appointment/add", "/api/kois/appointment/update", "/api/kois/appointment/update?removeCompleted=true", "/api/kois/patient/add", "/api/kois/appointment/addNote/"])
 check("it doesn't hide what it is from Oryx", not re.search(r"webdriver|userAgent|UserAgent", js + cs))
 check("Microsoft's files are only used with Microsoft's signature",
       cmd.index("Get-AuthenticodeSignature") < cmd.index('"%CSC%" /nologo') and "O=Microsoft Corporation" in cmd)

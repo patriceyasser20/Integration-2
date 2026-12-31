@@ -244,7 +244,7 @@ def _ctx():
     here = (request.view_args or {}).get("cid")            # the one you're on, or the only one; in clinic accounts only
     side_open = {x for x in ids if x == here or len(ids) == 1} if u and u["role"] not in store.PROFOUND else set()
     return {"user": u, "roles": store.ROLES, "can": lambda s: can(s, u), "nav": nav, "added_here": _added_here, "has_login": _has_login,
-            "side_open": side_open,
+            "side_open": side_open, "takes_codes": clinics.takes_codes,
             "first_tab": lambda cid: _booking_only_home(u, cid),
             "move_pending": _move_pending,
             "tz_choices": booking.tz_choices,   # Dec 16: Booking rules' Time zone picker

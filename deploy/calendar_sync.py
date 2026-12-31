@@ -1284,6 +1284,15 @@ def _type_codes(title):
     return []
 
 
+def _booking_note(ev, labels, staff):
+    """What the front desk reads on the appointment (Oryx, Dec 31): "Booked online: Dental Implants". Only the name of one of the
+    clinic's own services or procedures: another title can hold a patient's name (GHL's own booking page writes it there)."""
+    title = str(ev.get("title") or "").strip()
+    known = [str(t.get("name", "")).strip() for t in getattr(config, "SCHEDULER_TYPES", None) or []]
+    what = ", ".join(re.split(r"\s+-\s+\$", l)[0].strip() for l in labels) or next((n for n in known if n and n.lower() == title.lower()), "")
+    return (("Booked in GHL" if staff else "Booked online") + (f": {what}" if what else ""))[:100]
+
+
 def _label_fee(label):
     m = re.search(r"\$\s*([\d,]+(?:\.\d+)?)", label)
     return float(m.group(1).replace(",", "")) if m else 0.0
@@ -1494,13 +1503,13 @@ def ghl_appointment_event(event_id, ghl, od):
             return
 
         # Link to the patient's record, or create it (only GHL bookings do this).
-        codes = ([l.split()[0] for l in labels] or _type_codes(ev.get("title"))
-                 or [config.OPENDENTAL_DEFAULT_PROC_CODE])
+        picked = [l.split()[0] for l in labels] or _type_codes(ev.get("title"))
+        codes = picked or [config.OPENDENTAL_DEFAULT_PROC_CODE]
         minutes = max(5, math.ceil((end - start).total_seconds() / 300) * 5)
         slot = {"prov_num": cal.get("prov", config.OPENDENTAL_DEFAULT_PROV_NUM), "op": cal["op"],
                 "pattern": "X" * (minutes // 5)}
         def put_in(beside):
-            with booking(od, _fmt(start), codes=codes, beside=beside, **slot):
+            with booking(od, _fmt(start), codes=codes, picked=picked, note=_booking_note(ev, labels, staff), beside=beside, **slot):
                 pat_num, pstatus, created = handlers._resolve_patient(
                     od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
                     birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"), looked=not pat_known,

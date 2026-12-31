@@ -43,7 +43,8 @@ from dataclasses import dataclass
 def booking(od, apt_datetime, **what):
     """with booking(od, when, prov_num=, op=, pattern=, codes=): around creating a patient, their appointment and its
     procedures. A client that writes whole bookings (Open Dental on the clinic's computer) needs it all first; for any
-    other client this does nothing."""
+    other client this does nothing. codes: with the default one when none was picked (Open Dental needs one); picked=: only
+    what was picked, and note=: a line for the front desk (Oryx uses these two)."""
     make = getattr(od, "booking", None)
     return make(apt_datetime, **what) if make else nullcontext()
 

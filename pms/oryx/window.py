@@ -27,6 +27,7 @@ WHAT IT CAN'T DO (only the API could): lists over years for all patients, produc
 Asked for those it raises ApiOff. New patients are the ones seen in the appointments it has read.
 """
 import json
+import re
 import threading
 import time
 from collections import Counter
@@ -48,6 +49,7 @@ BY_DAY = ((0, 3), (1, 5), (6, 10), (14, 20), (9999, 55))       # (up to so many 
 AT_NIGHT = ((1, 30), (14, 120), (9999, 600))
 AT_ONCE = 3                           # 60 days take about 7 seconds
 MAX_DAYS = 130                        # of everybody's appointments in one look
+CODE = re.compile(r"[A-Za-z0-9.]{1,10}")                        # a procedure code, as oryx_page.js takes it
 OFF_THE_LIST = ("Cancelled", "CancelledShortNotice", "Rescheduled")    # Oryx's own list keeps them; the sync never saw them
 
 
@@ -59,6 +61,7 @@ REFUSALS = {"taken": "that time is taken in Oryx", "gone": "it isn't in Oryx any
 
 class _Booking(threading.local):
     beside = False                    # the booking being made by this thread may share its time (see pms/base.py: booking)
+    codes, note = (), ""              # its treatment, and the line for the front desk
 
 
 _booking = _Booking()
@@ -256,12 +259,15 @@ class OryxWindowClient(OryxClient):
         return bookings.on()
 
     @contextmanager
-    def booking(self, apt_datetime, beside=False, **_what):
-        before, _booking.beside = _booking.beside, bool(beside)
+    def booking(self, apt_datetime, beside=False, picked=(), note="", **_what):
+        """picked: the codes of the service, as the clinic's own buttons in Oryx have them; none: the front desk adds the treatment,
+        and the note says what was booked. Never Open Dental's default code."""
+        before = (_booking.beside, _booking.codes, _booking.note)
+        _booking.beside, _booking.codes, _booking.note = bool(beside), list(dict.fromkeys(str(c) for c in picked or ())), str(note or "")
         try:
             yield
         finally:
-            _booking.beside = before
+            _booking.beside, _booking.codes, _booking.note = before
 
     def _do(self, job):
         a = relay.clinic_job(job)
@@ -364,10 +370,20 @@ class OryxWindowClient(OryxClient):
         provider = self._provider(op, when[:10])
         if provider is None:
             raise _no("provider")
+        codes = [c for c in _booking.codes if CODE.fullmatch(c)][:10]
+        more = dict({"codes": codes} if codes else {}, **({"note": _booking.note[:100]} if _booking.note else {}))
         a = self._do({"job": "book", "patient": int(pat_num), "date": when[:10], "start": when[11:16], "mins": 5 * len(pattern or "") or 60, "chair": int(op),
-                      "provider": provider, "status": "Unconfirmed", "new": is_new_patient is True, "beside": _booking.beside or chair_rules.double_ok(op)})
+                      "provider": provider, "status": "Unconfirmed", "new": is_new_patient is True, "beside": _booking.beside or chair_rules.double_ok(op), **more})
         if not a["ok"] and a.get("why") != "double":             # double: it's in, next to the front desk's; it gives way (calendar_sync)
             raise _no(a.get("why"))
+        left = [c for c in _booking.codes if c not in codes or c in (a.get("left") or [])]
+        if left:
+            import handlers
+            handlers.log(f"WARNING: Oryx appointment {a['appt']['id']} was booked without {', '.join(left)}: Oryx has no such treatment button for a "
+                         f"first visit, or didn't take it. The front desk adds it.")
+        if a.get("noted") is False:
+            import handlers
+            handlers.log(f"WARNING: Oryx appointment {a['appt']['id']} was booked without its note ({_booking.note[:100]}).")
         return self.get_appointment(a["appt"]["id"])
 
     def update_appointment(self, apt_num, apt_datetime, pattern=None, op=None):

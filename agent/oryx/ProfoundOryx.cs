@@ -67,7 +67,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Profound Oryx window")]
 [assembly: AssemblyCompany("Profound Marketing")]
 [assembly: AssemblyProduct("Profound program")]
-[assembly: AssemblyVersion("0.5.1.0")]
+[assembly: AssemblyVersion("0.5.2.0")]
 
 static class Program
 {
