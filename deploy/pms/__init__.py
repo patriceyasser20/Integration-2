@@ -2,7 +2,8 @@
 The practice management systems (PMS) the sync can work with, one folder each:
 
     pms/opendental/   two-way: Open Dental sends events, bookings are written into it
-    pms/oryx/         read-only: Oryx is read every few seconds (through the clinic's computer), bookings stay in GHL
+    pms/oryx/         Oryx is read every few seconds (through the clinic's computer); bookings stay in GHL, except the test
+                      patients' with ORYX_WRITES (pms/oryx/bookings.py)
     pms/ghl_only/     no practice system: booking form + GHL calendar only (a "booking-only" clinic)
 
 Which one a clinic uses is config.PMS ("opendental" by default; CFG_PMS=oryx for an Oryx clinic). See pms/base.py
@@ -65,6 +66,16 @@ def start(ghl, value=None):
     """Background work for a polled PMS (Oryx). Returns its client, or None when the PMS needs none."""
     a = adapter(value)
     return a.start(ghl) if hasattr(a, "start") else None
+
+
+def writing(value=None):
+    """A PMS that takes only some bookings (Oryx for now, pms/oryx/bookings.py): what decides which, else None. For a PMS that takes
+    all of them or none see capabilities().writes_appointments."""
+    try:
+        a = adapter(value)
+    except Exception:
+        return None
+    return a.writing() if hasattr(a, "writing") else None
 
 
 def nudge(value=None):

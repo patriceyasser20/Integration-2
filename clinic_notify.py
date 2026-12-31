@@ -37,6 +37,9 @@ def _message(bookings):
         import pms
         caps = pms.capabilities()
         read_only, label = not caps.writes_appointments, caps.label
+        some = pms.writing()                    # Oryx takes some bookings (pms/oryx/bookings.py)
+        if read_only and some and all(some.takes(b["name"]) for b in bookings):
+            read_only = False
     except Exception:
         read_only, label = False, "the practice software"
     first = bookings[0]

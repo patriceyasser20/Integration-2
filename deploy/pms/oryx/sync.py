@@ -1,12 +1,12 @@
 """
-Oryx -> GHL sync (one way: Oryx can only be read).
+Oryx -> GHL sync. (GHL -> Oryx, for now only the test patients' bookings: pms/oryx/bookings.py.)
 
 Oryx is read through the clinic's own computer (Dec 30, pms/oryx/window.py: it remembers each day and says how often a day is
 really asked); its API is switched off. An appointment without a patient blocks its time but has no card.
 
 Oryx can't announce changes, so the server looks at it itself, often enough to feel instant:
-  * every ORYX_POLL_SECONDS (default 5): the next ORYX_FAST_DAYS (default 14) days, where nearly every change happens,
-  * every ORYX_FULL_SECONDS (default 300): the whole booking window (SCHEDULER_WINDOW_DAYS, default 60),
+  * every ORYX_POLL_SECONDS (default 2; which days are really read then: pms/oryx/window.py): the next ORYX_FAST_DAYS (default 14) days, where nearly every change happens,
+  * every ORYX_FULL_SECONDS (default 60): the whole booking window (SCHEDULER_WINDOW_DAYS, default 60),
   * at once when /oryx (or /pms) is called, or when someone opens the online booking form.
 What it does with what it reads:
   * a new or changed appointment  -> a "Busy (Open Dental)" slot (the label every blocked slot uses) on the matching
@@ -27,7 +27,7 @@ With ORYX_PIPELINE on, every appointment also goes through the same pipeline cod
   What was already booked when the pipeline was switched on is followed only for patients who already have a card.
 ORYX_BLOCKS = false switches the busy blocks off (and takes ours off the calendar).
 
-Bookings made in GHL / on the website stay in GHL: the front desk enters them in Oryx by hand.
+Bookings made in GHL / on the website stay in GHL: the front desk enters them in Oryx by hand (except those in bookings.py).
 """
 
 import re
@@ -527,10 +527,14 @@ def _backoff_seconds(error, failures):
     return min(max(step, retry_after), 3600)
 
 
+def _pace():
+    """(seconds between two quick looks, between two looks at the whole window)."""
+    return max(2, int(getattr(config, "ORYX_POLL_SECONDS", 2))), max(30, int(getattr(config, "ORYX_FULL_SECONDS", 60)))
+
+
 def run_forever(oryx, ghl, stop=None):
     """The Oryx loop (one per clinic process). `stop`: an optional threading.Event that ends it (used by tests)."""
-    every = max(2, int(getattr(config, "ORYX_POLL_SECONDS", 5)))
-    full_every = max(30, int(getattr(config, "ORYX_FULL_SECONDS", 300)))
+    every, full_every = _pace()
     patient_every = max(1, int(getattr(config, "ORYX_PATIENT_SYNC_MINUTES", 15))) * 60
     last_patients = 0.0
     _last_full[0] = 0.0
@@ -583,7 +587,7 @@ def start(ghl):
     t = threading.Thread(target=run_forever, args=(oryx, ghl), name="oryx-sync", daemon=True)
     t.start()
     log(f"Oryx sync started: the next {int(getattr(config, 'ORYX_FAST_DAYS', 14))} days every "
-        f"{max(2, int(getattr(config, 'ORYX_POLL_SECONDS', 5)))} s, the whole window every "
-        f"{max(30, int(getattr(config, 'ORYX_FULL_SECONDS', 300)))} s, and at once when Oryx or the booking form "
+        f"{_pace()[0]} s, the whole window every "
+        f"{_pace()[1]} s, and at once when Oryx or the booking form "
         f"nudges it.")
     return oryx

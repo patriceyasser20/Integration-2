@@ -6,31 +6,71 @@ questions through the same connection Open Dental's clinics use (pms/opendental/
     /oryx/patient/<id>   one patient's appointments, any date
     /oryx/chairs         the chairs
 A clinic uses this as soon as it has an AGENT_TOKEN. The answers have the same shapes as before (it is an OryxClient), so
-the sync, the pipeline and the booking form work unchanged. It only reads.
+the sync, the pipeline and the booking form work unchanged.
+WRITING (Dec 31, only with ORYX_WRITES, see pms/oryx/bookings.py): /oryx/do, whole jobs like Open Dental's (whole_jobs()). What a
+job changed is known here at once and stays known: a day read before it and answered after it can't bring the old place back
+(_wrote). After a restart nothing is known until it's read: then an appointment is "not read yet", never "gone".
 
-HOW OFTEN. Every day is remembered and only asked again when it's older than:
-    today and tomorrow 20 seconds; the next two weeks 2 minutes; later days 15 minutes; one or two days asked for on
-    their own (a booking being made) 20 seconds, and the very moment of booking always (expect_fresh)
+HOW OFTEN (Patrice, Dec 31: "if its going to be instantly by looking too hard, then do it"). Oryx tells nobody when something changes (its
+live messages missed 9 of 9 changes, Dec 29) and has no short "did anything change": a busy day is about 490 KB each time. So this is as
+hard as is practical: by day about 130 questions and 30 MB a minute, all through the clinic's internet. Every day is remembered and only
+asked again when it's older than:
+    from 7 to 21 o'clock: today 3 seconds, tomorrow 5, the rest of the week 10, the second week 20, later days a minute
+    at night: 30 seconds, 2 minutes and 10 minutes
+    one or two days asked for on their own (a booking being made) 3 seconds, and the very moment of booking always (expect_fresh)
+When Oryx answers with an error or refuses, it's left alone by itself (agent/oryx_window.py: 30 seconds, then longer each time).
+ORYX_SLOWER = 3 makes all of it three times slower, should Oryx ever complain.
 The question carries the mark of what we have; when nothing changed only "same" comes back. A day that can't be read fails
 the whole look: an appointment is never taken for cancelled because its day couldn't be read.
 
 WHAT IT CAN'T DO (only the API could): lists over years for all patients, production per month, the whole patient list.
 Asked for those it raises ApiOff. New patients are the ones seen in the appointments it has read.
 """
+import json
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
+import requests
+
+import chair_rules
 import clinic_time
 import config
 from pms.opendental import relay
 from pms.oryx.client import ApiOff, OryxClient, _proc_counts, checked_out, patient_source_text
 
-NEAR, SOON, LATER = 20, 120, 900      # seconds, see the top
-AT_ONCE = 2                           # gently: 60 days take about 10 seconds
+NEAR = 3                              # seconds, see the top
+OPEN = (7, 21)                        # clinic time: somebody may be working in Oryx
+BY_DAY = ((0, 3), (1, 5), (6, 10), (14, 20), (9999, 55))       # (up to so many days ahead, seconds)
+AT_NIGHT = ((1, 30), (14, 120), (9999, 600))
+AT_ONCE = 3                           # 60 days take about 7 seconds
 MAX_DAYS = 130                        # of everybody's appointments in one look
 OFF_THE_LIST = ("Cancelled", "CancelledShortNotice", "Rescheduled")    # Oryx's own list keeps them; the sync never saw them
+
+
+REFUSALS = {"taken": "that time is taken in Oryx", "gone": "it isn't in Oryx any more", "changed": "it was moved in Oryx meanwhile",
+            "started": "the patient is already there, or the visit is over, in Oryx", "refused": "Oryx didn't accept it",
+            "several": "more than one patient in Oryx has this name and phone or email", "inactive": "the patient is deactivated in Oryx",
+            "notours": "only the test patients' bookings go into Oryx for now", "provider": "no provider is known for that chair in Oryx"}
+
+
+class _Booking(threading.local):
+    beside = False                    # the booking being made by this thread may share its time (see pms/base.py: booking)
+
+
+_booking = _Booking()
+
+
+def _no(why):
+    """Oryx's clear no, as the shared code expects it (e.answer, like Open Dental's program)."""
+    r = relay.AgentResponse(404 if why == "gone" else 409, json.dumps({"why": why}), {}, relay.ORYX_URL + relay.ORYX_JOB)
+    e = requests.HTTPError(f"Oryx on the clinic's computer: {REFUSALS.get(why, 'it can\'t be done as asked')}", response=r)
+    e.answer = {"result": "taken" if why == "taken" else "refused", "why": why}
+    e.final = why not in ("taken", "gone", "refused")            # trying again right away changes nothing
+    return e
 
 
 class OryxWindowClient(OryxClient):
@@ -38,6 +78,7 @@ class OryxWindowClient(OryxClient):
         self._start_empty()
         self._days = {}               # "YYYY-MM-DD" -> {"at", "mark", "rows"} (rows as the program sent them)
         self._people = {}             # patient id -> the same
+        self._written = {}            # appointment -> its row as our own last job left it (see _wrote)
         self._day_locks = {}
         self._guard = threading.Lock()
 
@@ -80,9 +121,16 @@ class OryxWindowClient(OryxClient):
             return rows
 
     def _age(self, d, today, few):
-        if few or abs((d - today).days) <= 1:
-            return NEAR
-        return SOON if 0 <= (d - today).days <= 14 else LATER
+        try:
+            slower = max(1.0, float(getattr(config, "ORYX_SLOWER", 1) or 1))
+        except (TypeError, ValueError):
+            slower = 1.0
+        if few:
+            return NEAR * slower
+        ahead, pace = (d - today).days, BY_DAY if OPEN[0] <= clinic_time.now().hour < OPEN[1] else AT_NIGHT
+        if ahead < 0:                          # yesterday: only a late checkout
+            ahead = 6
+        return next(s for upto, s in pace if ahead <= upto) * slower
 
     def expect_fresh(self, first, last):
         """A booking is being made: these days are read again now, whatever we remember. Only for a few days at a time (the
@@ -126,6 +174,7 @@ class OryxWindowClient(OryxClient):
 
     def _apts_of(self, rows):
         out = {}
+        rows = [w if (w := self._written.get(r["id"])) and (r.get("v") or 0) < (w.get("v") or 0) else r for r in rows]
         for a in (self._apt(r) for r in rows):
             if a and (a["AptNum"] not in out or a["_version"] >= out[a["AptNum"]]["_version"]):   # moved between two reads: the newer one
                 out[a["AptNum"]] = a
@@ -141,7 +190,7 @@ class OryxWindowClient(OryxClient):
             rows = self._kept(self._people, str(int(pat_num)), f"/oryx/patient/{int(pat_num)}", NEAR)
             if len(self._people) > 500:
                 self._people.clear()
-            return [a for a in self._apts_of(rows) if first.isoformat() <= a["AptDateTime"][:10] <= last.isoformat()]
+            return self._between(self._apts_of(rows), first, last)
         days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
         if len(days) > MAX_DAYS:
             raise ApiOff("Oryx can't list everybody's appointments over such a long time without its API.")
@@ -152,7 +201,11 @@ class OryxWindowClient(OryxClient):
         old = (today - timedelta(days=40)).isoformat()
         for k in [k for k in list(self._days) if k < old and k < first.isoformat()]:
             self._days.pop(k, None)
-        return self._apts_of(r for rows in got for r in rows)
+        return self._between(self._apts_of(r for rows in got for r in rows), first, last)
+
+    @staticmethod
+    def _between(apts, first, last):
+        return [a for a in apts if first.isoformat() <= a["AptDateTime"][:10] <= last.isoformat()]
 
     def really_gone(self, apt_num, pat_num, first, last):
         """An appointment is missing from the days that were read (at different moments): cancelled, or moved to a day read
@@ -195,3 +248,153 @@ class OryxWindowClient(OryxClient):
                for pid, d in list(self._directory.items())
                if str(date_start)[:10] <= d["CreatedAt"][:10] and not d["Inactive"]]
         return sorted(out, key=lambda p: int(p["id"]))
+
+    # ── writing: whole jobs, as pms/opendental/client.py has them (only used with ORYX_WRITES, pms/oryx/bookings.py) ──
+    @staticmethod
+    def whole_jobs():
+        from pms.oryx import bookings
+        return bookings.on()
+
+    @contextmanager
+    def booking(self, apt_datetime, beside=False, **_what):
+        before, _booking.beside = _booking.beside, bool(beside)
+        try:
+            yield
+        finally:
+            _booking.beside = before
+
+    def _do(self, job):
+        a = relay.clinic_job(job)
+        row = a.get("appt")
+        if isinstance(row, dict) and row.get("id"):
+            if a["ok"] or a.get("why") in ("changed", "double"):
+                self._wrote(row)
+            else:                                  # it was there for a moment
+                self._read_again(row)
+        return a
+
+    def _read_again(self, row):
+        day = "%04d-%02d-%02d" % tuple(row["date"]) if row.get("date") else ""
+        with self._guard:
+            for store, key in ((self._days, day), (self._people, str(row.get("patient")))):
+                if key in store:
+                    store[key] = dict(store[key], at=0.0)
+
+    def _wrote(self, row):
+        """Our own job left this appointment like this: known at once, in every day and list remembered here."""
+        day = "%04d-%02d-%02d" % tuple(row["date"]) if row.get("date") else ""
+        with self._guard:
+            self._written.pop(row["id"], None)
+            self._written[row["id"]] = row
+            for k in list(self._written)[:-2000]:
+                self._written.pop(k)
+            for store, key in ((self._days, day), (self._people, str(row.get("patient")))):
+                for k, kept in list(store.items()):
+                    had = any(r["id"] == row["id"] for r in kept["rows"])
+                    if had or k == key:             # mark "": the next answer brings all rows, never just "same"
+                        store[k] = {"at": 0.0, "mark": "", "rows": [r for r in kept["rows"] if r["id"] != row["id"]] + ([row] if k == key else [])}
+        self._learn([row])
+        before = self._apts.get(str(row["id"]))
+        if not self._apts_of([row]) and before:
+            self._apts[str(row["id"])] = dict(before, AptStatus="Broken", OryxStatus=str(row.get("status") or ""))
+
+    def get_appointment(self, apt_num):
+        if self.whole_jobs() and str(apt_num) not in self._apts:
+            raise relay.clinic_failed("/oryx/day", "this appointment hasn't been read yet (the server just started)")
+        return super().get_appointment(apt_num)
+
+    def get_patient(self, pat_num):
+        if self.whole_jobs() and str(pat_num or "").isdigit() and str(pat_num) not in self._patients:
+            self._kept(self._people, str(int(pat_num)), f"/oryx/patient/{int(pat_num)}", NEAR)      # (learns who it is)
+            if str(pat_num) not in self._patients:
+                raise relay.clinic_failed("/oryx/patient", "this patient hasn't been read yet")
+        return super().get_patient(pat_num)
+
+    def _person(self, first, last, phone, email, **more):
+        digits = "".join(ch for ch in str(phone or "") if ch.isdigit())[-10:]
+        email = str(email or "").strip()
+        return dict({"job": "patient", "first": str(first).strip(), "last": str(last).strip(), "phone": digits if len(digits) == 10 else "",
+                     "email": email if "@" in email else ""}, **more)
+
+    def _known(self, a, job):
+        """The patient of an answer, remembered like one that was read."""
+        pid = str(a["patient"])
+        self._patients.setdefault(pid, {"FName": job["first"], "LName": job["last"]})
+        self._directory.setdefault(pid, {"FName": job["first"], "LName": job["last"], "WirelessPhone": job["phone"], "HmPhone": "", "Email": job["email"],
+                                         "Birthdate": "", "PatientSource": "", "CreatedAt": str(a.get("created") or ""), "Inactive": False})
+        return {"PatNum": pid, "FName": job["first"], "LName": job["last"]}
+
+    def find_patient_by_phone_or_email(self, phone=None, email=None, first_name=None, last_name=None):
+        """The same rule as for Open Dental: the same first and last name, and the same phone or email. Looks only."""
+        if not (str(first_name or "").strip() and str(last_name or "").strip()):
+            return None
+        job = self._person(first_name, last_name, phone, email, look=True)
+        if not (job["phone"] or job["email"]):
+            return None
+        a = self._do(job)
+        if a["ok"]:
+            return self._known(a, job)
+        if a.get("why") == "gone":
+            return None
+        raise _no(a.get("why"))
+
+    def create_patient(self, first_name, last_name, phone, email, birthdate=None, gender=None):
+        job = self._person(first_name, last_name, phone, email, **({"dob": str(birthdate)[:10]} if birthdate else {}),
+                           **({"sex": gender} if gender in ("Male", "Female") else {}))
+        a = self._do(job)
+        if not a["ok"]:
+            raise _no(a.get("why"))
+        return self._known(a, job)
+
+    def _provider(self, op, day):
+        """Who the appointment is with: the calendar's own provider ("prov" in CALENDAR_MAP), else who works in that chair that
+        day, else who does most often. None when nobody is known: never guessed."""
+        import calendar_sync
+        prov = str((calendar_sync.calendar_for_op(op) or {}).get("prov") or "").strip()
+        if prov.isdigit() and int(prov) > 0:
+            return int(prov)
+        there = [a for a in list(self._apts.values()) if str(a.get("Op")) == str(op) and a.get("Providers")]
+        for some in ([a for a in there if a["AptDateTime"][:10] == day], there):
+            if some:
+                return int(Counter(a["Providers"][0] for a in some).most_common(1)[0][0])
+        return None
+
+    def create_appointment(self, pat_num, apt_datetime, prov_num=None, op=None, is_new_patient=None, pattern=None):
+        when = str(apt_datetime)
+        provider = self._provider(op, when[:10])
+        if provider is None:
+            raise _no("provider")
+        a = self._do({"job": "book", "patient": int(pat_num), "date": when[:10], "start": when[11:16], "mins": 5 * len(pattern or "") or 60, "chair": int(op),
+                      "provider": provider, "status": "Unconfirmed", "new": is_new_patient is True, "beside": _booking.beside or chair_rules.double_ok(op)})
+        if not a["ok"] and a.get("why") != "double":             # double: it's in, next to the front desk's; it gives way (calendar_sync)
+            raise _no(a.get("why"))
+        return self.get_appointment(a["appt"]["id"])
+
+    def update_appointment(self, apt_num, apt_datetime, pattern=None, op=None):
+        """Moved in GHL by the clinic: also onto a time that's taken (both stay; the Problems page says so). Moved in Oryx since we
+        last looked: Oryx's place stays."""
+        have, when = self.get_appointment(apt_num), str(apt_datetime)
+        a = self._do({"job": "move", "id": int(apt_num), "date": when[:10], "start": when[11:16], "mins": 5 * len(pattern or have["Pattern"]),
+                      "chair": int(op if op is not None else have["Op"]), "beside": True,
+                      "was": {"date": have["AptDateTime"][:10], "start": have["AptDateTime"][11:16], "chair": int(have["Op"])}})
+        if not a["ok"]:
+            raise _no(a.get("why"))
+        return self.get_appointment(apt_num)
+
+    def break_appointment(self, apt_num, send_to_unscheduled_list=None, break_type=None, because=None):
+        """Cancelled. Oryx has no Unscheduled List. A missed visit isn't set from here: the front desk does that in Oryx."""
+        if break_type == "Missed":
+            raise requests.HTTPError("a missed visit is set in Oryx itself", response=relay.AgentResponse(400, "", {}, relay.ORYX_URL + relay.ORYX_JOB))
+        a = self._do({"job": "status", "id": int(apt_num), "to": "Cancelled",
+                      "reason": "This time was already taken" if because == "taken" else "Cancelled in GHL"})
+        if not a["ok"]:
+            raise _no(a.get("why"))
+        return {}
+
+    def set_confirmed(self, apt_num, status):
+        if status != "Confirmed":
+            raise RuntimeError(f"Oryx keeps its own status; {status} isn't set from GHL")
+        a = self._do({"job": "status", "id": int(apt_num), "to": "Confirmed"})
+        if not a["ok"]:
+            raise _no(a.get("why"))
+        return {}

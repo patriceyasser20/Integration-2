@@ -205,9 +205,11 @@ with an Oryx clinic's install file next to it) has no Open Dental steps; the cli
 Of each appointment only what `cut()` in `oryx_page.js` lists leaves Oryx's page: never medical history, medicines or notes.
 
 - Try all of it on this computer, without GHL or the live server: `python tools\oryx_window_check.py abc.myoryx.ca --patient 18474`.
-- **Writing into Oryx (0.7.16):** jobs find or create a patient, book, move, confirm and cancel (`oryx/oryx_page.js`, "writing"). Only for the test
-  patient until Patrice says otherwise, and the server doesn't send any yet. Try it: stop the service (`Stop-Service ProfoundAgent`, PowerShell
-  as administrator), then `python tools\oryx_write_check.py abc.myoryx.ca --patient 18474`, then `Start-Service ProfoundAgent`.
+- **Writing into Oryx (0.7.17):** jobs find or create a patient, book, move, confirm and cancel (`oryx/oryx_page.js`, "writing"), only for the
+  test patients until Patrice says otherwise. The server sends them only with `ORYX_WRITES` = `test` (`pms/oryx/bookings.py`). Try it: stop the
+  service (`Stop-Service ProfoundAgent`, PowerShell as administrator), then `python tools\oryx_write_check.py abc.myoryx.ca --patient 18474`
+  (the jobs) or `python tools\oryx_booking_check.py abc.myoryx.ca --patient 18474` (the server's whole booking path, with a pretend GHL),
+  then `Start-Service ProfoundAgent`.
 
 - Build: `agent\oryx\build.cmd` (downloads Microsoft's WebView2 files once).
 - Look: `agent\oryx\ProfoundOryx.exe look --office abc.myoryx.ca --day 2027-11-25`. It counts today and the next four days,

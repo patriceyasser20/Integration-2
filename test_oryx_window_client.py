@@ -162,14 +162,32 @@ c.get_appointments(day(0), day(60)); n = len(ASKED)
 c.get_appointments(day(0), day(60))
 check("61 days: asked once each, then remembered", n == 61 and len(ASKED) == 61, (n, len(ASKED)))
 later = lambda s: c._days.update({k: dict(v, at=v["at"] - s) for k, v in c._days.items()})
-later(30); ASKED.clear(); CARRIED.clear(); c.get_appointments(day(0), day(60))
-check("30 seconds later: only today and tomorrow", sorted(ASKED) == [f"day {day(0)}", f"day {day(1)}"], ASKED)
+from pms.oryx import window as ow_  # noqa: E402
+real_now = clinic_time.now
+def clock(hour): clinic_time.now = lambda *a: datetime.combine(TODAY, datetime.min.time()) + timedelta(hours=hour)
+def after(seconds):
+    """How many days, and which, are asked again when all were read so long ago."""
+    c._days.update({k: dict(v, at=time.time() - seconds) for k, v in c._days.items()}); ASKED.clear(); c.get_appointments(day(0), day(60)); return [int((datetime.fromisoformat(a[4:]).date() - TODAY).days) for a in sorted(ASKED)]
+clock(10)
+check("while the clinic is open, as hard as is practical (Patrice, Dec 31: 'if its going to be instantly by looking too hard, then do it'): today every 3 seconds",
+      after(2) == [] and after(3.5) == [0], ASKED)
+check("... tomorrow every 5, the rest of the week every 10, the second week every 20, later days every minute",
+      after(5.5) == [0, 1] and after(10.5) == list(range(7)) and after(20.5) == list(range(15)) and len(after(50)) == 15 and len(after(61)) == 61, ASKED)
+clock(23)
+check("at night, when nobody works in Oryx: seldom", after(25) == [] and after(31) == [0, 1] and after(121) == list(range(15)) and len(after(601)) == 61, ASKED)
+def cost():
+    """One minute of looking by day: (questions, megabytes); about 7 KB an appointment (Dec 29)."""
+    size = lambda n: 7.2 * (68 if n == 0 else 34 if n <= 14 else 12); w = OryxWindowClient(); clock(10); ages = [w._age(TODAY + timedelta(days=n), TODAY, False) for n in range(61)]
+    return sum(60 / a for a in ages), sum(60 / a * size(n) for n, a in enumerate(ages)) / 1000
+check("... which the clinic's internet can carry: under 150 questions and 35 MB a minute", cost()[0] < 150 and cost()[1] < 35, cost())
+config.ORYX_SLOWER = 3; clock(10); check("Oryx complains: one setting slows it all down", after(8) == [] and after(10) == [0], ASKED); del config.ORYX_SLOWER
+clock(10); after(0); ASKED.clear()
+later(4); ASKED.clear(); CARRIED.clear(); c.get_appointments(day(0), day(60)); c._days[day(1)]["at"] = 0; c.get_appointments(day(0), day(60))
+check("4 seconds later: only what is due", sorted(ASKED) == [f"day {day(0)}", f"day {day(1)}"], ASKED)
 check("... and nothing changed: no rows travel", all(json.loads(x["text"]) == {"same": True} for x in CARRIED) and len(CARRIED) == 2, CARRIED)
 check("... with the same answer", len(c.get_appointments(day(0), day(1))) == 4)
-later(150); ASKED.clear(); c.get_appointments(day(0), day(60))
-check("the next two weeks: every 2 minutes", len(ASKED) == 15, len(ASKED))
-later(1000); ASKED.clear(); c.get_appointments(day(0), day(60)); check("all of it: every 15 minutes", len(ASKED) == 61, len(ASKED))
-later(30); ASKED.clear(); c.get_appointments(day(40), day(40)); check("a single far day (someone books it): not older than 20 seconds", ASKED == [f"day {day(40)}"], ASKED)
+later(1000); ASKED.clear(); c.get_appointments(day(0), day(60)); check("after a long while: all of it", len(ASKED) == 61, len(ASKED))
+later(4); ASKED.clear(); c.get_appointments(day(40), day(40)); check("a single far day (someone books it): not older than 3 seconds", ASKED == [f"day {day(40)}"], ASKED)
 ASKED.clear(); c.expect_fresh(day(40), day(40)); STATE["slow"] = 0.2
 ts = [threading.Thread(target=c.get_appointments, args=(day(40), day(40))) for _ in range(6)]
 [t.start() for t in ts]; [t.join(5) for t in ts]; STATE["slow"] = 0
@@ -183,6 +201,9 @@ scheduler._clients_cache.update(od=type("O", (), {"expect_fresh": lambda s, a, b
 scheduler._busy(TODAY, TODAY, fresh=True); scheduler._busy(TODAY, TODAY)
 check("the booking form says when it must be fresh", freshened == [(day(0), day(0))], freshened)
 scheduler._read_busy = orig; scheduler._clients_cache.clear()
+
+sync_every = sync._pace(); check("the sync itself keeps up with that", sync_every == (2, 60), sync_every)
+config.ORYX_POLL_SECONDS, config.ORYX_FULL_SECONDS = 15, 300; check("... unless the clinic's own settings say otherwise", sync._pace() == (15, 300)); del config.ORYX_POLL_SECONDS, config.ORYX_FULL_SECONDS
 
 print("--- something is wrong: never fewer appointments than there are")
 later(1000); STATE["bad"].add(day(9))

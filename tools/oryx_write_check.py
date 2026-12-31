@@ -93,7 +93,8 @@ def steps(do, rows, patient, day, chair, other, new_patient=False, say=print):
     return good
 
 
-def run(office, patient, day, chair, other, new_patient, wait=300):
+def with_window(office, work, wait=300):
+    """Starts the hidden window, waits until somebody is signed in, and runs work(ask, window, stop)."""
     from agent.oryx_window import OryxWindow
     window, stop = OryxWindow(office), threading.Event()
     keep = threading.Thread(target=window.keep_loop, args=(stop,), daemon=True)
@@ -104,12 +105,6 @@ def run(office, patient, day, chair, other, new_patient, wait=300):
         if r.get("error") or r.get("status") != 200:
             return {"error": r.get("error") or f"refused ({r.get('status')})"}
         return json.loads(r["text"])
-
-    def rows(p):
-        r = ask("GET", f"/oryx/patient/{p}")
-        if "rows" not in r:
-            raise Wrong(r.get("error") or "no answer")
-        return r["rows"]
     try:
         print("Starting the hidden Oryx window. If a small box opens at the bottom right, sign in there.")
         end = time.time() + wait
@@ -123,7 +118,7 @@ def run(office, patient, day, chair, other, new_patient, wait=300):
             print("Nobody signed in. Run this again when you can sign in.")
             return False
         print("Signed in.\n")
-        return steps(lambda job: ask("POST", "/oryx/do", job), rows, patient, day, chair, other, new_patient)
+        return work(ask, window, stop)
     except Wrong as e:
         print(f"The test patient couldn't be read: {e}")
         return False
@@ -132,29 +127,47 @@ def run(office, patient, day, chair, other, new_patient, wait=300):
         keep.join(15)
 
 
-def main():
-    p = argparse.ArgumentParser(description="Tries writing into Oryx, on the test patient only.")
+def run(office, patient, day, chair, other, new_patient):
+    def work(ask, _window, _stop):
+        def rows(p):
+            r = ask("GET", f"/oryx/patient/{p}")
+            if "rows" not in r:
+                raise Wrong(r.get("error") or "no answer")
+            return r["rows"]
+        return steps(lambda job: ask("POST", "/oryx/do", job), rows, patient, day, chair, other, new_patient)
+    return with_window(office, work)
+
+
+def arguments(what, extra=None):
+    """The command's options, or None when something is wrong with them (it says what)."""
+    p = argparse.ArgumentParser(description=what)
     p.add_argument("office", help="the address the clinic opens Oryx at, e.g. abc.myoryx.ca")
     p.add_argument("--patient", type=int, required=True, help="the test patient's number")
     p.add_argument("--date", default="2027-11-25")
     p.add_argument("--chair", type=int, default=4)
     p.add_argument("--other-chair", type=int, default=5)
-    p.add_argument("--new-patient", action="store_true")
+    if extra:
+        p.add_argument(extra, action="store_true")
     a = p.parse_args()
     if not re.fullmatch(r"[a-z0-9-]+\.myoryx\.(ca|com)", a.office.lower()):
         print("Write the address like this: abc.myoryx.ca")
-        return 1
+        return None
     try:
         far = date.fromisoformat(a.date) > date.today() + timedelta(days=180)
     except ValueError:
         far = False
     if not far:
         print("--date takes a day at least half a year away, e.g. 2027-11-25")
-        return 1
+        return None
     if not os.path.exists(os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "agent", "oryx", "ProfoundOryx.exe")):
         print("The window isn't built yet. Run this first:   agent\\oryx\\build.cmd")
-        return 1
-    return 0 if run(a.office.lower(), a.patient, a.date, a.chair, a.other_chair, a.new_patient) else 1
+        return None
+    return a
+
+
+def main():
+    a = arguments("Tries writing into Oryx, on the test patient only.", "--new-patient")
+    return 1 if a is None else 0 if run(a.office.lower(), a.patient, a.date, a.chair, a.other_chair, a.new_patient) else 1
 
 
 if __name__ == "__main__":

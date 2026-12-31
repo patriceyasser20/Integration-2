@@ -96,8 +96,8 @@ def od_unavailable(e):
     """True when Open Dental can't serve the request right now (an outage, not our error): it answered so, or it
     didn't answer in time / couldn't be reached (Dec 1: "api.opendental.com ... Read timed out" at two clinics)."""
     if isinstance(e, (requests.Timeout, requests.ConnectionError)):
-        req = getattr(e, "request", None)
-        return "opendental.com" in (getattr(req, "url", "") or str(e)).lower()
+        url = (getattr(getattr(e, "request", None), "url", "") or str(e)).lower()
+        return "opendental.com" in url or "oryx.clinic-computer" in url      # (Dec 31) relay.ORYX_URL: the clinic's computer
     resp = getattr(e, "response", None)
     if not isinstance(e, requests.HTTPError) or resp is None:
         return False
@@ -110,13 +110,17 @@ def od_unavailable(e):
 app = Flask(__name__)
 work = queue.Queue()        # live changes (Open Dental / GHL events)
 slow_work = queue.Queue()   # background jobs: startup catch-up, timer checks
-BACKGROUND_KINDS = ("catchup", "payments")
+BACKGROUND_KINDS = ("catchup", "payments", "ghl_catchup")
 pending = set()
 pending_lock = threading.Lock()
 log = handlers.log
 PMS = pms.capabilities()              # which practice system this clinic uses: see pms/
 TWO_WAY = PMS.writes_appointments     # Open Dental: bookings are written into it. Oryx: read-only.
 calendar_sync.BLOCK_TITLE = f"Busy ({PMS.label})"   # "Busy (Open Dental)" / "Busy (Oryx)": how our slots are recognised
+if PMS.has_pms:
+    calendar_sync.PMS_NAME = PMS.label
+if pms.name() == "oryx":
+    calendar_sync.CARDS = bool(getattr(config, "ORYX_PIPELINE", False))
 
 
 # ── Work queue: one worker, so changes are applied one at a time ────
@@ -140,7 +144,7 @@ def _connect():
     failed = False
     while True:
         try:
-            od = pms.make_client() if TWO_WAY else None
+            od = pms.make_client() if TWO_WAY or pms.writing() else None
             ghl = GHLClient()
             if failed:
                 log("The sync connected again: doing the changes that were waiting.")
@@ -203,17 +207,18 @@ def computer_back(why=""):
     for Open Dental is written now, and what changed in Open Dental while it was off is caught up. Not on a timer."""
     if CONNECT_ONLY:
         return 0
-    if not PMS.writes_appointments:      # Oryx (Dec 30): nothing waits to be written there; it's looked at now
+    if not PMS.writes_appointments:      # Oryx (Dec 30): it's looked at now
         scheduler.invalidate()
         pms.nudge()
-        return 0
+        if not pms.writing():
+            return 0                     # nothing waits to be written there
     with _waiting_lock:
         if time.time() - _back_at[0] < 20:
             return 0                     # the program's "back" and its first request: once
         _back_at[0] = time.time()
         items = sorted(_waiting_writes)
     log(f"The clinic's computer is back ({why or 'heard from again'}): writing {len(items)} waiting change(s) into "
-        f"Open Dental now and catching up.")
+        f"{PMS.label} now and catching up.")
     pms_health.ok()                      # no "Open Dental isn't answering" left over from while it was off
     try:
         import od_outage
@@ -222,7 +227,7 @@ def computer_back(why=""):
         pass
     for kind, key in items:
         enqueue(kind, key, BACK_TRY)
-    enqueue("catchup", "back")           # Open Dental's own changes meanwhile, and GHL bookings still missing there
+    enqueue("catchup" if TWO_WAY else "ghl_catchup", "back")     # its own changes meanwhile, and GHL bookings still missing there
     return len(items)
 
 
@@ -249,7 +254,7 @@ def _change_waiting(kind, key, why=""):
             "ghl_opp": "A change to a patient's card in GHL", "ghl_contact": "A change to a contact in GHL",
             "ghl_details": "A phone number or email added in GHL",
             "ghl_block": "An appointment moved in GHL (its gray time)"}[kind]
-    problems.record("waiting", f"{what} isn't in Open Dental yet (Open Dental can't be written right now). It's "
+    problems.record("waiting", f"{what} isn't in {PMS.label} yet ({PMS.label} can't be written right now). It's "
                                f"added automatically when it can be.", key=f"waiting:{key}", **_whose_waits(kind, key, why))
 
 
@@ -325,7 +330,13 @@ def worker(q):
                 handlers.od_appointment_deleted(int(key), ghl)
                 calendar_sync.od_block_deleted(int(key), ghl)
             elif kind == "ghl_appt":
-                calendar_sync.ghl_appointment_event(key, ghl, od)
+                if TWO_WAY:
+                    calendar_sync.ghl_appointment_event(key, ghl, od)
+                elif pms.writing():
+                    pms.writing().event(key, ghl, od or pms.make_client())
+            elif kind == "ghl_catchup":
+                if pms.writing():
+                    pms.writing().catch_up(od or pms.make_client(), ghl)
             elif kind == "ghl_block":
                 calendar_sync.gray_block_event(key, od, ghl)
             elif kind == "ghl_card":
@@ -367,14 +378,14 @@ def worker(q):
                 if kind in GHL_WRITES:
                     _waits(kind, key, True)
                 if attempt == BACK_TRY:
-                    log(f"{kind} {key} still can't be written into Open Dental: it keeps waiting.")
+                    log(f"{kind} {key} still can't be written into {PMS.label}: it keeps waiting.")
                 elif kind in GHL_WRITES and _computer_off():
                     # The clinic's computer is off: no timed retries. It's written the moment the computer says it's
                     # back (computer_back), or by the catch-up.
                     log(f"{kind} {key} waits for the clinic's computer: written the moment it's back on.")
                 elif attempt <= len(OD_OUTAGE_DELAYS):
                     wait = OD_OUTAGE_DELAYS[attempt - 1]
-                    log(f"Open Dental isn't answering for {kind} {key} ({str(e)[:120]}) -- trying again in "
+                    log(f"{PMS.label} isn't answering for {kind} {key} ({str(e)[:200]}) -- trying again in "
                         f"{wait // 60} min (try {attempt}/{len(OD_OUTAGE_DELAYS)}).")
                     threading.Timer(wait, enqueue, args=(kind, key, attempt + 1)).start()
                 elif kind in GHL_WRITES and attempt <= len(OD_OUTAGE_DELAYS) + OD_WAIT_TRIES:
@@ -670,7 +681,10 @@ def ghl_webhook(extra=""):
         # booking form.
         if appt_id:
             scheduler.invalidate()
-        log(f"GHL event received ({PMS.label} is read-only: calendar changes only refresh the booking form).")
+            if pms.writing():
+                enqueue("ghl_appt", appt_id)       # (Dec 31) some bookings go into Oryx: pms/oryx/bookings.py decides which
+        log(f"GHL event received ({PMS.label} is read-only: calendar changes only refresh the booking form"
+            f"{', and the test patients go into it' if pms.writing() else ''}).")
         return "", 200
 
     if appt_id:
@@ -1020,6 +1034,14 @@ def start_gray_watch():
     threading.Thread(target=loop, name="gray-watch", daemon=True).start()
 
 
+def ghl_catchup_timer():
+    """(Dec 31) Oryx clinics that take bookings: what GHL never told us about, every 15 minutes."""
+    enqueue("ghl_catchup", "timer")
+    t = threading.Timer(15 * 60, ghl_catchup_timer)
+    t.daemon = True
+    t.start()
+
+
 def payment_timer():
     """Open Dental can't announce payments, so every PAYMENT_CHECK_MINUTES the
     worker re-checks new patients' payments and open leads. Everything else
@@ -1233,6 +1255,11 @@ def main():
         enqueue("catchup", "startup")  # one-time, for changes made while offline
         start_gray_watch()
         t = threading.Timer(getattr(config, "PAYMENT_CHECK_MINUTES", 15) * 60, payment_timer)
+        t.daemon = True
+        t.start()
+    if pms.writing():
+        log(f"{PMS.label}: bookings of the TEST PATIENTS go into it (ORYX_WRITES = test); everybody else's stay in GHL.")
+        t = threading.Timer(60, ghl_catchup_timer)      # once it has been read
         t.daemon = True
         t.start()
     if not PMS.pushes_events:

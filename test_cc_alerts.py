@@ -34,9 +34,9 @@ note = booking_bcc.pending(folder)[0][1]
 check("the note keeps the phone and email (for the one email; deleted once sent)",
       note["phone"] == "+12267561548" and note["email"] == "molly@gmail.com")
 src_s = open(os.path.join(HERE, "scheduler.py"), encoding="utf-8").read()
-check("the booking form passes them (one patient and several)",
-      [bool(re.search(r"phone=f\[.phone.\], email=f\[.email.\]", ln)) for ln in src_s.splitlines()
-       if "_bcc_note(cal, " in ln and "def " not in ln] == [True, True])
+check("the booking form passes them (one patient and several; several: after Oryx's answer, Dec 31)",
+      len(re.findall(r"_bcc_note\(cal, [^\n]*phone=f\[.phone.\], email=f\[.email.\]", src_s)) == 1
+      and len(re.findall(r"bcc\.append\(\(i, \(\(cal, [^\n]*\n\s*phone=f\[.phone.\], email=f\[.email.\]", src_s)) == 1 and "_bcc_note(*args_, **more_)" in src_s)
 
 print("--- the one email")
 mails, copies = [], []

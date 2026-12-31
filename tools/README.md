@@ -42,6 +42,7 @@ it. Never paste their output into chat when it shows patient names.
 - `oryx_date_fields.py`, `oryx_dir_check.py`, `shared_details_check.py`: read-only checks of what Oryx sends
 - `oryx_window_check.py`: on your own PC (not Render): reads Oryx through the hidden window, as the server will. Read-only, counts only
 - `oryx_write_check.py`: on your own PC (not Render): tries every kind of writing into Oryx on the TEST PATIENT only (find, book, move, confirm, cancel) and cleans up after itself
+- `oryx_booking_check.py`: on your own PC (not Render): the server's whole booking path (book, move, confirm, cancel, moved in Oryx) on the TEST PATIENT only, with a pretend GHL; the clinic doesn't have to be started
 - `oryx_statuses.py`, `oryx_visits.py`, `oryx_check_fees.py`: read-only checks of statuses, visits and fees
 - `oryx_production_fields.py`: read-only: which procedure field gives the month a procedure was done (total production)
 - `oryx_payments_check.py`: read-only: does Oryx's API give payments (money collected)? Lists the procedures report's fields and tries likely payments / collections reports

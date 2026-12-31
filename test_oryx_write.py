@@ -197,6 +197,9 @@ def part(pg, url):
     for bad in (dict(start="9:00"), dict(start="24:00"), dict(start="23:30"), dict(mins=0), dict(mins="60"), dict(chair=None), dict(chair="4"), dict(date="2027-13-45"), dict(status="Arrived"), dict(patient="18474/x"), dict(provider="x"), dict(extra=1), dict(job="delete")):
         reset(); r = do(book(**bad)); check(f"a job that isn't right is refused: {bad}", r["code"] == "400" and not POSTS, r)
 
+    reset(); appt(1, 20, 4, 9); r = do(book(beside=True)); check("a chair that allows two at once (or the clinic wants it so): next to the other one", r.get("ok") and r["what"] == "booked" and len(live()) == 2 and at(154100)[2] == "Unconfirmed", r)
+    r = do(book(beside=True)); check("... the same job again: still one", r["what"] == "already" and len(live()) == 2, r)
+
     print("--- moving")
     move = lambda **k: dict({"job": "move", "id": 1, "date": "2027-11-25", "start": "11:00", "mins": 60, "chair": 5}, **k)
     reset(); appt(1, 18474, 4, 9, status="Confirmed"); before = copy.deepcopy(A[1]["appointment"]); r = do(move())
@@ -220,6 +223,8 @@ def part(pg, url):
     reset(); appt(1, 20, 4, 9); r = do(move()); check("somebody else's appointment is never touched", r["why"] == "notours" and not POSTS, r)
     reset(); appt(1, 18474, 4, 9); S["update"] = "lost after"; r = do(move()); check("moved, answer lost: found out by looking", r.get("ok") and r["what"] == "moved" and len(POSTS) == 1, r)
     reset(); appt(1, 18474, 4, 9); S["update"] = "lost before"; r = do(move()); check("never arrived: not known as done", r["code"] == "598" and at(1)[1] == 9, r)
+
+    reset(); appt(1, 18474, 4, 9); appt(2, 20, 5, 11, 30); r = do(move(beside=True)); check("the clinic moved it onto a taken time itself: it goes there", r.get("ok") and r["what"] == "moved" and at(1)[:2] == (5, 11) and at(2)[2] == "Unconfirmed", r)
 
     print("--- confirming and cancelling")
     st = lambda to, **k: dict({"job": "status", "id": 1, "to": to}, **k)
@@ -258,6 +263,10 @@ def part(pg, url):
     reset(); S["nosearch"] = True; r = do(who()); check("the search doesn't work: nobody is created", r["code"] == "500" and not POSTS, r)
     reset(); S["patient"] = "lost after"; r = do(who()); check("created, answer lost: found by looking", r.get("ok") and r["what"] == "created" and len(P) == 3, (r, len(P)))
     reset(); S["patient"] = "lost before"; r = do(who()); check("never arrived: said", r["code"] == "598" and len(P) == 2, r)
+    reset(); r = do(who(look=True)); check("only looking: nobody is created", r.get("ok") is False and r["why"] == "gone" and not POSTS, r)
+    reset(); person(50, "Profound", "Run Two", "+14165550177"); r = do(who(look=True)); check("only looking: found, and since when Oryx has them", r["what"] == "found" and r["patient"] == 50 and r["created"] == "2026-12-28T10:00:00" and not POSTS, r)
+    reset(); do(who(sex="Male")); check("the sex from the booking form goes along", POSTS[0][1]["patient"]["patientInfo"]["sex"] == "Male", POSTS)
+    reset(); check("... and nothing else in that field", do(who(sex="x"))["code"] == "400" and not POSTS)
     reset(); r = do(who(first="Marguerite")); check("ONLY test names for now", r["why"] == "notours" and not POSTS, r)
     reset(); do(who()); check("never a search for a short text (Oryx returns everybody)", S["searched"] and all(len(t) >= 3 for t in S["searched"]), S.get("searched"))
     for bad in (dict(phone="", email=""), dict(first=""), dict(phone="123"), dict(dob="x"), dict(email="no")):

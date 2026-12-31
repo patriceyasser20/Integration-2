@@ -38,6 +38,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 
+# A PMS that takes only some bookings (Oryx, Dec 31): its __init__.py has writing(), see pms/__init__.py and pms/oryx/bookings.py.
+
 def booking(od, apt_datetime, **what):
     """with booking(od, when, prov_num=, op=, pattern=, codes=): around creating a patient, their appointment and its
     procedures. A client that writes whole bookings (Open Dental on the clinic's computer) needs it all first; for any

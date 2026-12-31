@@ -203,7 +203,7 @@ The server tags each GHL contact `od lead`, `od new patient` or `od existing pat
 
 ## A clinic on Oryx instead of Open Dental
 
-Oryx is read-only. Times taken in Oryx are blocked in GHL, and online bookings stay in GHL and alert the front desk. Its busy blocks are titled `Busy (Oryx)` (Open Dental clinics keep `Busy (Open Dental)`).
+Times taken in Oryx are blocked in GHL, and online bookings stay in GHL and alert the front desk (except with `CFG_ORYX_WRITES`, below). Its busy blocks are titled `Busy (Oryx)` (Open Dental clinics keep `Busy (Open Dental)`).
 
 New Oryx patients are added to GHL as contacts with the tag `Oryx patient`. Before going live, check the clinic's GHL workflows: one that starts on "contact created" or on a tag would now also run for these patients.
 
@@ -284,19 +284,30 @@ Each adapter declares what its system can do: whether it can write appointments,
 
 The old file names (`opendental_client.py`, `oryx_client.py`, `oryx_sync.py`, `oryx_probe.py`) still work, so scripts like `tools/list_ids.py` run as before.
 
+## Oryx: bookings that go into it
+
+Off by default. `"CFG_ORYX_WRITES": "test"` puts bookings made in GHL or on the booking form into Oryx, through the clinic's computer (the Profound program there must be 0.7.17 or newer), **only for the test patients** "Profound Test" and "Profound Run ...". Moving, confirming, cancelling or deleting such a booking in GHL then does the same in Oryx. Everybody else's bookings stay in GHL, exactly as without it. No other value switches it on.
+
+- The GHL calendar must be linked to one chair (`"op"` in `CFG_CALENDAR_MAP`). The provider is the entry's `"prov"`, else whoever works in that chair that day in Oryx.
+- A time the front desk took meanwhile stays theirs: the online booking is cancelled in GHL and the Problems page says to call the patient.
+- The booking goes in as Unconfirmed, without a procedure: the front desk adds it.
+
 ## Oryx: how quickly changes appear
 
 Oryx can't announce changes, so the server checks it itself:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `CFG_ORYX_POLL_SECONDS` | 5 | How often the next few days are checked |
+| `CFG_ORYX_POLL_SECONDS` | 2 | How often the server looks at the next few days |
 | `CFG_ORYX_FAST_DAYS` | 14 | How many days ahead that quick check covers |
-| `CFG_ORYX_FULL_SECONDS` | 300 | How often the whole booking window is checked |
+| `CFG_ORYX_FULL_SECONDS` | 60 | How often the whole booking window is checked |
+| `CFG_ORYX_SLOWER` | 1 | 3 = everything three times slower: for when Oryx complains or the clinic's internet is slow |
 
-A new, moved or cancelled Oryx appointment reaches GHL within about 5 seconds. The booking form refreshes about 3 seconds after that, and it also checks Oryx straight away when someone opens it. An appointment that seems to have disappeared is checked against the whole window before its busy block is removed, so a move to a later date is never mistaken for a deletion.
+Every look goes through the clinic's computer. Between 7 AM and 9 PM (clinic time) today is read every 3 seconds, tomorrow every 5, the rest of the week every 10, the second week every 20 and later days every minute; at night much less. That's about 30 MB a minute on the clinic's internet.
 
-If Oryx answers "too many requests" (429) or "unavailable" (502/503/504), the server slows down: 30 s, 1, 2, 5, then 10 minutes between looks (longer if Oryx's Retry-After asks), and returns to every 5 seconds as soon as Oryx answers normally. To check less often all the time, set `"CFG_ORYX_POLL_SECONDS": 15`.
+A new, moved or cancelled Oryx appointment reaches GHL within about 5 seconds for today and tomorrow, and within a minute for a day further ahead. The booking form refreshes about 3 seconds after that, and it also checks Oryx straight away when someone opens it. An appointment that seems to have disappeared is checked against the whole window before its busy block is removed, so a move to a later date is never mistaken for a deletion.
+
+If Oryx answers "too many requests" (429) or "unavailable" (502/503/504), the server slows down: 30 s, 1, 2, 5, then 10 minutes between looks (longer if Oryx's Retry-After asks), and returns to every 5 seconds as soon as Oryx answers normally. To check less often all the time, set `"CFG_ORYX_SLOWER": 3`.
 
 If Oryx can ever call an address when something changes, point it at `https://profound-connector.onrender.com/c/<id>/pms?secret=<that clinic's secret>` and changes will be copied at once.
 

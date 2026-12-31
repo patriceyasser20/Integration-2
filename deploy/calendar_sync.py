@@ -57,6 +57,8 @@ from pms.base import booking, whole_jobs
 
 BLOCKS_FILE = "block_map.json"
 BLOCK_TITLE = "Busy (Open Dental)"
+PMS_NAME = "Open Dental"     # for the words on the Problems page (webhook_server sets it to the clinic's own)
+CARDS = True                 # a booking moves its card (webhook_server: not at an Oryx clinic without the pipeline)
 
 
 def _state():
@@ -597,8 +599,8 @@ def _tell_taken(event_id, when, how, ghl=None, contact_id=None, contact=None):
             log(f"WARNING: couldn't read the patient of GHL booking {event_id}: {e}")
             contact = {}
     when = str(when)[:16]
-    what = {"waited": "waited for Open Dental, and meanwhile that time was taken there"}.get(how, "lost its time: it was just taken in Open Dental")
-    text = ("wasn't added: the patient already has an appointment then in Open Dental. The online booking was cancelled." if how == "same"
+    what = {"waited": f"waited for {PMS_NAME}, and meanwhile that time was taken there"}.get(how, f"lost its time: it was just taken in {PMS_NAME}")
+    text = (f"wasn't added: the patient already has an appointment then in {PMS_NAME}. The online booking was cancelled." if how == "same"
             else f"{what}: the online booking was cancelled. Please call the patient to book another time.")
     problems.record("waited_taken", f"Online booking for {when} {text}", key=f"waited_taken:{event_id}",
                     patient=_who(contact.get("firstName") or "", contact.get("lastName") or "", contact),
@@ -1293,7 +1295,7 @@ def _card_after_booking(ghl, contact_id, status, labels, start):
     VALUE_MODE "fees" the fees of the chosen procedures are added to the card's
     Value (VALUE_MODE "payments": no fee value). Existing patients stay in their own column (the
     Open Dental echo fills in their card)."""
-    if status != "new":
+    if status != "new" or not CARDS:
         return
     stage_id = config.GHL_STAGE_ID_NEW_APPOINTMENT
     m = handlers.load_map()
@@ -1477,14 +1479,14 @@ def ghl_appointment_event(event_id, ghl, od):
             except Exception as e:
                 log(f"WARNING: couldn't move the card for {first} {last}: {e}")
             log(f"Calendar: {first} {last} booked {span[0]} in GHL -> that is already appointment {apt_num} "
-                f"in Open Dental: linked, no second appointment made.")
+                f"in {PMS_NAME}: linked, no second appointment made.")
             return
         chair_taken = not chair_rules.double_ok(cal["op"]) and any(str(a.get("Op")) == str(cal["op"]) for a in overlaps)
         staff = _by_staff(ev)
         same = pat_known and any(str(a.get("PatNum")) == str(pat_known) for a in overlaps)
         if same or (chair_taken and not staff):
             ghl.set_calendar_appointment_status(event_id, "cancelled")
-            log(f"Calendar: {first} {last} booked {span[0]} but the slot is taken in Open Dental "
+            log(f"Calendar: {first} {last} booked {span[0]} but the slot is taken in {PMS_NAME} "
                 f"(same chair or the patient already has an appointment then) -> GHL booking cancelled.")
             # Its time was taken while it waited (Open Dental couldn't be written) or just now: the front desk calls.
             _tell_taken(event_id, span[0], "same" if same else "waited" if _was_waiting(event_id) else "just",
@@ -1503,8 +1505,8 @@ def ghl_appointment_event(event_id, ghl, od):
                     od, contact_id, first, last, contact.get("phone", ""), contact.get("email", ""),
                     birthdate=contact.get("dateOfBirth"), ghl=ghl, tags=contact.get("tags"), looked=not pat_known,
                 )
-                log(f"Calendar: {first} {last} -> " + ("new patient created in Open Dental." if created
-                    else f"linked to their existing Open Dental record ({pstatus})."))
+                log(f"Calendar: {first} {last} -> " + (f"new patient created in {PMS_NAME}." if created
+                    else f"linked to their existing {PMS_NAME} record ({pstatus})."))
                 return pat_num, pstatus, od.create_appointment(pat_num=pat_num, apt_datetime=_fmt(start),
                                                                is_new_patient=(pstatus == "new"), **slot)
         try:
@@ -1518,7 +1520,7 @@ def ghl_appointment_event(event_id, ghl, od):
             if (getattr(e, "answer", None) or {}).get("result") == "taken":
                 # The front desk took the time while the program was adding this: it saw that right before Save (Dec 26).
                 ghl.set_calendar_appointment_status(event_id, "cancelled")
-                log(f"Calendar: {first} {last} booked {span[0]}, and that time was taken in Open Dental while it was being added "
+                log(f"Calendar: {first} {last} booked {span[0]}, and that time was taken in {PMS_NAME} while it was being added "
                     f"-> no appointment made, GHL booking cancelled.")
                 _tell_taken(event_id, span[0], "just", contact_id=contact_id, contact=contact)
                 return
@@ -1545,7 +1547,7 @@ def ghl_appointment_event(event_id, ghl, od):
             _card_after_booking(ghl, contact_id, pstatus, labels, start)
         except Exception as e:
             log(f"WARNING: couldn't move the card for {first} {last}: {e}")
-        log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in Open Dental "
+        log(f"Calendar: {first} {last} booked {span[0]} in GHL -> appointment {apt_num} created in {PMS_NAME} "
             f"({took:.0f} s after the sync began).")
 
 
@@ -1592,7 +1594,7 @@ def _booked_now(event_id, contact_id=None):
 
 def _waiting(event_id, first, last, when, contact, why=""):
     """The online booking is in GHL but can't be written into Open Dental yet: on the Problems screen (front desk)."""
-    problems.record("waiting", f"Online booking for {when} is saved in GHL but isn't in Open Dental yet (Open Dental "
+    problems.record("waiting", f"Online booking for {when} is saved in GHL but isn't in {PMS_NAME} yet ({PMS_NAME} "
                                f"can't be written right now). It's added automatically when it can be.",
                     key=f"waiting:{event_id}", patient=_who(first, last, contact),
                     about={"job": "ghl_appt", "new": True, "when": when, "contact": contact.get("id"), "reason": str(why)[:300]})
@@ -1684,14 +1686,14 @@ def _ghl_cancelled(event_id, st, od, reason, ghl=None):
             handlers._mark_no_show(apt, ghl, "cancelled in GHL")
         except Exception as e:
             log(f"WARNING: couldn't move the card after the GHL cancellation: {e}")
-    said = "cancelled in Open Dental"
+    said = f"cancelled in {PMS_NAME}"
     try:
         od.break_appointment(apt, break_type="Cancelled")
     except requests.HTTPError as e:
         over = "deleted" if _is_404(e) else _over_already(od, apt)
         if not over:
             raise          # tried again: by the server's own retries, then by the catch-up
-        said = f"nothing to cancel, it's {over} in Open Dental already"
+        said = f"nothing to cancel, it's {over} in {PMS_NAME} already"
     st["ghl"].pop(event_id, None)
     _save(BLOCKS_FILE, st)
     problems.resolve(f"waiting:{event_id}")

@@ -210,6 +210,35 @@ def _oryx():
     return not _caps().writes_appointments
 
 
+def _into_pms():
+    """Is a booking handed to the sync, to go into the practice system? Always for Open Dental; for Oryx only while it takes some
+    (pms/oryx/bookings.py then decides whose)."""
+    import pms
+    return not _oryx() or bool(pms.writing())
+
+
+ORYX_ANSWER_SECONDS = 10         # how long a patient waits at most (usually 2 to 3 seconds)
+JUST_BOOKED = "Sorry, that time was just booked. Please pick another one."
+
+
+def _lost(event_id, f, until):
+    """(Dec 31, Patrice: "show to the online patient this time has just been booked") A booking that goes into Oryx: Oryx's answer,
+    before the patient reads "booked". What to tell them when the time is lost, else None: it's in, it isn't one that goes into Oryx,
+    or Oryx can't be reached or takes too long (then it goes in later, as always)."""
+    import pms
+    w = pms.writing()
+    if not w or not event_id or not w.mine(f["first"], f["last"]):
+        return None
+    how = w.answer(event_id, max(0.0, until - time.time()))
+    if how not in ("taken", "same"):
+        return None
+    w.told(event_id)
+    invalidate()
+    log(f"Scheduler: GHL booking {event_id} lost its time in Oryx; the patient was told on the form.")
+    return JUST_BOOKED if how == "taken" else ("You already have an appointment at that time. Please pick another time, or call us if you "
+                                               "want to change it.")
+
+
 def _polled():
     """True when the practice system doesn't announce changes and is read every few seconds instead (Oryx)."""
     return not _caps().pushes_events
@@ -939,10 +968,10 @@ def _free_calendar(busy, start, end, want_op=None, type_id=None):
 
 def _taken_now(cal, start, end):
     """(Dec 29, Patrice) The last look, right before the booking is made: did the front desk take this time while the patient's
-    contact was being made? Then the form says so. Only for an Open Dental chair that doesn't allow double booking. Taken even
+    contact was being made? Then the form says so. Only for a chair (Dec 31: Oryx's too) that doesn't allow double booking. Taken even
     later: the sync sees it (calendar_sync._give_way), and the clinic is told to call the patient."""
     import chair_rules
-    if _oryx() or cal.get("op") in (None, "") or str(cal.get("op")) == cs.ANY_CHAIR or chair_rules.double_ok(cal.get("op")):
+    if not _caps().has_pms or cal.get("op") in (None, "") or str(cal.get("op")) == cs.ANY_CHAIR or chair_rules.double_ok(cal.get("op")):
         return False
     try:
         busy = _busy(start.date(), start.date(), fresh=True).get(cal["ghl_calendar_id"], [])
@@ -1550,8 +1579,11 @@ def scheduler_book():
             return taken
         event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
         invalidate()
-    if event_id and _enqueue and not _oryx():
+    if event_id and _enqueue and _into_pms():
         _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental right away: before the note and the fields below
+    lost = _lost(event_id, f, time.time() + ORYX_ANSWER_SECONDS)
+    if lost:
+        return jsonify(error=lost, taken=True), 409
     log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
     try:
         note = (f"Booked online: {t['name']} ({minutes} min) on {_when(start)}.\n"
@@ -1646,6 +1678,7 @@ def scheduler_book_many():
     wf = _workflow_clinic()   # (Dec 11) the clinic's GHL workflow sends its booking emails
     to_start = []   # (Dec 16) contacts the server puts into the booking-email workflow
     after = []   # (Dec 23) the notes, contact fields and cards: once the sync may go on (it waits for the lock)
+    into, bcc = [], []   # (Dec 31) each booking, to hear whether Oryx took it; the BCC notes: only for those that stand
     lead, groups, done, gcals = {}, {}, {}, {}   # (Dec 11; Dec 17: each email's calendars) who is in whose family email; each booked patient's contact
     with handlers.LOCK:   # one booking at a time, and not while the sync is changing the schedule
         busy = {k: list(v) for k, v in _busy(min(p[2].date() for p in parsed), max(p[2].date() for p in parsed),
@@ -1691,7 +1724,7 @@ def scheduler_book_many():
                     results.append(row)
                     continue
                 event_id = _create_appointment(ghl, cal, contact_id, start, end, t["name"], f, info)
-                if event_id and _enqueue and not _oryx():
+                if event_id and _enqueue and _into_pms():
                     _enqueue("ghl_appt", event_id)   # the sync books it in Open Dental as soon as the lock is free
                 row["ok"], row["ghl"] = True, _ghl_ids(f, info)
                 # (Dec 11, Patrice) one email for the family: a patient without a phone / email of their own (a kid
@@ -1712,32 +1745,50 @@ def scheduler_book_many():
                     gcals[i] = [cal["ghl_calendar_id"]]
                 done[i] = {"contact": contact_id, "ids": row["ghl"], "kept": info.get("email_kept", True)}
                 if wf and not any(row["ghl"].values()) and j is None:   # (Dec 16) after the fields: below
-                    to_start.append((contact_id, _display_name(f)))
-                _bcc_note(cal, _display_name(f), t["name"], row["when"], phone=f["phone"], email=f["email"],
-                  new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""), message=f.get("notes") or "",
-                  belongs=_belongs(info))
+                    to_start.append((i, (contact_id, _display_name(f))))
+                bcc.append((i, ((cal, _display_name(f), t["name"], row["when"]), dict(
+                    phone=f["phone"], email=f["email"], new={"no": "Yes", "yes": "No"}.get(f.get("existing") or "", ""),
+                    message=f.get("notes") or "", belongs=_belongs(info)))))
                 if _belongs(info) and (any(row["ghl"].values()) or j is None):
                     row["belongs"] = _belongs(info)   # (Dec 12) on their GHL form
-                family.append({"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
+                family.append((i, {"email": f["email"], "kept": info.get("email_kept", True), "contact": contact_id,
                                "owner": info.get("email_owner"), "name": row["name"], "type": t["name"],
                                "when": row["when"], "cal": cal["ghl_calendar_id"],
                                "covered": j is not None and done[j]["kept"],
-                               "first": _display_name(dict(f, last="")), "block": _appt_block(f, t["name"], start)})
-                booked.append({"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
+                               "first": _display_name(dict(f, last="")), "block": _appt_block(f, t["name"], start)}))
+                booked.append((i, {"name": row["name"], "type": t["name"], "minutes": t["minutes"], "when": row["when"],
                                "phone": f["phone"], "email": f["email"], "dob": f["dob"], "gender": f["gender"],
                                "notes": f["notes"],
                                "shares": f"{shares['first']} {shares['last']}" if shares else "",
-                               "shared_with": info.get("dup_name", "")})
+                               "shared_with": info.get("dup_name", "")}))
                 if info.get("dup_name"):
                     log(f"Scheduler: {row['name']} gave contact details that belong to {info['dup_name']} -> booked "
                         f"as their own contact and flagged for the front desk.")
                 log(f"Scheduler: {f['first']} {f['last']} booked '{t['name']}' for {start:%Y-%m-%d %H:%M} (GHL booking {event_id}).")
-                after.append((contact_id, t, f, start, cal, event_id, info, shares))
+                after.append((i, (contact_id, t, f, start, cal, event_id, info, shares)))
+                into.append((i, event_id, f))
             except Exception as e:
                 log(f"Scheduler: couldn't book {row['name']}: {e}")
                 row["error"] = "We couldn't book this one. Please call us."
             results.append(row)
         invalidate()
+    until, lost = time.time() + ORYX_ANSWER_SECONDS, {}
+    for i, event_id, f in into:   # (Dec 31) does Oryx have them? The lock is free now, so the sync can put them there
+        why = _lost(event_id, f, until)
+        if why:
+            lost[i] = why
+    if lost and not any(r["ok"] and i not in lost for i, r in enumerate(results)):   # nothing is booked: back to the times
+        i = min(lost)
+        return jsonify(error=lost[i], taken=True, index=i), 409
+    for i, why in lost.items():
+        results[i].update(ok=False, error="Sorry, that time was just booked. Please book this one again, or call us." if why == JUST_BOOKED else why)
+        for k in ("ghl", "belongs"):
+            results[i].pop(k, None)
+        for k in list(groups):   # not in anybody's email; the others of its family stay
+            groups[k] = [x for x in groups[k] if x[0] is not parsed[i][1]]
+    after, booked, family, to_start, bcc = ([x for i, x in rows if i not in lost] for rows in (after, booked, family, to_start, bcc))
+    for args_, more_ in bcc:
+        _bcc_note(*args_, **more_)
     for one in after:
         try:
             _after_booking(ghl, *one)

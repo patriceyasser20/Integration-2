@@ -71,6 +71,18 @@ SEND = "Send the details below to whoever maintains the connector."
 # ── why: (what the raw reason looks like, the reason in plain words, what to do, who, for Profound, still worth waiting?) ──
 # "what to do": {hand} is the by-hand way of that kind of change. wait: once fixed, a new booking goes in by itself.
 REASONS = [
+    # Oryx, through the clinic's computer (pms/oryx/window.py: REFUSALS; pms/oryx/bookings.py)
+    (r"patient is already there, or the visit is over, in Oryx", "The patient is already at the clinic, or the visit is over, so Oryx keeps it as it is.",
+     DONE, "clinic", "", False),
+    (r"more than one patient in Oryx has this name", "More than one patient in Oryx has this name and phone or email, so the right one isn't clear.",
+     "{hand} If it's one person twice, deactivate one of the two in Oryx.", "clinic", "", True),
+    (r"patient is deactivated in Oryx", "The patient is deactivated in Oryx.", "Activate the patient in Oryx again.", "clinic", "", True),
+    (r"Oryx didn't accept it", "Oryx didn't accept it.", "{hand}", "clinic", SEND, True),
+    (r"no provider is known for that chair in Oryx", "It isn't known which provider works in that chair in Oryx.", PROFOUND_FIXES, "profound",
+     "Give the calendar's chair its provider (\"prov\", the provider's number in Oryx) on the clinic's Setup page.", True),
+    (r"isn't linked to one chair in Oryx", "The booking's calendar in GHL isn't linked to one chair in Oryx.", PROFOUND_FIXES, "profound",
+     "Link that GHL calendar to a chair on the clinic's Setup page.", False),
+    (r"only the test patients' bookings go into Oryx", "Bookings don't go into Oryx by themselves yet.", "{hand}", "clinic", "", False),
     # the program on the clinic's computer, about the request itself
     (r"the time is in the past or more than", "The Profound program on the clinic's computer is an older version. It went by that "
      "computer's clock and thought the time was over.", AT_CLINIC + "The booking is then added by itself.", "profound",
@@ -321,7 +333,7 @@ def _waiting(text, about, computer, waited=0):
     return ("Booking waiting" if booking else "Change waiting"), what, why, todo, who, RESTART if about.get("reason") else ""
 
 
-def _other(kind, text, about):
+def _other(kind, text, about, pms="Open Dental"):
     when = plain_time(about.get("when"))
     if kind == "no_details":
         return ("No phone or email", "A patient has no phone number and no email in {pms}, so GHL doesn't have them.",
@@ -346,7 +358,8 @@ def _other(kind, text, about):
                  "moved": "It was moved in GHL to a time that's already taken in {pms}."}.get(
                     str(about.get("how")), "It was waiting to go into {pms}, and meanwhile someone else got that time there."),
                 "Please call the patient to book another time: they think they are booked."
-                + (" Their appointment is on {pms}'s Unscheduled List." if about.get("how") in ("both", "moved") else ""), "clinic", "")
+                + ("" if about.get("how") not in ("both", "moved") else " Their appointment is on {pms}'s Unscheduled List." if pms != "Oryx"
+                   else " Their appointment is cancelled in Oryx."), "clinic", "")
     if kind == "double_booked":
         return ("Two at one time", f"The online booking{f' for {when}' if when else ''} shares its time and chair with another appointment in {{pms}}.",
                 "This chair is set to one appointment at a time. Both are still on the schedule: nothing was moved.",
@@ -377,7 +390,7 @@ def explain(entry, pms="Open Dental", now=None, computer=None):
     pms = str(pms or "the practice system")
     try:
         got = (_failed(text, about, pms, now) if kind == "failed" else _waiting(text, about, computer, _minutes_waited(entry)) if kind == "waiting"
-               else _other(kind, text, about))
+               else _other(kind, text, about, pms))
     except Exception:
         got = (OTHER[0], OTHER[1].replace("{of}", ""), UNKNOWN, OTHER[2], "clinic", SEND)
     title, what, why, todo, who, tech = (str(x).replace("{pms}", pms) for x in got)

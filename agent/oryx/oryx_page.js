@@ -190,10 +190,11 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
 
   /* ---- writing (Dec 30)
   A job arrives as percent-text of JSON:
-    {"job": "patient", "first", "last", "phone", "email", "dob"}     finds the patient (same first and last name, and the same phone
-                                                                     or email) or creates them
-    {"job": "book", "patient", "date", "start", "mins", "chair", "provider", "status", "new"}
-    {"job": "move", "id", "date", "start", "mins", "chair", "was"}   was: {"date", "start", "chair"} where we last saw it
+    {"job": "patient", "first", "last", "phone", "email", "dob", "sex", "look"}   finds the patient (same first and last name, and
+                                                                     the same phone or email) or creates them; look: only looks
+    {"job": "book", "patient", "date", "start", "mins", "chair", "provider", "status", "new", "beside"}
+    {"job": "move", "id", "date", "start", "mins", "chair", "was", "beside"}   was: {"date", "start", "chair"} where we last saw it
+                                                                     beside: next to another appointment is all right
     {"job": "status", "id", "to", "reason"}                          to: Confirmed or Cancelled
   Answers with 200 are certain: {"ok": true, "what": booked | moved | confirmed | cancelled | found | created | already, ...} or
   {"ok": false, "why": ...}:
@@ -307,7 +308,8 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
   }
 
   async function book(j, begun) {
-    var p = (await get("/api/kois/patient/info/patientId/" + j.patient)), at = { date: j.date, from: clock(j.start), to: clock(j.start) + j.mins, chair: j.chair };
+    var both = await Promise.all([get("/api/kois/patient/info/patientId/" + j.patient), dayRows(j.date)]);       // at once: a patient waits for it
+    var p = both[0], at = { date: j.date, from: clock(j.start), to: clock(j.start) + j.mins, chair: j.chair };
     p = p.success === true && (p.obj || {}).patient;
     if (!p || p.id !== j.patient) { throw no("gone"); }
     if (!MINE(p.patientInfo)) { throw no("notours"); }
@@ -315,9 +317,9 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     function ours(list) {                                        // this patient at that time, in whatever chair: that's this booking
       return list.filter(function (r) { return r.appointment.apptInfo.patientId === j.patient && place(r).from === at.from; })[0];
     }
-    var before = await dayRows(j.date), have = ours(before);
+    var before = both[1], have = ours(before);
     if (have) { return done("already", have); }
-    if (clash(before, at, 0)) { throw no("taken"); }
+    if (!j.beside && clash(before, at, 0)) { throw no("taken"); }
     await send("/api/kois/appointment/add", {
       patient: null, dentist: null, hygienist: null, background: false, visitType: "Treatment", visit: "", pending: false, note: "",
       apptInfo: { providerId: -1, date: dayOf(j.date), startTime: hands(at.from) },
@@ -327,7 +329,7 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     }, begun);
     var after = await look(function () { return dayRows(j.date); }), mine = ours(after);
     if (!mine) { throw new Stop(598); }
-    if (!clash(after, place(mine), mine.appointment.id)) { return done("booked", mine); }
+    if (j.beside || !clash(after, place(mine), mine.appointment.id)) { return done("booked", mine); }
     try { await setStatus(await one(mine.appointment.id), "Cancelled", "This time was already taken", Date.now()); }
     catch (e) { throw no("double", { appt: cut(mine) }); }
     throw no("taken", { undone: true, appt: cut(mine) });
@@ -339,11 +341,11 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     if (same(from, at)) { return done("already", r); }
     if (BEFORE.indexOf(s) < 0) { throw no("started"); }
     if (j.was && !(from.date === j.was.date && from.from === clock(j.was.start) && from.chair === j.was.chair)) { throw no("changed", { appt: cut(r) }); }
-    if (clash(await dayRows(j.date), at, j.id)) { throw no("taken"); }
+    if (!j.beside && clash(await dayRows(j.date), at, j.id)) { throw no("taken"); }
     await send("/api/kois/appointment/update", movedBody(r, at), begun);
     var now = await look(function () { return one(j.id); });
     if (!same(place(now), at)) { throw new Stop(598); }
-    if (!clash(await look(function () { return dayRows(j.date); }), at, j.id)) { return done("moved", now); }
+    if (j.beside || !clash(await look(function () { return dayRows(j.date); }), at, j.id)) { return done("moved", now); }
     try {                                                        // back to where it was, if that's still free
       if (clash(await dayRows(from.date), from, j.id)) { throw new Stop(598); }
       await send("/api/kois/appointment/update", movedBody(now, from), Date.now());
@@ -369,11 +371,10 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
     if (!MINE(info)) { throw no("notours"); }
     async function find() {
       var by = {}, texts = [info.firstName + " " + info.lastName, info.lastName, tel, mail].filter(function (t) { return t.length >= 3; });
-      for (var n = 0; n < texts.length; n++) {
-        var got = await get("/api/kois/patient/search/" + encodeURIComponent(texts[n]));
+      (await Promise.all(texts.map(function (t) { return get("/api/kois/patient/search/" + encodeURIComponent(t)); }))).forEach(function (got) {
         if (!Array.isArray(got)) { throw new Stop(599); }
         got.forEach(function (p) { if (p && number(p.id)) { by[p.id] = p; } });
-      }
+      });
       return Object.keys(by).map(function (k) { return by[k]; }).filter(function (p) {
         var i = p.patientInfo || {};
         return plain(i.firstName) === plain(info.firstName) && plain(i.lastName) === plain(info.lastName)
@@ -384,19 +385,23 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
       var there = list.filter(function (p) { return p.inactive !== true; });
       if (there.length > 1) { throw no("several"); }
       if (!there.length) { if (list.length) { throw no("inactive"); } return null; }
+      since = text(there[0].created);
       return there[0].id;
     }
+    var since = "";                                              // when Oryx got a patient that was found
     async function answer(what, id) {                            // how Oryx may reach them: the reminders depend on it
       var c = {};
-      try { c = (await get("/api/kois/patient/contactPreferences/patientId/" + id)).confidentialCommunication || {}; } catch (e) { return { ok: true, what: what, patient: id, reach: null }; }
-      return { ok: true, what: what, patient: id, reach: { phone: c.contactPhone === true, email: c.contactEmail === true, sms: c.contactSMS === true } };
+      if (j.look) { return { ok: true, what: what, patient: id, created: since, reach: null }; }
+      try { c = (await get("/api/kois/patient/contactPreferences/patientId/" + id)).confidentialCommunication || {}; } catch (e) { return { ok: true, what: what, patient: id, created: since, reach: null }; }
+      return { ok: true, what: what, patient: id, created: since, reach: { phone: c.contactPhone === true, email: c.contactEmail === true, sms: c.contactSMS === true } };
     }
     var id = await pick(await find());
     if (id) { return answer("found", id); }
+    if (j.look) { throw no("gone"); }
     var dob = j.dob ? Object.assign(dayOf(j.dob), { hour: 0, minute: 0, second: 0, millis: 0 }) : null;
     function address(country) { return { country: country, streetAddress: "", additionalAddress: "", city: "", state: "", zipCode: "" }; }
     var made = await send("/api/kois/patient/add", {
-      patient: { patientInfo: { firstName: info.firstName, middleName: "", lastName: info.lastName, preferredName: "", sex: "", dob: dob,
+      patient: { patientInfo: { firstName: info.firstName, middleName: "", lastName: info.lastName, preferredName: "", sex: j.sex || "", dob: dob,
                                 mobilePhone: tel ? "+1" + tel : "", homePhone: "", email: j.email.trim(), maritalStatus: "", preferredLanguage: "E" },
                  workInfo: { occupation: "", employer: "", workPhone: "" },
                  spouseInfo: { spouseFirst: "", spouseMiddle: "", spouseLast: "", spouseOccupation: "", spouseEmployer: "", spouseWorkPhone: "", spouseEmail: "" },
@@ -420,12 +425,13 @@ The answers come back as text through window.chrome.webview.postMessage: "profou
            && Object.keys(kinds).every(function (k) { return kinds[k](o[k]); });
   }
   var ID = whole(1, 999999999999), MINS = whole(5, 720), JOBS = {
-    book: [book, { patient: ID, date: when, start: hour, mins: MINS, chair: ID, provider: ID, "new": maybe(yes),
+    book: [book, { patient: ID, date: when, start: hour, mins: MINS, chair: ID, provider: ID, "new": maybe(yes), beside: maybe(yes),
                    status: function (v) { return v === "Unconfirmed" || v === "Confirmed"; } }],
-    move: [move, { id: ID, date: when, start: hour, mins: MINS, chair: ID,
+    move: [move, { id: ID, date: when, start: hour, mins: MINS, chair: ID, beside: maybe(yes),
                    was: maybe(function (v) { return fits(v, { date: when, start: hour, chair: ID }); }) }],
     status: [status, { id: ID, to: function (v) { return v === "Confirmed" || v === "Cancelled"; }, reason: maybe(words(0, 100)) }],
-    patient: [patient, { first: words(1, 60), last: words(1, 60), dob: maybe(when),
+    patient: [patient, { first: words(1, 60), last: words(1, 60), dob: maybe(when), look: maybe(yes),
+                         sex: maybe(function (v) { return v === "Male" || v === "Female"; }),
                          phone: function (v) { return v === "" || typeof v === "string" && digits(v).length === 10; },
                          email: function (v) { return v === "" || typeof v === "string" && /^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(v) && v.length <= 100; } }]
   };

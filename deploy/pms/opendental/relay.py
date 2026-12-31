@@ -28,7 +28,9 @@ whatever the route. Clinics on the "cloud" route keep using Open Dental's API as
 ORYX (Dec 30): an Oryx clinic's program answers the same way, from its hidden Oryx window (pms/oryx/window.py): its paths
 start with /oryx/ and are asked with clinic_get(). Whatever the route, those only ever go to the clinic's computer.
 An Oryx clinic can have several computers: only the one in charge gets the questions (pms/oryx/computers.py). One it took and
-can't answer any more (it lost power) goes to the next one: they only read, so asking twice does no harm.
+can't answer any more (it lost power) goes to the next one: asking twice does no harm. A job that WRITES into Oryx (clinic_job,
+Dec 31) never does: it may be done already. It counts as "not known", and the caller tries again later (each job looks first
+whether it's done).
 
 A job the agent never took (offline) is sent to the cloud only with agent_then_cloud. A job the agent TOOK is never
 sent anywhere else: the agent may already have done it (a booking made twice would be a double booking).
@@ -257,6 +259,28 @@ def clinic_get(path, params=None, timeout=45, in_clinic=False):
     if not agent_online():
         raise clinic_failed(path, "the clinic's computer isn't connected (is it on, with the Profound program running?)")
     return _through_agent("GET", url, path, kw, cloud_if_untaken=False)
+
+
+def clinic_job(job, timeout=135):
+    """A job that writes into Oryx (its fields: "writing" in agent/oryx/oryx_page.js). Raises like an outage when it can't be
+    done now or its outcome isn't known: the same job can always be sent again."""
+    if helper_process():
+        raise RuntimeError("only the clinic's own sync writes into Oryx")
+    if not agent_online():
+        raise clinic_failed(ORYX_JOB, "the clinic's computer isn't connected (is it on, with the Profound program running?)")
+    r = _through_agent("POST", ORYX_URL + ORYX_JOB, ORYX_JOB, {"json": job, "timeout": timeout}, cloud_if_untaken=False)
+    if r.status_code in (400, 404, 501):
+        raise clinic_failed(ORYX_JOB, "the Profound program on the clinic's computer doesn't know this job: it needs a newer version")
+    try:
+        a = r.json()
+    except ValueError:
+        a = None
+    if r.status_code != 200 or not isinstance(a, dict) or not isinstance(a.get("ok"), bool):
+        raise clinic_failed(ORYX_JOB, "the answer about the job couldn't be read")
+    return a
+
+
+ORYX_JOB = "/oryx/do"
 
 
 def clinic_failed(path, text):
